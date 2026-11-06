@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from config.env import absolute_path, required
 
@@ -7,13 +8,17 @@ SECRET_KEY = required("DJANGO_SECRET_KEY")
 DEBUG = False
 ALLOWED_HOSTS = []
 INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
     "rest_framework",
     "apps.core.apps.CoreConfig",
     "apps.org.apps.OrgConfig",
     "apps.rbac.apps.RbacConfig",
     "apps.infra.apps.InfraConfig",
 ]
-# 认证与用户模型在 BASE-04/06 定案后启用，当前不引入默认用户表。
+# 自定义用户模型先于首次迁移配置；登录与策略引擎仍后置。
+AUTH_USER_MODEL = "core.User"
+AUTHENTICATION_BACKENDS = []
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -32,6 +37,7 @@ DATABASES = {
         "HOST": required("DB_HOST"),
         "PORT": required("DB_PORT"),
         "CONN_MAX_AGE": 0,
+        "TEST": {"NAME": os.environ.get("DB_TEST_NAME", "test_mboss_dev")},
         "OPTIONS": {
             "charset": "utf8mb4",
             "connect_timeout": 5,

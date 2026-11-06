@@ -64,3 +64,4 @@ backend/requirements.txt 已按本基线收紧版本范围；完整版本与哈�
 2026-11-06：BASE-01 完成，已提供 Django 平台骨架、dev/prod 配置及最小健康与数据库检查；40 项测试通过、真实 Waitress HTTP 检查通过，尚未启用账号表或执行迁移。
 
 2026-11-06：已确认平台管理员不默认获得业务敏感数据权限、普通员工暂不开账号；新增 role-permission-design.md 作为基座权限设计草案，动作范围及字段授权模型需在首次迁移前定稿，不直接沿用 HR 原授权表结构。
+2026-11-06：已构建 13 个平台自有模型与初始迁移草案，AUTH_USER_MODEL 指向 core.User；独立 MySQL 临时库的迁移和 58 项测试通过，开发库尚未应用迁移；详见 platform-data-model.md。

@@ -1,6 +1,6 @@
 # MBOSS 角色权限与基座建设规划
 
-日期：2026-11-06。状态：设计方案，尚未实现权限代码或迁移。
+日期：2026-11-06。状态：设计方案及已验证的模型/迁移草案；权限策略引擎尚未实现，开发库尚未应用迁移。
 
 ## 1. 已确认与建议的边界
 
@@ -174,3 +174,7 @@ policy.require_write_fields(resource="demo.record", action="update", object_cont
 - OWASP 授权指南：默认拒绝、最小权限、每次请求检查、文件访问鉴权与授权测试：https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html
 
 本文的授权模型、委派策略与建设顺序是针对 MBOSS 场景的设计建议，以上资料不是用户业务规则来源。
+
+## 12. 模型草案落实
+
+本轮已按本方案构建平台模型，具体字段、实际表名、数据库/模型约束边界与 ER 图见 platform-data-model.md。草案验证不代表多角色合并、委派校验或文件鉴权已经实现。

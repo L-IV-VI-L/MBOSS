@@ -30,6 +30,6 @@ cd E:\MBOSS\backend
 .\.venv\Scripts\python.exe -B -m unittest kit.test_money -v
 ```
 
-Django 平台骨架已完成，启动与验证见 [后端说明](backend/README.md)。数据库迁移、认证权限和前端尚未实现。
+Django 平台骨架已完成，启动与验证见 [后端说明](backend/README.md)。已生成平台模型与初始迁移草案，并在独立测试库验证；开发库尚未落表，认证权限引擎和前端待实现。模型说明见 [平台数据模型](docs/platform-data-model.md)。
 
 本地开发目录为 E:\MBOSS，远程仓库为 https://github.com/L-IV-VI-L/MBOSS 。
