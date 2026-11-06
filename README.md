@@ -10,6 +10,8 @@
 - `docs/handoff/`：交接材料归档（已移除无用的第三方视觉参考）；其中的开发命令与建议不代表已执行。
 - `docs/development-baseline.md`：当前开发版本、环境及未决事项。
 - `.env.example`：本地配置模板，不含真实凭证。
+- `scripts/`：开发会话、数据库启停及环境检查。
+- `docs/local-development.md`：已安装版本和日常启动命令。
 
 ## 金额工具验证
 
