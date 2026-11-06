@@ -19,6 +19,10 @@ with pymysql.connect(host=os.environ['DB_HOST'], port=int(os.environ['DB_PORT'])
         if not info[0].startswith('8.4.') or info[1] != 'mboss_dev' or info[2] != 'utf8mb4':
             raise SystemExit('Unexpected development database configuration')
         print('MySQL:', json.dumps(info))
+        cursor.execute('SELECT @@datadir')
+        if Path(cursor.fetchone()[0]).resolve() != (root / 'var/mysql/data').resolve():
+            raise SystemExit('Unexpected MySQL data directory')
+        print('MySQL data directory: var/mysql/data')
         cursor.execute('SHOW TABLES')
         print('Application tables:', len(cursor.fetchall()))
 print('Development environment check passed.')

@@ -6,22 +6,26 @@
 
 ## 目录
 
-- `backend/`：后端代码，目前包含已交接的金额工具及测试。
-- `docs/handoff/`：交接材料归档（已移除无用的第三方视觉参考）；其中的开发命令与建议不代表已执行。
-- `docs/development-baseline.md`：当前开发版本、环境及未决事项。
-- `.env.example`：本地配置模板，不含真实凭证。
-- `scripts/`：开发会话、数据库启停及环境检查。
-- `docs/local-development.md`：已安装版本和日常启动命令。
+- backend/：后端独立工程，目前包含金额工具、测试及锁定依赖。
+- frontend/：前端独立工程目录，Vue 工程待初始化。
+- scripts/：项目级开发会话、数据库启停及环境检查。
+- deploy/：服务器部署配置与脚本目录，当前为约定说明。
+- docs/：需求、设计、版本基线与开发说明；handoff/ 为交接材料归档。
+- var/：本地上传、导出、日志、数据库及备份，不提交 Git。
+- .tools/、.cache/：本地工具程序与缓存，不提交 Git。
+- .env.example：无凭证配置模板；实际 .env 不提交 Git。
+
+完整归属见 [项目目录约定](docs/project-layout.md)，日常命令见 [本地开发说明](docs/local-development.md)，技术版本见 [开发基线](docs/development-baseline.md)。
 
 ## 金额工具验证
 
-在可用的 Python 环境中执行：
+在项目 Python 环境中执行：
 
 ```powershell
-cd backend
-python -B -m unittest kit.test_money -v
+cd E:\MBOSS\backend
+.\.venv\Scripts\python.exe -B -m unittest kit.test_money -v
 ```
 
 Django 项目骨架、数据库迁移、认证权限和前端尚未创建。
 
-本地开发目录为 `E:\MBOSS`，远程仓库为 https://github.com/L-IV-VI-L/MBOSS 。
+本地开发目录为 E:\MBOSS，远程仓库为 https://github.com/L-IV-VI-L/MBOSS 。
