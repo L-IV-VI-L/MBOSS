@@ -60,3 +60,5 @@ backend/requirements.txt 已按本基线收紧版本范围；完整版本与哈�
 
 2026-11-06：独立 Python 3.13.14、Node 24.22.2、MySQL 8.4.13 已安装。后端依赖已锁定并安装；金额工具 29 项测试在 Python 3.13 下通过。开发库 mboss_dev 使用 127.0.0.1:3307，保留已有 MySQL 8.0 服务，具体命令见 local-development.md。
 2026-11-06：统一前后端与运行数据目录，新增 frontend/、deploy/ 及目录约定；开发 MySQL 状态迁入 var/mysql/，程序仍位于 .tools/，迁移前备份保存在忽略的 var/backups/。
+
+2026-11-06：BASE-01 完成，已提供 Django 平台骨架、dev/prod 配置及最小健康与数据库检查；40 项测试通过、真实 Waitress HTTP 检查通过，尚未启用账号表或执行迁移。

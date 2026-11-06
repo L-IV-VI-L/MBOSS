@@ -8,7 +8,7 @@
 
 ## 目录
 
-- backend/：后端独立工程，目前包含金额工具、测试及锁定依赖。
+- backend/：Django 平台骨架、配置、健康检查、金额工具及锁定依赖。
 - frontend/：前端独立工程目录，Vue 工程待初始化。
 - scripts/：项目级开发会话、数据库启停及环境检查。
 - deploy/：服务器部署配置与脚本目录，当前为约定说明。
@@ -28,6 +28,6 @@ cd E:\MBOSS\backend
 .\.venv\Scripts\python.exe -B -m unittest kit.test_money -v
 ```
 
-Django 项目骨架、数据库迁移、认证权限和前端尚未创建。
+Django 平台骨架已完成，启动与验证见 [后端说明](backend/README.md)。数据库迁移、认证权限和前端尚未实现。
 
 本地开发目录为 E:\MBOSS，远程仓库为 https://github.com/L-IV-VI-L/MBOSS 。
