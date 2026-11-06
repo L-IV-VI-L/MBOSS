@@ -1,0 +1,45 @@
+# Credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend dependencies and builds
+node_modules/
+dist/
+.vite/
+coverage/
+
+# Runtime data and database backups
+*.log
+logs/
+media/
+uploads/
+exports/
+backups/
+*.sql.gz
+*.sql.zip
+*.dump
+*.bak
+*.sqlite3
+
+# Editors and OS
+.idea/
+.vscode/
+Thumbs.db
+Desktop.ini
+.DS_Store

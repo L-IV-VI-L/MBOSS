@@ -1,0 +1,31 @@
+# MBOSS 后端依赖
+# 版本未锁定：首次 `pip install` 成功后请执行 `pip freeze > requirements.lock.txt` 固定下来。
+# 选型理由见 ../README.md §4。
+
+# ---- 核心 ----
+Django>=5.0,<6.0
+djangorestframework>=3.15
+
+# ---- 数据库驱动 ----
+# 必须用 PyMySQL 而不是 mysqlclient：后者需要 C 编译器与 MySQL Connector/C，
+# 在 Windows 上安装经常失败。启用方式见 apps/*/__init__.py：
+#   import pymysql; pymysql.install_as_MySQLdb()
+PyMySQL>=1.1
+
+# ---- WSGI 服务器 ----
+# 必须用 waitress 而不是 gunicorn：gunicorn 依赖 fcntl，在 Windows 上根本跑不起来。
+waitress>=3.0
+
+# ---- 定时任务 ----
+# 跑在 Web 进程内，防重入靠 DB 行锁（infra_task_lock）。
+# 不引入 Celery/Redis：Windows 上需要 --pool=solo，多一个常驻服务和一个排障点。
+APScheduler>=3.10
+
+# ---- Excel 导入导出（平台引擎 kit/importer.py 使用）----
+openpyxl>=3.1
+
+# ---- 待确认后再加 ----
+# 若认证定为 JWT（README §7 建议 JWT）：
+# djangorestframework-simplejwt>=5.3
+# 若需要读取 .env：
+# python-dotenv>=1.0
