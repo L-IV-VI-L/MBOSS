@@ -19,6 +19,8 @@
 
 完整归属见 [项目目录约定](docs/project-layout.md)，日常命令见 [本地开发说明](docs/local-development.md)，技术版本见 [开发基线](docs/development-baseline.md)。
 
+角色权限关系、场景与基座实现建议见 [角色权限规划](docs/role-permission-design.md)。
+
 ## 金额工具验证
 
 在项目 Python 环境中执行：
