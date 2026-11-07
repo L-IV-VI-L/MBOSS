@@ -1,0 +1,223 @@
+"""角色、授权与受限委派的唯一写入口；所有变更复用控制锁和安全审计。"""
+
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import DatabaseError, transaction
+
+from apps.core.models import User
+from apps.core.services.guards import current_superuser
+from apps.infra.services.authorization_audit import record_change, record_denial
+from apps.rbac.models import Grant, GrantDepartment, GrantField, Permission, Role, RoleDelegation, RoleMenu, UserRole
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.declarations import CatalogError
+from apps.rbac.services.policy import DepartmentTree, PolicyDenied, for_user
+
+
+@dataclass(frozen=True, slots=True)
+class FieldRule:
+    """一份 Grant 的字段配置；缺省隐藏且不可写。"""
+
+    code: str
+    read_state: str = "HIDDEN"
+    can_write: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GrantRule:
+    """动作和范围绑定，指定部门及字段不在角色全局合并。"""
+
+    action: str
+    scope: str
+    departments: tuple[int, ...] = ()
+    fields: tuple[FieldRule, ...] = ()
+
+
+@contextmanager
+def _change(actor, *, catalog, superuser=False):
+    """事务内先取得统一锁并核验身份，外层回滚后再保存安全失败事件。"""
+    try:
+        with transaction.atomic(durable=True), control_transaction():
+            context = for_user(actor, catalog=catalog)
+            if superuser:
+                current_superuser(actor)
+            yield context
+    except (PermissionDenied, ValidationError, DatabaseError, CatalogError) as error:
+        record_denial(actor=actor, reason="database" if isinstance(error, DatabaseError) else "denied")
+        raise
+
+
+def _role(role_id):
+    """只按内部正整数定位目标，未知目标不暴露存在性差异。"""
+    if type(role_id) is not int or role_id <= 0:
+        raise PolicyDenied("delegation")
+    role = Role.objects.filter(pk=role_id).first()
+    if role is None:
+        raise PolicyDenied("delegation")
+    return role
+
+
+def create_role(*, actor, catalog, code, name, protected=True, description=""):
+    """超级控制面创建空角色，不复制角色、不默认赋权。"""
+    with _change(actor, catalog=catalog, superuser=True) as context:
+        if type(protected) is not bool:
+            raise PolicyDenied("delegation")
+        role = Role(code=code, name=name, is_protected=protected, description=description)
+        role.full_clean()
+        role.save()
+        record_change(actor=context.current_user(), action="role.create", target=role)
+        return role
+
+
+def update_role(*, actor, catalog, role_id, changes):
+    """普通管理员只在动作、字段及显式委派内维护普通元信息，不可编辑保护字段。"""
+    with _change(actor, catalog=catalog) as context:
+        if not isinstance(changes, dict) or not changes or set(changes) - {"name", "description", "is_active"}:
+            raise PolicyDenied("delegation")
+        if "is_active" in changes and type(changes["is_active"]) is not bool:
+            raise PolicyDenied("delegation")
+        role = _role(role_id)
+        context.require_delegation(role, "edit", fields=set(changes))
+        for field, value in changes.items():
+            setattr(role, field, value)
+        role.full_clean()
+        role.save()
+        record_change(actor=context.current_user(), action="role.update", target=role)
+        return role
+
+
+def set_role_protection(*, actor, catalog, role_id, protected):
+    """保护标记只允许超级控制面修改，模型反查敏感能力和已有委派。"""
+    with _change(actor, catalog=catalog, superuser=True) as context:
+        if type(protected) is not bool:
+            raise PolicyDenied("delegation")
+        role = _role(role_id)
+        role.is_protected = protected
+        role.full_clean()
+        role.save()
+        record_change(actor=context.current_user(), action="role.update", target=role)
+        return role
+
+
+def _published_permission(code, kind, catalog):
+    """配置关闭模块的权限也可以，但必须是当前声明已发布的正确目录。"""
+    permission = Permission.objects.select_related("resource").filter(code=code, kind=kind).first()
+    if permission is None:
+        raise PolicyDenied("context")
+    resource = permission.resource
+    spec = catalog.resources.get(resource.code)
+    if spec is None or resource.definition != spec.definition():
+        raise PolicyDenied("context")
+    entries = spec.actions if kind == "ACTION" else spec.menus if kind == "MENU" else tuple(field for field in spec.fields if field.needs_permission)
+    declared = next((entry for entry in entries if entry.key == permission.key), None)
+    if declared is None or code != f"{resource.code}.{kind.lower()}.{permission.key}":
+        raise PolicyDenied("context")
+    if kind != "MENU" and permission.is_sensitive != declared.is_sensitive:
+        raise PolicyDenied("context")
+    return permission, spec, declared
+
+
+def replace_authorizations(*, actor, catalog, role_id, grants, menus=()):
+    """完整替换一个角色的授权；全部验证后同事务发布，不接受跨资源字段拼接。
+
+    grants 为 GrantRule tuple，menus 为完整 MENU 编码 tuple；新字段缺省隐藏。
+    返回角色；任一非法范围、敏感能力、字段或审计错误回滚全部替换。
+    """
+    with _change(actor, catalog=catalog, superuser=True) as context:
+        role = _role(role_id)
+        if not isinstance(grants, tuple) or not isinstance(menus, tuple) or any(type(rule) is not GrantRule for rule in grants):
+            raise PolicyDenied("context")
+        identities, prepared, tree = set(), [], DepartmentTree()
+        for rule in grants:
+            permission, spec, action = _published_permission(rule.action, "ACTION", catalog)
+            identity = (permission.pk, rule.scope)
+            if identity in identities or rule.scope not in spec.scopes:
+                raise PolicyDenied("context")
+            identities.add(identity)
+            if not isinstance(rule.departments, tuple) or len(set(rule.departments)) != len(rule.departments):
+                raise PolicyDenied("context")
+            if rule.scope != "CUSTOM" and rule.departments:
+                raise PolicyDenied("context")
+            if any(type(pk) is not int or pk not in tree.valid for pk in rule.departments):
+                raise PolicyDenied("context")
+            grant = Grant(role=role, permission=permission, scope=rule.scope)
+            # 旧关系稍后统一替换，不让唯一性检查把待替换的自身视为冲突。
+            grant.full_clean(validate_constraints=False)
+            if not isinstance(rule.fields, tuple) or any(type(field) is not FieldRule for field in rule.fields):
+                raise PolicyDenied("context")
+            fields, seen = [], set()
+            for field in rule.fields:
+                field_permission, field_spec, declared = _published_permission(field.code, "FIELD", catalog)
+                if field.code in seen or field_permission.resource_id != permission.resource_id:
+                    raise PolicyDenied("field")
+                seen.add(field.code)
+                if type(field.can_write) is not bool or field.read_state not in GrantField.ReadState.values:
+                    raise PolicyDenied("field")
+                if field.can_write and (not declared.writable or not action.allows_write):
+                    raise PolicyDenied("field")
+                if not role.is_protected and declared.is_sensitive and (field.read_state == "PLAIN" or field.can_write):
+                    raise PolicyDenied("field")
+                fields.append((field_permission, field))
+            prepared.append((grant, rule.departments, fields))
+        if any(not isinstance(code, str) for code in menus) or len(set(menus)) != len(menus):
+            raise PolicyDenied("context")
+        menu_permissions = [_published_permission(code, "MENU", catalog)[0] for code in menus]
+        Grant.objects.filter(role=role).delete()
+        RoleMenu.objects.filter(role=role).delete()
+        for grant, departments, fields in prepared:
+            grant.full_clean()
+            grant.save()
+            for department_id in departments:
+                detail = GrantDepartment(grant=grant, department_id=department_id)
+                detail.full_clean()
+                detail.save()
+            for permission, rule in fields:
+                policy = GrantField(grant=grant, permission=permission, read_state=rule.read_state, can_write=rule.can_write)
+                policy.full_clean()
+                policy.save()
+        for permission in menu_permissions:
+            menu = RoleMenu(role=role, permission=permission)
+            menu.full_clean()
+            menu.save()
+        record_change(actor=context.current_user(), action="role.authorize", target=role, count=len(grants))
+        return role
+
+
+def set_delegation(*, actor, catalog, manager_role_id, target_role_id, can_assign, can_edit):
+    """委派关系只由超级控制面维护；全 false 明确回收，不改变任何授权内容。"""
+    with _change(actor, catalog=catalog, superuser=True) as context:
+        if type(can_assign) is not bool or type(can_edit) is not bool:
+            raise PolicyDenied("delegation")
+        manager, target = _role(manager_role_id), _role(target_role_id)
+        existing = RoleDelegation.objects.filter(manager_role=manager, target_role=target).first()
+        if not can_assign and not can_edit:
+            if existing:
+                existing.delete()
+        else:
+            delegation = existing or RoleDelegation(manager_role=manager, target_role=target)
+            delegation.can_assign, delegation.can_edit = can_assign, can_edit
+            delegation.full_clean()
+            delegation.save()
+        record_change(actor=context.current_user(), action="role.delegate", target=target)
+
+
+def assign_role(*, actor, catalog, role_id, user_id, remove=False):
+    """成员增删要求管理动作和委派；禁止普通管理员自授或修改受保护成员。"""
+    with _change(actor, catalog=catalog) as context:
+        if type(user_id) is not int or type(remove) is not bool:
+            raise PolicyDenied("delegation")
+        role = _role(role_id)
+        target = User.objects.filter(pk=user_id).first()
+        if target is None or (not remove and (not role.is_active or not target.is_active)):
+            raise PolicyDenied("delegation")
+        context.require_delegation(role, "assign", target_user=target)
+        if remove:
+            UserRole.objects.filter(role=role, user=target).delete()
+        else:
+            membership = UserRole(role=role, user=target)
+            if not UserRole.objects.filter(role=role, user=target).exists():
+                membership.full_clean()
+                membership.save()
+        # 角色变化实时解析，不把角色快照加入 Session，也不冒充凭证变更。
+        record_change(actor=context.current_user(), action="role.assign", target=target)

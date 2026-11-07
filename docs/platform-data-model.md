@@ -1,6 +1,14 @@
-# 平台数据模型草案
+# 平台数据模型
 
-日期：2026-11-06。范围：平台基座；状态：Django 模型和迁移已构建并通过临时 MySQL 验证，开发库尚未落表。不是权限引擎或业务系统的完整实现。
+创建日期：2026-11-06；更新：2026-11-07。范围：平台基座；当前仍为 14 个自有模型及框架 Session。统一授权、受限委派、受控批量及最小组织服务已实现，完整隔离测试 229 项通过；本轮无生产迁移变化，开发库未落表。
+
+模型与服务统一遵守 [权限契约 v1](authorization-contract.md)。统一服务读取当前角色、模块、有效部门及逐记录 Grant，保护授权/委派在共同锁内维护；字段裁剪和安全审计不依赖模型自动执行。真实 HR 记录归属、字段及内部取数矩阵仍需接入前决定。
+
+2026-11-07 本轮复验：随机隔离 MySQL 8.4 库完成空库迁移和 83 项测试，核对 13 表实际列、可空性和外键目标；Django check 与官方迁移 dry-run 通过。开发库只读确认仍为 0 张表，不将测试库结构核对写成开发库已落表。补强内容、删除影响、服务职责及锁定设计见[BASE-04 评审验收](plans/platform-model-review.md)；最初的字段匹配记录保留于[核对记录](plans/authorization-model-review.md)，整体实施顺序见[权限基座计划](plans/authorization-foundation.md)。
+
+同日 BASE-05 后续：新增 Resource.definition，保存已发布资源的非执行性声明摘要，迁移 0003 在隔离空库验证，完整测试增至 125 项。目录同步、控制行锁与最小控制面审计已实现，开发库仍未迁移；详细边界见[目录实施记录](plans/module-catalog-implementation.md)。
+
+同日 BASE-06 后续：新增持久限流 LoginBucket 和框架 django_session，启用自定义身份认证与会话版本检查；完整测试 164 项通过，含 14 个自有表结构及最后超级账号竞争。开发库仍未迁移，详见[认证实施记录](plans/authentication-implementation.md)。
 
 ## 模型关系
 
@@ -25,7 +33,7 @@ erDiagram
     User o|--o{ AuditLog : actor
 ```
 
-## 13 个自有实体与实际表名
+## 14 个自有实体与实际表名
 
 遵循 Django 默认表名规则。类名 UserRole 默认生成 rbac_userrole，而不是 rbac_user_role；不为迎合旧文档手动复制另一套表名。
 
@@ -33,8 +41,9 @@ erDiagram
 |---|---|---|
 | org.Department | org_department | code、name、parent、is_active；最小部门树 |
 | core.User | core_user | username、password、department、is_active、is_superuser、must_change_password、auth_version；账号与员工主档分离 |
+| core.LoginBucket | core_loginbucket | key（HMAC）、attempts、window_start；跨进程共享认证尝试计数，无用户外键、不存原始输入，不参与授权关系图 |
 | rbac.Module | rbac_module | code、name、version、enabled；模块开关默认关闭 |
-| rbac.Resource | rbac_resource | module、code、name；例如 demo.record，仅用作示例 |
+| rbac.Resource | rbac_resource | module、code、name、definition；definition 保存归属版本、支持范围、动作及字段语义，非执行脚本；demo.record 仅测试示例 |
 | rbac.Permission | rbac_permission | resource、kind、key、code、is_sensitive、parent、path；MENU/ACTION/FIELD 目录 |
 | rbac.Role | rbac_role | code、name、is_active、is_builtin、is_protected；默认受保护 |
 | rbac.UserRole | rbac_userrole | user、role；账号可有多角色 |
@@ -47,7 +56,7 @@ erDiagram
 
 表内通用主键为 BIGINT 自增，除审计外包含创建/更新时间。用户名当前作为唯一登录标识，不提前收集手机号或员工薪资。账号当前部门可空；SELF 按资源 owner_user_id 判定，后续员工映射另行设计。
 
-启用 django.contrib.auth 与 contenttypes 以配合自定义用户模型和 Django 迁移系统，会额外产生 auth_group、auth_group_permissions、auth_permission、django_content_type、django_migrations 等框架表；没有 auth_user。框架默认权限不作为业务四层权限来源，未将 Group/Permission 自动赋给用户。
+启用 django.contrib.auth、contenttypes 与数据库 Session，会额外产生 auth_group、auth_group_permissions、auth_permission、django_content_type、django_migrations 和 django_session 框架表；没有 auth_user。框架默认权限不作为业务四层权限来源，未将 Group/Permission 自动赋给用户。
 
 ## 具体授权如何保存
 
@@ -66,17 +75,20 @@ erDiagram
 | 层次 | 当前已具备或后续职责 |
 |---|---|
 | 数据库约束 | code/username 唯一；用户角色、角色菜单、授权部门、授权字段、委派关系唯一；同角色同动作同范围唯一；合法 scope/kind/read_state；委派双方不同且至少有一个管理动作；非菜单不能有菜单属性；外键完整性 |
-| 模型 full_clean | 部门/菜单循环；模块资源前缀与权限 code；MENU/ACTION/FIELD 用途；字段与动作同资源；部门明细仅用于 CUSTOM；受保护角色不能作为普通委派目标 |
-| 后续事务服务 | 每次写入调用校验；角色修改后重查已有委派；委派者身份及授权上限；敏感字段授权保护；最后一个有效超级管理员；账号停用/角色变更 auth_version；完整审计与脱敏；权限撤回与缓存失效 |
-| 后续策略引擎 | 账号和角色有效、模块启用、菜单入口、动作范围、逐记录字段裁剪、写字段白名单、导出及下载鉴权；未知或缺失上下文默认拒绝 |
+| 模型 full_clean | 部门/菜单循环；目录编码格式、前缀与完整 code；MENU/ACTION/FIELD 用途及被引用后的反向变更检查；字段与动作同资源；CUSTOM 明细与范围一致；敏感能力不落普通角色；保护标记变更重查已有敏感授权及委派 |
+| 已实现声明/发布服务 | 全量声明校验；范围适配器和字段分类要求；已发布摘要及编码兼容性保护；默认关闭且不授予角色；固定控制行锁、发布和模块开关成功审计同事务；当前模块门禁 |
+| 已实现认证/账号服务 | 固定会话期限与版本校验、CSRF、持久限流；控制锁内重查身份；受保护凭证/状态/超级标记；最后有效超级账号；成功审计同事务和初始化恢复 |
+| 已实现授权/组织事务 | 角色授权完整替换、委派与受影响成员保护、最小部门改树，成功审计同事务；受控批量先核验全部范围/字段/状态再写入，任一失败回滚 |
+| 已实现统一策略 | 账号/角色/模块当前状态、有效部门链与 SELF、同动作逐记录字段合并、裁剪/脱敏/写字段及查询保护，export/download 独立授权；未知上下文不扩大范围 |
+| 后续业务及基础设施接入 | 真实 HR 归属/字段/状态及子资源矩阵，完整文件、任务和审计查询/保留；不得以通用测试替代真实入口验收 |
 
-Django 的 save、objects.create、bulk_create 不会自动调用 full_clean，模型级校验不能声称为数据库保证；当前未对外开放模型写接口。跨表检查无法全部通过 MySQL CHECK 表达，必须由后续服务在事务与适当锁内执行。部门自关联检查不放在引用自增 id 的 MySQL CHECK 中。
+Django 的 save、objects.create、bulk_create 不会自动调用 full_clean，模型级校验不能声称为数据库保证。现有身份 API 只能经受保护事务服务写入，不提供任意模型写接口；其他模块的跨表条件仍须服务在事务与锁内执行。部门自关联检查不放在引用自增 id 的 MySQL CHECK 中。
 
 CUSTOM 尚无部门明细时不意味着 ALL；未来引擎必须解释为空范围。尚未支持 PROJECT 范围，数据库 scope 校验会拒绝该值。
 
 删除策略：部门被子部门、账号或授权引用时 PROTECT；权限/资源/模块被使用时 PROTECT；角色被账号或委派目标引用时 PROTECT；角色授权明细随角色级联。超级管理员、内置角色、审计记录的业务删除规则仍需服务层限制。审计 actor 可空并保存标签快照，JSON detail 当前只定义存储结构，不能自动保证脱敏或只增不改。
 
-User 使用 AbstractBaseUser 管理密码，普通账号不自动获得角色；create_user 拒绝超级标记，显式 create_superuser 要求密码。此处是构造接口，不是完整的防越权服务。AUTHENTICATION_BACKENDS 仍为空，User.has_perm/has_module_perms 固定拒绝，尚无登录或授权成功接口。JWT/Session 未在此阶段决定。
+User 使用 AbstractBaseUser 管理密码，普通账号不自动获得角色；模型管理器仅为构造接口，不能当作受保护写服务。现已启用 AccountBackend 和数据库 Session，认证只证明身份；User.has_perm/has_module_perms 及未接入的业务 API 仍固定拒绝。框架 createsuperuser/changepassword 被受控命令覆盖，防止绕过事务和审计。
 
 ## 迁移与验证
 
@@ -85,13 +97,24 @@ User 使用 AbstractBaseUser 管理密码，普通账号不自动获得角色；
 - rbac.0001_initial：角色、模块、资源、目录及授权关系。
 - core.0002_initial：补用户 roles 关联，解开用户和 UserRole 之间的迁移依赖环。
 - infra.0001_initial：审计存储。
+- rbac.0002_validate_catalog_identifiers：记录模块、资源、权限 code/key 的严格验证器；sqlmigrate 确认四项均为 no-op，不改变物理列。
+- rbac.0003_resource_definition：增加 Resource.definition 非空 JSON 列，默认空对象；已有权限但缺少摘要时，普通同步拒绝自动认领。
+- core.0003_login_bucket：新增 HMAC 登录/当前密码验证计数；sessions.0001_initial 由 Django 提供，新增服务端会话表。
 
-58 项测试在随机命名、独立的 MySQL 8.4 库中通过，包含原有 40 项和新增 18 项模型测试；空库迁移及 makemigrations --check --dry-run 通过。临时库和临时授权已清理，mboss_dev 应用表仍为 0。
+2026-11-07 完整 83 项测试在随机命名、独立的 MySQL 8.4 库中通过：既有 58 项、本轮 24 项模型评审反例，以及 1 项迁移后结构核对。空库迁移、Django check、makemigrations --check --dry-run 和 0002 SQL 审查通过。临时库和临时授权已清理，mboss_dev 应用表仍为 0；未做尚未实现的权限服务及并发验收。
+
+后续 BASE-05 完整 125 项通过：既有 83 项加 42 项声明、同步、门禁和控制锁测试，包含真实 MySQL 多连接首次发布和排他锁检查；0003 SQL 已审查，迁移无漂移。当前临时库及授权已清理，开发库仍为空。该并发测试不覆盖尚未实现的最后超级账号、部门树及授权写服务。
+
+最新 BASE-06 完整 164 项通过：新增 39 项认证与账号验证，包含会话故障回滚、字段注入、版本失效和真实多连接最后超级账号保护。迁移无漂移，隔离库及临时权限已清理；部门树和授权写服务并发仍未实现，不计入本轮验收。
+
+BASE-07 后续完整 229 项通过：新增 65 项范围、字段、委派、API 与状态/批量及并发验证，覆盖部门双向改树、撤权持锁后的写入拒绝。测试用 auth_test_record 为未安装到应用的瞬时模型，仅在受校验隔离库创建/清理，不属于生产表、HR 模型或迁移。生产模型仍为 14 个，官方迁移 dry-run 无差异。
 
 本机复验：在 backend 中执行 `.venv/Scripts/python.exe ../scripts/verify_models.py`。脚本会校验本机实例数据目录，仅为随机测试库临时授权，不修改开发库表；需要本地忽略目录里的管理凭证。普通 manage.py test 需要自行准备独立测试库权限。
 
 ## 下一步与未决项
 
-本次先构建可评审模型，不执行开发库 migrate，不创建管理员、菜单种子或业务角色。BASE-04 保持进行中。
+BASE-04 模型评审与隔离验证已完成；开发库未执行 migrate，未创建管理员、菜单种子或业务角色。
 
-需在落库前评审：账号单部门是否足够；资源/权限 code；敏感角色委派策略；框架附属表与自有表清单；删除、审计及并发校验的服务边界。随后实现模块注册、认证与权限服务。前端工程仍可独立推进。
+v1 基线采用账号一个可空权限部门、稳定资源/权限 code、动作范围内字段合并、受保护授权由超级管理员维护，以及受限的普通角色元信息委派。账号权限部门不等于员工任职模型；如实际需要多归属，先变更契约再落库。
+
+通用策略及模拟准入已通过；其他直接 ORM 写入不会自动取得锁或调用校验。下一步接通用 API 规范与受保护管理界面；真实文件任务及 HR 资源矩阵按 AUTH-HR-13～16 单独验收。开发库迁移前仍复核完整计划，不由测试模型触发业务建表。

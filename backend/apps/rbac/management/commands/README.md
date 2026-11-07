@@ -1,0 +1,5 @@
+# 声明校验与目录同步
+
+- sync_modules.py：从 `MBOSS_MODULE_DECLARATIONS` 加载可信声明；默认仅校验，不查询或修改数据库。添加 `--apply` 才发布到已迁移的数据库，并同事务记录审计。
+
+在 backend 中运行 `python manage.py sync_modules`。实际发布前核对目标环境和迁移状态，再运行 `python manage.py sync_modules --apply`；本轮未对开发库执行发布。命令不创建角色、分配授权或自动启用模块，也不接受任意导入路径参数。

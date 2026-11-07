@@ -14,7 +14,9 @@ class Department(TimestampedModel):
         ordering = ["sort_order", "id"]
 
     def clean(self):
+        """沿上级链检查循环，防止部门树出现自引用或间接闭环。"""
         super().clean()
+        # 已保存节点从自身开始判重；未保存节点尚无主键，只检查已有上级链。
         visited = {self.pk} if self.pk is not None else set()
         current = self.parent_id
         while current is not None:

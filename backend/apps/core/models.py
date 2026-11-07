@@ -1,3 +1,5 @@
+"""账号身份及持久登录限流状态；授权角色由 RBAC 模块维护。"""
+
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.db import models
 from apps.infra.model_base import TimestampedModel
@@ -7,10 +9,13 @@ class UserManager(BaseUserManager):
     use_in_migrations = True
 
     def _create_user(self, username, password, **extra_fields):
+        """统一创建入口，规范化登录名并在入库前校验账号字段。"""
         if not username or not username.strip():
             raise ValueError("登录名不能为空。")
         user = self.model(username=self.model.normalize_username(username.strip()), **extra_fields)
+        # 使用框架哈希密码；未提供密码时由框架标记为不可用密码。
         user.set_password(password)
+        # save() 不自动调用模型校验，因此在此显式执行。
         user.full_clean()
         user.save(using=self._db)
         return user
@@ -31,6 +36,7 @@ class UserManager(BaseUserManager):
 
 
 class User(AbstractBaseUser, TimestampedModel):
+    """登录身份与员工分离，auth_version 用于服务端撤销旧凭证。"""
     username = models.CharField(max_length=64, unique=True)
     display_name = models.CharField(max_length=64, blank=True)
     department = models.ForeignKey("org.Department", null=True, blank=True, on_delete=models.PROTECT, related_name="accounts")
@@ -50,7 +56,7 @@ class User(AbstractBaseUser, TimestampedModel):
         return self.is_active and self.is_superuser
 
     def has_perm(self, perm, obj=None):
-        # 策略引擎未实现，不能用框架权限方法绕过四层授权。
+        # 业务授权统一走 PolicyContext，框架方法保持拒绝，防止隐式绕过四层检查。
         return False
 
     def has_module_perms(self, app_label):
@@ -58,3 +64,11 @@ class User(AbstractBaseUser, TimestampedModel):
 
     def __str__(self):
         return self.username
+
+
+class LoginBucket(TimestampedModel):
+    """跨进程共享的登录限流桶，只保存 HMAC 标识，不存密码或原始输入。"""
+
+    key = models.CharField(max_length=64, unique=True)
+    attempts = models.PositiveIntegerField(default=0)
+    window_start = models.DateTimeField()
