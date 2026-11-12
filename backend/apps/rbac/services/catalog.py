@@ -170,7 +170,7 @@ def set_module_enabled(code, enabled, *, actor, catalog):
     """受保护控制面修改开关；actor 必须来自可信认证链，客户端 id 不能直接使用。
 
     锁内重取有效超级账号，不能相信传入对象的缓存标记。此服务不是登录或
-    业务授权；当前仅内部测试使用，未开放 HTTP 入口。
+    业务授权；HTTP 入口仅由超级控制面调用，普通角色不能修改模块开关。
     code 来自注册目录，enabled 为 bool，返回更新后的 Module；身份不符合
     时抛出 PermissionDenied，非法目录参数抛出 CatalogError，数据库错误回滚。
     """

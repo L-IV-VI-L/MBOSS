@@ -1,0 +1,111 @@
+/** 同源请求边界：CSRF 仅保存在内存，错误不回显服务原文，写入失败不自动重放。 */
+import type { Page } from '../shared/types'
+
+const notices: Record<string, string> = {
+  invalid_request: '内容未通过校验，请检查必填项、关联关系和输入格式。',
+  authentication_required: '登录已失效，请重新登录。',
+  access_denied: '当前操作不可用。权限可能已变更，请刷新后重试。',
+  not_found: '请求的页面或分页不存在，请刷新列表。',
+  rate_limited: '操作过于频繁，请稍后再试。',
+  request_too_large: '文件超过 10 MiB 限制，请选择较小文件。',
+  unsupported_media_type: '不支持此上传格式，请重新选择文件。',
+  service_unavailable: '服务暂不可用，请稍后重试。',
+}
+
+export class ApiError extends Error {
+  /** 只保存固定错误码和状态，避免把请求正文或凭证放入日志。 */
+  constructor(public status: number, public code: string, public retryAfter: number | null = null) {
+    super(notices[code] || '请求未完成，请稍后重试。')
+  }
+}
+
+/** 仅允许同源 /api/ URL，分页中的地址也不得向其他来源携带 Cookie。 */
+function apiPath(path: string): string {
+  const url = new URL(path, window.location.origin)
+  if (url.origin !== window.location.origin || !url.pathname.startsWith('/api/')) throw new Error('无效的接口地址。')
+  return url.pathname + url.search
+}
+
+/** JSON 与文件共用身份失效、CSRF 和固定错误处理，不缓存授权结果。 */
+async function send(path: string, method: string, body?: BodyInit, binary = false): Promise<Response> {
+  const headers: Record<string, string> = { Accept: binary ? '*/*' : 'application/json' }
+  if (!['GET', 'HEAD'].includes(method)) {
+    // 每次写入重新获取 token，覆盖登录轮换及多标签页切换，不重放失败写请求。
+    const csrf = await request<{ csrf_token: string }>('/api/core/auth/csrf/')
+    headers['X-CSRFToken'] = csrf.csrf_token
+    headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json'
+  }
+  if (body instanceof File) headers['X-File-Name'] = encodeURIComponent(body.name)
+  let response: Response
+  try {
+    response = await fetch(apiPath(path), {
+      method, headers, credentials: 'same-origin', cache: 'no-store',
+      body, signal: AbortSignal.timeout(binary ? 60000 : 20000),
+    })
+  } catch {
+    throw new ApiError(0, 'service_unavailable')
+  }
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}))
+    const code = typeof payload.code === 'string' && payload.code in notices ? payload.code : 'request_failed'
+    if (response.status === 401 && !path.includes('/auth/login/')) window.dispatchEvent(new Event('mboss:unauthorized'))
+    if (response.status === 403) window.dispatchEvent(new Event('mboss:forbidden'))
+    const retryAfter = Number(response.headers.get('Retry-After')) || null
+    throw new ApiError(response.status, code, retryAfter)
+  }
+  return response
+}
+
+export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
+  const response = await send(path, method, data === undefined ? undefined : JSON.stringify(data))
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+/** 原始 File 由浏览器设置 Content-Length，不编码为 base64 或 multipart。 */
+export async function uploadFile(file: File): Promise<void> {
+  await send('/api/infra/files/', 'POST', file, true)
+}
+
+/** 下载名称取自 download 动作的响应，不能用 view 返回的文件名补全。 */
+export async function downloadFile(id: number): Promise<void> {
+  await downloadAttachment(`/api/infra/files/${id}/download/`, `file-${id}.bin`)
+}
+
+/** 将已确认的同源下载响应交给浏览器。 */
+export async function downloadAttachment(path: string, fallbackName: string, expectedType?: string): Promise<void> {
+  const response = await send(path, 'GET', undefined, true)
+  const mediaType = response.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (expectedType && mediaType !== expectedType) throw new ApiError(response.status, 'request_failed')
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const encoded = /filename\*=utf-8''([^;]+)/i.exec(disposition)?.[1]
+  const plain = /filename="([^"]+)"/i.exec(disposition)?.[1]
+  let name = fallbackName
+  try { name = encoded ? decodeURIComponent(encoded) : plain || name } catch { /* 畸形响应使用中性名称。 */ }
+  let blob: Blob
+  try { blob = await response.blob() } catch { throw new ApiError(0, 'service_unavailable') }
+  const url = URL.createObjectURL(blob), anchor = document.createElement('a')
+  anchor.href = url; anchor.download = name; anchor.hidden = true
+  document.body.append(anchor); anchor.click(); anchor.remove()
+  // 等浏览器接管下载后释放临时对象，不建立持久链接。
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/** 只用于超级控制面选择项，逐页拉取；服务仍对写入目标重新检查。 */
+export async function allPages<T>(path: string): Promise<T[]> {
+  let next: string | null = path + '?page_size=100'
+  const rows: T[] = []
+  const seen = new Set<string>()
+  while (next) {
+    if (seen.has(next) || seen.size >= 100) throw new Error('选择项过多，请缩小管理范围。')
+    seen.add(next)
+    const page: Page<T> = await request<Page<T>>(next)
+    rows.push(...page.results)
+    next = page.next
+  }
+  return rows
+}
+
+export function errorMessage(error: unknown): string {
+  return error instanceof ApiError ? error.message : '操作未完成，请检查输入并重试。'
+}

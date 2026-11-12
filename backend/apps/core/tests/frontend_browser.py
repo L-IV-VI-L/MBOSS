@@ -1,0 +1,133 @@
+"""显式启动的浏览器联验夹具；普通后端测试发现不加载此模块。
+
+只在随机测试库创建虚构账号，通过环境向浏览器子进程传递一次性凭证。
+LiveServer 提供真实 Session/CSRF/数据库服务，夹具持有前端预览进程并负责关闭。
+"""
+
+import os
+import secrets
+import socket
+import subprocess
+import time
+from urllib.request import urlopen
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.conf import settings
+from django.test import LiveServerTestCase, override_settings
+
+from apps.core.models import User
+from apps.org.models import Department
+from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations, set_delegation
+from apps.rbac.services.catalog import set_module_enabled, synchronize_catalog
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(ALLOWED_HOSTS=['localhost', '127.0.0.1', 'testserver'])
+class FrontendBrowserTests(LiveServerTestCase):
+    """浏览器访问构建产物，后端服务连随机库；测试结束由框架关闭 HTTP 服务。"""
+
+    host = '127.0.0.1'
+
+    def test_browser_workflows(self):
+        self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
+        root = Path(__file__).resolve().parents[4]
+        # 文件同数据库一起隔离，不把浏览器样例留在真实运行资料目录。
+        runtime = Path(self.enterContext(TemporaryDirectory(prefix='mboss_browser_files_')))
+        self.enterContext(override_settings(MBOSS_RUNTIME_ROOT=runtime, MBOSS_PRIVATE_FILE_ROOT=runtime / 'uploads' / 'private-files'))
+        node = root / '.tools/node-v24.22.2-win-x64/node.exe'
+        self.assertTrue(node.is_file())
+        catalog = get_catalog()
+        synchronize_catalog(catalog)
+        root_password, user_password, new_password = [secrets.token_urlsafe(24) + 'Aa1!' for _ in range(3)]
+        admin = User.objects.create_superuser('browser_admin', root_password, display_name='联验管理员', must_change_password=False)
+        User.objects.create_user('browser_member', user_password, display_name='联验成员', must_change_password=True)
+        department = Department.objects.create(code='browser_team', name='联验部门')
+        set_module_enabled('rbac', True, actor=admin, catalog=catalog)
+        # 超级身份不绕过 infra 资源授权；演示账号也必须显式分配受保护能力。
+        set_module_enabled('infra', True, actor=admin, catalog=catalog)
+        infra_role = create_role(actor=admin, catalog=catalog, code='browser_infra', name='公共基础管理')
+        infra_grants = []
+        for resource in ('dictionary', 'dictionary_item'):
+            for action in ('view', 'create', 'update'):
+                infra_grants.append(GrantRule(f'infra.{resource}.action.{action}', 'ALL', fields=tuple(
+                    FieldRule(f'infra.{resource}.field.{key}', 'PLAIN' if action == 'view' else 'HIDDEN', can_write=action != 'view')
+                    for key in ('code', 'name', 'description', 'sort_order', 'is_active'))))
+        infra_grants.append(GrantRule('infra.audit.action.view', 'ALL', fields=tuple(
+            FieldRule(f'infra.audit.field.{key}', 'PLAIN') for key in ('action', 'resource_code', 'target_id', 'actor_label'))))
+        infra_grants.extend((
+            GrantRule('infra.file.action.view', 'SELF', fields=tuple(FieldRule(f'infra.file.field.{key}', 'PLAIN') for key in ('filename', 'size_bytes', 'media_type', 'expires_at'))),
+            GrantRule('infra.file.action.create', 'SELF', fields=tuple(FieldRule(f'infra.file.field.{key}', can_write=True) for key in ('filename', 'content'))),
+            GrantRule('infra.file.action.download', 'SELF', fields=tuple(FieldRule(f'infra.file.field.{key}', 'PLAIN') for key in ('filename', 'content'))),
+            GrantRule('infra.file.action.delete', 'SELF'),
+        ))
+        replace_authorizations(actor=admin, catalog=catalog, role_id=infra_role.pk, grants=tuple(infra_grants),
+                               menus=('infra.dictionary.menu.manage', 'infra.audit.menu.list', 'infra.file.menu.manage'))
+        assign_role(actor=admin, catalog=catalog, role_id=infra_role.pk, user_id=admin.pk)
+        # 普通委派夹具只授予指定部门的候选读取和名称写入，用真实服务准备授权。
+        delegate_password = secrets.token_urlsafe(24) + 'Aa1!'
+        delegate = User.objects.create_user('browser_delegate', delegate_password, display_name='受限管理员',
+                                           department=department, must_change_password=False)
+        User.objects.create_user('browser_candidate', secrets.token_urlsafe(24), display_name='可分配成员', department=department)
+        User.objects.create_user('browser_outside', secrets.token_urlsafe(24), display_name='范围外成员')
+        manager = create_role(actor=admin, catalog=catalog, code='browser_delegate_manager', name='受限管理载体')
+        target = create_role(actor=admin, catalog=catalog, code='browser_delegate_target', name='委派演示角色', protected=False)
+        readonly = create_role(actor=admin, catalog=catalog, code='browser_delegate_readonly', name='只读演示角色', protected=False)
+        replace_authorizations(actor=admin, catalog=catalog, role_id=manager.pk, menus=('rbac.role.menu.delegated',), grants=(
+            GrantRule('rbac.role.action.view', 'ALL', fields=tuple(FieldRule(f'rbac.role.field.{key}', 'PLAIN') for key in ('name', 'description', 'is_active'))),
+            GrantRule('rbac.member.action.view', 'DEPT', fields=tuple(FieldRule(f'rbac.member.field.{key}', 'PLAIN') for key in ('username', 'display_name', 'is_active'))),
+            GrantRule('rbac.role.action.edit', 'ALL', fields=(FieldRule('rbac.role.field.name', can_write=True),)),
+            GrantRule('rbac.role.action.assign', 'ALL', fields=(FieldRule('rbac.role.field.members', can_write=True),)),
+        ))
+        assign_role(actor=admin, catalog=catalog, role_id=manager.pk, user_id=delegate.pk)
+        set_delegation(actor=admin, catalog=catalog, manager_role_id=manager.pk, target_role_id=target.pk, can_assign=True, can_edit=True)
+        # 只允许成员委派的目标，元信息即使存在 edit Grant 仍只读。
+        set_delegation(actor=admin, catalog=catalog, manager_role_id=manager.pk, target_role_id=readonly.pk, can_assign=True, can_edit=False)
+        environment = os.environ.copy()
+        environment.update({
+            'PATH': str(node.parent) + os.pathsep + environment.get('PATH', ''),
+            'MBOSS_API_TARGET': self.live_server_url,
+            'MBOSS_E2E_ADMIN_PASSWORD': root_password,
+            'MBOSS_E2E_MEMBER_PASSWORD': user_password,
+            'MBOSS_E2E_NEW_PASSWORD': new_password,
+            'MBOSS_E2E_DELEGATE_PASSWORD': delegate_password,
+            # Playwright 失败时的可访问树也可能含密码框值，明确关闭该上下文采集。
+            'PLAYWRIGHT_NO_COPY_PROMPT': '1',
+        })
+        if os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
+            # 共用真实授权夹具，生产子进程只连接当前隔离库和临时文件根。
+            from .deployment_probe import verify_deployment
+            verify_deployment(self, root=root, runtime=runtime, environment=environment)
+            return
+        # 由本夹具直接持有预览子进程，Windows 无需通过 shell 查找或清理进程树。
+        with socket.socket() as port_probe:
+            port_probe.bind(('127.0.0.1', 0))
+            preview_port = port_probe.getsockname()[1]
+        environment['MBOSS_FRONTEND_URL'] = f'http://127.0.0.1:{preview_port}'
+        server = subprocess.Popen([str(node), 'node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1',
+                                   '--port', str(preview_port), '--strictPort'], cwd=root / 'frontend', env=environment,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            for attempt in range(60):
+                if server.poll() is not None:
+                    self.fail('前端预览进程未能启动。')
+                try:
+                    with urlopen(environment['MBOSS_FRONTEND_URL'], timeout=1) as response:
+                        if response.status == 200:
+                            break
+                except OSError:
+                    time.sleep(0.25)
+            else:
+                self.fail('前端预览启动超时。')
+            # 不启用 trace/video，避免密码表单和 Cookie 被写入测试报告。
+            if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+                # 可见预览同样限定在随机测试库；窗口关闭后沿用框架和外层脚本清理。
+                result = subprocess.run([str(node), 'tests/preview.mjs'], cwd=root / 'frontend',
+                                        env=environment, timeout=4 * 60 * 60 + 60)
+            else:
+                result = subprocess.run([str(node), 'node_modules/@playwright/test/cli.js', 'test'],
+                                        cwd=root / 'frontend', env=environment, timeout=240)
+        finally:
+            server.terminate()
+            server.wait(timeout=10)
+        self.assertEqual(result.returncode, 0, '浏览器联验失败，请检查上方安全测试输出。')

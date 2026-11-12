@@ -413,11 +413,21 @@ class PolicyContext:
                                              target_role=role, **{capability: True}).exists():
             raise PolicyDenied("delegation")
         # 受保护管理角色不可由普通角色承载，因此不允许普通管理员改到其他管理者或自身。
-        if target_user is not None and (target_user.pk == user.pk or target_user.is_superuser or target_user.roles.filter(is_protected=True).exists()):
+        if target_user is not None and not self.assignable_users().filter(pk=target_user.pk).exists():
             raise PolicyDenied("delegation")
         protected_users = User.objects.filter(Q(is_superuser=True) | Q(roles__is_protected=True)).values("pk")
         if operation == "edit" and role.users.filter(pk__in=protected_users).exists():
             raise PolicyDenied("delegation")
+
+    def assignable_users(self):
+        """普通委派共用成员保护过滤；停用保护角色仍保护其成员，停用账号可供移除。
+
+        此过滤不授予读取范围或字段，调用方还须通过相应资源的 scope/project。
+        """
+        from apps.core.models import User
+        user = self.current_user()
+        protected = User.objects.filter(Q(is_superuser=True) | Q(roles__is_protected=True)).values("pk")
+        return User.objects.exclude(pk=user.pk).exclude(pk__in=protected)
 
 
 def for_user(actor, *, catalog=None):

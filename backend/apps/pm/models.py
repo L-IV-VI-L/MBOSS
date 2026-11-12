@@ -1,0 +1,481 @@
+"""项目管理的基础资料、历史归属与首批经营事实模型。"""
+
+from django.conf import settings
+from django.db import models
+
+from apps.infra.model_base import TimestampedModel
+
+
+class ConfirmationStatus(models.TextChoices):
+    """待业务确认的版本状态。"""
+
+    DRAFT = "DRAFT", "草稿"
+    INCOMPLETE = "INCOMPLETE", "待补齐"
+    CONFIRMED = "CONFIRMED", "已确认"
+    VOID = "VOID", "已作废"
+
+
+class HealthCode(models.TextChoices):
+    """品牌项目的经营健康标识。"""
+
+    GREEN = "GREEN", "绿灯"
+    YELLOW = "YELLOW", "黄灯"
+    RED = "RED", "红灯"
+
+
+class ProjectRecord(TimestampedModel):
+    """保留操作人及时间，历史记录使用稳定账号引用。"""
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+    )
+    remark = models.TextField(null=True, blank=True)
+
+    class Meta:
+        abstract = True
+
+
+class ConfirmableRecord(ProjectRecord):
+    """确认时刻由业务服务填写，导入记录可以使用来源代替人工确认账号。"""
+
+    status_code = models.CharField(
+        max_length=32, choices=ConfirmationStatus.choices, default=ConfirmationStatus.DRAFT,
+    )
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        abstract = True
+
+
+def confirmation_time_constraint(name):
+    """已确认状态必须具有可追溯的确认时刻。"""
+    return models.CheckConstraint(
+        condition=~models.Q(status_code=ConfirmationStatus.CONFIRMED) | models.Q(confirmed_at__isnull=False),
+        name=name,
+    )
+
+
+class Client(ProjectRecord):
+    """代运营客户档案，编号与建档请求身份在事务提交后保持稳定。"""
+
+    class Status(models.TextChoices):
+        ACTIVE = "ACTIVE", "启用"
+        INACTIVE = "INACTIVE", "停用"
+
+    client_code = models.CharField(max_length=32, unique=True)
+    code_month = models.DateField()
+    sequence_no = models.BigIntegerField()
+    create_request_key = models.CharField(max_length=64, unique=True)
+    create_request_fingerprint = models.CharField(max_length=64)
+    name = models.CharField(max_length=128)
+    short_name = models.CharField(max_length=64, null=True, blank=True)
+    status_code = models.CharField(max_length=32, choices=Status.choices, default=Status.ACTIVE)
+
+    class Meta:
+        db_table = "pm_client"
+        indexes = [models.Index(fields=["name"], name="pm_client_name")]
+        constraints = [
+            models.UniqueConstraint(fields=["code_month", "sequence_no"], name="pm_client_month_seq"),
+            models.CheckConstraint(condition=models.Q(code_month__day=1), name="pm_client_month_start"),
+            models.CheckConstraint(condition=models.Q(sequence_no__gt=0), name="pm_client_positive_seq"),
+            models.CheckConstraint(
+                condition=models.Q(status_code__in=("ACTIVE", "INACTIVE")), name="pm_client_status",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class CodeSequence(TimestampedModel):
+    """每种编号及月份的最后已用流水，由建档服务在事务中锁定递增。"""
+
+    class Kind(models.TextChoices):
+        """客户和品牌项目分别取号。"""
+
+        CLIENT = "CLIENT", "客户"
+        PROJECT = "PROJECT", "项目"
+
+    code_kind = models.CharField(max_length=16, choices=Kind.choices)
+    period_month = models.DateField()
+    last_value = models.BigIntegerField(default=0)
+    rule_version = models.CharField(max_length=32, default="MONTHLY_V1")
+    remark = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_code_sequence"
+        constraints = [
+            models.UniqueConstraint(fields=["code_kind", "period_month"], name="pm_seq_kind_month"),
+            models.CheckConstraint(condition=models.Q(code_kind__in=("CLIENT", "PROJECT")), name="pm_seq_kind"),
+            models.CheckConstraint(condition=models.Q(period_month__day=1), name="pm_seq_month_start"),
+            models.CheckConstraint(condition=models.Q(last_value__gte=0), name="pm_seq_nonnegative"),
+        ]
+
+
+class LiveRoom(ProjectRecord):
+    """独立管理可排班的直播间及其外部平台标识。"""
+
+    room_code = models.CharField(max_length=32, unique=True)
+    name = models.CharField(max_length=64)
+    platform_code = models.CharField(max_length=32, null=True, blank=True)
+    external_room_key = models.CharField(max_length=128, null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "pm_live_room"
+        indexes = [models.Index(fields=["platform_code", "external_room_key"], name="pm_room_platform_key")]
+
+    def __str__(self):
+        return self.name
+
+
+class Project(ProjectRecord):
+    """品牌代运营项目主档，当前归属和对应历史版本由业务事务维护。"""
+
+    class Status(models.TextChoices):
+        """品牌项目当前业务状态。"""
+
+        ONGOING = "ONGOING", "存续"
+        ENDED = "ENDED", "结束"
+
+    client = models.ForeignKey(Client, on_delete=models.PROTECT, related_name="projects")
+    project_code = models.CharField(max_length=32, unique=True)
+    code_month = models.DateField()
+    sequence_no = models.BigIntegerField()
+    create_request_key = models.CharField(max_length=64, unique=True)
+    create_request_fingerprint = models.CharField(max_length=64)
+    name = models.CharField(max_length=128)
+    department = models.ForeignKey("org.Department", on_delete=models.PROTECT, related_name="+")
+    starts_on = models.DateField()
+    ends_on = models.DateField(null=True, blank=True)
+    status_code = models.CharField(max_length=32, choices=Status.choices, default=Status.ONGOING)
+    health_code = models.CharField(max_length=32, choices=HealthCode.choices, null=True, blank=True)
+    grade_code = models.CharField(max_length=32, null=True, blank=True)
+    business_type_code = models.CharField(max_length=32, null=True, blank=True)
+    assessment_note = models.TextField(null=True, blank=True)
+    current_revision_no = models.IntegerField(default=1)
+
+    class Meta:
+        db_table = "pm_project"
+        indexes = [
+            models.Index(fields=["client", "status_code"], name="pm_project_client_status"),
+            models.Index(fields=["department", "status_code"], name="pm_project_dept_status"),
+            models.Index(fields=["name"], name="pm_project_name"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["code_month", "sequence_no"], name="pm_project_month_seq"),
+            models.CheckConstraint(condition=models.Q(code_month__day=1), name="pm_project_month_start"),
+            models.CheckConstraint(condition=models.Q(sequence_no__gt=0), name="pm_project_positive_seq"),
+            models.CheckConstraint(condition=models.Q(current_revision_no__gt=0), name="pm_project_positive_rev"),
+            models.CheckConstraint(
+                condition=models.Q(ends_on__isnull=True) | models.Q(ends_on__gte=models.F("starts_on")),
+                name="pm_project_dates",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status_code__in=("ONGOING", "ENDED")),
+                name="pm_project_status",
+            ),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class ProjectVersion(ProjectRecord):
+    """按业务生效时刻保存项目属性与部门归属快照。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="versions")
+    revision_no = models.IntegerField()
+    effective_from_at = models.DateTimeField()
+    effective_to_at = models.DateTimeField(null=True, blank=True)
+    department = models.ForeignKey("org.Department", on_delete=models.PROTECT, related_name="+")
+    department_name_snapshot = models.CharField(max_length=64)
+    project_name_snapshot = models.CharField(max_length=128)
+    project_status_code = models.CharField(max_length=32, choices=Project.Status.choices)
+    health_code = models.CharField(max_length=32, choices=HealthCode.choices, null=True, blank=True)
+    grade_code = models.CharField(max_length=32, null=True, blank=True)
+    assessment_note = models.TextField(null=True, blank=True)
+    change_reason = models.TextField(null=True, blank=True)
+    recorded_at = models.DateTimeField()
+
+    class Meta:
+        db_table = "pm_project_version"
+        indexes = [
+            models.Index(fields=["project", "effective_from_at"], name="pm_pver_project_from"),
+            models.Index(fields=["department", "effective_from_at"], name="pm_pver_dept_from"),
+        ]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "revision_no"], name="pm_pver_project_rev"),
+            models.CheckConstraint(condition=models.Q(revision_no__gt=0), name="pm_pver_positive_rev"),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(effective_to_at__isnull=True)
+                    | models.Q(effective_to_at__gt=models.F("effective_from_at"))
+                ),
+                name="pm_pver_effective_dates",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(project_status_code__in=Project.Status.values),
+                name="pm_pver_project_status",
+            ),
+        ]
+
+
+class ProjectTerms(ConfirmableRecord):
+    """按生效期维护品牌项目收费条款，保留未确认的佣金或结款信息。"""
+
+    class CooperationMode(models.TextChoices):
+        """客户合作方式。"""
+
+        BASE_PLUS_COMMISSION = "BASE_PLUS_COMMISSION", "基础服务费加佣金"
+        COMMISSION = "COMMISSION", "佣金"
+        COMMISSION_WITH_AD_SPEND = "COMMISSION_WITH_AD_SPEND", "佣金含投放消耗"
+        OTHER = "OTHER", "其他"
+        UNRESOLVED = "UNRESOLVED", "待确认"
+
+    class CommissionKind(models.TextChoices):
+        """原始佣金约定的表达类型。"""
+
+        RATE = "RATE", "比例"
+        AMOUNT = "AMOUNT", "金额"
+        TEXT = "TEXT", "原文"
+        UNRESOLVED = "UNRESOLVED", "待确认"
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="terms_versions")
+    valid_from = models.DateField()
+    valid_to = models.DateField(null=True, blank=True)
+    revision_no = models.IntegerField()
+    cooperation_mode_code = models.CharField(
+        max_length=32, choices=CooperationMode.choices, default=CooperationMode.UNRESOLVED,
+    )
+    base_service_fee = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    settlement_rate = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    commission_kind_code = models.CharField(
+        max_length=32, choices=CommissionKind.choices, default=CommissionKind.UNRESOLVED,
+    )
+    commission_rate = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    commission_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    commission_note = models.TextField(null=True, blank=True)
+    invoice_tax_rate = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    terms_reference = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_project_terms"
+        constraints = [
+            models.UniqueConstraint(fields=["project", "valid_from", "revision_no"], name="pm_terms_project_rev"),
+            models.CheckConstraint(condition=models.Q(revision_no__gt=0), name="pm_terms_positive_rev"),
+            models.CheckConstraint(
+                condition=models.Q(valid_to__isnull=True) | models.Q(valid_to__gt=models.F("valid_from")),
+                name="pm_terms_valid_dates",
+            ),
+            confirmation_time_constraint("pm_terms_confirmed_time"),
+        ]
+
+
+class ProjectRoom(ConfirmableRecord):
+    """品牌项目与一个直播间在左闭右开期间内的关联。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="room_links")
+    room = models.ForeignKey(LiveRoom, on_delete=models.PROTECT, related_name="project_links")
+    valid_from = models.DateField()
+    valid_to = models.DateField(null=True, blank=True)
+    change_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_project_room"
+        indexes = [models.Index(fields=["room", "valid_from"], name="pm_project_room_from")]
+        constraints = [
+            models.UniqueConstraint(fields=["project", "room", "valid_from"], name="pm_proom_project_room_from"),
+            models.CheckConstraint(
+                condition=models.Q(valid_to__isnull=True) | models.Q(valid_to__gt=models.F("valid_from")),
+                name="pm_proom_valid_dates",
+            ),
+            confirmation_time_constraint("pm_proom_confirmed_time"),
+        ]
+
+
+class ProjectMember(ConfirmableRecord):
+    """保存项目层管理或人员安排，以及具体直播间的业务角色。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="members")
+    project_room = models.ForeignKey(
+        ProjectRoom, on_delete=models.PROTECT, null=True, blank=True, related_name="members",
+    )
+    employee = models.ForeignKey("hr.Employee", on_delete=models.PROTECT, related_name="+")
+    role_code = models.CharField(max_length=32)
+    role_name_snapshot = models.CharField(max_length=64)
+    valid_from = models.DateField()
+    valid_to = models.DateField(null=True, blank=True)
+    join_reason = models.TextField(null=True, blank=True)
+    exit_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_project_member"
+        indexes = [
+            models.Index(fields=["employee", "valid_from"], name="pm_member_employee_from"),
+            models.Index(fields=["project", "role_code", "project_room", "valid_from"], name="pm_member_scope_from"),
+        ]
+        constraints = [
+            # MySQL 允许唯一键重复 NULL，项目层成员的防重由锁定品牌项目的服务事务完成。
+            models.UniqueConstraint(
+                fields=["project", "employee", "role_code", "project_room", "valid_from"],
+                name="pm_member_role_scope",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(valid_to__isnull=True) | models.Q(valid_to__gt=models.F("valid_from")),
+                name="pm_member_valid_dates",
+            ),
+            confirmation_time_constraint("pm_member_confirmed_time"),
+        ]
+
+
+class MonthlyTarget(ConfirmableRecord):
+    """保存品牌项目一个目标月份的一版预算和手工填写值。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="monthly_targets")
+    period_month = models.DateField()
+    revision_no = models.IntegerField(default=1)
+    supersedes = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    submitted_on = models.DateField()
+    target_gsv = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
+    target_roi = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
+    target_settlement = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    original_budget_payload = models.JSONField()
+    decomposition_rule_version = models.CharField(max_length=64, null=True, blank=True)
+    change_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_monthly_target"
+        constraints = [
+            models.UniqueConstraint(fields=["project", "period_month", "revision_no"], name="pm_target_project_month_rev"),
+            models.CheckConstraint(condition=models.Q(period_month__day=1), name="pm_target_month_start"),
+            models.CheckConstraint(condition=models.Q(revision_no__gt=0), name="pm_target_positive_rev"),
+            confirmation_time_constraint("pm_target_confirmed_time"),
+        ]
+
+
+class LiveSession(ConfirmableRecord):
+    """保存一次实播时段及当时项目归属。"""
+
+    project_room = models.ForeignKey(ProjectRoom, on_delete=models.PROTECT, related_name="live_sessions")
+    project_version = models.ForeignKey(ProjectVersion, on_delete=models.PROTECT, related_name="+")
+    planned_shift = models.ForeignKey(
+        "pm.Shift", on_delete=models.PROTECT, null=True, blank=True, related_name="live_sessions",
+    )
+    session_key = models.CharField(max_length=64, unique=True)
+    business_date = models.DateField(null=True, blank=True)
+    actual_start_at = models.DateTimeField()
+    actual_end_at = models.DateTimeField(null=True, blank=True)
+    duration_seconds = models.IntegerField(null=True, blank=True)
+    execution_note = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_live_session"
+        indexes = [
+            models.Index(fields=["project_room", "business_date", "actual_start_at"], name="pm_session_room_date_start"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(actual_end_at__isnull=True) | models.Q(actual_end_at__gt=models.F("actual_start_at")),
+                name="pm_session_actual_times",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(duration_seconds__isnull=True) | models.Q(duration_seconds__gte=0),
+                name="pm_session_duration",
+            ),
+            confirmation_time_constraint("pm_session_confirmed_time"),
+        ]
+
+
+class LiveParticipant(ConfirmableRecord):
+    """记录员工按业务角色参与一次实播的连续时段。"""
+
+    session = models.ForeignKey(LiveSession, on_delete=models.PROTECT, related_name="participants")
+    employee = models.ForeignKey("hr.Employee", on_delete=models.PROTECT, related_name="+")
+    member = models.ForeignKey(ProjectMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    role_code = models.CharField(max_length=32)
+    joined_at = models.DateTimeField()
+    left_at = models.DateTimeField(null=True, blank=True)
+    duration_seconds = models.IntegerField(null=True, blank=True)
+    performance_share = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    replacement_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_live_participant"
+        indexes = [models.Index(fields=["employee", "joined_at"], name="pm_participant_emp_joined")]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "employee", "role_code", "joined_at"],
+                name="pm_participant_role_joined",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(left_at__isnull=True) | models.Q(left_at__gt=models.F("joined_at")),
+                name="pm_participant_actual_times",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(duration_seconds__isnull=True) | models.Q(duration_seconds__gte=0),
+                name="pm_participant_duration",
+            ),
+            confirmation_time_constraint("pm_participant_confirmed_time"),
+        ]
+
+
+class MonthlyMetric(ConfirmableRecord):
+    """保存品牌项目一版月度经营结果及其输入清单。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="monthly_metrics")
+    project_version = models.ForeignKey(ProjectVersion, on_delete=models.PROTECT, related_name="+")
+    period_month = models.DateField()
+    revision_no = models.IntegerField(default=1)
+    supersedes = models.ForeignKey("self", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
+    source_system_code = models.CharField(max_length=32)
+    source_record_key = models.CharField(max_length=128)
+    source_version_key = models.CharField(max_length=64)
+    source_line_key = models.CharField(max_length=64)
+    source_reference = models.CharField(max_length=255, null=True, blank=True)
+    source_file = models.ForeignKey(
+        "infra.PrivateFile", on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+    )
+    total_gmv = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
+    total_ad_spend = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
+    final_gsv = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
+    implied_refund_rate = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
+    live_duration_seconds = models.IntegerField()
+    input_manifest_digest = models.CharField(max_length=64)
+    input_manifest = models.JSONField()
+    gsv_confirmation_note = models.TextField(null=True, blank=True)
+    no_live_invalidated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = "pm_monthly_metric"
+        constraints = [
+            models.UniqueConstraint(fields=["project", "period_month", "revision_no"], name="pm_metric_project_month_rev"),
+            models.CheckConstraint(condition=models.Q(period_month__day=1), name="pm_metric_month_start"),
+            models.CheckConstraint(condition=models.Q(revision_no__gt=0), name="pm_metric_positive_rev"),
+            models.CheckConstraint(condition=models.Q(live_duration_seconds__gte=0), name="pm_metric_live_duration"),
+            confirmation_time_constraint("pm_metric_confirmed_time"),
+        ]
+
+
+# Django 从应用模型入口注册各业务专题的模型。
+from apps.pm.metrics_models import (  # noqa: E402,F401
+    MetricCapture, MetricCaptureValue, MetricDefinition, PerformanceAttribution, SessionMetric,
+)
+from apps.pm.schedule_models import (  # noqa: E402,F401
+    ScheduleNotification, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange, ShiftParticipant, ShiftTemplate,
+)
+from apps.pm.violations_models import Violation, ViolationParty  # noqa: E402,F401
+from apps.pm.finance_input_models import (  # noqa: E402,F401
+    ExpenseAllocation, ExpenseInput, MonthlyFinanceInput, ProjectRevenueEstimate, SettlementFeedback,
+)
+from apps.pm.project_lifecycle_models import TargetBreakdown  # noqa: E402,F401
+from apps.pm.allocation_models import LaborAllocation, LaborAllocationBatch, LaborAllocationSource  # noqa: E402,F401
+from apps.pm.month_result_models import MonthResult, MonthResultSource  # noqa: E402,F401
+from apps.pm.business_day_models import BusinessDayReview  # noqa: E402,F401

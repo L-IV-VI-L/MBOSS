@@ -1,0 +1,534 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="2794" viewBox="0 0 2000 2794" role="img" aria-labelledby="map-title map-desc"><title id="map-title">MBOSS 系统功能与数据库表映射</title><desc id="map-desc">项目管理35张表和HR30张表，分14个功能组。表为候选结构，业务已确认事实与待定口径分别标示。</desc><style>text{font-family:'Segoe UI','Microsoft YaHei',sans-serif}.table-node:hover .row-bg,.table-node:focus .row-bg{fill:#edf3ff;stroke:#245ce0;stroke-width:2}.table-node{cursor:pointer;text-decoration:none}.dim{opacity:.18}</style><rect width="2000" height="2794" fill="#f4f6fa"/><text x="72" y="64" font-size="38" fill="#1e293b" font-weight="700" >MBOSS · 系统 → 功能 → 数据库表</text>
+<text x="72" y="99" font-size="20" fill="#52627a" font-weight="400" >按数据库总览 V0.6 汇总 · 2026-11-11 · 65 张候选表 / 1,305 个字段定义</text>
+<rect x="72" y="124" width="600" height="78" rx="12" fill="white" stroke="#e2e7ef"/>
+<text x="92" y="154" font-size="21" fill="#245ce0" font-weight="650" >业务事实已确认</text>
+<text x="92" y="182" font-size="17" fill="#52627a" font-weight="400" >品牌项目多直播间、首月目标手填、分范围核算</text>
+<rect x="702" y="124" width="600" height="78" rx="12" fill="white" stroke="#e2e7ef"/>
+<text x="722" y="154" font-size="21" fill="#1e293b" font-weight="650" >候选结构可逐项审阅</text>
+<text x="722" y="182" font-size="17" fill="#52627a" font-weight="400" >表职责、字段、必填、默认、关系与约束</text>
+<rect x="1332" y="124" width="600" height="78" rx="12" fill="white" stroke="#e2e7ef"/>
+<text x="1352" y="154" font-size="21" fill="#8b4b05" font-weight="650" >待定口径保留</text>
+<text x="1352" y="182" font-size="17" fill="#52627a" font-weight="400" >GSV 等指标口径、加密封装、成本与财务主档</text>
+<rect x="72" y="226" width="1856" height="74" rx="12" fill="#edf3ff" stroke="#c8d8fc"/>
+<text x="96" y="256" font-size="23" fill="#245ce0" font-weight="650" >统一 MBOSS 基座 · 复用已有能力</text>
+<text x="96" y="283" font-size="18" fill="#52627a" font-weight="400" >账号 / 组织 / 角色授权 / 字典 / 审计 / 私有文件；不计入下方 65 张候选业务表。具体权限配置后续统一接入。</text>
+<path d="M1000 300 V317 H526 V334 M1000 317 H1474 V334" fill="none" stroke="#a6b2c3" stroke-width="2"/>
+<rect x="72" y="334" width="908" height="76" rx="12" fill="#edf3ff" stroke="#c8d8fc"/>
+<text x="96" y="368" font-size="29" fill="#245ce0" font-weight="700" >项目管理系统</text>
+<text x="96" y="395" font-size="18" fill="#52627a" font-weight="400" >35 张候选表 · 678 个字段 · 7 个功能组</text>
+<path d="M84 410 V2197" fill="none" stroke="#a6b2c3" stroke-width="2"/>
+<g class="function-group" data-group="P1" data-system="pm">
+<rect x="102" y="438" width="878" height="338" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 469 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="470" font-size="23" fill="#245ce0" font-weight="650" >P1  客户、项目与成员</text>
+<text x="960" y="470" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">7 表 / 108 字段</text>
+<text x="122" y="495" font-size="15" fill="#52627a" font-weight="400" >PM-01～04、19</text>
+<text x="122" y="518" font-size="17" fill="#8b4b05" font-weight="400" >品牌项目、房间多选和建档流程已确认；直播间占用口径待审</text>
+<a class="table-node" data-table="pm_client" href="11-项目管理数据库详细字段字典.md#pm_client" aria-label="客户公司，pm_client，14个字段" tabindex="0"><title>一行表示一个客户公司的业务主档。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="528" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="552" font-size="18" fill="#1e293b" font-weight="400" >客户公司</text>
+<text x="908" y="552" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_client</text>
+<text x="960" y="552" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">14</text>
+</a>
+<a class="table-node" data-table="pm_code_sequence" href="11-项目管理数据库详细字段字典.md#pm_code_sequence" aria-label="客户与项目月度编号，pm_code_sequence，9个字段" tabindex="0"><title>一行表示一种编码类型在一个编号月的已用流水。；9个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="562" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="586" font-size="18" fill="#1e293b" font-weight="400" >客户与项目月度编号</text>
+<text x="908" y="586" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_code_sequence</text>
+<text x="960" y="586" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">9</text>
+</a>
+<a class="table-node" data-table="pm_project" href="11-项目管理数据库详细字段字典.md#pm_project" aria-label="项目主档，pm_project，22个字段" tabindex="0"><title>一行表示一个客户关联的品牌代运营项目及当前快照。；22个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="596" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="620" font-size="18" fill="#1e293b" font-weight="400" >项目主档</text>
+<text x="908" y="620" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_project</text>
+<text x="960" y="620" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">22</text>
+</a>
+<a class="table-node" data-table="pm_project_version" href="11-项目管理数据库详细字段字典.md#pm_project_version" aria-label="项目属性历史，pm_project_version，18个字段" tabindex="0"><title>一行表示一个项目一次已记录的属性状态版本。；18个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="630" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="654" font-size="18" fill="#1e293b" font-weight="400" >项目属性历史</text>
+<text x="908" y="654" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_project_version</text>
+<text x="960" y="654" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">18</text>
+</a>
+<a class="table-node" data-table="pm_live_room" href="11-项目管理数据库详细字段字典.md#pm_live_room" aria-label="直播间，pm_live_room，11个字段" tabindex="0"><title>一行表示一个可排班的直播间对象。；11个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="664" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="688" font-size="18" fill="#1e293b" font-weight="400" >直播间</text>
+<text x="908" y="688" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_live_room</text>
+<text x="960" y="688" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">11</text>
+</a>
+<a class="table-node" data-table="pm_project_room" href="11-项目管理数据库详细字段字典.md#pm_project_room" aria-label="项目直播间关联，pm_project_room，15个字段" tabindex="0"><title>一行表示品牌项目关联一个直播间的一段期间。；15个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="698" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="722" font-size="18" fill="#1e293b" font-weight="400" >项目直播间关联</text>
+<text x="908" y="722" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_project_room</text>
+<text x="960" y="722" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">15</text>
+</a>
+<a class="table-node" data-table="pm_project_member" href="11-项目管理数据库详细字段字典.md#pm_project_member" aria-label="项目成员角色，pm_project_member，19个字段" tabindex="0"><title>一行表示员工在品牌项目层或其某个直播间承担一种业务角色的一段期间。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="732" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="756" font-size="18" fill="#1e293b" font-weight="400" >项目成员角色</text>
+<text x="908" y="756" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_project_member</text>
+<text x="960" y="756" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">19</text>
+</a>
+</g>
+<g class="function-group" data-group="P2" data-system="pm">
+<rect x="102" y="794" width="878" height="338" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 825 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="826" font-size="23" fill="#245ce0" font-weight="650" >P2  排班与发布</text>
+<text x="960" y="826" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">7 表 / 96 字段</text>
+<text x="122" y="851" font-size="15" fill="#52627a" font-weight="400" >PM-05～07</text>
+<text x="122" y="874" font-size="17" fill="#8b4b05" font-weight="400" >待确认：临时调整、推送冲突与超期纠错</text>
+<a class="table-node" data-table="pm_shift_template" href="11-项目管理数据库详细字段字典.md#pm_shift_template" aria-label="班次时段配置，pm_shift_template，13个字段" tabindex="0"><title>一行表示项目直播间内一个 A～E 班次的一版时段模板。；13个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="884" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="908" font-size="18" fill="#1e293b" font-weight="400" >班次时段配置</text>
+<text x="908" y="908" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_shift_template</text>
+<text x="960" y="908" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">13</text>
+</a>
+<a class="table-node" data-table="pm_shift" href="11-项目管理数据库详细字段字典.md#pm_shift" aria-label="计划班次，pm_shift，17个字段" tabindex="0"><title>一行表示某业务日一个直播间内的一次计划排班。；17个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="918" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="942" font-size="18" fill="#1e293b" font-weight="400" >计划班次</text>
+<text x="908" y="942" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_shift</text>
+<text x="960" y="942" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">17</text>
+</a>
+<a class="table-node" data-table="pm_shift_participant" href="11-项目管理数据库详细字段字典.md#pm_shift_participant" aria-label="计划班次人员，pm_shift_participant，11个字段" tabindex="0"><title>一行表示员工在一个计划班次承担的一种角色。；11个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="952" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="976" font-size="18" fill="#1e293b" font-weight="400" >计划班次人员</text>
+<text x="908" y="976" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_shift_participant</text>
+<text x="960" y="976" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">11</text>
+</a>
+<a class="table-node" data-table="pm_shift_change" href="11-项目管理数据库详细字段字典.md#pm_shift_change" aria-label="排班修改记录，pm_shift_change，16个字段" tabindex="0"><title>一行表示一个班次一次申请或完成的修订。；16个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="986" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1010" font-size="18" fill="#1e293b" font-weight="400" >排班修改记录</text>
+<text x="908" y="1010" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_shift_change</text>
+<text x="960" y="1010" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">16</text>
+</a>
+<a class="table-node" data-table="pm_schedule_release" href="11-项目管理数据库详细字段字典.md#pm_schedule_release" aria-label="排班发布批次，pm_schedule_release，14个字段" tabindex="0"><title>一行表示一次确认发布的一组班次版本。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1020" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1044" font-size="18" fill="#1e293b" font-weight="400" >排班发布批次</text>
+<text x="908" y="1044" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_schedule_release</text>
+<text x="960" y="1044" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">14</text>
+</a>
+<a class="table-node" data-table="pm_schedule_release_item" href="11-项目管理数据库详细字段字典.md#pm_schedule_release_item" aria-label="排班发布明细，pm_schedule_release_item，9个字段" tabindex="0"><title>一行表示一个发布批次内的一份班次版本快照。；9个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1054" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1078" font-size="18" fill="#1e293b" font-weight="400" >排班发布明细</text>
+<text x="908" y="1078" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_schedule_release_item</text>
+<text x="960" y="1078" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">9</text>
+</a>
+<a class="table-node" data-table="pm_schedule_notification" href="11-项目管理数据库详细字段字典.md#pm_schedule_notification" aria-label="排班通知记录，pm_schedule_notification，16个字段" tabindex="0"><title>一行表示某次发布版本对一个目标的一次通知意图及结果。；16个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1088" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1112" font-size="18" fill="#1e293b" font-weight="400" >排班通知记录</text>
+<text x="908" y="1112" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_schedule_notification</text>
+<text x="960" y="1112" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">16</text>
+</a>
+</g>
+<g class="function-group" data-group="P3" data-system="pm">
+<rect x="102" y="1150" width="878" height="202" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 1181 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="1182" font-size="23" fill="#245ce0" font-weight="650" >P3  实播与个人归因</text>
+<text x="960" y="1182" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">3 表 / 61 字段</text>
+<text x="122" y="1207" font-size="15" fill="#52627a" font-weight="400" >PM-06～08；关联 HR-03、08</text>
+<text x="122" y="1230" font-size="17" fill="#8b4b05" font-weight="400" >按直播间记录实际参与；个人 GSV、份额和场控口径待定</text>
+<a class="table-node" data-table="pm_live_session" href="11-项目管理数据库详细字段字典.md#pm_live_session" aria-label="实际直播时段，pm_live_session，19个字段" tabindex="0"><title>一行表示一次实际发生的直播时段。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1240" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1264" font-size="18" fill="#1e293b" font-weight="400" >实际直播时段</text>
+<text x="908" y="1264" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_live_session</text>
+<text x="960" y="1264" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">19</text>
+</a>
+<a class="table-node" data-table="pm_live_participant" href="11-项目管理数据库详细字段字典.md#pm_live_participant" aria-label="实际参与时段，pm_live_participant，19个字段" tabindex="0"><title>一行表示员工以一种角色参与实播的一段连续时段。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1274" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1298" font-size="18" fill="#1e293b" font-weight="400" >实际参与时段</text>
+<text x="908" y="1298" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_live_participant</text>
+<text x="960" y="1298" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">19</text>
+</a>
+<a class="table-node" data-table="pm_performance_attribution" href="11-项目管理数据库详细字段字典.md#pm_performance_attribution" aria-label="个人业绩归属版本，pm_performance_attribution，23个字段" tabindex="0"><title>一行表示一个实际参与段在同一逻辑经营区间的一版个人归因。；23个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1308" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1332" font-size="18" fill="#1e293b" font-weight="400" >个人业绩归属版本</text>
+<text x="908" y="1332" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_performance_attribution</text>
+<text x="960" y="1332" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">23</text>
+</a>
+</g>
+<g class="function-group" data-group="P4" data-system="pm">
+<rect x="102" y="1370" width="878" height="338" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 1401 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="1402" font-size="23" fill="#245ce0" font-weight="650" >P4  指标取数与目标</text>
+<text x="960" y="1402" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">7 表 / 150 字段</text>
+<text x="122" y="1427" font-size="15" fill="#52627a" font-weight="400" >PM-08～10、18</text>
+<text x="122" y="1450" font-size="17" fill="#8b4b05" font-weight="400" >首月 GSV、结款和 ROI 手填；后续目标分解口径待定</text>
+<a class="table-node" data-table="pm_metric_definition" href="11-项目管理数据库详细字段字典.md#pm_metric_definition" aria-label="经营指标定义，pm_metric_definition，13个字段" tabindex="0"><title>一行表示一项稳定经营指标的口径和单位说明。；13个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1460" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1484" font-size="18" fill="#1e293b" font-weight="400" >经营指标定义</text>
+<text x="908" y="1484" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_metric_definition</text>
+<text x="960" y="1484" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">13</text>
+</a>
+<a class="table-node" data-table="pm_metric_capture" href="11-项目管理数据库详细字段字典.md#pm_metric_capture" aria-label="经营来源读数版本，pm_metric_capture，35个字段" tabindex="0"><title>一行表示一个可定位来源在某统计范围内的一版读数。；35个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1494" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1518" font-size="18" fill="#1e293b" font-weight="400" >经营来源读数版本</text>
+<text x="908" y="1518" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_metric_capture</text>
+<text x="960" y="1518" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">35</text>
+</a>
+<a class="table-node" data-table="pm_metric_capture_value" href="11-项目管理数据库详细字段字典.md#pm_metric_capture_value" aria-label="经营扩展指标读数，pm_metric_capture_value，13个字段" tabindex="0"><title>一行表示一份来源版本中的一个扩展指标值。；13个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1528" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1552" font-size="18" fill="#1e293b" font-weight="400" >经营扩展指标读数</text>
+<text x="908" y="1552" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_metric_capture_value</text>
+<text x="960" y="1552" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">13</text>
+</a>
+<a class="table-node" data-table="pm_session_metric" href="11-项目管理数据库详细字段字典.md#pm_session_metric" aria-label="实播经营确认版本，pm_session_metric，25个字段" tabindex="0"><title>一行表示实播一段可计算区间的一版经营结果。；25个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1562" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1586" font-size="18" fill="#1e293b" font-weight="400" >实播经营确认版本</text>
+<text x="908" y="1586" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_session_metric</text>
+<text x="960" y="1586" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">25</text>
+</a>
+<a class="table-node" data-table="pm_monthly_metric" href="11-项目管理数据库详细字段字典.md#pm_monthly_metric" aria-label="项目月度经营版本，pm_monthly_metric，29个字段" tabindex="0"><title>一行表示项目一个月的一份可交付经营汇总。；29个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1596" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1620" font-size="18" fill="#1e293b" font-weight="400" >项目月度经营版本</text>
+<text x="908" y="1620" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_monthly_metric</text>
+<text x="960" y="1620" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">29</text>
+</a>
+<a class="table-node" data-table="pm_monthly_target" href="11-项目管理数据库详细字段字典.md#pm_monthly_target" aria-label="项目月度预算目标版本，pm_monthly_target，21个字段" tabindex="0"><title>一行表示品牌项目一个目标月的一版填报及分解起点。；21个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1630" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1654" font-size="18" fill="#1e293b" font-weight="400" >项目月度预算目标版本</text>
+<text x="908" y="1654" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_monthly_target</text>
+<text x="960" y="1654" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">21</text>
+</a>
+<a class="table-node" data-table="pm_target_breakdown" href="11-项目管理数据库详细字段字典.md#pm_target_breakdown" aria-label="目标分解明细，pm_target_breakdown，14个字段" tabindex="0"><title>一行表示某目标版本分解给一个日期或人员的一条目标。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1664" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1688" font-size="18" fill="#1e293b" font-weight="400" >目标分解明细</text>
+<text x="908" y="1688" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_target_breakdown</text>
+<text x="960" y="1688" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">14</text>
+</a>
+</g>
+<g class="function-group" data-group="P5" data-system="pm">
+<rect x="102" y="1726" width="878" height="168" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 1757 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="1758" font-size="23" fill="#245ce0" font-weight="650" >P5  违规与责任</text>
+<text x="960" y="1758" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">2 表 / 47 字段</text>
+<text x="122" y="1783" font-size="15" fill="#52627a" font-weight="400" >PM-11；关联 HR-09</text>
+<text x="122" y="1806" font-size="17" fill="#8b4b05" font-weight="400" >待确认：多人责任、项目扣罚与个人奖扣防重</text>
+<a class="table-node" data-table="pm_violation" href="11-项目管理数据库详细字段字典.md#pm_violation" aria-label="项目违规事实，pm_violation，26个字段" tabindex="0"><title>一行表示一次具体项目或直播违规事件。；26个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1816" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="1840" font-size="18" fill="#1e293b" font-weight="400" >项目违规事实</text>
+<text x="908" y="1840" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_violation</text>
+<text x="960" y="1840" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">26</text>
+</a>
+<a class="table-node" data-table="pm_violation_party" href="11-项目管理数据库详细字段字典.md#pm_violation_party" aria-label="违规责任与处理，pm_violation_party，21个字段" tabindex="0"><title>一行表示一个违规事件涉及一名员工的一版责任结论。；21个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="1850" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="1874" font-size="18" fill="#1e293b" font-weight="400" >违规责任与处理</text>
+<text x="908" y="1874" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_violation_party</text>
+<text x="960" y="1874" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">21</text>
+</a>
+</g>
+<g class="function-group" data-group="P6" data-system="pm">
+<rect x="102" y="1912" width="878" height="236" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 1943 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="1944" font-size="23" fill="#245ce0" font-weight="650" >P6  结算与费用</text>
+<text x="960" y="1944" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">4 表 / 107 字段</text>
+<text x="122" y="1969" font-size="15" fill="#52627a" font-weight="400" >PM-12～14、16；关联 FIN-01、03</text>
+<text x="122" y="1992" font-size="17" fill="#8b4b05" font-weight="400" >待确认：预估/实际、期间、费用边界与财务来源</text>
+<a class="table-node" data-table="pm_project_terms" href="11-项目管理数据库详细字段字典.md#pm_project_terms" aria-label="项目结款条款版本，pm_project_terms，23个字段" tabindex="0"><title>一行表示项目一段期间适用的一版收费约定。；23个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2002" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="2026" font-size="18" fill="#1e293b" font-weight="400" >项目结款条款版本</text>
+<text x="908" y="2026" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_project_terms</text>
+<text x="960" y="2026" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">23</text>
+</a>
+<a class="table-node" data-table="pm_monthly_finance_input" href="11-项目管理数据库详细字段字典.md#pm_monthly_finance_input" aria-label="项目月度财务输入版本，pm_monthly_finance_input，26个字段" tabindex="0"><title>一行表示项目一个月的一版人工或财务输入。；26个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2036" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="2060" font-size="18" fill="#1e293b" font-weight="400" >项目月度财务输入版本</text>
+<text x="908" y="2060" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_monthly_finance_input</text>
+<text x="960" y="2060" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">26</text>
+</a>
+<a class="table-node" data-table="pm_settlement_feedback" href="11-项目管理数据库详细字段字典.md#pm_settlement_feedback" aria-label="项目财务结算反馈预留，pm_settlement_feedback，31个字段" tabindex="0"><title>一行表示财务对项目某次结算的一版确认或回款事实。；31个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2070" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="2094" font-size="18" fill="#1e293b" font-weight="400" >项目财务结算反馈预留</text>
+<text x="908" y="2094" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_settlement_feedback</text>
+<text x="960" y="2094" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">31</text>
+</a>
+<a class="table-node" data-table="pm_expense_input" href="11-项目管理数据库详细字段字典.md#pm_expense_input" aria-label="项目费用来源版本，pm_expense_input，27个字段" tabindex="0"><title>一行表示财务交付的一条项目或共享管理费用版本。；27个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2104" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="2128" font-size="18" fill="#1e293b" font-weight="400" >项目费用来源版本</text>
+<text x="908" y="2128" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_expense_input</text>
+<text x="960" y="2128" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">27</text>
+</a>
+</g>
+<g class="function-group" data-group="P7" data-system="pm">
+<rect x="102" y="2166" width="878" height="270" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M84 2197 H102" stroke="#a6b2c3" stroke-width="2"/>
+<text x="122" y="2198" font-size="23" fill="#245ce0" font-weight="650" >P7  成本分摊与利润</text>
+<text x="960" y="2198" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">5 表 / 109 字段</text>
+<text x="122" y="2223" font-size="15" fill="#52627a" font-weight="400" >PM-15～18；关联 HR-15</text>
+<text x="122" y="2246" font-size="17" fill="#8b4b05" font-weight="400" >待确认：兼岗、共享费用、守恒及利润提成循环</text>
+<a class="table-node" data-table="pm_labor_allocation_batch" href="11-项目管理数据库详细字段字典.md#pm_labor_allocation_batch" aria-label="人工成本分摊批次版本，pm_labor_allocation_batch，23个字段" tabindex="0"><title>一行表示某成本月一组共同核对守恒的分摊结果。；23个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2256" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="2280" font-size="18" fill="#1e293b" font-weight="400" >人工成本分摊批次版本</text>
+<text x="908" y="2280" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_labor_allocation_batch</text>
+<text x="960" y="2280" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">23</text>
+</a>
+<a class="table-node" data-table="pm_labor_allocation_source" href="11-项目管理数据库详细字段字典.md#pm_labor_allocation_source" aria-label="人员成本分摊来源，pm_labor_allocation_source，14个字段" tabindex="0"><title>一行表示分摊批次消费的一版员工成本及其可分配余额。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2290" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="2314" font-size="18" fill="#1e293b" font-weight="400" >人员成本分摊来源</text>
+<text x="908" y="2314" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_labor_allocation_source</text>
+<text x="960" y="2314" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">14</text>
+</a>
+<a class="table-node" data-table="pm_labor_allocation" href="11-项目管理数据库详细字段字典.md#pm_labor_allocation" aria-label="人工成本分摊明细，pm_labor_allocation，19个字段" tabindex="0"><title>一行表示一版人员成本分摊给一个去向的一条结果。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2324" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="2348" font-size="18" fill="#1e293b" font-weight="400" >人工成本分摊明细</text>
+<text x="908" y="2348" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_labor_allocation</text>
+<text x="960" y="2348" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">19</text>
+</a>
+<a class="table-node" data-table="pm_month_result" href="11-项目管理数据库详细字段字典.md#pm_month_result" aria-label="项目月度经营结果版本，pm_month_result，34个字段" tabindex="0"><title>一行表示项目一个月的一版可追溯收入成本利润结果。；34个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2358" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="132" y="2382" font-size="18" fill="#1e293b" font-weight="400" >项目月度经营结果版本</text>
+<text x="908" y="2382" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_month_result</text>
+<text x="960" y="2382" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">34</text>
+</a>
+<a class="table-node" data-table="pm_month_result_source" href="11-项目管理数据库详细字段字典.md#pm_month_result_source" aria-label="项目经营结果来源明细，pm_month_result_source，19个字段" tabindex="0"><title>一行表示一版经营结果消费的一段条款或一项费用、结款、分摊。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="117" y="2392" width="846" height="34" rx="6" fill="#fff"/>
+<text x="132" y="2416" font-size="18" fill="#1e293b" font-weight="400" >项目经营结果来源明细</text>
+<text x="908" y="2416" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">pm_month_result_source</text>
+<text x="960" y="2416" font-size="16" fill="#245ce0" font-weight="650" text-anchor="end">19</text>
+</a>
+</g>
+<rect x="1020" y="334" width="908" height="76" rx="12" fill="#eef8f6" stroke="#b5dcd5"/>
+<text x="1044" y="368" font-size="29" fill="#0f766e" font-weight="700" >人力资源系统</text>
+<text x="1044" y="395" font-size="18" fill="#52627a" font-weight="400" >30 张候选表 · 627 个字段 · 7 个功能组</text>
+<path d="M1032 410 V2163" fill="none" stroke="#a6b2c3" stroke-width="2"/>
+<g class="function-group" data-group="H1" data-system="hr">
+<rect x="1050" y="438" width="878" height="270" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 469 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="470" font-size="23" fill="#0f766e" font-weight="650" >H1  人员、任用与任职</text>
+<text x="1908" y="470" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">5 表 / 78 字段</text>
+<text x="1070" y="495" font-size="15" fill="#52627a" font-weight="400" >HR-01、02、16；关联 BIZ-01～04</text>
+<text x="1070" y="518" font-size="17" fill="#8b4b05" font-weight="400" >工号及历史归属原则已确认；部门映射与加密待审</text>
+<a class="table-node" data-table="hr_employee" href="10-HR数据库详细字段字典.md#hr_employee" aria-label="员工身份，hr_employee，9个字段" tabindex="0"><title>一行表示一个跨任用周期稳定的员工身份。；9个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="528" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="552" font-size="18" fill="#1e293b" font-weight="400" >员工身份</text>
+<text x="1856" y="552" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_employee</text>
+<text x="1908" y="552" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">9</text>
+</a>
+<a class="table-node" data-table="hr_employee_private" href="10-HR数据库详细字段字典.md#hr_employee_private" aria-label="员工受限资料，hr_employee_private，14个字段" tabindex="0"><title>一行表示一个员工的一份身份和联系资料。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="562" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="586" font-size="18" fill="#1e293b" font-weight="400" >员工受限资料</text>
+<text x="1856" y="586" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_employee_private</text>
+<text x="1908" y="586" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">14</text>
+</a>
+<a class="table-node" data-table="hr_employment" href="10-HR数据库详细字段字典.md#hr_employment" aria-label="入离职周期，hr_employment，19个字段" tabindex="0"><title>一行表示员工一次入职至离职的任用周期。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="596" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="620" font-size="18" fill="#1e293b" font-weight="400" >入离职周期</text>
+<text x="1856" y="620" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_employment</text>
+<text x="1908" y="620" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">19</text>
+</a>
+<a class="table-node" data-table="hr_assignment" href="10-HR数据库详细字段字典.md#hr_assignment" aria-label="任职历史，hr_assignment，23个字段" tabindex="0"><title>一行表示某次任用中一段部门、岗位及人员分类归属。；23个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="630" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="654" font-size="18" fill="#1e293b" font-weight="400" >任职历史</text>
+<text x="1856" y="654" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_assignment</text>
+<text x="1908" y="654" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">23</text>
+</a>
+<a class="table-node" data-table="hr_employee_account" href="10-HR数据库详细字段字典.md#hr_employee_account" aria-label="员工账号映射预留，hr_employee_account，13个字段" tabindex="0"><title>一行表示员工与平台账号的一段显式绑定。；13个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="664" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="688" font-size="18" fill="#1e293b" font-weight="400" >员工账号映射预留</text>
+<text x="1856" y="688" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_employee_account</text>
+<text x="1908" y="688" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">13</text>
+</a>
+</g>
+<g class="function-group" data-group="H2" data-system="hr">
+<rect x="1050" y="726" width="878" height="304" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 757 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="758" font-size="23" fill="#0f766e" font-weight="650" >H2  工资标准及计薪依据</text>
+<text x="1908" y="758" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">6 表 / 115 字段</text>
+<text x="1070" y="783" font-size="15" fill="#52627a" font-weight="400" >HR-03、04、12、13、15；关联 FIN-02</text>
+<text x="1070" y="806" font-size="17" fill="#8b4b05" font-weight="400" >待确认：计薪折算、月中调薪、兼职与来源确认</text>
+<a class="table-node" data-table="hr_wage_standard" href="10-HR数据库详细字段字典.md#hr_wage_standard" aria-label="工资标准版本，hr_wage_standard，23个字段" tabindex="0"><title>一行表示员工在一段期间适用的一版工资标准。；23个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="816" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="840" font-size="18" fill="#1e293b" font-weight="400" >工资标准版本</text>
+<text x="1856" y="840" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_wage_standard</text>
+<text x="1908" y="840" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">23</text>
+</a>
+<a class="table-node" data-table="hr_wage_standard_item" href="10-HR数据库详细字段字典.md#hr_wage_standard_item" aria-label="工资标准明细，hr_wage_standard_item，11个字段" tabindex="0"><title>一行表示一版工资标准中的一个工资项目。；11个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="850" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="874" font-size="18" fill="#1e293b" font-weight="400" >工资标准明细</text>
+<text x="1856" y="874" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_wage_standard_item</text>
+<text x="1908" y="874" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">11</text>
+</a>
+<a class="table-node" data-table="hr_attendance_month" href="10-HR数据库详细字段字典.md#hr_attendance_month" aria-label="计薪出勤版本，hr_attendance_month，26个字段" tabindex="0"><title>一行表示员工一个核算月的一版计薪汇总。；26个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="884" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="908" font-size="18" fill="#1e293b" font-weight="400" >计薪出勤版本</text>
+<text x="1856" y="908" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_attendance_month</text>
+<text x="1908" y="908" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">26</text>
+</a>
+<a class="table-node" data-table="hr_attendance_evidence" href="10-HR数据库详细字段字典.md#hr_attendance_evidence" aria-label="计薪依据明细，hr_attendance_evidence，20个字段" tabindex="0"><title>一行表示计薪汇总版本的一条时段或人工调整依据。；20个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="918" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="942" font-size="18" fill="#1e293b" font-weight="400" >计薪依据明细</text>
+<text x="1856" y="942" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_attendance_evidence</text>
+<text x="1908" y="942" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">20</text>
+</a>
+<a class="table-node" data-table="hr_social_input" href="10-HR数据库详细字段字典.md#hr_social_input" aria-label="社保输入版本，hr_social_input，24个字段" tabindex="0"><title>一行表示员工一个月的一版社保账单输入。；24个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="952" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="976" font-size="18" fill="#1e293b" font-weight="400" >社保输入版本</text>
+<text x="1856" y="976" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_social_input</text>
+<text x="1908" y="976" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">24</text>
+</a>
+<a class="table-node" data-table="hr_social_input_item" href="10-HR数据库详细字段字典.md#hr_social_input_item" aria-label="社保分项，hr_social_input_item，11个字段" tabindex="0"><title>一行表示社保输入版本中一个险种的一方缴费。；11个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="986" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1010" font-size="18" fill="#1e293b" font-weight="400" >社保分项</text>
+<text x="1856" y="1010" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_social_input_item</text>
+<text x="1908" y="1010" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">11</text>
+</a>
+</g>
+<g class="function-group" data-group="H3" data-system="hr">
+<rect x="1050" y="1048" width="878" height="270" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 1079 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="1080" font-size="23" fill="#0f766e" font-weight="650" >H3  自定义绩效方案</text>
+<text x="1908" y="1080" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">5 表 / 84 字段</text>
+<text x="1070" y="1105" font-size="15" fill="#52627a" font-weight="400" >HR-05～07；关联 PM-03</text>
+<text x="1070" y="1128" font-size="17" fill="#8b4b05" font-weight="400" >直播间角色使用一套方案；管理岗位按管理范围核算</text>
+<a class="table-node" data-table="hr_performance_plan" href="10-HR数据库详细字段字典.md#hr_performance_plan" aria-label="绩效方案，hr_performance_plan，10个字段" tabindex="0"><title>一行表示一份可独立设置、被关联引用的方案。；10个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1138" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1162" font-size="18" fill="#1e293b" font-weight="400" >绩效方案</text>
+<text x="1856" y="1162" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_plan</text>
+<text x="1908" y="1162" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">10</text>
+</a>
+<a class="table-node" data-table="hr_performance_plan_version" href="10-HR数据库详细字段字典.md#hr_performance_plan_version" aria-label="绩效方案版本，hr_performance_plan_version，23个字段" tabindex="0"><title>一行表示一份方案的一版可确认规则集合。；23个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1172" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1196" font-size="18" fill="#1e293b" font-weight="400" >绩效方案版本</text>
+<text x="1856" y="1196" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_plan_version</text>
+<text x="1908" y="1196" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">23</text>
+</a>
+<a class="table-node" data-table="hr_performance_plan_component" href="10-HR数据库详细字段字典.md#hr_performance_plan_component" aria-label="方案计算项，hr_performance_plan_component，18个字段" tabindex="0"><title>一行表示一版方案中的一个独立计算项或中间结果。；18个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1206" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1230" font-size="18" fill="#1e293b" font-weight="400" >方案计算项</text>
+<text x="1856" y="1230" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_plan_component</text>
+<text x="1908" y="1230" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">18</text>
+</a>
+<a class="table-node" data-table="hr_performance_plan_rule" href="10-HR数据库详细字段字典.md#hr_performance_plan_rule" aria-label="绩效规则明细，hr_performance_plan_rule，14个字段" tabindex="0"><title>一行表示方案版本某计算项中的一个条件分支及其算式。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1240" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1264" font-size="18" fill="#1e293b" font-weight="400" >绩效规则明细</text>
+<text x="1856" y="1264" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_plan_rule</text>
+<text x="1908" y="1264" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">14</text>
+</a>
+<a class="table-node" data-table="hr_member_plan" href="10-HR数据库详细字段字典.md#hr_member_plan" aria-label="绩效方案适用范围，hr_member_plan，19个字段" tabindex="0"><title>一行表示一个直播间、品牌项目或某位管理人员的管理项目范围内，一种业务角色在一段期间引用的方案。；19个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1274" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1298" font-size="18" fill="#1e293b" font-weight="400" >绩效方案适用范围</text>
+<text x="1856" y="1298" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_member_plan</text>
+<text x="1908" y="1298" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">19</text>
+</a>
+</g>
+<g class="function-group" data-group="H4" data-system="hr">
+<rect x="1050" y="1336" width="878" height="304" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 1367 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="1368" font-size="23" fill="#0f766e" font-weight="650" >H4  绩效核算与专项</text>
+<text x="1908" y="1368" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">6 表 / 155 字段</text>
+<text x="1070" y="1393" font-size="15" fill="#52627a" font-weight="400" >HR-08～11、14、16</text>
+<text x="1070" y="1416" font-size="17" fill="#8b4b05" font-weight="400" >执行角色按直播间，管理岗位按项目汇总；GSV 和 ROI 口径待定</text>
+<a class="table-node" data-table="hr_performance_input" href="10-HR数据库详细字段字典.md#hr_performance_input" aria-label="绩效输入版本，hr_performance_input，44个字段" tabindex="0"><title>一行表示一次任用下一个绩效范围角色或专项来源在一个业务期间的一版核算依据。；44个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1426" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1450" font-size="18" fill="#1e293b" font-weight="400" >绩效输入版本</text>
+<text x="1856" y="1450" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_input</text>
+<text x="1908" y="1450" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">44</text>
+</a>
+<a class="table-node" data-table="hr_performance_input_source" href="10-HR数据库详细字段字典.md#hr_performance_input_source" aria-label="绩效输入来源明细，hr_performance_input_source，16个字段" tabindex="0"><title>一行表示一版绩效输入采用的一个已确认项目归因、一个管理项目覆盖范围或其中一个实际使用的指标。实播参与段通过归因版本回溯，管理项目通过有效的项目级人员角色回溯。单一品牌项目经营、结算和目标继续使用输入主表对应版本外键。独立确认的个人 GSV 使用相应受控来源及版本。；16个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1460" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1484" font-size="18" fill="#1e293b" font-weight="400" >绩效输入来源明细</text>
+<text x="1856" y="1484" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_input_source</text>
+<text x="1908" y="1484" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">16</text>
+</a>
+<a class="table-node" data-table="hr_performance_item" href="10-HR数据库详细字段字典.md#hr_performance_item" aria-label="绩效结果明细，hr_performance_item，33个字段" tabindex="0"><title>一行表示员工一项角色或专项绩效的一版计算结果。；33个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1494" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1518" font-size="18" fill="#1e293b" font-weight="400" >绩效结果明细</text>
+<text x="1856" y="1518" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_item</text>
+<text x="1908" y="1518" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">33</text>
+</a>
+<a class="table-node" data-table="hr_performance_item_component" href="10-HR数据库详细字段字典.md#hr_performance_item_component" aria-label="绩效计算项结果，hr_performance_item_component，17个字段" tabindex="0"><title>一行表示一份绩效结果版本中一个方案计算项的实际结果。；17个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1528" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1552" font-size="18" fill="#1e293b" font-weight="400" >绩效计算项结果</text>
+<text x="1856" y="1552" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_item_component</text>
+<text x="1908" y="1552" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">17</text>
+</a>
+<a class="table-node" data-table="hr_performance_item_source" href="10-HR数据库详细字段字典.md#hr_performance_item_source" aria-label="绩效来源关联，hr_performance_item_source，14个字段" tabindex="0"><title>一行表示一项绩效版本消费的一份输入或一段业绩归因。；14个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1562" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1586" font-size="18" fill="#1e293b" font-weight="400" >绩效来源关联</text>
+<text x="1856" y="1586" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_performance_item_source</text>
+<text x="1908" y="1586" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">14</text>
+</a>
+<a class="table-node" data-table="hr_special_event" href="10-HR数据库详细字段字典.md#hr_special_event" aria-label="专项绩效来源事件，hr_special_event，31个字段" tabindex="0"><title>一行表示一项招聘阶段、财务奖励池或人工专项事实的一版。；31个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1596" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1620" font-size="18" fill="#1e293b" font-weight="400" >专项绩效来源事件</text>
+<text x="1856" y="1620" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_special_event</text>
+<text x="1908" y="1620" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">31</text>
+</a>
+</g>
+<g class="function-group" data-group="H5" data-system="hr">
+<rect x="1050" y="1658" width="878" height="270" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 1689 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="1690" font-size="23" fill="#0f766e" font-weight="650" >H5  月度工资与税费</text>
+<text x="1908" y="1690" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">5 表 / 142 字段</text>
+<text x="1070" y="1715" font-size="15" fill="#52627a" font-weight="400" >HR-12～14、16；关联 FIN-02</text>
+<text x="1070" y="1738" font-size="17" fill="#8b4b05" font-weight="400" >任用粒度与税额回填已确认；封账与补差待细化</text>
+<a class="table-node" data-table="hr_payroll_adjustment" href="10-HR数据库详细字段字典.md#hr_payroll_adjustment" aria-label="工资及绩效调整，hr_payroll_adjustment，33个字段" tabindex="0"><title>一行表示一项可确认、可追溯的奖扣或经营调整版本。；33个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1748" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1772" font-size="18" fill="#1e293b" font-weight="400" >工资及绩效调整</text>
+<text x="1856" y="1772" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_payroll_adjustment</text>
+<text x="1908" y="1772" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">33</text>
+</a>
+<a class="table-node" data-table="hr_payroll_batch" href="10-HR数据库详细字段字典.md#hr_payroll_batch" aria-label="工资核算批次版本，hr_payroll_batch，25个字段" tabindex="0"><title>一行表示一个逻辑核算批次的一版人员结果集合。；25个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1782" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1806" font-size="18" fill="#1e293b" font-weight="400" >工资核算批次版本</text>
+<text x="1856" y="1806" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_payroll_batch</text>
+<text x="1908" y="1806" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">25</text>
+</a>
+<a class="table-node" data-table="hr_payroll_record" href="10-HR数据库详细字段字典.md#hr_payroll_record" aria-label="员工工资结果，hr_payroll_record，34个字段" tabindex="0"><title>一行表示一名员工的一次任用在一个核算批次版本的一份工资结果。已识别员工但任用待确认时暂存为草稿。；34个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1816" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1840" font-size="18" fill="#1e293b" font-weight="400" >员工工资结果</text>
+<text x="1856" y="1840" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_payroll_record</text>
+<text x="1908" y="1840" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">34</text>
+</a>
+<a class="table-node" data-table="hr_tax_input" href="10-HR数据库详细字段字典.md#hr_tax_input" aria-label="财务税额反馈，hr_tax_input，24个字段" tabindex="0"><title>一行表示固定应发结果版本收到的一版财务确认税额。；24个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1850" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="1874" font-size="18" fill="#1e293b" font-weight="400" >财务税额反馈</text>
+<text x="1856" y="1874" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_tax_input</text>
+<text x="1908" y="1874" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">24</text>
+</a>
+<a class="table-node" data-table="hr_payroll_line" href="10-HR数据库详细字段字典.md#hr_payroll_line" aria-label="工资逐项明细，hr_payroll_line，26个字段" tabindex="0"><title>一行表示一份员工工资结果的一条构成或扣项。；26个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="1884" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="1908" font-size="18" fill="#1e293b" font-weight="400" >工资逐项明细</text>
+<text x="1856" y="1908" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_payroll_line</text>
+<text x="1908" y="1908" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">26</text>
+</a>
+</g>
+<g class="function-group" data-group="H6" data-system="hr">
+<rect x="1050" y="1946" width="878" height="168" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 1977 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="1978" font-size="23" fill="#0f766e" font-weight="650" >H6  人员成本</text>
+<text x="1908" y="1978" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">2 表 / 35 字段</text>
+<text x="1070" y="2003" font-size="15" fill="#52627a" font-weight="400" >HR-15；关联 PM-15、FIN-03</text>
+<text x="1070" y="2026" font-size="17" fill="#8b4b05" font-weight="400" >待确认：成本构成、归属月份及更正口径</text>
+<a class="table-node" data-table="hr_employee_month_cost" href="10-HR数据库详细字段字典.md#hr_employee_month_cost" aria-label="人员月度成本版本，hr_employee_month_cost，20个字段" tabindex="0"><title>一行表示员工一个成本归属月的一份可交付成本结果。；20个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="2036" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="2060" font-size="18" fill="#1e293b" font-weight="400" >人员月度成本版本</text>
+<text x="1856" y="2060" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_employee_month_cost</text>
+<text x="1908" y="2060" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">20</text>
+</a>
+<a class="table-node" data-table="hr_employee_month_cost_line" href="10-HR数据库详细字段字典.md#hr_employee_month_cost_line" aria-label="人员成本来源明细，hr_employee_month_cost_line，15个字段" tabindex="0"><title>一行表示人员月度成本的一条构成或跨期调整。；15个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="2070" width="846" height="34" rx="6" fill="#f8fafc"/>
+<text x="1080" y="2094" font-size="18" fill="#1e293b" font-weight="400" >人员成本来源明细</text>
+<text x="1856" y="2094" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_employee_month_cost_line</text>
+<text x="1908" y="2094" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">15</text>
+</a>
+</g>
+<g class="function-group" data-group="H7" data-system="hr">
+<rect x="1050" y="2132" width="878" height="134" rx="12" fill="white" stroke="#e2e7ef"/>
+<path d="M1032 2163 H1050" stroke="#a6b2c3" stroke-width="2"/>
+<text x="1070" y="2164" font-size="23" fill="#0f766e" font-weight="650" >H7  工资发放反馈</text>
+<text x="1908" y="2164" font-size="17" fill="#52627a" font-weight="400" text-anchor="end">1 表 / 18 字段</text>
+<text x="1070" y="2189" font-size="15" fill="#52627a" font-weight="400" >HR-14、16；关联 FIN-04</text>
+<text x="1070" y="2212" font-size="17" fill="#8b4b05" font-weight="400" >仅交接快照；财务正式付款单据后续设计</text>
+<a class="table-node" data-table="hr_payment_feedback" href="10-HR数据库详细字段字典.md#hr_payment_feedback" aria-label="工资付款反馈预留，hr_payment_feedback，18个字段" tabindex="0"><title>一行表示财务对某份工资结果的一条付款或退回反馈。；18个字段。交互版可查看字段。</title>
+<rect class="row-bg" x="1065" y="2222" width="846" height="34" rx="6" fill="#fff"/>
+<text x="1080" y="2246" font-size="18" fill="#1e293b" font-weight="400" >工资付款反馈预留</text>
+<text x="1856" y="2246" font-size="16" fill="#52627a" font-weight="400" text-anchor="end" font-family="Consolas,monospace">hr_payment_feedback</text>
+<text x="1908" y="2246" font-size="16" fill="#0f766e" font-weight="650" text-anchor="end">18</text>
+</a>
+</g>
+<rect x="72" y="2472" width="1856" height="112" rx="12" fill="#fff9ed" stroke="#efd5a7"/>
+<text x="94" y="2504" font-size="24" fill="#8b4b05" font-weight="650" >财务系统 · 当前只设计必要交接，完整财务数据库范围待定</text>
+<text x="94" y="2535" font-size="20" fill="#1e293b" font-weight="400" >结算 / 回款 → PM 结算反馈　　费用 → PM 费用输入　　社保 / 税额 / 发放结果 → HR 对应交接表</text>
+<text x="94" y="2563" font-size="18" fill="#52627a" font-weight="400" >上述接收表已计入两个系统；不重复计数，不据此推定财务主账、正式单据或核销关系已完成设计。</text>
+<text x="72" y="2626" font-size="23" fill="#1e293b" font-weight="650" >主要交接链</text>
+<text x="72" y="2659" font-size="21" fill="#1e293b" font-weight="400" >直播间角色 / 管理项目范围 → HR 方案引用　　确认业绩 / 目标 / 结算 → HR 固定绩效输入</text>
+<text x="72" y="2694" font-size="21" fill="#1e293b" font-weight="400" >HR 工资结果 → 员工月成本 → PM 人工成本分摊 → 项目利润</text>
+<text x="72" y="2729" font-size="18" fill="#52627a" font-weight="400" >读图说明：连线表示功能归属；跨功能查询、更正、看板与授权复用这些表，不另复制主档。每行最右数字为字段数。</text>
+<text x="72" y="2759" font-size="18" fill="#52627a" font-weight="400" >当前可开始按功能确认字段；整套方案尚未冻结。具体类型、必填、默认与约束仍以正式字段字典为准。</text></svg>

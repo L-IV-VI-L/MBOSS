@@ -1,0 +1,190 @@
+"""核对同一员工跨任用、批次更正以及隔离查询。"""
+
+import re
+from base64 import b64encode
+from datetime import date, timedelta
+from unittest.mock import patch
+
+from django.conf import settings
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from apps.hr.models import Assignment, Employee, Employment, PayrollBatch, PayrollRecord, RecordStatus
+from apps.hr.services.attendance import AttendanceSource, confirm_attendance_month, record_attendance_month
+from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee
+from apps.hr.services.payroll import (
+    FeedbackSource, confirm_payroll_adjustment, confirm_payroll_gross, confirm_payroll_net, create_payroll_batch,
+    open_pending_payroll, prepare_payroll, record_payment_feedback, record_payroll_adjustment, record_tax_feedback,
+)
+from apps.hr.services.payroll_employee_summary import get_employee_month_payroll_summary, list_employee_month_payroll_options
+from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
+from apps.org.models import Department
+
+
+MONTH = date(2026, 11, 1)
+END = date(2026, 12, 1)
+
+
+@override_settings(MBOSS_PAYROLL_ACTIVE_KEY="employee-month-test", MBOSS_PAYROLL_KEYS={"employee-month-test": b64encode(b"u" * 32).decode()})
+class EmployeeMonthPayrollTests(TestCase):
+    def setUp(self):
+        self.original_department = Department.objects.create(code="OLD", name="原任职部门")
+        self.new_department = Department.objects.create(code="NEW", name="再入职部门")
+        self.old = hire_employee(full_name="跨任用样例", employee_no="OLD0001", hired_on=date(2026, 10, 1),
+                                 assignment=AssignmentDetails(self.original_department.pk, "运营", Assignment.EmploymentType.REGULAR))
+        leave_employment(employment_id=self.old.pk, left_on=date(2026, 11, 10))
+        self.old.refresh_from_db()
+        self.new = rehire_employee(employee_id=self.old.employee_id, employee_no="NEW0002", hired_on=date(2026, 11, 14),
+                                   assignment=AssignmentDetails(self.new_department.pk, "运营", Assignment.EmploymentType.REGULAR))
+        self.batch = self._batch("EMPLOYEE-202611")
+
+    def _batch(self, code, *, previous=None, kind=PayrollBatch.Kind.REGULAR):
+        return create_payroll_batch(batch_code=code, period_month=MONTH, business_period_start=MONTH, business_period_end=END,
+                                    batch_kind_code=kind, supersedes_id=previous.pk if previous else None,
+                                    change_reason="工资版本核对" if previous else "")
+
+    def _attendance(self, job, amount):
+        wage = record_wage_standard(
+            employee_id=job.employee_id, employment_id=job.pk, valid_from=job.hired_on,
+            valid_to=job.left_on + timedelta(days=1) if job.left_on else None,
+            items=[{"item_code": "BASIC", "item_name_snapshot": "基本工资", "amount": amount, "attendance_policy_code": "PRORATE"}],
+            source_system_code="MANUAL", source_record_key=f"employee-wage-{job.pk}", source_version_key="1",
+        )
+        confirm_wage_standard(wage.pk)
+        return confirm_attendance_month(record_attendance_month(
+            employee_id=job.employee_id, employment_id=job.pk, period_month=MONTH,
+            source=AttendanceSource("MANUAL", f"employee-attendance-{job.pk}", "1"),
+            unit_code="DAY", required_units="10", credited_units="10",
+        ).pk)
+
+    def _draft(self, job, attendance, batch=None):
+        return prepare_payroll(batch_id=(batch or self.batch).pk, employment_id=job.pk, attendance_id=attendance.pk)
+
+    def _summary(self):
+        return get_employee_month_payroll_summary(employee_id=self.old.employee_id, period_month=MONTH)
+
+    def _confirm_net(self, row, tax_amount, social):
+        tax = record_tax_feedback(payroll_id=row.pk, gross_fingerprint=row.gross_fingerprint, tax_amount=tax_amount,
+                                  source=FeedbackSource("FINANCE", f"employee-tax-{row.pk}", "1"))
+        return confirm_payroll_net(row.pk, social_input_id=social.pk, tax_input_id=tax.pk,
+                                   personal_social_amount="5.00", social_allocation_note="两次任用核定分摊")
+
+    def test_groups_same_stable_employee_by_batch_kind_and_currency_with_frozen_amounts(self):
+        old = confirm_payroll_gross(self._draft(self.old, self._attendance(self.old, "100.01")).pk)
+        new = confirm_payroll_gross(self._draft(self.new, self._attendance(self.new, "200.02")).pk)
+        social = confirm_social_input(record_social_input(
+            employee_id=self.old.employee_id, period_month=MONTH, source_system_code="FINANCE", source_record_key="employee-social",
+            source_version_key="1", personal_amount="10.00", employer_amount="0",
+        ).pk)
+        self._confirm_net(old, "0", social)
+        self._confirm_net(new, "10", social)
+        record_payment_feedback(payroll_id=new.pk, payment_status_code="PAID", occurred_at=timezone.now(), payment_amount="185.02",
+                                source=FeedbackSource("FINANCE", "employee-payment", "1"))
+        supplemental = self._batch("EMPLOYEE-SUPPLEMENT-202611", kind=PayrollBatch.Kind.SUPPLEMENT)
+        adjustment = confirm_payroll_adjustment(record_payroll_adjustment(
+            employment_id=self.old.pk, period_month=MONTH, category_code="CORRECTION", amount="25.00", reason="历史任用补差",
+            source=FeedbackSource("MANUAL", "employee-correction", "1"), original_payroll_id=old.pk,
+        ).pk)
+        supplement_row = prepare_payroll(batch_id=supplemental.pk, employment_id=self.old.pk, adjustment_ids=[adjustment.pk])
+        confirm_payroll_gross(supplement_row.pk)
+        adhoc = self._batch("EMPLOYEE-ADHOC-202611", kind=PayrollBatch.Kind.ADHOC)
+        independent = open_pending_payroll(batch_id=adhoc.pk, employee_id=self.old.employee_id)
+        # 测试存量记录的币种隔离，待补齐的金额仍为空。
+        PayrollRecord.objects.filter(pk=independent.pk).update(currency_code="USD")
+        other = hire_employee(full_name="不同员工", employee_no="OTHER01", hired_on=MONTH,
+                              assignment=AssignmentDetails(self.new_department.pk, "运营", Assignment.EmploymentType.REGULAR))
+        open_pending_payroll(batch_id=self.batch.pk, employee_id=other.employee_id)
+
+        summary = self._summary()
+        self.assertEqual((summary["employee_id"], summary["record_count"], summary["current_record_count"]), (self.old.employee_id, 4, 4))
+        groups = {(group["batch_kind_code"], group["currency_code"]): group for group in summary["groups"]}
+        regular = groups[("REGULAR", "CNY")]
+        self.assertEqual(regular["gross"], {"amount": "300.03", "count": 2, "complete": True})
+        self.assertEqual(regular["tax"], {"amount": "10.00", "count": 2, "complete": True})
+        self.assertEqual(regular["net"], {"amount": "280.03", "count": 2, "complete": True})
+        self.assertEqual(regular["paid"], {"amount": "185.02", "count": 1, "complete": False})
+        self.assertEqual((regular["confirmed_net_count"], regular["payment_counts"]["none"], regular["payment_counts"]["paid"]), (2, 1, 1))
+        self.assertEqual(groups[("SUPPLEMENT", "CNY")]["gross"]["amount"], "25.00")
+        self.assertEqual(groups[("SUPPLEMENT", "CNY")]["pending_tax_count"], 1)
+        self.assertIsNone(groups[("ADHOC", "USD")]["gross"]["amount"])
+        self.assertEqual(groups[("ADHOC", "USD")]["pending_gross_count"], 1)
+        records = {row["payroll_id"]: row for row in summary["records"]}
+        self.assertEqual((records[old.pk]["employee_no"], records[old.pk]["department_name"], records[old.pk]["tax_amount"]),
+                         ("OLD0001", "原任职部门", "0.00"))
+        self.assertEqual((records[new.pk]["employee_no"], records[new.pk]["department_name"], records[new.pk]["business_period_end"]),
+                         ("NEW0002", "再入职部门", "2026-12-01"))
+        self.assertEqual(records[supplement_row.pk]["employment_id"], self.old.pk)
+
+    def test_registered_revision_never_falls_back_when_an_employment_is_missing(self):
+        old_attendance = self._attendance(self.old, "100.01")
+        new_attendance = self._attendance(self.new, "200.02")
+        original = confirm_payroll_gross(self._draft(self.old, old_attendance).pk)
+        prior_new = confirm_payroll_gross(self._draft(self.new, new_attendance).pk)
+        revised = self._batch(self.batch.batch_code, previous=self.batch)
+        empty = self._summary()
+        self.assertEqual((empty["current_record_count"], empty["historical_record_count"], empty["missing_current_count"]), (0, 2, 2))
+        self.assertEqual(empty["groups"][0]["gross"], {"amount": None, "count": 0, "complete": False})
+        self.assertEqual({row["payroll_id"]: row["version_state_code"] for row in empty["records"]},
+                         {original.pk: "HISTORICAL", prior_new.pk: "HISTORICAL"})
+        self.assertEqual({row["previous_payroll_id"] for row in empty["missing_current"]}, {original.pk, prior_new.pk})
+        current = confirm_payroll_gross(self._draft(self.old, old_attendance, revised).pk)
+        pending = self._summary()
+        self.assertEqual(pending["groups"][0]["gross"], {"amount": "100.01", "count": 1, "complete": False})
+        self.assertEqual(pending["missing_current"][0]["batch_id"], revised.pk)
+        self.assertEqual(pending["missing_current"][0]["employment_id"], self.new.pk)
+        self.assertEqual(pending["missing_current"][0]["reason_code"], "MISSING")
+        revised_new = self._draft(self.new, new_attendance, revised)
+        PayrollRecord.objects.filter(pk=revised_new.pk).update(status_code=RecordStatus.VOID)
+        void = self._summary()
+        self.assertEqual((void["missing_current_count"], void["void_record_count"]), (1, 1))
+        self.assertEqual(void["missing_current"][0]["reason_code"], "VOID")
+        rows = {row["payroll_id"]: row for row in void["records"]}
+        self.assertEqual(rows[current.pk]["version_state_code"], "CURRENT")
+        self.assertIsNone(rows[revised_new.pk]["gross_amount"])
+        self.assertEqual(rows[prior_new.pk]["gross_amount"], "200.02")
+
+    def test_employee_search_is_bounded_and_can_match_old_and_new_work_numbers(self):
+        Employee.objects.bulk_create([Employee(full_name=f"其他样例 {index:02}") for index in range(35)])
+        other_ids = Employee.objects.filter(full_name__startswith="其他样例 ").order_by("pk").values_list("pk", flat=True)
+        now = timezone.now()
+        Employment.objects.bulk_create([
+            Employment(employee_id=employee_id, episode_no=1, employee_no=f"OTHER{index:02}", hired_on=MONTH,
+                       status_code=RecordStatus.CONFIRMED, confirmed_at=now)
+            for index, employee_id in enumerate(other_ids)
+        ])
+        default = list_employee_month_payroll_options(period_month=MONTH)
+        self.assertEqual((len(default["items"]), default["has_more"]), (30, True))
+        for query in ("OLD0001", "new0002", "跨任用", str(self.old.employee_id)):
+            with self.subTest(query=query):
+                found = list_employee_month_payroll_options(period_month=MONTH, q=query)
+                matched = [item for item in found["items"] if item["id"] == self.old.employee_id]
+                self.assertEqual(matched, [{"id": self.old.employee_id, "name": "跨任用样例", "employee_nos": ["NEW0002", "OLD0001"]}])
+        self.assertEqual(list_employee_month_payroll_options(period_month=END, q="OLD0001"), {"items": [], "has_more": False})
+        history_only = Employee.objects.create(full_name="历史记录样例", record_state_code=Employee.State.ARCHIVED)
+        open_pending_payroll(batch_id=self.batch.pk, employee_id=history_only.pk)
+        revised = self._batch(self.batch.batch_code, previous=self.batch)
+        self.assertEqual(list_employee_month_payroll_options(period_month=MONTH, q="历史记录"), {
+            "items": [{"id": history_only.pk, "name": "历史记录样例", "employee_nos": []}], "has_more": False,
+        })
+        self.assertFalse(revised.records.exists())
+
+    @override_settings(ROOT_URLCONF="apps.pm.tests.payroll_preview_urls", MBOSS_BUSINESS_PREVIEW=True)
+    def test_month_summary_and_options_require_isolation_and_explicit_selection(self):
+        base = "/api/preview/payroll/employee-month/"
+        selected = {"employee_id": self.old.employee_id, "period_month": MONTH.isoformat()}
+        search = {"period_month": MONTH.isoformat(), "q": "OLD0001"}
+        configured = settings.DATABASES["default"]["NAME"]
+        with patch("apps.pm.tests.business_preview_urls.PREVIEW_DATABASE", re.compile(re.escape(configured))):
+            summary = self.client.get(base, selected)
+            self.assertEqual(summary.status_code, 200)
+            self.assertEqual(summary.json(), self._summary())
+            options = self.client.get(base + "options/", search)
+            self.assertEqual(options.status_code, 200)
+            self.assertEqual(options.json()["items"][0]["id"], self.old.employee_id)
+            self.assertIn("no-store", summary["Cache-Control"])
+            self.assertIn("no-store", options["Cache-Control"])
+            self.assertEqual(self.client.get(base, {"period_month": MONTH.isoformat()}).status_code, 400)
+            self.assertEqual(self.client.get(base, {**selected, "period_month": "2026-11-02"}).status_code, 400)
+            self.assertEqual(self.client.get(base + "options/", search, REMOTE_ADDR="192.0.2.12").status_code, 404)
+        with patch.dict(settings.DATABASES["default"], NAME="mboss_not_an_isolated_test_database"):
+            self.assertEqual(self.client.get(base, selected).status_code, 404)

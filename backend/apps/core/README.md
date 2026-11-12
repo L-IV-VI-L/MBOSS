@@ -15,4 +15,4 @@
 - [management/](management/README.md)：可信主机进程初始化/恢复，覆盖框架默认凭证命令。
 - tests/：本应用测试。
 
-身份决策见[BASE-06 实施记录](../../../docs/plans/authentication-implementation.md)，后续统一策略与委派见[BASE-07](../../../docs/plans/authorization-implementation.md)。开发库未迁移，真实账号未创建；本身份控制面保持超级专用，新业务接口必须显式接入策略。
+身份决策见[BASE-06 实施记录](../../../docs/plans/authentication-implementation.md)，统一策略与委派的验收证据见[BASE-07](../../../docs/plans/authorization-implementation.md)。本机开发库及初始账号状态见[本地开发说明](../../../docs/local-development.md)。本身份控制面限超级身份使用，新业务接口必须显式接入平台策略。

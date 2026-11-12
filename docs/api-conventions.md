@@ -1,0 +1,140 @@
+# 后端 API 规范
+
+本文记录 2026-11-09 的 `/api/` 规范，统一 HTTP 表达及已实现的管理入口。权限行为遵守[统一权限契约 v1](authorization-contract.md)。最小前端的隔离浏览器联验见[前端实施记录](plans/frontend-foundation-implementation.md)。
+
+## 响应与兼容性
+
+除私有文件附件下载外，成功使用 JSON 对象，保持已有登录、本人身份、菜单和健康响应，不追加包裹层。详情返回白名单字段；列表固定为 count、next、previous、results，分页链接在无对应页时为 null。金额继续输出 Decimal 字符串。
+
+- GET 返回 200；创建返回 201 及新对象的允许字段。
+- 管理修改、授权替换、成员增删、退出等无返回内容的操作返回 204，正文为空。
+- 写入权不附带读取权。普通委派写入成功不回显角色、成员或其他未经读取授权的数据。
+- `/api/` 响应统一 `Cache-Control: no-store`；健康检查仍只返回 `{"status":"ok"}`，不访问数据库，不表示业务就绪。
+
+失败示例为 `{"code":"access_denied","detail":"资源不可用或无访问权限。"}`。code 供程序判断，detail 为固定安全说明。保留已有 detail，新增稳定 code；不返回堆栈、SQL、异常原文、输入值或敏感字段。不要解析中文提示控制前端行为。
+
+| HTTP | code | 用途 |
+|---|---|---|
+| 400 | invalid_request | 输入、JSON、查询或资源规则不合法 |
+| 401 | authentication_required | 未认证或凭证无效；保留 WWW-Authenticate: Session |
+| 403 | access_denied | 无权限、强制改密、CSRF 拒绝或受控目标不可用 |
+| 404 | not_found | 路由不存在或页码超出范围 |
+| 405 | method_not_allowed | 方法不支持；保留 Allow |
+| 406 | not_acceptable | 请求不接受 JSON |
+| 413 | request_too_large | 请求超过框架允许大小 |
+| 415 | unsupported_media_type | 无法解析的媒体类型 |
+| 429 | rate_limited | 凭证限流；保留 Retry-After |
+| 500 | internal_error | DRF 之外的框架执行失败 |
+| 503 | service_unavailable | 服务、数据库或未知资源执行错误 |
+
+受控对象不存在和越权统一为 403，不先返回 404 暴露存在性；路由和分页的 404 不用于证明业务对象存在。错误中间件覆盖非 DRF 的 CSRF、路由和调试页，开发模式同样返回安全 JSON；应用外的代理错误需在部署阶段配置。
+
+## 输入、查询与分页
+
+客户端管理请求使用 application/json，对象字段和嵌套授权项均为白名单，未知字段整体拒绝。不得提交 actor、认证版本、服务端声明路径或自称已授权的标记。PATCH 元信息不能修改保护标记、内置标记或授权内容。
+
+控制面列表默认每页 50 条，page 从 1 开始，page_size 为 1～100。负数、零、非数字、超过上限或重复参数返回 400，超出实际页数返回 404。按主键或固定编码稳定排序，不接受客户端任意过滤、搜索、排序或聚合参数。新管理详情和写入入口拒绝查询参数。
+
+业务资源须先 scope.filter，再进行受控查询和分页，输出逐对象调用 project；新增查询参数须先验证该字段在整个授权范围内为明文。不能把超级控制面查询用作业务资源的授权方式。
+
+## 认证与初始化
+
+沿用同源数据库 Session 与 CSRF：GET `/api/core/auth/csrf/`，POST `/api/core/auth/login/`，登录后重新获取 CSRF token；写入携带 X-CSRFToken 和当前 Cookie。认证自助和账号控制面见[认证实施记录](plans/authentication-implementation.md)。没有公开注册、默认密码或自动创建管理员。
+
+HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移、显式同步目录并初始化账号；本轮只在隔离随机测试库执行这些步骤。目录存在不等于启用，也不产生角色或授权。
+
+## 已实现管理入口
+
+下表路径均以 `/api/` 开头；目标 id 不是调用者身份。
+
+| 路径 | 方法 | 授权与行为 |
+|---|---|---|
+| core/accounts/ | GET / POST | 既有超级账号控制面，列表改用公共分页 |
+| core/auth/capabilities/ | GET | 本人当前 platform_control 布尔值，未改密返回 false；只控制导航，不授予业务或后续写权 |
+| rbac/menus/ | GET | 本人当前有效菜单；不从菜单推导动作权限 |
+| rbac/roles/ | GET / POST | 超级分页读取、创建空角色；默认受保护 |
+| rbac/roles/{role_id}/ | GET / PATCH | GET 仅超级可读；PATCH 由超级或具备 edit 动作、对应写字段及 can_edit 委派者调用 |
+| rbac/roles/{role_id}/protection/ | PUT | 超级提交 protected；仍检查敏感能力及委派约束 |
+| rbac/roles/{role_id}/authorizations/ | GET / PUT | 超级读取或完整替换 menus、grants，非法项整体回滚 |
+| rbac/roles/{role_id}/delegations/ | GET | 超级分页读取该管理角色的委派 |
+| rbac/roles/{role_id}/delegations/{target_role_id}/ | PUT | 超级提交 can_assign、can_edit；两项 false 明确回收 |
+| rbac/roles/{role_id}/members/ | GET | 超级分页读取成员最小身份，不返回凭证或内部版本 |
+| rbac/roles/{role_id}/members/{user_id}/ | PUT / DELETE | 超级或具备 assign、members 写权及 can_assign 委派者增删关联；正文为空对象，无成员资料回显 |
+| rbac/modules/ | GET | 超级分页查看已发布模块，不返回内部控制锁载体 |
+| rbac/modules/{module_code}/ | PATCH | 超级提交 enabled；只修改开关，不赋权 |
+| rbac/permissions/ | GET | 超级分页读取已发布权限目录，不暴露适配器及内部摘要 |
+| org/departments/ | GET / POST | 超级分页读取或创建最小部门 |
+| org/departments/{department_id}/ | GET / PATCH | 超级读取或修改，父链和成功审计在统一锁事务内核对 |
+
+普通管理员不能读取上述超级清单或详情，edit/assign 不自动扩展为 view。普通委派页面使用以下独立只读端点；权限以契约的 BASE-08 增补为准。
+
+| 相对路径（前缀 /api/） | 方法 | 读取边界 |
+|---|---|---|
+| rbac/delegated-roles/ | GET | role view 与当前有效显式委派取交集后分页，仅普通目标角色 |
+| rbac/delegated-roles/{role_id}/ | GET | 同上，字段逐项投影；无权与未知目标同为 403 |
+| rbac/delegated-roles/{role_id}/members/ | GET | 另需 can_assign 委派和 member view，按成员范围与保护条件过滤后分页 |
+| rbac/delegated-roles/{role_id}/candidates/ | GET | 同上，仅有效且未加入的普通账号；目标停用时无候选 |
+
+列表遵守统一分页参数，不接受自由搜索或排序；详情不接受查询参数。角色公开 id，name/description/is_active 依据 view 字段策略省略；editable_fields、can_assign、can_view_members 是实时交互提示，不是授权凭证。成员公开 id，username/display_name/is_active 依据 member view 逐对象投影；无脱敏器的 MASKED 字段省略，不输出保护身份、部门、完整角色或认证资料。空 CUSTOM 或全部失效的部门范围按统一策略拒绝。
+
+成员读取范围不改变既有 assign 写入范围。页面仅从获准读取的候选中选择；写入继续使用原角色 PATCH 和成员 PUT/DELETE，事务服务重新检查动作、字段、委派和防自授条件，返回空 204。
+
+超级控制面允许配置关闭模块的授权和恢复开关，这是契约已有的初始化、恢复边界；业务接口及普通委派仍受模块开关限制。普通管理员不能分配给自身、超级账号或受保护角色成员，不能编辑含这些成员的普通角色。所有写入调用既有服务，不直接修改权限表。
+
+授权替换示例（只表示 rbac 管理能力）：
+
+```json
+{
+  "menus": [],
+  "grants": [{
+    "action": "rbac.role.action.edit",
+    "scope": "ALL",
+    "departments": [],
+    "fields": [{
+      "code": "rbac.role.field.name",
+      "read_state": "HIDDEN",
+      "can_write": true
+    }]
+  }]
+}
+```
+
+该敏感动作只能交给受保护管理角色，普通目标角色不能持有。PUT 必须同时提交 menus 和 grants，两个空数组表示全部回收。每份 Grant 独立绑定范围和字段；CUSTOM 部门集合不含下级，rbac.role 只支持 ALL。每个集合输入上限为 1000 项；重复授权、错误种类、跨资源字段或不支持范围由统一服务拒绝。
+
+没有角色/部门物理删除、HTTP 批量授权写入、业务文件导出或任务入口。独立私有文件的上传下载见下节，不能代替业务内容授权。
+
+## 私有文件
+
+`infra.file` 独立受控，所有动作敏感，模块启用后仍须保护角色显式授权。归属由服务取当前账号及部门快照，接口不接收 owner、department、存储路径或有效期。
+
+| 相对路径（前缀 /api/） | 方法 | 语义 |
+|---|---|---|
+| infra/files/ | GET | view 范围内未撤销、未到期元信息分页；附 can_upload 提示 |
+| infra/files/ | POST | create 及 filename/content 写权；原始二进制，成功空 204 |
+| infra/files/{id}/ | GET / DELETE | view 元信息 / delete 逻辑撤销（空 204） |
+| infra/files/{id}/download/ | GET | 独立 download 范围及 content=PLAIN；不借用 view 字段 |
+
+上传 Content-Type 必须为 application/octet-stream，X-File-Name 为 UTF-8 百分号编码文件名，Content-Length 为正整数，带同源 Session/CSRF；不支持 multipart、分块传输或附加查询参数。最大 10 MiB，格式限 txt/csv/pdf/png/jpg/jpeg/xlsx/docx，按签名或结构校验；空文件、非法名称/格式/长度为 400，超限为 413，不支持媒体类型为 415。固定 7 天访问有效期，不代表到期自动物理清理。框架或代理在服务之前的缓冲和请求限额需部署时另行配置。
+
+元信息公开 id/created_at，filename/size_bytes/media_type/expires_at 受 view 字段策略控制；不返回 content、归属、摘要或存储键。逐行 can_download/can_revoke 为交互提示，每次调用服务重新鉴权。列表遵守统一分页参数，无任意筛选/排序；过期、撤销及范围过滤先于计数。
+
+下载请求 Accept 使用 */*（失败仍为统一 JSON）。成功固定 application/octet-stream、Content-Disposition: attachment、nosniff、no-store；文件名只在 download 自身 filename=PLAIN 时输出，否则为 file-{id}.bin。摘要或长度不符拒绝输出；审计失败返回 503。无 Range、在线预览、公开静态链接或临时签名链接；已开始传输的响应不能追撤，后续每个请求重查。
+
+## 字典与安全审计
+
+以下入口均需 infra 模块已启用及资源显式 Grant；超级身份不绕过。菜单只决定页面入口，权限规则见契约 BASE-09 增补。
+
+| 相对路径（前缀 /api/） | 方法 | 语义 |
+|---|---|---|
+| infra/dictionaries/ | GET / POST | 类型分页 / 创建，分别使用 dictionary view/create |
+| infra/dictionaries/{id}/ | GET / PATCH | 类型详情 / 元信息修改，分别使用 view/update |
+| infra/dictionaries/{dictionary_id}/items/ | GET / POST | 另需父类型 view，子资源独立 view/create；父类型停用禁止创建 |
+| infra/dictionaries/{dictionary_id}/items/{id}/ | GET / PATCH | 子项必须属于路径类型；父类型停用禁止修改 |
+| infra/audit/ | GET | 受限分页、动作/资源精确筛选及起止时间 |
+| infra/audit/{id}/ | GET | 同一字段投影的只读详情，未知与无权同为 403 |
+
+字典创建需 code、name，可选 description、sort_order（0～2147483647）、is_active；缺省为空说明、排序 0、启用。修改禁止 code/dictionary_id，仅接受其余元信息。全部提交字段检查写权，成功均为空 204，客户端另凭 view 重读。id、dictionary_id 为公开字段；其余字段按 view 省略。列表附 create_fields，逐行附 editable_fields，均为实时提示；没有子资源授权时父类型链接不意味着子项可读。
+
+审计列表除 page/page_size 外接受 action、resource_code、start、end 单值参数，时间为 ISO 8601，start ≤ end；详情不接受查询参数。筛选字段必须在授权范围内明文，query_fields 返回允许筛选的字段名；id/created_at 公开，其余外部字段受控。原始 detail、actor_id、request_id 永不返回，actor_label 的 MASKED 由服务端输出固定遮蔽值。默认按 id 倒序；列表计数是本次查询时的快照，不包含随后写入的本次读取事件。
+
+审计每次成功读取在输出前追加一条安全事件，记录失败则返回 503；不递归查询新事件内容。没有修改、删除、导出下载接口，保留策略为持续保留、不自动清理。所有列表仍采用统一有界分页，未知、重复或任意排序参数拒绝。

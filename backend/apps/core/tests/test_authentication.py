@@ -239,3 +239,12 @@ class AuthenticationTests(TestCase):
         force_authenticate(request, self.root)
         self.assertEqual(UnintegratedView.as_view()(request).status_code, 403)
         self.assertFalse(self.root.has_perm("demo.record.action.view"))
+
+    def test_control_capabilities_are_current_and_do_not_expose_roles(self):
+        self.assertEqual(self.client.get(PREFIX + "capabilities/").status_code, 401)
+        sign_in(self.client)
+        self.assertEqual(self.client.get(PREFIX + "capabilities/").json(), {"platform_control": False})
+        sign_in(self.client, username=self.root.username)
+        self.assertEqual(self.client.get(PREFIX + "capabilities/").json(), {"platform_control": True})
+        User.objects.filter(pk=self.root.pk).update(must_change_password=True)
+        self.assertEqual(self.client.get(PREFIX + "capabilities/").json(), {"platform_control": False})

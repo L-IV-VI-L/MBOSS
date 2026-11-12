@@ -1,0 +1,29 @@
+# 浏览器联验
+
+[workspace.spec.ts](workspace.spec.ts) 通过 Playwright 和真实 Edge 浏览器访问构建产物；覆盖 Session/CSRF 登录、强制改密、普通账号拒绝、部门/账号/角色配置、模块启停、旧会话失效和窄屏布局。不 mock API，不向开发库写数据。
+
+已有 9 条流程覆盖受限管理员的只读字段、未保存确认、元信息修改、成员增删、范围外候选不可见及后台撤权清理；记录请求保证普通页面不调用超级读取端点。夹具显式创建受保护管理角色、普通目标及虚构候选，不自动赋予真实账号权限。
+
+BASE-09 增加 2 条，共 11 条流程：字典类型/选项创建编辑、稳定编码、停用/恢复、只读审计筛选与窄屏，以及未授权账号拒绝和模块停用后旧页退出。审计筛选等待匹配请求成功并核对结果条数，防止把筛选前已有行当成成功。权限目录增多后，授权选择器按名称检索，不依赖虚拟列表首屏位置。
+
+先在 frontend 运行 `npm ci`、`npm run build`，再从仓库根目录运行：
+
+```powershell
+& backend/.venv/Scripts/python.exe scripts/verify_models.py --frontend
+```
+
+后端 [frontend_browser.py](../../backend/apps/core/tests/frontend_browser.py) 只在随机测试库创建虚构账号并启动 LiveServer、临时本机前端预览；一次性凭证只通过子进程环境传递。Playwright 配置位于 [playwright.config.ts](../playwright.config.ts)，没有此夹具环境时拒绝单独启动。
+
+测试输出和无凭证界面截图在忽略的 `.cache/frontend-*`，不提交 Git。关闭 trace/video 和自动失败截图，避免凭证表单或 Cookie 进入测试报告。使用本机已安装的 Microsoft Edge；后续其他运行环境需显式准备兼容浏览器。本目录不存放真实账号密码。
+
+## 可见预览
+
+本机生产部署演练使用 `scripts/verify_models.py --deployment --release <发布目录>`，同一套流程访问 HTTPS 静态产物与真实 Waitress，检查 Secure/HttpOnly Cookie。仅此隔离模式允许本机临时自签证书；直接 API 写入显式发送同源 Origin，不能放松后端 CSRF。详细边界见[本机部署说明](../../docs/local-deployment.md)。
+
+workspace.spec.ts 新增私有文件真实往返：选择后离开确认、上传空 204、下载名与字节比对、375 px 布局、逻辑撤销及旧地址拒绝。文件夹具用临时目录，测试结束清理；公共模块停用和普通账号反例同时覆盖文件入口。
+
+[preview.mjs](preview.mjs) 使用同一真实后端夹具自动登录虚构管理员，供本机查看 UI。构建后运行 `scripts/verify_models.py --frontend-preview`（使用项目 Python）；需要桌面会话和本机 Edge。窗口关闭或四小时到期后，夹具关闭前后端、清理随机库和临时授权。不写入开发库，不保存浏览器凭证；退出登录后可关闭窗口并重跑命令获得新预览。强制终止父进程可能打断清理，应优先正常关闭浏览器。
+
+## 业务页面联验
+
+[business-browser.mjs](business-browser.mjs) 操作真实项目创建、方案试算确认及员工任用服务。构建和启动命令见[本机业务预览](../README.md#本机业务预览)。验证使用随机 MySQL 库、合成数据和回环 LiveServer，测试结束清理。

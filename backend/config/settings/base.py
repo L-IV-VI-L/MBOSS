@@ -1,3 +1,5 @@
+"""平台公共配置；凭证来自环境，API 默认拒绝，写事务由受控服务管理。"""
+
 import os
 from pathlib import Path
 from config.env import absolute_path, required
@@ -17,13 +19,18 @@ INSTALLED_APPS = [
     "apps.org.apps.OrgConfig",
     "apps.rbac.apps.RbacConfig",
     "apps.infra.apps.InfraConfig",
+    # 业务应用先注册模型和迁移，正式接口仍按准入流程挂载。
+    "apps.hr.apps.HrConfig",
+    "apps.pm.apps.PmConfig",
 ]
 # 仅启用自定义身份认证后端，框架权限不作为业务授权来源。
 AUTH_USER_MODEL = "core.User"
 AUTHENTICATION_BACKENDS = ["apps.core.authentication.AccountBackend"]
 # 仅配置受版本管理的 ModuleSpec 导入路径；启动时不自动同步、启用或授权。
-MBOSS_MODULE_DECLARATIONS = ("apps.rbac.declaration.MODULE",)
+MBOSS_MODULE_DECLARATIONS = ("apps.rbac.declaration.MODULE", "apps.infra.declaration.MODULE")
 MIDDLEWARE = [
+    # 最外层统一 API 错误，包含匿名 CSRF 和开发模式路由失败；不影响非 API 页面。
+    "apps.infra.api.protocol.APIResponseMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -65,8 +72,13 @@ MBOSS_EXPORT_ROOT = MBOSS_RUNTIME_ROOT / "exports"
 MBOSS_LOG_ROOT = MBOSS_RUNTIME_ROOT / "logs"
 STATIC_ROOT = MBOSS_RUNTIME_ROOT / "static"
 STATIC_URL = "/static/"
-# 上传文件不挂公开路由；下载鉴权在 BASE-10 实现。
+# 私有文件仅通过受控下载返回；单请求上限不代表部署层并发/流量限制。
+MBOSS_PRIVATE_FILE_ROOT = MEDIA_ROOT / "private-files"
+MBOSS_FILE_MAX_BYTES = 10 * 1024 * 1024
+MBOSS_FILE_TTL_SECONDS = 7 * 24 * 60 * 60
 REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "apps.infra.api.protocol.exception_handler",
+    "DEFAULT_PAGINATION_CLASS": "apps.infra.api.pagination.APIPagination",
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_AUTHENTICATION_CLASSES": ["apps.core.authentication.AccountSessionAuthentication"],
     # 只有显式接入统一资源基类的模块继续授权检查，IsAuthenticated 不等于业务权。

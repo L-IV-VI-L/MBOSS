@@ -15,5 +15,7 @@
 - test_delegation.py：管理动作/字段/委派同时检查、敏感和保护目标、全部成员及防自授。
 - policy_api.py、test_policy_api.py：只在测试 ROOT_URLCONF 注册的 Session/CSRF 到范围、分页、投影和写入链路；正式路由不导入。
 - test_policy_concurrency.py：独立连接下改树防环、撤权先取得锁后的写入拒绝。
+- [test_management_api.py](test_management_api.py)：正式 Session/CSRF 管理入口，超级读取/普通写入边界、可写不可读空响应、即时撤权、嵌套白名单、分页及审计回滚。
+- [test_delegated_api.py](test_delegated_api.py)：23 项受限读取与目录增量验证；写读分离、委派与保护对象、过滤后总数、部门及 CUSTOM、字段不跨范围拼接、撤权/关闭、未知查询拒绝和旧 Grant 保留。
 
 新增测试注明所覆盖的业务规则、异常边界或回归场景。

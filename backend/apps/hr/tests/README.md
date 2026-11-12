@@ -1,0 +1,7 @@
+# 人力资源测试
+
+- `test_schema.py` 检查隔离 MySQL 库迁移后的员工、任用和方案结构、物理约束及跨模块外键，并验证 HR 接口在权限统一接入前未挂载。
+- `test_employment.py` 检查入离职、转岗、任用历史和并发再入职。
+- `test_performance.py` 检查公式输入、样例证据、三类方案绑定及历史更正。
+- `test_attendance.py`、`test_performance_inputs.py` 和 `test_special_events.py` 检查任用、来源、状态和确认后的版本边界。
+- 从仓库根目录运行 `python scripts/verify_models.py` 执行隔离验证。

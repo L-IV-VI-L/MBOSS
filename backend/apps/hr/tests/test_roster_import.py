@@ -1,0 +1,213 @@
+"""固定首次入职工作簿的只读预检、原子取号和来源重放。"""
+
+import re
+from base64 import b64encode
+from datetime import date
+from io import BytesIO
+from unittest.mock import patch
+
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
+from openpyxl import Workbook, load_workbook
+
+from apps.hr.models import Assignment, Employee, Employment, Position, RosterImportSource
+from apps.hr.services.employment import AssignmentDetails, leave_employment, rehire_employee
+from apps.hr.services.roster_import import (
+    MAX_ROWS, ROSTER_IMPORT_COLUMNS, ROSTER_IMPORT_SHEET, _register_hire, commit_roster_import, preflight_roster_import,
+)
+from apps.org.models import Department
+
+
+class RosterImportTests(TestCase):
+    start = date(2026, 11, 3)
+
+    def setUp(self):
+        self.department = Department.objects.create(code="ops", name="运营一组")
+        self.position = Position.objects.create(department=self.department, code="HOST", name="主播")
+        self.other = Department.objects.create(code="SUP", name="支持组")
+        self.other_position = Position.objects.create(department=self.other, code="CONTROL", name="场控")
+
+    def _row(self, line, **overrides):
+        values = dict(zip(ROSTER_IMPORT_COLUMNS, (line, "导入同名样例", "ops", "HOST", "REGULAR", self.start), strict=True))
+        values.update(overrides)
+        return [values[key] for key in ROSTER_IMPORT_COLUMNS]
+
+    def _inputs(self, *rows, key="hr/first-hires", title=ROSTER_IMPORT_SHEET, columns=ROSTER_IMPORT_COLUMNS):
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = title
+        sheet.append(columns)
+        for row in rows:
+            sheet.append(row)
+        output = BytesIO()
+        workbook.save(output)
+        workbook.close()
+        return {"source_record_key": key, "workbook_data": b64encode(output.getvalue()).decode()}
+
+    def _submit(self, params):
+        preview = preflight_roster_import(**params)
+        self.assertTrue(preview["ok"], preview)
+        result = commit_roster_import(**params, preview_token=preview["preview_token"])
+        self.assertTrue(result["committed"], result)
+        return result
+
+    def test_preflight_does_not_write_and_import_uses_auto_numbers_for_distinct_same_names(self):
+        inputs = self._inputs(self._row("00042"), [], self._row("person-02", hired_on=self.start.isoformat()))
+        with CaptureQueriesContext(connection) as queries:
+            preflight = preflight_roster_import(**inputs)
+        self.assertTrue(preflight["ok"], preflight)
+        self.assertTrue(queries.captured_queries)
+        self.assertTrue(all(query["sql"].lstrip().upper().startswith("SELECT") for query in queries))
+        self.assertEqual([(row["line"], row["status"], row["hired_on"]) for row in preflight["rows"]],
+                         [(2, "READY", self.start.isoformat()), (4, "READY", self.start.isoformat())])
+        self.assertFalse(Employee.objects.exists())
+        self.assertFalse(Employment.objects.exists())
+        self.assertFalse(Assignment.objects.exists())
+        self.assertFalse(RosterImportSource.objects.exists())
+        self.position.refresh_from_db()
+        self.assertEqual(self.position.last_employee_sequence, 0)
+
+        result = commit_roster_import(**inputs, preview_token=preflight["preview_token"])
+        self.assertTrue(result["committed"], result)
+        first, second = result["rows"]
+        self.assertNotEqual(first["employee_id"], second["employee_id"])
+        self.assertEqual((first["employee_no"], second["employee_no"]), ("OPS.HOST.0001", "OPS.HOST.0002"))
+        self.assertEqual(list(Employee.objects.values_list("full_name", flat=True)), ["导入同名样例"] * 2)
+        self.assertEqual(
+            list(Employment.objects.order_by("employee_no").values_list("episode_no", "employee_no", "hired_on")),
+            [(1, "OPS.HOST.0001", self.start), (1, "OPS.HOST.0002", self.start)],
+        )
+        self.assertEqual(set(Assignment.objects.values_list("position_id", "department_id", "employment_type_code")),
+                         {(self.position.pk, self.department.pk, Assignment.EmploymentType.REGULAR)})
+        self.assertEqual(
+            list(RosterImportSource.objects.order_by("first_row_number").values_list(
+                "source_record_key", "source_line_key", "first_row_number", "employment_id",
+            )),
+            [("HR/FIRST-HIRES", "00042", 2, first["employment_id"]), ("HR/FIRST-HIRES", "PERSON-02", 4, second["employment_id"])],
+        )
+        self.position.refresh_from_db()
+        self.assertEqual(self.position.last_employee_sequence, 2)
+
+        replay = commit_roster_import(**inputs, preview_token=preflight["preview_token"])
+        self.assertTrue(replay["committed"], replay)
+        self.assertEqual([(row["status"], row["employee_id"], row["employee_no"]) for row in replay["rows"]],
+                         [("REUSE", first["employee_id"], first["employee_no"]), ("REUSE", second["employee_id"], second["employee_no"])])
+        self.assertEqual(Employee.objects.count(), 2)
+
+    def test_reordered_rows_and_disabled_catalog_replay_prior_identity_and_changed_fact_is_rejected(self):
+        result = self._submit(self._inputs(self._row("first"), self._row("second")))
+        first, second = result["rows"]
+        leave_employment(employment_id=first["employment_id"], left_on=date(2026, 11, 7))
+        new_employment = rehire_employee(
+            employee_id=first["employee_id"], hired_on=date(2026, 11, 8),
+            assignment=AssignmentDetails(department_id=self.other.pk, position_id=self.other_position.pk,
+                                         employment_type_code=Assignment.EmploymentType.REGULAR),
+        )
+        Position.objects.filter(pk=self.position.pk).update(is_active=False)
+        moved = self._inputs(self._row("SECOND", department_code="OPS"), self._row("FIRST", employment_type_code="regular"), key="HR/FIRST-HIRES")
+        replay = self._submit(moved)
+        self.assertEqual([(row["status"], row["employee_id"]) for row in replay["rows"]],
+                         [("REUSE", second["employee_id"]), ("REUSE", first["employee_id"])])
+        self.assertEqual(replay["rows"][1]["employment_id"], first["employment_id"])
+        self.assertNotEqual(replay["rows"][1]["employee_no"], new_employment.employee_no)
+        changed = self._inputs(self._row("first", full_name="尝试改成另一身份"))
+        report = preflight_roster_import(**changed)
+        self.assertFalse(report["ok"])
+        self.assertIn("已建立员工身份", report["rows"][0]["messages"][0])
+        self.assertFalse(preflight_roster_import(**self._inputs(self._row("new")))["ok"])
+        self.assertEqual(Employee.objects.count(), 2)
+
+    def test_row_errors_cover_template_layout_duplicate_source_assignment_type_date_and_formula(self):
+        with_extra_column = self._row("extra") + ["模板外字段"]
+        inputs = self._inputs(
+            self._row("dup"), self._row("DUP"), self._row("wrong-position", position_code=self.other_position.code),
+            self._row("type", employment_type_code="UNKNOWN"), self._row("date", hired_on="2026/11/3"),
+            self._row("formula", full_name="=1+1"), self._row("invalid-department", department_code="DOES-NOT-EXIST"),
+            with_extra_column, self._row("blank-name", full_name="   "), self._row(42),
+        )
+        report = preflight_roster_import(**inputs)
+        self.assertIsNone(report["preview_token"])
+        self.assertFalse(report["ok"])
+        self.assertEqual([row["line"] for row in report["rows"]], list(range(2, 12)))
+        for row, message in zip(report["rows"], ["只能出现一次", "只能出现一次", "岗位编码", "用工类型", "YYYY-MM-DD",
+                                                  "含公式", "部门编码", "模板列以外", "员工姓名", "前导零"], strict=True):
+            self.assertEqual(row["status"], "ERROR")
+            self.assertIn(message, row["messages"][0])
+        invalid_files = (
+            self._inputs(self._row("one"), title="错误工作表"),
+            self._inputs(self._row("one"), columns=(*ROSTER_IMPORT_COLUMNS, "other")),
+            self._inputs(),
+            self._inputs(self._row("one"), key="使用文件名不能当作稳定标识.xlsx"),
+            self._inputs(*[self._row(str(index)) for index in range(MAX_ROWS + 1)]),
+        )
+        for invalid in invalid_files:
+            self.assertTrue(preflight_roster_import(**invalid)["file_error"])
+        self.assertFalse(Employee.objects.exists())
+
+    def test_commit_revalidates_catalog_and_rolls_back_employee_assignment_and_number_on_late_error(self):
+        inputs = self._inputs(self._row("first"), self._row("second", department_code="SUP", position_code="CONTROL"))
+        preview = preflight_roster_import(**inputs)
+        self.assertTrue(preview["ok"], preview)
+        token = preview["preview_token"]
+        self.assertTrue(commit_roster_import(**{**inputs, "source_record_key": "other-ledger"}, preview_token=token)["file_error"])
+        changed = self._inputs(self._row("different"))
+        self.assertIn("重新预检", commit_roster_import(**changed, preview_token=token)["file_error"])
+
+        def register(result, facts, assignment, digest, *, source_key, actor_id):
+            if result["source_line_key"] == "SECOND":
+                raise ValidationError("并发更新导致登记失败。")
+            return _register_hire(result, facts, assignment, digest, source_key=source_key, actor_id=actor_id)
+
+        with patch("apps.hr.services.roster_import._register_hire", side_effect=register):
+            failed = commit_roster_import(**inputs, preview_token=token)
+        self.assertFalse(failed["committed"])
+        self.assertEqual(failed["rows"][1]["messages"], ["并发更新导致登记失败。"])
+        self.assertTrue(all("employee_id" not in row for row in failed["rows"]))
+        self.assertFalse(Employee.objects.exists())
+        self.assertFalse(Employment.objects.exists())
+        self.assertFalse(Assignment.objects.exists())
+        self.assertFalse(RosterImportSource.objects.exists())
+        self.position.refresh_from_db()
+        self.assertEqual(self.position.last_employee_sequence, 0)
+
+        Position.objects.filter(pk=self.other_position.pk).update(is_active=False)
+        stale = commit_roster_import(**inputs, preview_token=token)
+        self.assertFalse(stale["committed"])
+        self.assertIn("启用的岗位", stale["rows"][1]["messages"][0])
+        self.assertFalse(Employee.objects.exists())
+
+    @override_settings(ROOT_URLCONF="apps.pm.tests.roster_import_preview_urls", MBOSS_BUSINESS_PREVIEW=True)
+    def test_isolated_http_generated_xlsx_template_preflight_and_atomic_commit(self):
+        path = "/api/preview/roster/import/"
+        configured = settings.DATABASES["default"]["NAME"]
+        with patch("apps.pm.tests.business_preview_urls.PREVIEW_DATABASE", re.compile(re.escape(configured))):
+            template = self.client.get(path + "template/")
+            self.assertEqual(template.status_code, 200)
+            self.assertEqual(template["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            self.assertIn("mboss-roster-v1.xlsx", template["Content-Disposition"])
+            self.assertIn("no-store", template["Cache-Control"])
+            workbook = load_workbook(BytesIO(template.content))
+            sheet = workbook[ROSTER_IMPORT_SHEET]
+            self.assertEqual(tuple(cell.value for cell in sheet[1]), ROSTER_IMPORT_COLUMNS)
+            sheet.append(self._row("first"))
+            output = BytesIO()
+            workbook.save(output)
+            workbook.close()
+            inputs = {"source_record_key": "ledger", "workbook_data": b64encode(output.getvalue()).decode()}
+            preview = self.client.post(path + "preflight/", inputs, content_type="application/json")
+            self.assertEqual(preview.status_code, 200)
+            self.assertIn("no-store", preview["Cache-Control"])
+            self.assertTrue(preview.json()["ok"], preview.json())
+            self.assertFalse(Employee.objects.exists())
+            self.assertEqual(self.client.post(path + "commit/", inputs, content_type="application/json").status_code, 400)
+            payload = {**inputs, "preview_token": preview.json()["preview_token"]}
+            committed = self.client.post(path + "commit/", payload, content_type="application/json")
+            self.assertTrue(committed.json()["committed"], committed.json())
+            self.assertEqual(committed.json()["rows"][0]["employee_no"], "OPS.HOST.0001")
+            self.assertIn("no-store", committed["Cache-Control"])
+            self.assertEqual(self.client.get(path + "template/", REMOTE_ADDR="192.0.2.12").status_code, 404)
+        with patch.dict(settings.DATABASES["default"], NAME="mboss_not_isolated"):
+            self.assertEqual(self.client.post(path + "preflight/", inputs, content_type="application/json").status_code, 404)

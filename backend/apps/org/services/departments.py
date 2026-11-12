@@ -8,6 +8,21 @@ from apps.infra.services.authorization_audit import record_change, record_denial
 from apps.org.models import Department
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import CatalogError
+from apps.rbac.services.policy import PolicyDenied
+
+
+def list_departments(*, actor):
+    """超级控制面按稳定顺序读取最小部门，不开放员工或任职资料。"""
+    current_superuser(actor)
+    return Department.objects.order_by("sort_order", "pk")
+
+
+def get_department(*, actor, department_id):
+    """部门不存在和不可访问统一拒绝，避免通过详情错误区分目标。"""
+    department = list_departments(actor=actor).filter(pk=department_id).first()
+    if department is None:
+        raise PolicyDenied()
+    return department
 
 
 def save_department(*, actor, values, department_id=None):
@@ -30,7 +45,7 @@ def save_department(*, actor, values, department_id=None):
             else:
                 department = Department.objects.filter(pk=department_id).first()
                 if department is None:
-                    raise ValidationError("部门不存在。")
+                    raise PolicyDenied()
             for field, value in values.items():
                 setattr(department, field, value)
             department.full_clean()

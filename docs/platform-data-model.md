@@ -1,6 +1,6 @@
 # 平台数据模型
 
-创建日期：2026-11-06；更新：2026-11-07。范围：平台基座；当前仍为 14 个自有模型及框架 Session。统一授权、受限委派、受控批量及最小组织服务已实现，完整隔离测试 229 项通过；本轮无生产迁移变化，开发库未落表。
+本文于 2026-11-06 建立。2026-11-09 的平台基座包括 17 个自有模型和框架 Session。BASE-10 新增 PrivateFile 与 infra.0003，隔离迁移验证见[私有文件记录](plans/private-files-implementation.md)。本机开发库状态见[本地开发说明](local-development.md)。
 
 模型与服务统一遵守 [权限契约 v1](authorization-contract.md)。统一服务读取当前角色、模块、有效部门及逐记录 Grant，保护授权/委派在共同锁内维护；字段裁剪和安全审计不依赖模型自动执行。真实 HR 记录归属、字段及内部取数矩阵仍需接入前决定。
 
@@ -31,9 +31,12 @@ erDiagram
     Role ||--o{ RoleDelegation : manager_role
     Role ||--o{ RoleDelegation : target_role
     User o|--o{ AuditLog : actor
+    Dictionary ||--o{ DictionaryItem : options
+    User ||--o{ PrivateFile : uploader
+    Department o|--o{ PrivateFile : upload_snapshot
 ```
 
-## 14 个自有实体与实际表名
+## 17 个自有实体与实际表名
 
 遵循 Django 默认表名规则。类名 UserRole 默认生成 rbac_userrole，而不是 rbac_user_role；不为迎合旧文档手动复制另一套表名。
 
@@ -53,8 +56,17 @@ erDiagram
 | rbac.GrantField | rbac_grantfield | grant、FIELD permission、read_state、can_write；读写策略独立 |
 | rbac.RoleDelegation | rbac_roledelegation | manager_role、target_role、can_assign、can_edit；显式委派，不等于拥有敏感数据 |
 | infra.AuditLog | infra_auditlog | actor、actor_label、action、resource_code、target_id、request_id、detail、created_at |
+| infra.Dictionary | infra_dictionary | code 唯一且不可改；name、description、sort_order、is_active、创建/更新时间 |
+| infra.DictionaryItem | infra_dictionaryitem | dictionary 外键 PROTECT；类型内 code 唯一且不可改，name、description、sort_order、is_active、创建/更新时间 |
+| infra.PrivateFile | infra_privatefile | owner_user、department（PROTECT，上传快照）、filename、size_bytes、media_type、唯一 storage_key、sha256、固定 security_level、created_at、expires_at、revoked_at |
 
-表内通用主键为 BIGINT 自增，除审计外包含创建/更新时间。用户名当前作为唯一登录标识，不提前收集手机号或员工薪资。账号当前部门可空；SELF 按资源 owner_user_id 判定，后续员工映射另行设计。
+PrivateFile 不接收客户端归属或磁盘路径；随机存储键、摘要及归属为内部字段。expires_at 是访问到期时间，revoked_at 是逻辑撤销；两者不触发物理删除。文件与审计同事务登记，失败清理本次新建对象；进程崩溃的孤立对象需后续核对策略，不能按过期时间直接删除整个目录。
+
+字典只表示通用枚举，不保存脚本、金额公式、凭证或任意 JSON。服务层禁止移动选项和物理删除；父类型停用后禁止选项写入，停用项仍可管理查看。默认启用、排序 0、说明为空；提交非默认值仍要求对应字段写权。列表按公开 id 稳定分页，不用隐藏 sort_order 推断。业务选项引用须由各模块明确启用与历史追溯规则。
+
+审计查询白名单与字段授权不从 JSON detail 自动生成；detail、actor_id、request_id 始终内部。默认持续保留，无自动清理；历史记录查询不映射到发起人当前部门。
+
+表内通用主键为 BIGINT 自增，除审计和私有文件外包含创建/更新时间。用户名当前作为唯一登录标识，不提前收集手机号或员工薪资。账号当前部门可空；SELF 按资源 owner_user_id 判定，后续员工映射另行设计。
 
 启用 django.contrib.auth、contenttypes 与数据库 Session，会额外产生 auth_group、auth_group_permissions、auth_permission、django_content_type、django_migrations 和 django_session 框架表；没有 auth_user。框架默认权限不作为业务四层权限来源，未将 Group/Permission 自动赋给用户。
 
@@ -80,7 +92,8 @@ erDiagram
 | 已实现认证/账号服务 | 固定会话期限与版本校验、CSRF、持久限流；控制锁内重查身份；受保护凭证/状态/超级标记；最后有效超级账号；成功审计同事务和初始化恢复 |
 | 已实现授权/组织事务 | 角色授权完整替换、委派与受影响成员保护、最小部门改树，成功审计同事务；受控批量先核验全部范围/字段/状态再写入，任一失败回滚 |
 | 已实现统一策略 | 账号/角色/模块当前状态、有效部门链与 SELF、同动作逐记录字段合并、裁剪/脱敏/写字段及查询保护，export/download 独立授权；未知上下文不扩大范围 |
-| 后续业务及基础设施接入 | 真实 HR 归属/字段/状态及子资源矩阵，完整文件、任务和审计查询/保留；不得以通用测试替代真实入口验收 |
+| 已实现字典与审计查询 | 父子独立授权、编码/归属不可变、统一锁与审计回滚；审计白名单投影、明文筛选检查及访问记录 |
+| 后续业务及基础设施接入 | 真实 HR 归属/字段/状态及子资源矩阵，文件、任务及审计归档清理；不得以通用测试替代真实入口验收 |
 
 Django 的 save、objects.create、bulk_create 不会自动调用 full_clean，模型级校验不能声称为数据库保证。现有身份 API 只能经受保护事务服务写入，不提供任意模型写接口；其他模块的跨表条件仍须服务在事务与锁内执行。部门自关联检查不放在引用自增 id 的 MySQL CHECK 中。
 
@@ -97,6 +110,7 @@ User 使用 AbstractBaseUser 管理密码，普通账号不自动获得角色；
 - rbac.0001_initial：角色、模块、资源、目录及授权关系。
 - core.0002_initial：补用户 roles 关联，解开用户和 UserRole 之间的迁移依赖环。
 - infra.0001_initial：审计存储。
+- infra.0002_dictionaries：只新增字典两表、唯一约束和父类型外键，不修改或清洗已有审计记录。
 - rbac.0002_validate_catalog_identifiers：记录模块、资源、权限 code/key 的严格验证器；sqlmigrate 确认四项均为 no-op，不改变物理列。
 - rbac.0003_resource_definition：增加 Resource.definition 非空 JSON 列，默认空对象；已有权限但缺少摘要时，普通同步拒绝自动认领。
 - core.0003_login_bucket：新增 HMAC 登录/当前密码验证计数；sessions.0001_initial 由 Django 提供，新增服务端会话表。

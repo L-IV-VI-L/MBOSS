@@ -8,6 +8,8 @@ from rest_framework import exceptions
 from rest_framework.response import Response
 
 from apps.core.api.views import IdentityAPIView
+from apps.core.permissions import ReadySuperuser
+from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_denial
 from apps.rbac.services.policy import PolicyDenied, for_user
 from apps.rbac.services.registry import get_catalog
@@ -52,3 +54,20 @@ class ResourceAPIView(AuthorizationAPIView):
         self.policy = for_user(request.user, catalog=self.get_catalog())
         self.policy.require_action(self.resource_code, action)
         self.action = action
+
+
+class ManagementAPIView(AuthorizationAPIView):
+    """管理写入口只完成身份/查询白名单检查，授权必须由对应事务服务执行。"""
+
+    paginated = False
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        for_user(request.user).current_user()
+        validate_query(request, ("page", "page_size") if self.paginated and request.method == "GET" else ())
+
+
+class ControlAPIView(ManagementAPIView):
+    """契约明确的超级控制面；不作为业务资源的超级绕过基类。"""
+
+    permission_classes = [ReadySuperuser]

@@ -1,0 +1,19 @@
+<script setup lang="ts">
+/** 统一线性图标；与文字共同使用时为装饰内容，不重复朗读。 */
+defineProps<{ name: string }>()
+const paths: Record<string, string> = {
+  home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
+  accounts: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  roles: 'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7ZM8 12l3 3 5-6',
+  departments: 'M9 3h6v5H9ZM3 16h6v5H3ZM15 16h6v5h-6ZM12 8v4M6 16v-4h12v4',
+  modules: 'M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z',
+  lock: 'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4ZM12 14v3',
+  arrow: 'M5 12h14M13 6l6 6-6 6',
+  check: 'm5 12 4 4L19 6',
+  chevron: 'm9 5 7 7-7 7',
+}
+</script>
+
+<template>
+  <svg class="ui-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path :d="paths[name] || paths.modules" /></svg>
+</template>

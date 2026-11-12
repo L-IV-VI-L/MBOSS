@@ -1,0 +1,61 @@
+"""超级控制面的只读查询，不把授权编辑能力转成普通管理员的目录读取权。"""
+
+from apps.core.models import User
+from apps.core.services.guards import current_superuser
+from apps.rbac.models import Module, Permission, Role, RoleDelegation
+from apps.rbac.services.policy import PolicyDenied
+
+
+def roles(*, actor):
+    """读取当前超级身份后返回稳定排序的角色；分页和显式字段输出由 API 完成。"""
+    current_superuser(actor)
+    return Role.objects.order_by("pk")
+
+
+def role(*, actor, role_id):
+    """控制面不存在的目标也使用统一拒绝，不能通过错误正文探测目标。"""
+    result = roles(actor=actor).filter(pk=role_id).first()
+    if result is None:
+        raise PolicyDenied()
+    return result
+
+
+def authorizations(*, actor, role_id):
+    """返回一个角色完整配置，不返回声明回调、SQL、密码或业务数据。"""
+    target = role(actor=actor, role_id=role_id)
+    grants = target.grants.select_related("permission").prefetch_related("departments", "fields__permission").order_by("pk")
+    return {
+        "menus": list(target.rolemenu_set.order_by("permission__code").values_list("permission__code", flat=True)),
+        "grants": [
+            {"action": grant.permission.code, "scope": grant.scope,
+             "departments": sorted(item.department_id for item in grant.departments.all()),
+             "fields": [{"code": item.permission.code, "read_state": item.read_state, "can_write": item.can_write}
+                        for item in sorted(grant.fields.all(), key=lambda item: item.permission.code)]}
+            for grant in grants
+        ],
+    }
+
+
+def members(*, actor, role_id):
+    """成员清单只对超级控制面开放，普通成员写入不隐含账号读取权。"""
+    target = role(actor=actor, role_id=role_id)
+    return User.objects.filter(roles=target).order_by("pk")
+
+
+def delegations(*, actor, role_id):
+    """超级身份可查看指定管理角色的委派配置，包括停用角色以便回收。"""
+    target = role(actor=actor, role_id=role_id)
+    return RoleDelegation.objects.filter(manager_role=target).order_by("pk")
+
+
+def modules(*, actor):
+    """控制面列出已发布模块及开关，不暴露内部串行锁模块。"""
+    from apps.rbac.services.control import CONTROL_MODULE
+    current_superuser(actor)
+    return Module.objects.exclude(code=CONTROL_MODULE).order_by("code")
+
+
+def permissions(*, actor):
+    """只读已发布的权限目录；关闭模块的配置仍可由超级控制面维护。"""
+    current_superuser(actor)
+    return Permission.objects.select_related("resource").order_by("code")

@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 def record_change(*, actor, action, target=None, count=1, resource=""):
     """成功事件依赖调用方事务，只保存操作/目标和条数，不接受变更全文。"""
-    if action not in {"role.create", "role.update", "role.authorize", "role.delegate", "role.assign", "department.update", "policy.write"}:
+    if action not in {"role.create", "role.update", "role.authorize", "role.delegate", "role.assign", "department.update", "policy.write", "dictionary.create", "dictionary.update", "file.create", "file.revoke"}:
         raise ValueError("不支持的授权事件。")
     event = AuditLog(
         actor=actor, actor_label=actor.display_name or actor.username, action=action,

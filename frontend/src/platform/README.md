@@ -1,0 +1,19 @@
+# 平台前端
+
+布局、页面与组件交互遵循[统一 UI 设计规范](../../../docs/ui-design-spec.md)，复用共享主题，不按模块建立独立视觉规则。
+
+- [api.ts](api.ts)：同源 JSON、原始文件上传、二进制附件下载共用 CSRF 和固定错误处理；下载名来自 download 响应，不借用列表文件名，临时 Blob URL 使用后释放；写入不自动重放。
+- [session.ts](session.ts)：本人身份、后端控制面能力和当前菜单，全部只驻留内存。
+- [router.ts](router.ts)：登录、强制改密、控制面交互守卫；不是授权实现。
+- [usePage.ts](usePage.ts)：分页加载、错误清空和过期响应隔离。
+- [useResourcePage.ts](useResourcePage.ts)：字典/审计/文件分页及服务端能力提示，重新激活重读、清空旧数据并隔离过期响应。
+- [resourceMenus.ts](resourceMenus.ts)：已接入菜单的固定路由映射，导航与工作台共用。
+- [AppShell.vue](AppShell.vue)：响应式布局和后端能力控制的导航。
+- [RoleEditor.vue](RoleEditor.vue)：角色元信息、保护标记、完整授权、成员及委派。
+- [DelegatedRoleEditor.vue](DelegatedRoleEditor.vue)：普通委派的受限详情、获准元信息及成员维护；未保存确认、逐页读取和撤权清理。
+- [DictionaryEditor.vue](DictionaryEditor.vue)：字典字段授权、稳定编码、未保存确认及状态修改确认；只提交获准字段。
+- [pages/](pages/README.md)：各功能页面。
+
+依赖[统一权限契约 v1](../../../docs/authorization-contract.md)和[API 规范](../../../docs/api-conventions.md)。身份只从 Session 取得，控制面入口来自后端 capabilities；不读角色中文名推断权限。普通账号显示本人工作台和后端菜单，不读取超级目录。
+
+完整角色配置仅供后端允许的平台控制面使用；普通委派使用独立受限端点，读权与写权不互推。业务菜单按后端返回展示，仅为已接入的稳定菜单编码生成白名单路由；未接入的页面明确标注，不链接到任意后端提供地址。生产同源路由及 HTTPS 由部署阶段配置。

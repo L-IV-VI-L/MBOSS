@@ -11,7 +11,7 @@ from django.views.decorators.debug import sensitive_variables
 from rest_framework import exceptions, permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.pagination import PageNumberPagination
+from apps.infra.api.pagination import APIPagination
 
 from apps.core.api.serializers import (
     AccountOutput, CreateAccountInput, IdentityOutput, LoginInput, OwnPasswordInput,
@@ -33,7 +33,7 @@ def csrf_failure(request, reason=""):
 
 
 class IdentityAPIView(APIView):
-    """认证专用错误转换；通用 API 规范仍在 BASE-03 独立建设。"""
+    """认证审计和会话错误转换；公共协议统一最终安全错误响应。"""
 
     permission_classes = [permissions.IsAuthenticated]
     audit_action = None
@@ -100,6 +100,13 @@ class MeView(IdentityAPIView):
         return Response(IdentityOutput(request.user).data)
 
 
+class CapabilitiesView(IdentityAPIView):
+    """前端读取后端当前入口能力，写入时服务仍重新执行完整检查。"""
+
+    def get(self, request):
+        return Response(sessions.current_capabilities(request.user))
+
+
 class LogoutView(IdentityAPIView):
     """撤销当前会话，不接收目标账号 id。"""
 
@@ -127,7 +134,7 @@ class AccountControlView(IdentityAPIView):
     permission_classes = [ReadySuperuser]
 
 
-class AccountPagination(PageNumberPagination):
+class AccountPagination(APIPagination):
     """控制面列表显式分页，不用截断结果隐藏剩余账号。"""
 
     page_size = 50

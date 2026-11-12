@@ -1,3 +1,5 @@
+"""生产配置仅取进程环境；HTTPS 前置入口、回环 Waitress 和独立运行目录。"""
+
 import os
 from django.core.exceptions import ImproperlyConfigured
 from .base import *  # noqa: F403
@@ -15,8 +17,27 @@ MEDIA_ROOT = MBOSS_RUNTIME_ROOT / "uploads"
 MBOSS_EXPORT_ROOT = MBOSS_RUNTIME_ROOT / "exports"
 MBOSS_LOG_ROOT = MBOSS_RUNTIME_ROOT / "logs"
 STATIC_ROOT = MBOSS_RUNTIME_ROOT / "static"
+MBOSS_PRIVATE_FILE_ROOT = MEDIA_ROOT / "private-files"
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
 SECURE_CONTENT_TYPE_NOSNIFF = True
 X_FRAME_OPTIONS = "DENY"
-# HTTPS 终止位置尚待服务器部署方案确认，不预设代理信任头。
+# 首版进程只接受本机 HTTPS 前置入口；不信任 X-Forwarded-* 或 Forwarded。
+SECURE_SSL_REDIRECT = True
+SECURE_HSTS_SECONDS = 3600
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+SECURE_HSTS_PRELOAD = False
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"safe": {"()": "config.logging.OperationalFormatter"}},
+    "handlers": {
+        "console": {"class": "logging.StreamHandler", "formatter": "safe"},
+        "file": {"class": "logging.handlers.RotatingFileHandler", "formatter": "safe",
+                 "filename": str(MBOSS_LOG_ROOT / "application.log"), "maxBytes": 5 * 1024 * 1024,
+                 "backupCount": 5, "encoding": "utf-8", "delay": True},
+    },
+    # 日志轮转限定单服务进程，不支持多个进程同时写此文件。
+    "root": {"handlers": ["console", "file"], "level": "INFO"},
+    "loggers": {"django.server": {"handlers": ["console", "file"], "level": "INFO", "propagate": False}},
+}

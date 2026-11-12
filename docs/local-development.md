@@ -1,6 +1,6 @@
 # 本地开发环境
 
-项目目录：E:\MBOSS。当前已完成工具环境、Django 平台骨架和空开发数据库；尚未创建业务表。后端启动及测试见 backend/README.md。
+项目目录：E:\MBOSS。2026-11-09 按用户要求初始化本机开发库，应用平台迁移、发布权限目录，并通过受控命令创建持久超级账号 admin。首次登录必须改密。项目与 HR 阶段交付和迁移状态见[实施归档](plans/pm-hr-implementation.md)。后端启动及测试见 backend/README.md。
 
 ## 已安装版本
 
@@ -17,7 +17,26 @@
 | openpyxl | 3.1.5 |
 | python-dotenv | 1.2.4 |
 
-完整后端依赖及 SHA-256 哈希见 backend/requirements.lock.txt。前端尚未创建，Vue、组件库和 Vite 的具体补丁号将在前端初始化时锁定。
+完整后端依赖及 SHA-256 哈希见 backend/requirements.lock.txt。前端已初始化，精确版本及完整依赖树见 frontend/package.json 和 frontend/package-lock.json；日常使用 npm ci，版本及验证见[前端实施记录](plans/frontend-foundation-implementation.md)。
+
+前端启动：启用项目 Node 环境后在 frontend 执行 npm ci、npm run dev，默认访问 http://127.0.0.1:5173 。开发代理连接本机 8000 端口 Django，后端另行启动。本次 5173 已被占用，持久账号入口使用 http://127.0.0.1:5174 ，通过命令行显式选择端口，不修改 Vite 默认值。admin 使用首次改密后的密码持续登录，重启不重置密码或数据。隔离浏览器联验仍使用随机测试库，不替换该账号，详见[前端说明](../frontend/README.md)。
+
+当前持久环境分别在两个 PowerShell 会话启动，不重复执行初始化命令：
+
+```powershell
+Set-Location E:\MBOSS
+& .\backend\.venv\Scripts\python.exe -B backend/manage.py runserver 127.0.0.1:8000 --noreload --settings config.settings.dev
+```
+
+```powershell
+Set-Location E:\MBOSS\frontend
+$env:MBOSS_API_TARGET = 'http://127.0.0.1:8000'
+& ..\.tools\node-v24.22.2-win-x64\node.exe node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort
+```
+
+这两条命令直接使用锁定工具，不依赖 PowerShell 脚本执行策略。浏览器访问上述 5174 地址；关闭页面不会删除账号或数据。超级身份不自动授予公共资源权限，模块启用与角色授权仍需按[使用指南](platform-user-guide.md)配置。
+
+验证生产配置时使用[本机部署流程](local-deployment.md)：先构建独立清单包，再执行 --deployment --release 模式。它使用回环 HTTPS、真实 Waitress、随机库/临时文件和新库恢复，不复用开发账号或初始化开发库，也不把开发 runserver 当成生产服务。
 
 ## 每次开发
 
@@ -42,6 +61,10 @@ cd E:\MBOSS
 ```
 
 ## 数据库与本地凭证
+
+工资、绩效结果和个人成本的金额与敏感快照采用认证加密。运行环境配置 `MBOSS_PAYROLL_ACTIVE_KEY` 作为当前密钥版本，`MBOSS_PAYROLL_KEYS` 为版本名到标准 Base64 编码的 32 字节密钥的 JSON 映射。读取旧记录需要保留对应版本密钥。缺失、失效或不匹配的密钥会拒绝读写。隔离测试脚本为每个随机库生成临时密钥。
+
+员工联系方式和证件号码沿用上述版本化加密配置。证件查重另用 `MBOSS_HR_IDENTITY_LOOKUP_KEY`，使用标准 Base64 编码的独立 32 字节密钥。同一个库需保留稳定的查重密钥。变更该密钥需与既有摘要重建和查重校验一起进行。隔离测试为每个随机库生成独立密钥。
 
 开发实例只监听 127.0.0.1:3307，数据库 mboss_dev，应用账号只拥有该库权限。现有 MySQL80 服务仍在 3306，未升级或修改。
 
@@ -71,4 +94,4 @@ uv pip sync backend/requirements.lock.txt --python backend/.venv/Scripts/python.
 - MySQL：https://dev.mysql.com/downloads/mysql/8.4.html?os=3 ，ZIP 包与官网 MD5 值比对通过。
 - 后端依赖：安装时强制验证锁定文件中的 SHA-256。
 
-验证结果：环境检查通过；目标 Python 3.13 下金额工具 29 项测试通过；数据库启停与连接已验证。原始建表 SQL 尚未执行，待通过 Django migration 落地。
+早期环境验证：环境检查、目标 Python 3.13 下金额工具 29 项测试、数据库启停与连接已通过。2026-11-09 后续按用户要求通过 Django migration 初始化本机开发库，未执行归档建表 SQL；受控 admin 初始化、真实 HTTP 登录、强制改密标志与退出已核对。

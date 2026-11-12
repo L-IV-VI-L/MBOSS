@@ -1,0 +1,12 @@
+# 项目管理测试
+
+- `test_schema.py` 检查隔离 MySQL 库迁移后的项目表、列、外键和约束，并验证项目接口在权限统一接入前未挂载。
+- `test_projects.py` 检查建档、重试防重、事务回滚及并发取号。
+- `test_operations.py` 检查人员角色、实播参与及月度经营来源版本。
+- `test_business_days.py` 检查跨日实播冲突、无实播确认和撤销历史、零值月度汇总完整性及来源失效后的月报重查。
+- `test_scheduling.py`、`test_metrics.py` 检查跨日班次、发布快照、经营区间及个人 GSV 来源。
+- `test_violations.py`、`test_finance_inputs.py` 检查违规事实、责任、财务来源和更正版本。
+- `test_business_workflow.py` 使用合成数据联验 PM 建档与 HR 方案确认。
+- `test_business_preview.py` 核对隔离预览的随机库、回环、CSRF 和请求边界。
+- `business_browser.py` 由 `--business-browser` 或 `--business-preview` 显式启动，使用测试 URL 配置连接已构建的业务页面和实际服务。
+- 从仓库根目录运行 `python scripts/verify_models.py` 执行隔离验证。

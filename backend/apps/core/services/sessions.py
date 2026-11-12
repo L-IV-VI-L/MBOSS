@@ -30,6 +30,12 @@ class LoginRejected(Exception):
         super().__init__("认证操作暂时受限，请稍后重试。" if wait else "登录名或密码不正确。")
 
 
+def current_capabilities(actor):
+    """返回本人当前控制面入口能力，不返回角色或业务授权，不作为写入凭证。"""
+    current = current_identity(actor)
+    return {"platform_control": bool(current.is_superuser and not current.must_change_password)}
+
+
 def _stamp_session(request, user):
     """只存认证版本和固定截止时间，不把角色或部门快照写进会话。"""
     deadline = timezone.now() + timedelta(seconds=settings.SESSION_COOKIE_AGE)

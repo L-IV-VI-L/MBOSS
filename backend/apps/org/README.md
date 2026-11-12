@@ -8,4 +8,5 @@
 - apps.py：Django 应用配置。
 - migrations/：数据库结构迁移。
 - [services/](services/README.md)：超级控制面修改部门，共同控制锁、父链检查及同事务审计。
+- [api/](api/README.md)：超级控制面列表、详情、新增和修改；白名单、公共分页及真实 Session/CSRF 接入。
 - tests/：本应用测试。

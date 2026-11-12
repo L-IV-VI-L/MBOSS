@@ -9,14 +9,14 @@ class PlatformMigrationSchemaTests(TestCase):
     """补足静态迁移检查，避免把 ORM 定义误当作已生成的数据库结构。"""
 
     def test_platform_columns_and_foreign_keys_match_migrated_schema(self):
-        """核对 14 个自有表和新增框架会话表，防止认证存储漏迁移。"""
+        """核对 17 个自有表及框架会话表，包含新增私有文件实体。"""
         models = [
             model
             for label in ("core", "org", "rbac", "infra")
             for model in apps.get_app_config(label).get_models()
         ]
         # 增加平台实体时需重新评审本清单，不把框架附属表误计为自有实体。
-        self.assertEqual(len(models), 14)
+        self.assertEqual(len(models), 17)
         with connection.cursor() as cursor:
             tables = set(connection.introspection.table_names(cursor))
             self.assertIn("core_user", tables)

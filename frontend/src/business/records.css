@@ -1,0 +1,58 @@
+/* 业务表单统一采用现有主题，并保持下拉和录入控件的对齐。 */
+.business-panel {
+  min-width: 0;
+  margin-top: 12px;
+  padding: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.business-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+.business-row .ant-form-item { margin-bottom: 0; min-width: 136px; max-width: 320px; flex: 1 1 160px; }
+.business-row .ant-select { width: 100%; }
+.business-row .ant-form-item-label { padding-bottom: 4px; }
+.business-row .ant-form-item-label > label,
+.business-dialog .ant-form-item-label > label { color: var(--ink); font-weight: 550; }
+.business-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.business-grid .ant-select { width: 100%; }
+.business-alert { margin: 12px 0; }
+.business-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.business-table .ant-table-wrapper { overflow: auto; }
+.business-table .ant-table-thead > tr > th { background: var(--canvas); color: var(--ink); font-weight: 600; }
+.business-table .ant-table-tbody { font-variant-numeric: tabular-nums; }
+.business-table .ant-table-cell { overflow-wrap: anywhere; }
+.business-table .ant-table-empty .ant-table-placeholder > td { padding-block: 28px; color: var(--muted); }
+.business-table .ant-tabs-nav { margin-bottom: 16px; }
+.business-list { display: grid; gap: 8px; padding-left: 0; list-style: none; }
+.business-list > li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.business-person { display: flex; align-items: end; gap: 8px; margin-bottom: 8px; }
+.business-person .ant-form-item { flex: 1; min-width: 0; margin: 0; }
+.business-person .ant-select { width: 100%; }
+.business-dialog .ant-modal-title { color: var(--ink); font-size: 18px; font-weight: 650; }
+.business-dialog .ant-modal-header { margin-bottom: 16px; }
+.business-dialog .ant-form-item-explain-error { overflow-wrap: anywhere; }
+.business-dialog .ant-input:not(:disabled, [readonly]),
+.business-dialog .ant-input-affix-wrapper:not(.ant-input-affix-wrapper-disabled) { background: var(--canvas); }
+.business-dialog .ant-modal-footer { padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 600px) {
+  .business-panel { padding: 16px; }
+  .business-row .ant-form-item { max-width: none; }
+  .business-row .ant-btn, .business-actions > .ant-btn { min-height: 44px; }
+  .business-grid { grid-template-columns: minmax(0, 1fr); }
+  .business-person { flex-wrap: wrap; }
+  /* 长表单的正文独立滚动，关闭、取消和保存可在手机视口内直接找到。 */
+  .business-dialog .ant-modal { top: 12px; max-width: calc(100vw - 24px); margin: 0 auto; padding-bottom: 0; }
+  .business-dialog .ant-modal-content {
+    display: flex; flex-direction: column; max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); padding: 16px;
+  }
+  .business-dialog .ant-modal-header { flex-shrink: 0; padding-inline-end: 32px; }
+  .business-dialog .ant-modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .business-dialog .ant-modal-footer { flex-shrink: 0; }
+  .business-dialog .ant-modal-footer .ant-btn { min-height: 44px; }
+  .business-dialog .ant-input, .business-dialog .ant-select-selection-search-input { font-size: 16px; }
+}
