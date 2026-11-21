@@ -1,0 +1,25 @@
+/** 真实隔离库中的月 ROI 两段样本，经正式页面核对并确认。 */
+import { expect, test } from '@playwright/test'
+
+test('HR 正式工作台从两段归因确认整月绩效', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByRole('textbox', { name: '登录名', exact: true }).fill('browser_admin')
+  await page.getByLabel('密码', { exact: true }).fill(process.env.MBOSS_E2E_ADMIN_PASSWORD!)
+  const login = page.waitForResponse(r => r.url().endsWith('/api/core/auth/login/') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  expect((await login).ok()).toBeTruthy()
+  await page.goto('/hr/monthly-roi')
+  await expect(page.getByRole('heading', {name:'整月绩效核对'})).toBeVisible()
+  await page.getByLabel('业务月').fill('2026-11')
+  await page.getByLabel('直播间成员').selectOption({label:'测试主播 · 测试直播间 · 主播'})
+  await expect(page.getByRole('region', {name:'实际参与与归因明细'})).toContainText('第 1 版')
+  await expect(page.getByText('2.25', {exact:true})).toBeVisible()
+  const post = page.waitForResponse(r => r.url().endsWith('/confirm/') && r.request().method() === 'POST')
+  await page.getByRole('button', {name:'确认整月绩效'}).click()
+  expect((await post).status()).toBe(204)
+  await expect(page.getByText('整月绩效已确认。', {exact:true})).toBeVisible()
+  await page.getByText('已采用的版本', {exact:true}).click()
+  await expect(page.getByText(/绩效结果 #\d+ · 已确认/)).toBeVisible()
+  await page.setViewportSize({width:375, height:760})
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy()
+})

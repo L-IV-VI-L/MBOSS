@@ -48,8 +48,13 @@ const panel = ref<HTMLElement>()
 const compact = ref(false)
 let panelObserver:ResizeObserver | undefined
 const allowed = ref<string[]>([]), createAllowed = ref(false)
+const measurementFields: Record<string,string[]> = {
+  'pm.reading.menu.manage':['gmv','ad_spend','gsv'],
+  'pm.live_interval.menu.manage':['gmv','ad_spend'],
+  'pm.attribution.menu.manage':['personal_gsv','personal_ad_spend'],
+}
 const canCreate = computed(() => createAllowed.value && props.resource.fields.length > 0 && props.resource.fields.filter(k=>!props.resource.optional.includes(k)).every(k=>allowed.value.includes(k))
-  && (props.resource.menu !== 'pm.reading.menu.manage' || ['gmv','ad_spend','gsv'].some(key=>allowed.value.includes(key)))
+  && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
 const detail = ref<Row>(), detailOpen = ref(false), detailError = ref(''), detailBusy = ref(false)
@@ -135,10 +140,13 @@ async function load(target = page.value) {
 }
 
 function choiceLabel(r:Row, id:number) {
-  const name = r.name ?? r.full_name ?? r.financial_record_key
+  if (r.settlement_no) return r.settlement_no + ' · ' + display('business_period_month', r.business_period_month) + ' · #' + id
+  const name = r.name ?? r.full_name ?? r.employee_name ?? r.financial_record_key
   const code = r.code ?? r.employee_no ?? r.client_code ?? r.project_code ?? r.room_code
   if (name) return code ? name + ' · ' + code : name + ' · #' + id
   if (r.project_id && r.room_id) return '项目 #' + r.project_id + ' · 直播间 #' + r.room_id + ' · 绑定 #' + id
+  if (r.actual_start_at || r.interval_start_at || r.joined_at) return '#' + id + ' · ' + formatDateTime(r.actual_start_at || r.interval_start_at || r.joined_at)
+  if (r.employee_id && r.role_code) return '员工 #' + r.employee_id + ' · ' + display('role_code',r.role_code) + ' · 成员 #' + id
   return code ?? '#' + id
 }
 async function loadChoices() {
@@ -152,10 +160,12 @@ async function loadChoices() {
       const resource = businessResources.find(r=>r.path === path)
       if (!resource || !session.menus.some(m=>m.code === resource.menu)) return
       try {
-        const items = await allPages<Row>(resource.api)
+        const first = path === '/finance/income'
+          ? await request<ApiPage<Row>>(resource.api + '?current=1&page_size=100') : undefined
+        const items = await allPages<Row>(resource.api, first)
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
-          const id = row[resource.identity ?? 'id']
+          const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
           seen.add(id); return [{ value:id, label:choiceLabel(row,id) }]
         })
@@ -218,7 +228,8 @@ function payload() {
       })
     } else data[field] = cleaned(field,value)
   }
-  if (action.value === 'create' && props.resource.menu === 'pm.reading.menu.manage' && !['gmv','ad_spend','gsv'].some(field=>Object.hasOwn(data,field))) {
+  const measurements = measurementFields[props.resource.menu]
+  if (action.value === 'create' && measurements && !measurements.some(field=>Object.hasOwn(data,field))) {
     throw new Error('请至少填写一项获准录入的经营数据。')
   }
   if (props.resource.system === 'finance') {
@@ -244,12 +255,18 @@ async function submit() {
     if (isPosition && Number.isSafeInteger(data.department_id)) positionGroups.value?.expand(data.department_id)
   } catch (reason) { formError.value=errorMessage(reason) } finally { saving.value=false }
 }
-async function showDetail(row:Row) {
+const sourceParent = ref<number>()
+async function showDetail(row:Row, sourceLine?:number) {
+  sourceParent.value = sourceLine === undefined ? undefined : row.id
   const token=++detailGeneration
   detail.value=undefined;detailError.value='';detailOpen.value=true;detailBusy.value=true
   try {
-    const query = isReceivable && asOf.value ? '?' + new URLSearchParams({ as_of: asOf.value }) : ''
-    const result=await request<Row>(props.resource.api + row.id + '/' + query)
+    const params = new URLSearchParams()
+    if (isReceivable && asOf.value) params.set('as_of', asOf.value)
+    if (props.resource.menu === 'finance.reconciliation.menu.list' && periodMonth.value) params.set('period_month', periodMonth.value)
+    const query = params.size ? '?' + params : ''
+    const suffix = sourceLine === undefined ? '' : 'sources/' + sourceLine + '/'
+    const result=await request<Row>(props.resource.api + row.id + '/' + suffix + query)
     if (detailGeneration===token) detail.value=result
   } catch (reason) { if (detailGeneration===token) detailError.value=errorMessage(reason) }
   finally { if (detailGeneration===token) detailBusy.value=false }
@@ -258,7 +275,7 @@ function tableColumns(entries:Row[]) {
   const keys = new Set(entries.flatMap(e=>Object.keys(e)))
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','sections'])
+const internalFields = new Set(['actions','action_fields','action_version','sections','source_title'])
 const detailLabel = (key:string) => actions.detail?.labels?.[key] ?? fieldLabel(key)
 function detailValue(key:string,value:unknown) {
   if(value && typeof value==='object') return JSON.stringify(value,null,2)
@@ -324,7 +341,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-form>
   </a-modal>
-  <a-drawer :open="detailOpen" :title="resource.name+'详情'" :width="'min(720px, 100vw)'" @close="detailOpen=false">
+  <a-drawer :open="detailOpen" :title="detail?.source_title ?? (resource.name+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
+    <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
       <dl class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
@@ -332,7 +350,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h3>{{ section.title }}</h3>
         <a-table v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">
           <template #bodyCell="{column,record}">
-            <details v-if="column.key==='snapshot' && record.snapshot"><summary>查看当时单据</summary>
+            <a-button v-if="resource.menu==='pm.month_result.menu.manage' && column.key==='open_source' && Number.isSafeInteger(record.open_source) && detail && Number.isSafeInteger(detail.id)" type="link"
+              @click="showDetail(detail,record.open_source)">打开原始依据</a-button>
+            <a-button v-else-if="resource.menu==='pm.month_result.menu.manage' && section.title==='历次确认版本' && column.key==='revision_no' && Number.isSafeInteger(record.id)" type="link"
+              :aria-label="'查看月结版本 '+record.revision_no" @click="showDetail(record)">查看版本 {{record.revision_no}}</a-button>
+            <details v-else-if="column.key==='snapshot' && record.snapshot"><summary>查看当时单据</summary>
               <dl class="record-fields"><template v-for="(value,key) in record.snapshot" :key="key">
                 <dt v-if="key!=='lines'">{{ detailLabel(String(key)) }}</dt><dd v-if="key!=='lines'">{{ detailValue(String(key),value) }}</dd>
               </template></dl>

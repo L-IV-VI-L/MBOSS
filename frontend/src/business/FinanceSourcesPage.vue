@@ -117,6 +117,7 @@ const formFields = computed<Field[]>(() => {
     }
     case 'monthly-inputs':
       fields = [project, period,
+        { key: 'source_line_key', label: '原财务单据行号（仅逐行核对时填写）', type: 'text' },
         { key: 'expected_collection_on', label: '预计回款日', type: 'date' },
         { key: 'project_penalty', label: '项目扣罚（元）', type: 'amount' },
         { key: 'base_cost', label: '基础成本（元）', type: 'amount' },
@@ -198,7 +199,7 @@ function choose(key: string, value: Value) {
 
 function canEdit(field: Field) {
   if (!editing.value) return true
-  if (['source_record_key', 'violation_id', 'feedback_kind_code', 'financial_record_key'].includes(field.key)) return false
+  if (['source_record_key', 'source_line_key', 'violation_id', 'feedback_kind_code', 'financial_record_key'].includes(field.key)) return false
   if (field.key === 'project_id') return active.value === 'expenses'
   return !(active.value === 'monthly-inputs' && field.key === 'period_month')
 }

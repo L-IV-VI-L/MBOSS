@@ -9,7 +9,7 @@ from rest_framework.response import Response
 from apps.finance.declaration import AR_CREATE, CASH_CREATE, EXPENSE_CREATE, LINE_KEYS
 from apps.finance.commands import APPROVAL, RULES
 from apps.finance.models import FinancialAction, Receivable, Reimbursement
-from apps.finance.services import maintenance
+from apps.finance.services import maintenance, payments
 from apps.finance.services import receivables as ar
 from apps.finance.services.reimbursements import record_reimbursement
 from apps.hr.models import Assignment
@@ -18,7 +18,7 @@ from apps.infra.services.authorization_audit import record_change
 from apps.org.models import Department
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import Project
-from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
+from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback, with_current_settlement_feedback
 from apps.pm.services.metrics import _digest
 from apps.pm.services.operations import _required_text
 from apps.rbac.api.base import ResourceAPIView
@@ -93,7 +93,7 @@ class FinanceRows(ResourceAPIView):
                         if action == "edit" and self.model is Reimbursement:
                             keys += tuple("line_" + k for k in LINE_KEYS)
                         writable = self.policy.object_write_fields(self.resource_code, action, row, keys)
-                        if set(rule.fields) - set(writable) or action == "edit" and set(keys) - set(writable):
+                        if set(rule.fields) - set(writable) or (action == "edit" and self.model is Reimbursement and set(keys) - set(writable)):
                             continue
                         result["action_fields"][action] = writable
                 elif action in ("allocate", "reverse"):
@@ -146,17 +146,28 @@ class FinanceRows(ResourceAPIView):
         return Response(status=204)
 
 
+def check_settlement_link(policy, project_id, identifier):
+    """仅接受该项目当前确认且经办人可核对单号的结算版本。"""
+    valid = with_current_settlement_feedback(SettlementFeedback.objects.filter(project_id=project_id, feedback_kind_code="SETTLEMENT"))
+    source = policy.scope("finance.income", "view").get(valid, _positive_key(identifier))
+    states = policy.read_fields("finance.income", "view", source)
+    if any(states[key] != "PLAIN" for key in ("settlement_no", "status_code")):
+        raise PolicyDenied("field")
+
+
 class Receivables(FinanceRows):
     model = Receivable
     resource_code = "finance.receivable"
-    create_keys = AR_CREATE
-    read_keys = ("id", *AR_CREATE, "status_code")
+    create_keys = (*AR_CREATE, "settlement_feedback_id")
+    read_keys = ("id", *create_keys, "status_code")
     commands = ("confirm", "allocate", "reverse", *RULES[resource_code])
 
     def create_record(self, request):
-        fields = _data(request, (*AR_CREATE, "request_key"))
+        fields = _data(request, (*AR_CREATE, "request_key"), ("settlement_feedback_id",))
         project = _project(fields["project_id"])
-        self.authorize_create(project.department_id, AR_CREATE)
+        self.authorize_create(project.department_id, fields.keys() - {"request_key"})
+        if "settlement_feedback_id" in fields:
+            check_settlement_link(self.policy, project.pk, fields["settlement_feedback_id"])
         for name in ("recognized_on", "due_on"):
             fields[name] = _date(fields[name])
         return ar.record_receivable(**fields, actor_id=request.user.pk)
@@ -250,23 +261,45 @@ class Reimbursements(FinanceRows):
 
     def detail(self, row):
         result = self.present(row)
-        if self.policy.read_fields(self.resource_code, "view", row)["lines"] == "PLAIN":
+        states = self.policy.read_fields(self.resource_code, "view", row)
+        if states["lines"] == "PLAIN":
             result["lines"] = []
             for line in row.lines.select_related("project").order_by("line_no"):
                 values = {"line_" + k: getattr(line, k) for k in LINE_KEYS}
+                line_number_visible = states["approved_line_no"] == "PLAIN"
                 if line.project_id is not None and line.project.department_id != row.department_id:
                     # 跨部门明细同时受单据与项目两处归属限制，以免经报销行读取范围外项目。
                     owner = Ownership(department_id=line.project.department_id)
                     try:
-                        states = self.policy.read_fields(self.resource_code, "view", owner)
+                        project_states = self.policy.read_fields(self.resource_code, "view", owner)
                     except PolicyDenied:
                         continue
-                    if states["lines"] != "PLAIN":
+                    if project_states["lines"] != "PLAIN":
                         continue
-                    values = {k: v for k, v in values.items() if states[k] == "PLAIN"}
+                    line_number_visible = line_number_visible and project_states["approved_line_no"] == "PLAIN"
+                    values = {k: v for k, v in values.items() if project_states[k] == "PLAIN"}
                 visible = self.policy.project(self.resource_code, "view", row, values)
                 result["lines"].append({k.removeprefix("line_"): v for k, v in visible.items()})
-        states = self.policy.read_fields(self.resource_code,"view",row)
+                if line_number_visible:
+                    result["lines"][-1]["approved_line_no"] = line.line_no
+        if states["payment_history"] == "PLAIN":
+            result["payment_history"] = []
+            for payment in payments.payment_rows(row).select_related("approval","expense_input","allocation").order_by("pk"):
+                projects = payments.target_projects(payment)
+                if not _full_expense_access(self.policy, row, projects):
+                    continue
+                # 跨项目付款和分摊详情须同时取得所有参与范围的同一组字段。
+                project_states = [self.policy.read_fields(self.resource_code, "view", Ownership(department_id=dept))
+                                  for dept in Project.objects.filter(pk__in=projects).values_list("department_id", flat=True).distinct()]
+                if any(fields["payment_history"] != "PLAIN" for fields in project_states):
+                    continue
+                scopes = [states, *project_states]
+                part = payments.describe(payment)
+                aliases = {"unallocated_amount":"paid_amount","shares":"share_amount","category_code":"line_category_code",
+                           "subcategory_code":"line_subcategory_code","allocation_id":"expense_allocation_id"}
+                result["payment_history"].append({key:value for key, value in part.items()
+                    if all(fields[aliases.get(key,key)] == "PLAIN" and (key != "shares" or fields["project_id"] == "PLAIN")
+                           for fields in scopes)})
         if states["approval_history"]=="PLAIN" and states["status_code"]=="PLAIN":
             result["approval_history"] = []
             for event in FinancialAction.objects.filter(resource=self.resource_code,object_id=row.pk).order_by("pk"):
@@ -403,10 +436,20 @@ class FinanceCommand(ResourceAPIView):
             raise PolicyDenied()
         if body:
             self.policy.require_write_fields(resource, action, row, body.keys())
+        if resource == "finance.receivable" and action == "edit" and "settlement_feedback_id" in body:
+            check_settlement_link(self.policy, row.project_id, body["settlement_feedback_id"])
         if action == "send_back":
             self.policy.require_object(resource, APPROVAL[row.status_code][0], row)
         if model is Reimbursement:
             projects = set(row.lines.exclude(project_id=None).values_list("project_id", flat=True))
+            if action in ("share_payment","company_payment"):
+                payment = payments.selected(row, body["payment_line_id"])
+                projects.update(payments.target_projects(payment))
+                if action == "share_payment":
+                    projects.add(_project(body["project_id"]).pk)
+            if action in payments.PAYMENT_ACTIONS:
+                for department_id in Project.objects.filter(pk__in=projects).values_list("department_id", flat=True).distinct():
+                    self.policy.require_write_fields(resource, action, Ownership(department_id=department_id), body.keys())
             if action == "edit":
                 if not isinstance(body["lines"], list) or not 1 <= len(body["lines"]) <= 100:
                     raise ValidationError("需填写有效的报销明细。")

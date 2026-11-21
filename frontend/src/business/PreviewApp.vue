@@ -101,6 +101,7 @@ onUnmounted(() => window.removeEventListener('hashchange', selectSection))
 <style scoped>
 .business-preview { --business-gutter: 24px; }
 .business-preview .main-content { max-width: none; padding-inline: var(--business-gutter); }
+.business-sidebar { overflow-y: auto; overscroll-behavior-y: contain; }
 .business-sidebar .brand { margin-bottom: 24px; }
 .business-nav { display: grid; gap: 12px; }
 .business-nav-group { min-width: 0; }
@@ -139,6 +140,11 @@ onUnmounted(() => window.removeEventListener('hashchange', selectSection))
 .preview-status .ui-icon { width: 14px; height: 14px; }
 @media (max-width: 760px) {
   .business-preview { --business-gutter: 16px; }
+  /* 手机导航参与页面排版，展开时将业务表单向下推，两个区域随页面一起滚动。 */
+  .business-sidebar {
+    position: static; width: 100%; overflow: visible;
+    padding: 12px var(--business-gutter); border: 0; border-bottom: 1px solid var(--line);
+  }
   .business-sidebar .brand { margin: 0 4px 12px; }
   .business-nav { gap: 8px; }
   .business-nav-toggle { min-height: 44px; }

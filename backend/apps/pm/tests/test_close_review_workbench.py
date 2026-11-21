@@ -1,0 +1,222 @@
+"""正式月结核对多人工批次、实际费用、跨月收入与更正后来源的可回查性。"""
+from datetime import date
+from decimal import Decimal
+
+from django.test import Client, TestCase, override_settings
+from apps.core.models import User
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.hr.models import Employee
+from apps.pm.models import MonthResult
+from apps.pm.services.allocations import confirm_labor_allocation_batch, record_labor_allocation_batch
+from apps.pm.tests import test_month_results
+from apps.rbac.services.catalog import synchronize_catalog
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class CloseReviewWorkbenchTests(TestCase):
+    fixture = test_month_results.MonthResultTests
+    month, next_month = fixture.month, fixture.next_month
+    _project = classmethod(fixture._project.__func__)
+    _settlement = fixture._settlement
+    _expense = fixture._expense
+    _employee_cost = fixture._employee_cost
+
+    @classmethod
+    def setUpTestData(cls):
+        test_month_results.MonthResultTests.setUpTestData.__func__(cls)
+
+    def setUp(self):
+        self.user = User.objects.create_superuser("closer", PASSWORD, must_change_password=False)
+        synchronize_catalog(get_catalog(), publish_workbench=True, enable_workbench=True)
+        self.client = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(self.client,self.user.username).status_code,200)
+        self.url = "/api/pm/close-reviews/"
+        self.command = f"{self.url}{self.version.pk}/close_month/"
+
+    def labor(self, key, amount):
+        cost = self._employee_cost(Employee.objects.create(full_name=key), amount)
+        return confirm_labor_allocation_batch(record_labor_allocation_batch(
+            batch_code=key, period_month=self.month, rule_version="checked", coverage_code="COMPANY",
+            sources=[{"employee_month_cost_id":cost.pk,"personnel_group_code":"HOST","basis_note":"成本归属已核对",
+                      "destinations":[{"project_id":self.project.pk,"allocated_amount":amount}]}]).pk)
+
+    def preview(self):
+        response = self.client.get(self.url, {"period_month":"2026-11"})
+        self.assertEqual(response.status_code,200,response.content)
+        return next(r for r in response.json()["results"] if r["id"] == self.version.pk)
+
+    def post(self, args, expected):
+        response = submit(self.client,self.command,args)
+        self.assertEqual(response.status_code,expected,response.content)
+
+    def test_full_sources_replay_and_correction_freeze_project_month(self):
+        first, second = self.labor("WB-A","360"), self.labor("WB-B","40")
+        income = self._settlement(recognized_income_amount="1000")
+        expense = self._expense(amount="80")
+        preview = self.preview()
+        self.assertIn("settlement-A",preview["income_basis"])
+        self.assertIn("finance-expense-A",preview["expense_basis"])
+        self.assertEqual(preview["labor_basis"],f"#{first.pk}、#{second.pk}")
+        data = dict(period_month="2026-11-01",source_digest=preview["source_digest"],cost_scope="CHECKED",sales_treatment="INCLUDE")
+        self.post(data,400)
+        data["business_expense_ids"] = [expense.pk]
+        self.post({**data,"management_expense_ids":[expense.pk]},400)
+        self.post(data,204)
+        self.post(data,204)
+        original = MonthResult.objects.get()
+        self.assertEqual(original.profit_amount,Decimal("520"))
+        self.assertEqual(original.labor_cost,Decimal("400"))
+        self.assertEqual(original.sources.filter(labor_allocation__isnull=False).count(),2)
+        self.assertEqual(original.calculation_snapshot["inputs"]["additional_labor_batch_ids"],[second.pk])
+        detail = self.client.get(f"/api/pm/month-results/{original.pk}/").json()
+        self.assertIn("finance-expense-A",str(detail["sections"]))
+        self._settlement(recognized_income_amount="1020",source_version_key="2",supersedes_id=income.pk,
+                         correction_reason="结算补入20")
+        self.post(data,400)
+        renewed = self.preview()
+        self.post({**data,"source_digest":renewed["source_digest"],"base_result_id":original.pk,"change_reason":"按新结算复核"},204)
+        original.refresh_from_db()
+        self.assertEqual(original.profit_amount,Decimal("520"))
+        historic = self.client.get(f"/api/pm/month-results/{original.pk}/")
+        self.assertEqual(historic.status_code,200)
+        amounts = next(s["rows"][0] for s in historic.json()["sections"] if s["title"] == "本版确认时的项目金额（元）")
+        self.assertEqual(Decimal(str(amounts["profit_amount"])),Decimal("520"))
+        self.assertEqual(MonthResult.objects.get(supersedes=original).profit_amount,Decimal("540"))
+        self.assertEqual(MonthResult.objects.filter(period_month=date(2026,12,1)).count(),0)
+
+    def test_reimbursement_enters_only_actual_payment_month_and_fixed_category(self):
+        from apps.finance.models import Reimbursement, ReimbursementPaymentLine
+        from apps.finance.tests.test_workbench_actions import FinancialActionTests
+        from apps.hr.models import Assignment
+        from apps.hr.services.employment import AssignmentDetails, hire_employee
+
+        job = hire_employee(full_name="月结报销经办人", employee_no="F04-CLOSE", hired_on=self.month,
+                            assignment=AssignmentDetails(self.department.pk, "运营", Assignment.EmploymentType.REGULAR))
+        self.labor("PAID-CLOSE", "360")
+        self._settlement(recognized_income_amount="1000")
+        url = "/api/finance/reimbursements/"
+        body = dict(company_name="合成主体", department_id=self.department.pk, applicant_id=job.employee_id,
+                    voucher_no="PAY-TO-CLOSE", reimbursement_date="2026-11-01", attachment_count=0, request_key="close-exp",
+                    lines=[dict(category_code="MANAGEMENT", subcategory_code="TRAVEL", amount="100", project_id=self.project.pk)])
+        response = submit(self.client,url,body)
+        self.assertEqual(response.status_code,204,response.content)
+        detail = f"{url}{Reimbursement.objects.get().pk}/"
+        def action(code, key, fields=None):
+            return FinancialActionTests.do(self, detail, code, key, fields)
+        for command in ("submit","dept_approve","lead_approve","finance_approve","general_approve"):
+            action(command, "close-" + command)
+        self.assertFalse(self.preview()["expense_basis"])
+        for amount, reference, on in (("40","CLOSE-BANK-NOV","2026-11-21"),("60","CLOSE-BANK-DEC","2026-12-01")):
+            from unittest.mock import patch
+            with patch("apps.finance.services.payments.timezone.localdate",return_value=date(2026,12,2)):
+                action("pay_line", reference, dict(approved_line_no="1", paid_amount=amount, payment_reference=reference,
+                                                   paid_on=on, expense_category_code="TRAVEL"))
+        nov = ReimbursementPaymentLine.objects.get(payment_reference="CLOSE-BANK-NOV")
+        preview = self.preview()
+        self.assertIn("CLOSE-BANK-NOV",preview["expense_basis"])
+        self.assertNotIn("CLOSE-BANK-DEC",preview["expense_basis"])
+        self.assertIn("终审第 1 轮",preview["expense_basis"])
+        self.assertEqual(preview["management_expense_ids"],str(nov.expense_input_id))
+        base = dict(period_month="2026-11-01",source_digest=preview["source_digest"],cost_scope="CHECKED",sales_treatment="INCLUDE")
+        self.post({**base,"business_expense_ids":[nov.expense_input_id]},400)
+        self.post({**base,"management_expense_ids":[nov.expense_input_id]},204)
+        result = MonthResult.objects.get()
+        self.assertEqual((result.management_cost,result.profit_amount),(Decimal("40"),Decimal("600")))
+        december = self.client.get(self.url,{"period_month":"2026-12"}).json()["results"]
+        other = next(row for row in december if row["id"] == self.version.pk)
+        self.assertIn("CLOSE-BANK-DEC",other["expense_basis"])
+        self.assertNotIn("CLOSE-BANK-NOV",other["expense_basis"])
+        self.assertFalse(other["income_basis"])
+        trace = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
+        self.assertIn("CLOSE-BANK-NOV", str(trace["sections"]))
+        self.assertNotIn("CLOSE-BANK-DEC", str(trace["sections"]))
+        evidence = next(s["rows"] for s in trace["sections"] if s["title"] == "本版采用的来源记录")
+        source_url = f"/api/pm/month-results/{result.pk}/sources/"
+        for kind, title, expected, amount in (("结算确认","所用结算收入","settlement-A","1000"),
+                                               ("人工分摊","所用项目人工分摊","360.00","360"),
+                                               ("项目费用","所用报销原单","PAY-TO-CLOSE","40")):
+            line = next(r for r in evidence if kind in r["source_summary"])
+            self.assertEqual(Decimal(str(line["used_amount"])),Decimal(amount))
+            detail = self.client.get(f"{source_url}{line['open_source']}/")
+            self.assertEqual(detail.status_code,200,detail.content)
+            self.assertEqual(detail.json()["source_title"],title)
+            self.assertIn(expected,str(detail.json()))
+        self.assertIn("settlement-A", next(r["source_document"] for r in evidence if "结算确认" in r["source_summary"]))
+        self.assertNotIn("finance-settlement-A",str(evidence))
+        self._expense(amount="10.00")
+        listing = self.client.get("/api/pm/month-results/").json()["results"]
+        self.assertTrue(next(r for r in listing if r["id"] == result.pk)["requires_source_review"])
+
+        from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+        limited = User.objects.create_user("only-close",PASSWORD,department=self.department,must_change_password=False)
+        role = create_role(actor=self.user,catalog=get_catalog(),code="only-close",name="月结来源只读",protected=True)
+        fields = tuple(FieldRule("pm.month_result.field."+key,"PLAIN") for key in
+                       ("source_document","source_summary","source_version","labor_cost","management_cost"))
+        replace_authorizations(actor=self.user,catalog=get_catalog(),role_id=role.pk,
+                               grants=(GrantRule("pm.month_result.action.view","DEPT",fields=fields),))
+        assign_role(actor=self.user,catalog=get_catalog(),role_id=role.pk,user_id=limited.pk)
+        sign_in(self.client,limited.username)
+        limited_detail = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
+        adopted = next(s["rows"] for s in limited_detail["sections"] if s["title"] == "本版采用的来源记录")
+        self.assertFalse(any("open_source" in r for r in adopted))
+        self.assertNotIn("used_amount", next(r for r in adopted if "人工分摊" in r["source_summary"]))
+        for r in evidence:
+            if "open_source" in r:
+                self.assertEqual(self.client.get(f"{source_url}{r['open_source']}/").status_code,403)
+
+    def test_close_permission_enforces_department_and_evidence_fields(self):
+        from apps.org.models import Department
+        from apps.pm.close_declaration import CLOSE_REQUIRED
+        from apps.pm.models import ProjectVersion
+        from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+        self.labor("SCOPED", "360")
+        self._settlement(recognized_income_amount="1000")
+        verified = self.preview()
+        other = Department.objects.create(code="other-close", name="其他经营部门")
+        ProjectVersion.objects.filter(pk=self.other_version.pk).update(department=other)
+        reader = User.objects.create_user("close-auditor", PASSWORD, department=self.department, must_change_password=False)
+        role = create_role(actor=self.user,catalog=get_catalog(),code="limited-close",name="本部月结",protected=True)
+        read = (FieldRule("pm.close_review.field.project_name","PLAIN"),FieldRule("pm.close_review.field.income_basis","MASKED"),
+                FieldRule("pm.close_review.field.period_month","PLAIN"))
+        write = tuple(FieldRule("pm.close_review.field."+key,"HIDDEN",True) for key in CLOSE_REQUIRED)
+        replace_authorizations(actor=self.user,catalog=get_catalog(),role_id=role.pk,grants=(
+            GrantRule("pm.close_review.action.view","DEPT",fields=read),GrantRule("pm.close_review.action.close_month","DEPT",fields=write),
+        ))
+        assign_role(actor=self.user,catalog=get_catalog(),role_id=role.pk,user_id=reader.pk)
+        sign_in(self.client,reader.username)
+        rows = self.client.get(self.url,{"period_month":"2026-11"}).json()["results"]
+        self.assertEqual([r["id"] for r in rows],[self.version.pk])
+        self.assertEqual(rows[0]["income_basis"],"***")
+        self.assertNotIn("source_digest",rows[0])
+        self.assertFalse(rows[0]["actions"])
+        args = dict(period_month="2026-11-01",source_digest=verified["source_digest"],cost_scope="CHECKED",sales_treatment="EXCLUDE")
+        self.post(args,403)
+        response = submit(self.client,f"{self.url}{self.other_version.pk}/close_month/",args)
+        self.assertEqual(response.status_code,403)
+        self.assertFalse(MonthResult.objects.exists())
+
+    def test_missing_host_distribution_blocks_even_with_other_confirmed_project_labor(self):
+        from apps.hr.tests.processing_fixtures import create_employee, create_projects
+        job, _, _ = create_employee("HOST-CHECK",self.department)
+        self.project = create_projects(job,self.department,self.department)[0]
+        self.version = self.project.versions.get()
+        self.command = f"{self.url}{self.version.pk}/close_month/"
+        self.labor("OTHER-HOST", "300")
+        self._settlement(recognized_income_amount="1000")
+        row = self.preview()
+        self.assertIn("尚缺有效人工分摊",row["source_issue"])
+        self.assertFalse(row["actions"])
+        self.post(dict(period_month="2026-11-01",source_digest=row["source_digest"],cost_scope="CHECKED",sales_treatment="EXCLUDE"),400)
+
+    def test_missing_facts_explain_block_and_declared_view_scope(self):
+        preview = self.preview()
+        self.assertIn("缺少完整的确认结算收入",preview["source_issue"])
+        self.assertIn("人工分摊",preview["source_issue"])
+        self.assertNotIn("close_month",preview["actions"])
+        self.post(dict(period_month="2026-11-01",source_digest=preview["source_digest"],cost_scope="CHECKED",
+                       sales_treatment="EXCLUDE"),400)
+        user = User.objects.create_user("no-close",PASSWORD,must_change_password=False)
+        sign_in(self.client,user.username)
+        self.assertEqual(self.client.get(self.url).status_code,403)
+        self.assertFalse(MonthResult.objects.exists())

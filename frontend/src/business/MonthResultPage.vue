@@ -225,7 +225,7 @@ async function confirm() {
     await load()
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 409) {
-      formError.value = '费用已被其他品牌当前月结采用，请先复核并更新受影响的月结，再确认此版。'
+      formError.value = '请核对月度费用合计是否与费用明细重复，或费用已被其他品牌当前月结采用。核清原单行号和各项目份额后再确认。'
     } else if (failure instanceof ApiError && failure.status === 400) {
       const id = confirming.value?.id
       await load()

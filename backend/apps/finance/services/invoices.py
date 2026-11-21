@@ -1,18 +1,21 @@
 """登记实际发票及更正版本，通过项目确认锁发布开票事实。调用方在财务授权事务内执行。"""
 import hashlib
 import json
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 from django.core.exceptions import ValidationError
-from django.db.models import Max
+from django.db.models import Exists, Max, OuterRef, Sum
 from django.utils import timezone
+from django.utils.timezone import now
 from apps.pm.models import Project
 from apps.pm.services.finance_inputs import record_settlement_feedback, confirm_settlement_feedback
-from ..invoice_declaration import AMEND, EDIT, HEAD
+from ..invoice_declaration import AMEND, EDIT, HEAD, EXCEPTION_REQUIRED, EXCEPTION_OPTIONAL
 from ..invoice_models import Invoice
 
 OPTIONAL = {"net_amount","tax_amount","invoice_code"}
 REQUIRED = set(HEAD) - OPTIONAL
+BEIJING = ZoneInfo("Asia/Shanghai")
 
 
 def fingerprint(values):
@@ -67,6 +70,107 @@ def current_confirmed(row):
                                       status_code__in=("CONFIRMED","DRAFT")).exists()
 
 
+def correction_deadline(row):
+    """首次确认的北京时间自然日为第零天，所有登记更正版本沿用这一截止日。"""
+    if hasattr(row, "first_confirmation"):
+        stamp = row.first_confirmation
+    else:
+        stamp = Invoice.objects.filter(invoice_key=row.invoice_key, revision_no=1).values_list("confirmed_at", flat=True).first()
+    return timezone.localdate(stamp, BEIJING) + timedelta(days=30) if stamp else None
+
+
+def command_available(row, command, deadline):
+    """投影和锁内写入共用状态条件；过期更正草稿仍可作废。"""
+    expired = deadline is not None and timezone.localdate(now(), BEIJING) > deadline
+    if row.status_code == "DRAFT":
+        return command == "void" or command in ("update", "confirm") and not (row.supersedes_id and expired)
+    if row.status_code != "CONFIRMED":
+        return False
+    if command == "revise":
+        linked = Invoice.objects.filter(exception_origin__invoice_key=row.invoice_key, status_code__in=("DRAFT", "CONFIRMED"))
+        return not expired and current_confirmed(row) and not linked.exists()
+    if command not in ("credit", "reissue", "replace") or Invoice.objects.filter(
+        invoice_key=row.invoice_key, revision_no__gt=row.revision_no, status_code="CONFIRMED",
+    ).exists():
+        return False
+    if command in ("credit", "replace"):
+        if not expired or row.exception_kind == "CREDIT":
+            return False
+        exceptions = Invoice.objects.filter(exception_origin__invoice_key=row.invoice_key, status_code__in=("DRAFT", "CONFIRMED"))
+        if command == "replace":
+            return row.gross_amount > 0 and not exceptions.exists()
+        return not exceptions.filter(exception_kind="REPLACE").exists() and _remaining_credit(row) > 0
+    return row.exception_kind == "CREDIT" and current_confirmed(row) and not Invoice.objects.filter(
+        exception_origin__invoice_key=row.invoice_key, exception_kind="REISSUE", status_code__in=("CONFIRMED", "DRAFT"),
+    ).exists()
+
+
+def _remaining_credit(origin, exclude_key=None):
+    """以已确认的每张红票最新版本核对可冲金额；项目锁串行化实际确认。"""
+    later = Invoice.objects.filter(invoice_key=OuterRef("invoice_key"), status_code="CONFIRMED", revision_no__gt=OuterRef("revision_no"))
+    credits = Invoice.objects.filter(exception_origin__invoice_key=origin.invoice_key, exception_kind="CREDIT",
+                                     status_code="CONFIRMED").filter(~Exists(later))
+    if exclude_key:
+        credits = credits.exclude(invoice_key=exclude_key)
+    used = credits.aggregate(amount=Sum("gross_amount", default=Decimal("0")))["amount"]
+    return origin.gross_amount - used
+
+
+def _validate_exception(row):
+    """冲红以正数登记票面，在项目反馈中按负数采用；重开对准已确认的红票。"""
+    if not row.exception_origin_id:
+        return
+    origin = row.exception_origin
+    if row.gross_amount <= 0 or row.issued_on < origin.issued_on:
+        raise ValidationError("冲红或重开金额须大于零，开票日不能早于关联票据。")
+    if row.exception_kind == "CREDIT" and row.gross_amount > _remaining_credit(origin, row.invoice_key):
+        raise ValidationError("冲红金额超过原票剩余可冲金额。")
+    if row.exception_kind == "REISSUE" and row.gross_amount > origin.gross_amount:
+        raise ValidationError("重开金额不能超过关联红票已确认的冲红金额。")
+    if row.exception_kind == "REPLACE":
+        if not row.cancellation_on or row.cancellation_on < origin.issued_on:
+            raise ValidationError("请填写实际作废或冲减生效日，不能早于原票开具日。")
+        if row.gross_amount != origin.gross_amount:
+            raise ValidationError("凭全额作废或冲减证明换开时，新票价税合计须等于原票全额。")
+    if row.exception_kind in ("REPLACE", "CREDIT"):
+        others = Invoice.objects.filter(exception_origin__invoice_key=origin.invoice_key, status_code__in=("DRAFT", "CONFIRMED")).exclude(invoice_key=row.invoice_key)
+        if row.exception_kind == "CREDIT":
+            others = others.filter(exception_kind="REPLACE")
+        if others.exists():
+            raise ValidationError("该原票已有冲红或全额换开办理记录，请核对关联票据。")
+
+
+def _exception_draft(origin, command, values, actor, key, signature):
+    """记录外部票据凭据，独立登记号码和原件，不覆盖原票或其确认时间。"""
+    new = Invoice(project=origin.project, client_id=origin.client_id, buyer_name=origin.buyer_name,
+                  subject_code=origin.subject_code, issuer_name=origin.issuer_name, invoice_type=origin.invoice_type,
+                  exception_origin=origin, exception_kind={"credit":"CREDIT", "reissue":"REISSUE", "replace":"REPLACE"}[command],
+                  created_by=actor, updated_by=actor, request_key=key, request_fingerprint=signature)
+    allowed = (*EXCEPTION_REQUIRED, *EXCEPTION_OPTIONAL, "cancellation_on") if command == "replace" else (*EXCEPTION_REQUIRED, *EXCEPTION_OPTIONAL)
+    assign(new, values, allowed)
+    if not isinstance(new.exception_voucher, str) or not new.exception_voucher.strip():
+        raise ValidationError("请填写实际冲红或重开凭据号。")
+    new.source_record_key = new.exception_voucher
+    validate_invoice(new)
+    _validate_exception(new)
+    new.save()
+
+
+def _confirm_cancellation(row, actor):
+    """以真实生效日和原票价税单独记冲销。同一凭据不可重复冲减其他原票。"""
+    origin = row.exception_origin
+    month = row.cancellation_on.replace(day=1)
+    feedback = record_settlement_feedback(
+        project_id=origin.project_id, feedback_key="FINVOID-" + str(origin.invoice_key), feedback_kind_code="INVOICE",
+        financial_record_key=row.exception_voucher, related_financial_record_key=origin.invoice_no,
+        business_period_month=month, settlement_period_month=month,
+        occurred_at=timezone.make_aware(datetime.combine(row.cancellation_on, time.min), BEIJING),
+        invoice_amount=-origin.gross_amount, tax_amount=-origin.tax_amount if origin.tax_amount is not None else None,
+        source_system_code="MBOSS_INVOICE_CANCEL", source_record_key=row.exception_voucher, source_line_key="ROOT",
+        source_version_key="1", actor_id=actor.pk)
+    return confirm_settlement_feedback(feedback.pk, actor_id=actor.pk)
+
+
 def apply_command(row, cmd, values, actor, request_key, expected):
     key=token(request_key)
     sig=fingerprint([cmd,row.pk,values,expected])
@@ -76,7 +180,11 @@ def apply_command(row, cmd, values, actor, request_key, expected):
         return
     if type(expected) is not int or expected != row.action_version:
         raise ValidationError("单据已变化，请刷新。")
-    if cmd=="revise":
+    if not command_available(row, cmd, correction_deadline(row)):
+        raise ValidationError("当前票据不能办理此操作。登记更正须在首次确认后第30个北京时间自然日结束前确认，超期请凭据另办冲红或重开。")
+    if cmd in ("credit", "reissue", "replace"):
+        _exception_draft(row, cmd, values, actor, key, sig)
+    elif cmd=="revise":
         if row.status_code!="CONFIRMED" or not current_confirmed(row):
             raise ValidationError("必须从当前有效版更正。")
         reason=values.get("correction_reason")
@@ -85,28 +193,41 @@ def apply_command(row, cmd, values, actor, request_key, expected):
         latest=Invoice.objects.filter(invoice_key=row.invoice_key).aggregate(n=Max("revision_no"))["n"]
         changed=Invoice(invoice_key=row.invoice_key,revision_no=latest+1,supersedes=row,client_id=row.client_id,
                         buyer_name=row.buyer_name,created_by=actor,updated_by=actor,request_key=key,request_fingerprint=sig,
+                        exception_origin_id=row.exception_origin_id,exception_voucher=row.exception_voucher,exception_kind=row.exception_kind,
+                        cancellation_on=row.cancellation_on, cancellation_feedback_id=row.cancellation_feedback_id,
                         **{k:getattr(row,k) for k in HEAD})
         assign(changed,values,AMEND)
         validate_invoice(changed)
+        _validate_exception(changed)
         changed.save()
     else:
         if row.status_code!="DRAFT":
             raise ValidationError("仅草稿可执行此操作。")
         if cmd=="update":
             allowed=AMEND if row.supersedes_id else EDIT
+            if row.exception_origin_id and not row.supersedes_id:
+                allowed = tuple(k for k in (*EXCEPTION_REQUIRED, *EXCEPTION_OPTIONAL) if k != "exception_voucher")
             assign(row,values,allowed)
+            validate_invoice(row)
+            _validate_exception(row)
         elif cmd=="void":
             row.status_code="VOID"
         elif cmd=="confirm":
             validate_invoice(row)
+            _validate_exception(row)
+            sign = -1 if row.exception_kind == "CREDIT" else 1
             if row.supersedes_id is None:
                 row.external_identity=fingerprint([row.subject_code.upper(),row.invoice_type.upper(),
                                                    row.invoice_code.upper(),row.invoice_no.upper()])
+                if row.exception_kind == "REPLACE":
+                    row.cancellation_feedback = _confirm_cancellation(row, actor)
             # 反馈和确认在同一项目锁及事务中；选择新版本时不重复累计原金额。
             feedback=record_settlement_feedback(
                 project_id=row.project_id,feedback_key="FININV-"+str(row.invoice_key),feedback_kind_code="INVOICE",
                 financial_record_key=row.invoice_no,business_period_month=row.business_period_month,
-                settlement_period_month=row.settlement_period_month,invoice_amount=row.gross_amount,tax_amount=row.tax_amount,
+                settlement_period_month=row.settlement_period_month,invoice_amount=sign * row.gross_amount,
+                tax_amount=sign * row.tax_amount if row.tax_amount is not None else None,
+                related_financial_record_key=row.exception_origin.invoice_no if row.exception_origin_id else None,
                 occurred_at=timezone.make_aware(datetime.combine(row.issued_on,time.min)),
                 source_system_code="MBOSS_INVOICE",source_record_key=row.source_record_key,source_line_key=str(row.invoice_key),
                 source_version_key=str(row.revision_no),supersedes_id=row.supersedes.feedback_id if row.supersedes_id else None,
@@ -114,7 +235,7 @@ def apply_command(row, cmd, values, actor, request_key, expected):
             confirm_settlement_feedback(feedback.pk,actor_id=actor.pk)
             row.feedback=feedback
             row.confirmed_by=actor
-            row.confirmed_at=timezone.now()
+            row.confirmed_at=now()
             row.status_code="CONFIRMED"
         else:
             raise ValidationError("开票操作无效。")

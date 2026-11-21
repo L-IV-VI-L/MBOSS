@@ -1,0 +1,113 @@
+"""实际财务入口按业务月取收入，并核对跨月开票、到账、核销与月底余额。"""
+from django.test import Client, TestCase, override_settings
+from apps.core.models import User
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.finance.invoice_models import Invoice
+from apps.finance.models import Receivable, ReceivableAllocation
+from apps.finance.services.maintenance import version
+from apps.finance.tests import test_workbench
+from apps.pm.finance_input_models import SettlementFeedback
+from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class IncomeWorkbenchTests(TestCase):
+    setUp = test_workbench.FinanceWorkbenchTests.setUp
+    income = "/api/finance/income/"
+    report = "/api/finance/reconciliation/"
+
+    def post(self, url, body, expected=204):
+        response = submit(self.client, url, body)
+        self.assertEqual(response.status_code, expected, response.content)
+
+    def source(self):
+        values = {"project_id": self.projects[0].pk, "settlement_no": "SET-8", "business_period_month": "2026-08-01",
+                  "settlement_period_month": "2026-09-01", "settled_at": "2026-09-02T10:00:00+08:00",
+                  "recognized_income_amount": "1000.00", "source_reference": "双方结算单", "request_key": "income"}
+        self.post(self.income, values)
+        self.post(self.income, values)
+        self.post(self.income, {**values, "settlement_no": "SET-DIFF"}, 400)
+        return SettlementFeedback.objects.get(feedback_kind_code="SETTLEMENT"), values
+
+    def summary(self, month):
+        response = self.client.get(f"{self.report}{self.projects[0].pk}/", {"period_month": month})
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def test_income_revisions_move_business_month_only_after_confirmation(self):
+        original, values = self.source()
+        self.assertEqual(self.summary("2026-08")["month_income"], "0.00")
+        confirm = {"request_key": "confirm1", "action_version": version(original)}
+        self.post(f"{self.income}{original.pk}/confirm/", confirm)
+        self.post(f"{self.income}{original.pk}/confirm/", confirm)
+        self.assertEqual(self.summary("2026-08")["month_income"], "1000.00")
+        original.refresh_from_db()
+        corrected = {k: v for k, v in values.items() if k not in ("project_id", "settlement_no")}
+        corrected.update(business_period_month="2026-09-01", recognized_income_amount="990.00", request_key="income-amend",
+                         correction_reason="双方更正归属月", action_version=version(original))
+        self.post(f"{self.income}{original.pk}/revise/", corrected)
+        self.post(f"{self.income}{original.pk}/revise/", corrected)
+        revision = SettlementFeedback.objects.get(supersedes=original)
+        self.assertEqual(self.summary("2026-08")["month_income"], "1000.00")
+        self.post(f"{self.income}{revision.pk}/confirm/", {"request_key":"confirm2", "action_version":version(revision)})
+        self.assertEqual(self.summary("2026-08")["month_income"], "0.00")
+        self.assertEqual(self.summary("2026-09")["month_income"], "990.00")
+        old = self.client.get(self.income, {"period_month":"2026-08"}).json()["results"]
+        self.assertEqual([r["recognized_income_amount"] for r in old], ["1000.00"])
+        current = self.client.get(self.income, {"current":"1"}).json()["results"]
+        self.assertEqual([r["id"] for r in current], [revision.pk])
+
+    def test_invoice_cash_and_ar_movements_use_their_own_dates(self):
+        settlement, _ = self.source()
+        self.post(f"{self.income}{settlement.pk}/confirm/", {"request_key":"sign", "action_version":version(settlement)})
+        project = self.projects[0]
+        ar_body = {**test_workbench.FinanceWorkbenchTests.ar_body(self, project), "settlement_feedback_id": settlement.pk}
+        self.post(self.url, {**ar_body, "project_id": self.projects[1].pk}, 403)
+        self.post(self.url, ar_body)
+        receivable = Receivable.objects.get()
+        self.assertEqual(self.client.get(f"{self.url}{receivable.pk}/").json()["settlement_feedback_id"], settlement.pk)
+        self.post(f"{self.url}{receivable.pk}/confirm/", {})
+        invoice_url = "/api/finance/invoices/"
+        self.post(invoice_url, {"project_id":project.pk,"business_period_month":"2026-08-01","settlement_period_month":"2026-09-01",
+                  "issued_on":"2026-09-02","subject_code":"A","issuer_name":"样例","invoice_type":"电子普票","invoice_no":"INV-8",
+                  "gross_amount":"1000","source_record_key":"voucher-eight","request_key":"invoice-eight"})
+        invoice = Invoice.objects.get()
+        self.post(f"{invoice_url}{invoice.pk}/confirm/", {"request_key":"sign-invoice","action_version":invoice.action_version})
+        cash_url = "/api/finance/receipts/"
+        for index, (on, amount) in enumerate((("2026-08-30", "300"), ("2026-09-05", "500"))):
+            self.post(cash_url, {"project_id":project.pk,"financial_record_key":f"C{index}","occurred_at":on+"T15:00:00+08:00",
+                      "business_period_month":"2026-08-01","settlement_period_month":"2026-09-01","collection_amount":amount,
+                      "request_key":f"cash{index}"})
+            receipt = SettlementFeedback.objects.get(financial_record_key=f"C{index}")
+            self.post(f"{cash_url}{receipt.pk}/confirm/", {})
+            self.post(f"{self.url}{receivable.pk}/allocate/", {"receipt_id":receipt.pk,"amount":amount,"effective_on":on,
+                      "request_key":f"apply{index}"})
+        self.assertEqual(self.summary("2026-09")["closing_balance"],"200.00")
+        move = ReceivableAllocation.objects.filter(kind="ALLOCATE").last()
+        self.post(f"{self.url}{receivable.pk}/reverse/", {"allocation_id":move.pk,"amount":"100","effective_on":"2026-09-06",
+                  "request_key":"reverse-one"})
+        fields = ("month_income","month_invoiced","month_cash","month_applied","closing_balance")
+        august, september = self.summary("2026-08"), self.summary("2026-09")
+        self.assertEqual([august[k] for k in fields], ["1000.00","0.00","300.00","300.00","700.00"])
+        self.assertEqual([september[k] for k in fields], ["0.00","1000.00","500.00","400.00","300.00"])
+
+    def test_reconciliation_requires_both_source_amount_and_report_scope(self):
+        catalog = get_catalog()
+        staff = User.objects.create_user("recon_reader", PASSWORD, department=self.department, must_change_password=False)
+        role = create_role(actor=self.admin,catalog=catalog,code="recon",name="部门月度对账")
+        assign_role(actor=self.admin,catalog=catalog,role_id=role.pk,user_id=staff.pk)
+        menus = ("finance.reconciliation.menu.list",)
+        grants = (GrantRule("finance.reconciliation.action.view","DEPT",fields=(
+            FieldRule("finance.reconciliation.field.month_income","PLAIN"),)), GrantRule("finance.income.action.view","DEPT",fields=(
+            FieldRule("finance.income.field.recognized_income_amount","MASKED"),)))
+        replace_authorizations(actor=self.admin,catalog=catalog,role_id=role.pk,menus=menus,grants=grants)
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(client,staff.username).status_code,200)
+        rows = client.get(self.report).json()
+        self.assertEqual(rows["count"],1)
+        self.assertNotIn("month_income",rows["results"][0])
+        self.assertEqual(client.get(f"{self.report}{self.projects[1].pk}/").status_code,403)
+        self.assertEqual(client.get(self.income, {"period_month":"2026-08"}).status_code,403)
+        replace_authorizations(actor=self.admin,catalog=catalog,role_id=role.pk,menus=menus,grants=())
+        self.assertEqual(client.get(self.report).status_code,403)

@@ -1,0 +1,105 @@
+"""工作台终审、分次付款和项目成本闭环；各费用按实际支付月归集。"""
+from datetime import date, datetime
+from decimal import Decimal
+from django.test import Client, TestCase, override_settings
+from django.utils import timezone
+
+from apps.core.models import User
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.finance.declaration import EXPENSE_CREATE, LINE_KEYS
+from apps.finance.models import FinancialAction, Reimbursement, ReimbursementPaymentLine
+from apps.finance.tests import test_workbench, test_workbench_actions
+from apps.hr.models import Assignment
+from apps.hr.services.employment import AssignmentDetails, hire_employee
+from apps.pm.finance_input_models import ExpenseInput
+from apps.pm.models import ProjectVersion
+from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class ReimbursementPaymentTests(TestCase):
+    setUp = test_workbench.FinanceWorkbenchTests.setUp
+    do = test_workbench_actions.FinancialActionTests.do
+
+    def prepare(self):
+        job = hire_employee(full_name="付款演练", employee_no="F04-PAY", hired_on=date(2026,8,1),
+                            assignment=AssignmentDetails(department_id=self.department.pk, employment_type_code=Assignment.EmploymentType.REGULAR))
+        for project in self.projects:
+            at = timezone.make_aware(datetime(2026,8,1))
+            ProjectVersion.objects.create(project=project, revision_no=1, department=project.department,
+                department_name_snapshot=project.department.name, project_name_snapshot=project.name, project_status_code=project.status_code,
+                effective_from_at=at, recorded_at=at)
+        base = "/api/finance/reimbursements/"
+        lines = [{"category_code":"MANAGEMENT","subcategory_code":"TRAVEL","amount":amount,"project_id":project}
+                 for amount, project in (("100.00",self.projects[0].pk), ("50.00",None), ("10.00",None))]
+        data = dict(company_name="合成公司",department_id=self.department.pk,applicant_id=job.employee_id,voucher_no="TEST-F04-PAY",
+                    reimbursement_date="2026-08-25",attachment_count=0,request_key="f04-create",lines=lines)
+        self.assertEqual(submit(self.client,base,data).status_code,204)
+        path = base + str(Reimbursement.objects.get().pk) + "/"
+        self.do(path,"submit","round-start")
+        self.do(path,"send_back","round-return",{"correction_reason":"复核行来源"})
+        self.do(path,"submit","round-2")
+        for command in ("dept_approve","lead_approve","finance_approve","general_approve"):
+            self.do(path,command,command)
+        self.assertFalse(ExpenseInput.objects.exists())
+        return path
+
+    @staticmethod
+    def pay(line, amount, reference, day):
+        return dict(approved_line_no=str(line), paid_amount=amount, payment_reference=reference, paid_on=day, expense_category_code="TRAVEL")
+
+    def test_partial_payments_and_classification(self):
+        path=self.prepare()
+        first=self.pay(1,"40.00","BANK-A","2026-08-31")
+        token=self.do(path,"pay_line","pay-first",first)
+        self.do(path,"pay_line","pay-first",first,version=token)
+        self.do(path,"pay_line","pay-another-request",first)
+        self.do(path,"pay_line","conflicting-voucher",{**first,"paid_amount":"39.99"},expected=400)
+        self.do(path,"pay_line","too-much",self.pay(1,"60.01","BANK-B","2026-09-01"),expected=400)
+        self.do(path,"pay_line","pay-next",self.pay(1,"60.00","BANK-B","2026-09-01"))
+        direct=list(ExpenseInput.objects.order_by("pk").values_list("period_month","amount","project_id"))
+        self.assertEqual(direct,[(date(2026,8,1),Decimal("40.00"),self.projects[0].pk), (date(2026,9,1),Decimal("60.00"),self.projects[0].pk)])
+        self.do(path,"pay_line","pay-shared",self.pay(2,"50.00","BANK-B","2026-09-01"))
+        self.do(path,"pay_line","pay-company",self.pay(3,"10.00","BANK-B","2026-09-01"))
+        self.assertEqual(ExpenseInput.objects.count(),2)
+        shared=ReimbursementPaymentLine.objects.get(line_no=2)
+        company=ReimbursementPaymentLine.objects.get(line_no=3)
+        for index, amount in enumerate(("20.00","30.00")):
+            fields=dict(payment_line_id=shared.pk,project_id=self.projects[index].pk,share_amount=amount,correction_reason="财务确认共享分摊")
+            token=self.do(path,"share_payment","split-"+amount,fields)
+            self.do(path,"share_payment","split-"+amount,fields,version=token)
+        self.do(path,"share_payment","split-over",{**fields,"share_amount":"30.01"},expected=400)
+        self.do(path,"company_payment","company",dict(payment_line_id=company.pk,correction_reason="公司承担"))
+        self.do(path,"company_payment","cross",dict(payment_line_id=shared.pk,correction_reason="错误分类"),expected=400)
+        detail=self.client.get(path).json()
+        self.assertEqual([entry["assignment"] for entry in detail["payment_history"]],["直接项目","直接项目","共享分摊","公司承担"])
+        self.assertTrue(all(part["approval_round"]==2 for part in detail["payment_history"]))
+        self.assertEqual(FinancialAction.objects.get(action="general_approve").pk,shared.approval_id)
+        self.assertEqual(ExpenseInput.objects.count(),3)
+        shared.refresh_from_db()
+        self.assertEqual((shared.allocation.revision_no,shared.allocation.unallocated_amount),(2,0))
+        self.assertEqual([(p["project_id"],p["amount"]) for p in shared.allocation.shares_snapshot],
+                         [(self.projects[0].pk,"20.00"),(self.projects[1].pk,"30.00")])
+        company.refresh_from_db()
+        self.assertIsNone(company.expense_input_id)
+
+    def test_payment_history_respects_each_field_and_department(self):
+        path = self.prepare()
+        direct = self.pay(1, "40", "HIDDEN-VOUCHER", "2026-09-01")
+        self.do(path, "pay_line", "scoped-payment", direct)
+        staff = User.objects.create_user("payment_staff", PASSWORD, department=self.department, must_change_password=False)
+        catalog = get_catalog()
+        role = create_role(actor=self.admin, catalog=catalog, code="payment_reader", name="本部门付款查阅")
+        assign_role(actor=self.admin, catalog=catalog, role_id=role.pk, user_id=staff.pk)
+        keys = {*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS), "total_amount", "status_code", "payment_history", "approval_round"}
+        rule = GrantRule("finance.reimbursement.action.view", "DEPT",
+                         fields=tuple(FieldRule("finance.reimbursement.field." + field, "PLAIN") for field in sorted(keys)))
+        replace_authorizations(actor=self.admin, catalog=catalog, role_id=role.pk, grants=(rule,))
+        reader = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(reader, staff.username).status_code, 200)
+        view = reader.get(path)
+        self.assertEqual(view.status_code, 200)
+        self.assertEqual(view.json()["payment_history"], [{"approval_round": 2}])
+        self.assertNotIn(b"HIDDEN-VOUCHER", view.content)
+        self.assertEqual(submit(reader, path + "pay_line/", {**direct, "request_key":"staff-pay","action_version":1}).status_code, 403)

@@ -10,6 +10,7 @@ from apps.org.models import Department
 from apps.rbac.api.business import positive_id, related
 from apps.rbac.api.row_commands import RowCommand
 from apps.rbac.services.declarations import Ownership
+from .account_binding import bind_employee_account
 from .models import Assignment, Position, RecordStatus
 from .payroll_models import PayrollRecord
 from .services.employee_profiles import update_employee_profile
@@ -115,6 +116,9 @@ def employee_available(context, resource, row, action):
         return False
     # 当状态字段向此账号隐藏时，按钮本身不能泄露离职日期或试用状态。
     states = context.read_fields(resource, "view", row)
+    if action in {"bind_account", "unbind_account"}:
+        actor = context.current_user()
+        return actor.is_superuser and not actor.must_change_password
     if action == "edit":
         return True
     if states.get("left_on") != "PLAIN":
@@ -132,7 +136,7 @@ class EmployeeCommand(RowCommand):
 
     def get_queryset(self):
         # 行的 id 是任职段，客户端不能用员工 id 绕过该行的归属和有效性。
-        if self.action == "edit":
+        if self.action in {"edit", "bind_account", "unbind_account"}:
             return roster_rows("current") | roster_rows("left")
         return roster_rows("left" if self.action == "rehire" else "current")
 
@@ -141,6 +145,8 @@ class EmployeeCommand(RowCommand):
 
     def apply(self, context, row, data):
         job = row.employment
+        if self.action in {"bind_account", "unbind_account"}:
+            return bind_employee_account(context, job, data)
         actor = context.current_user().pk
         reason = data.get("change_reason")
         if reason is not None and (not isinstance(reason, str) or len(reason) > 4000):

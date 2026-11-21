@@ -13,6 +13,8 @@ const hrActions:ActionCatalog = {
   }},
   'hr.position.menu.manage': catalog,
   'hr.employee.menu.manage': {
+    bind_account:{label:'绑定登录账号',fields:['account_id','expected_account_id'],optional:['expected_account_id']},
+    unbind_account:{label:'解除账号绑定',fields:['expected_account_id'],danger:true},
     edit:{ label:'编辑档案', fields:['full_name'], prefill:true },
     transfer:{ label:'调岗', fields:['department_id','position_id','effective_on','change_reason'],
       optional:['change_reason'], labels:{department_id:'调入部门',position_id:'调入岗位',change_reason:'调岗说明'} },

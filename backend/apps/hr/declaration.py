@@ -5,6 +5,8 @@ from dataclasses import replace
 from apps.org.models import Department
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec, ModuleSpec
+from .processing_declaration import COST, RUN, employee_self_scope
+from .monthly_roi_declaration import MONTHLY_ROI
 from .models import Assignment, Position
 from .payroll_models import PayrollRecord
 from .workbench_specs import ACTION_LABELS, CATALOG_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
@@ -22,7 +24,8 @@ def commands(specs):
         "transfer":"所选任用有效且目标岗位属于授权部门", "regularize":"试用任用在生效日可转正",
         "leave":"任用尚未办理离职", "rehire":"晚于原有任用离职日", "supplement":"原工资为有效已确认实发版本",
     }
-    return tuple(ActionSpec(key, ACTION_LABELS[key], allows_write=True, is_sensitive=key == "supplement",
+    conditions.update(bind_account="由当前有效超级管理员核对账号绑定", unbind_account="核对原绑定后解除")
+    return tuple(ActionSpec(key, ACTION_LABELS[key], allows_write=True, is_sensitive=key in {"supplement", "bind_account", "unbind_account"},
                             state_rule=conditions[key]) for key in specs)
 
 # 已确认工资保存计薪时的任职和部门。授予金额明文须使用受保护角色。
@@ -50,7 +53,9 @@ MODULE = ModuleSpec("hr", "人力资源", (
         "id": "任职编号", "employee_id": "员工编号", "employee_no": "工号", "full_name": "姓名",
         "hired_on": "入职日期", "department_id": "所属部门", "position_id": "岗位", "position_name": "岗位名称",
         "employment_type_code": "用工类型", "left_on": "最后在职日", "effective_on": "生效日期", "change_reason": "变更原因",
-    }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "effective_on", "left_on", "change_reason"),
+        "account_id":"登录账号", "expected_account_id":"原绑定账号",
+    }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
         extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no")),
-    PAYROLL,
+    MONTHLY_ROI,
+    RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

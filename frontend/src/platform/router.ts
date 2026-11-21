@@ -13,7 +13,7 @@ export const router = createRouter({
       { path: '', component: () => import('./pages/HomePage.vue'), meta: { title: '工作台' } },
       ...systems.map(area => ({ path: area.path.slice(1), component: () => import('./pages/SystemPage.vue'),
         props: { systemKey: area.key }, meta: { title: area.name, system: area.key } })),
-      ...businessResources.map(item => ({ path: item.path.slice(1), component: () => import('./pages/LedgerPage.vue'),
+      ...businessResources.map(item => ({ path: item.path.slice(1), component: item.menu === 'hr.monthly_roi.menu.manage' ? () => import('./pages/MonthlyRoiPage.vue') : () => import('./pages/LedgerPage.vue'),
         props: { resource: item }, meta: { title: item.name, menu: item.menu } })),
       { path: 'password', component: () => import('./pages/PasswordPage.vue'), meta: { title: '修改密码' } },
       { path: 'accounts', component: () => import('./pages/AccountsPage.vue'), meta: { title: '账号管理', control: true } },

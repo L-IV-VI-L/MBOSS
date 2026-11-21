@@ -19,3 +19,5 @@
 完整角色配置仅供后端允许的平台控制面使用；普通委派使用独立受限端点，读权与写权不互推。业务菜单按后端返回展示，仅为已接入的稳定菜单编码生成白名单路由；未接入的页面明确标注，不链接到任意后端提供地址。生产同源路由及 HTTPS 由部署阶段配置。
 
 统一工作台的系统分组维护在 resourceMenus.ts，正式业务表单与路由对应表维护在 businessResources.ts。AccountRoles.vue 按账号维护普通角色，LedgerField.vue 和 ReimbursementLines.vue 处理正式业务表单。
+
+payrollProcessingActions.ts 定义工资、成本及分摊的表单与字段标签，动作由后端按行授权返回。

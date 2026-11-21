@@ -1,5 +1,6 @@
 """登记、确认和查询实际采用的项目绩效输入版本。"""
 
+from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, localcontext
@@ -13,6 +14,7 @@ from django.utils import timezone
 
 from apps.hr.models import Employee, Employment, MemberPlan, RecordStatus
 from apps.hr.performance_input_models import PerformanceInput, PerformanceInputSource
+from apps.hr.services.monthly_roi import changed_monthly_roi_sources, personal_gsv, room_roi_coverage
 from apps.hr.services.performance import SCOPE_FIELDS, _definitions, plan_completion_codes
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import MonthlyMetric, MonthlyTarget, PerformanceAttribution, Project, ProjectMember
@@ -207,6 +209,47 @@ def _full_month(start, end):
     return start.day == end.day == 1 and (end - timedelta(days=1)).replace(day=1) == start
 
 
+def _requires_monthly_personal_coverage(binding, start, end):
+    """整月同时采用个人 GSV 与个人消耗时，在同一组完整实播来源上核对两项。"""
+    if binding.scope_code != MemberPlan.Scope.ROOM or not _full_month(start, end):
+        return False
+    schema = _definitions(binding.plan_version.input_schema, parameter=False)
+    return all(schema.get(code) == (None, "CNY") for code in ("personal_gsv", "personal_ad_spend"))
+
+
+def get_monthly_roi_coverage(*, employment_id, member_plan_id, period_month, attribution_ids=None):
+    """只读核对一个业务月、任用及直播间方案；不传版本清单时核对全部当前归因。"""
+    start = _month(period_month)
+    if start.year == 9999 and start.month == 12:
+        raise ValidationError({"period_month": "业务月份超出可核对范围。"})
+    end = start + timedelta(days=monthrange(start.year, start.month)[1])
+    job = Employment.objects.filter(pk=_id(employment_id, "employment_id"), status_code=CONFIRMED).first()
+    if job is None:
+        raise ValidationError({"employment_id": "请选择已确认的任用。"})
+    binding = MemberPlan.objects.select_related("plan_version", "project_room__project").filter(
+        pk=_id(member_plan_id, "member_plan_id"), status_code=CONFIRMED, scope_code=MemberPlan.Scope.ROOM,
+    ).exclude(revisions__status_code=CONFIRMED).first()
+    if binding is None or binding.project_room_id is None or binding.plan_version_id is None:
+        raise ValidationError({"member_plan_id": "请选择当前确认的直播间角色方案绑定。"})
+    # 入离职与方案生效在月中时，按该任用及该版本实际可归属的业务日核对。
+    lower = max(start, job.hired_on, binding.valid_from, binding.plan_version.valid_from,
+                binding.project_room.valid_from, binding.project_room.project.starts_on)
+    last = job.left_on + timedelta(days=1) if job.left_on and job.left_on < date.max else end
+    upper = min(end, last, binding.valid_to or end, binding.plan_version.valid_to or end,
+                binding.project_room.valid_to or end, _project_end(binding.project_room.project) or end)
+    if lower >= upper:
+        raise ValidationError({"period_month": "该业务月与任用和直播间方案的生效期间没有交集。"})
+    _binding(binding.pk, binding.plan_version_id, lower, upper)
+    if attribution_ids is not None:
+        attribution_ids = _attribution_ids(attribution_ids)
+    return {
+        "employment_id": job.pk, "employee_id": job.employee_id, "member_plan_id": binding.pk,
+        "project_room_id": binding.project_room_id, "role_code": binding.role_code, "period_month": start,
+        "covered_from": lower, "covered_to": upper,
+        **room_roi_coverage(job.employee_id, binding.project_room_id, binding.role_code, lower, upper, attribution_ids, job.pk),
+    }
+
+
 def _confirmed_project_settlement(source_id, project_id, start, end):
     if source_id is None:
         return None
@@ -332,7 +375,7 @@ def _inputs_needing_source_review():
     )
     return PerformanceInput.objects.filter(
         _monthly_sources_need_review() | _invalidated_rollups_need_review(sources, invalid_rollup)
-        | Exists(stale_lines) | Exists(new_binding),
+        | Exists(stale_lines) | Exists(new_binding) | changed_monthly_roi_sources(sources),
     )
 
 
@@ -361,10 +404,21 @@ def assert_performance_input_sources_current(performance_input_id):
             sources, Q(monthly_metric__no_live_invalidated_at__isnull=False),
         )).exists():
             raise ValidationError(NO_LIVE_REVIEW_MESSAGE)
+        if rows.filter(changed_monthly_roi_sources(sources)).exists():
+            raise ValidationError("整月实播范围或归因版本已变化，请重新核对该任用、房间和角色的全部实播段。")
         raise ValidationError("采用的项目来源已有确认更正，请从原绩效输入更正后复核。")
 
 
-def _attributions(ids, member, start, end):
+def _attribution_ids(ids):
+    if not isinstance(ids, (list, tuple)):
+        raise ValidationError({"attribution_ids": "归因版本须以列表提交。"})
+    unique = sorted(_id(value, "attribution_ids") for value in ids)
+    if len(set(unique)) != len(unique):
+        raise ValidationError({"attribution_ids": "同一归因版本不能重复提交。"})
+    return unique
+
+
+def _attributions(ids, member, start, end, *, by_business_date=False):
     if not ids:
         return []
     zone = timezone.get_default_timezone()
@@ -376,8 +430,12 @@ def _attributions(ids, member, start, end):
         live_participant__role_code=member.role_code, live_participant__status_code=CONFIRMED,
         live_participant__session__project_room_id=member.project_room_id,
         live_participant__session__status_code=CONFIRMED, session_metric__status_code=CONFIRMED,
-        session_metric__interval_start_at__gte=first, session_metric__interval_end_at__lte=last,
     )
+    # 整月实播按 PM 业务日归属，月末场次跨零点时仍保留同一参与段。
+    if by_business_date:
+        scoped = scoped.filter(live_participant__session__business_date__gte=start, live_participant__session__business_date__lt=end)
+    else:
+        scoped = scoped.filter(session_metric__interval_start_at__gte=first, session_metric__interval_end_at__lte=last)
     rows = list(with_current_performance_attribution(scoped).select_related("session_metric", "live_participant", "gsv_source_capture")
         .order_by("live_participant_id", "session_metric__interval_start_at", "id"))
     if len(rows) != len(ids):
@@ -409,18 +467,9 @@ def _attribution_value(row, code, field):
         ):
             return None
         return metric.roi
-    value = getattr(row, field)
     if code == "personal_gsv":
-        source = row.gsv_source_capture
-        if source is None or source.status_code != CONFIRMED or source.gsv != value or (
-            source.live_participant_id != row.live_participant_id or source.session_id != row.session_metric.session_id
-            or source.scope_code != "PARTICIPANT" or source.reading_kind_code != "INTERVAL"
-            or (source.coverage_start_at, source.coverage_end_at) != (
-                row.session_metric.interval_start_at, row.session_metric.interval_end_at,
-            )
-        ):
-            return None
-    return value
+        return personal_gsv(row)
+    return getattr(row, field)
 
 
 def _managed_windows(binding, employee_id, start, end):
@@ -673,11 +722,7 @@ def record_performance_input(
             "supersedes_id": supersedes_id, "source_file_id": source_file_id,
         }.items()
     }
-    if not isinstance(attribution_ids, (list, tuple)):
-        raise ValidationError({"attribution_ids": "归因版本须以列表提交。"})
-    attribution_ids = sorted(_id(value, "attribution_ids") for value in attribution_ids)
-    if len(set(attribution_ids)) != len(attribution_ids):
-        raise ValidationError({"attribution_ids": "同一归因版本不能重复提交。"})
+    attribution_ids = _attribution_ids(attribution_ids)
     managed_requests = _managed_requests(managed_projects)
     settlement_feedback_id = _id(settlement_feedback_id, "settlement_feedback_id", optional=True)
     settlement_coverage_note = _text(settlement_coverage_note, "settlement_coverage_note", 2000, optional=True)
@@ -747,6 +792,7 @@ def record_performance_input(
             ):
                 raise ValidationError({"member_plan_id": "更正须保留原业务范围和角色。"})
         scopes, attributions, scope_complete = [], [], True
+        coverage = None
         definitions = _definitions(binding.plan_version.input_schema, parameter=False)
         uses_settlement = PROJECT_SETTLEMENT in definitions
         if (settlement_requested or uses_settlement) and (binding.scope_code != MemberPlan.Scope.PROJECT or not uses_settlement):
@@ -768,11 +814,25 @@ def record_performance_input(
                 MonthlyTarget, target_id, project_id, start, "target_id", require_current=uses_target and full_month,
             )
             if member is not None:
-                attributions = _attributions(attribution_ids, member, start, end)
+                monthly_personal = _requires_monthly_personal_coverage(binding, start, end)
+                attributions = _attributions(attribution_ids, member, start, end, by_business_date=monthly_personal)
+                if monthly_personal:
+                    coverage = room_roi_coverage(employee_id, binding.project_room_id, binding.role_code, start, end,
+                                                 attribution_ids, employment_id)
+                    if coverage["issues"]:
+                        missing.append("整月实播范围待核：" + coverage["issues"][0]["message"])
         adopted, manifests, numeric_lines, missing_metrics = _take_metrics(
             definitions, attributions, metric, target, scopes, managed=managed, scope_complete=scope_complete,
             full_month=full_month,
         )
+        if coverage is not None and coverage["issues"]:
+            # 已选来源行仍可逐条回查，只有该指标已核全时才能写入月合计。
+            for code in ("personal_gsv", "personal_ad_spend"):
+                if coverage[code] is None:
+                    adopted.pop(code, None)
+                    manifests.pop(code, None)
+                    if code not in missing_metrics:
+                        missing_metrics.append(code)
         if uses_settlement:
             settlement = _confirmed_project_settlement(settlement_feedback_id, binding.project_id, start, end)
             if settlement is None or not settlement_coverage_note or definitions[PROJECT_SETTLEMENT][1] != "CNY":

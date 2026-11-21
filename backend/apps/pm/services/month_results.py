@@ -100,7 +100,12 @@ def _rows_by_ids(query, ids, field):
 
 def _inputs(*, project_version_id, settlement_feedback_ids, expense_sources, complete_cost_components,
             include_sales_expense, finance_input_id, allocation_batch_id, current_month_metric_id, previous_month_metric_id,
-            shared_expense_sources=()):
+            shared_expense_sources=(), additional_labor_batch_ids=()):
+    if not isinstance(additional_labor_batch_ids, (tuple, list)):
+        raise ValidationError("额外分摊批次须为编号列表。")
+    extra_batches = [_id(pk, "additional_labor_batch_ids") for pk in additional_labor_batch_ids]
+    if len(extra_batches) != len(set(extra_batches)) or allocation_batch_id in extra_batches or extra_batches and allocation_batch_id is None:
+        raise ValidationError("主分摊批次不能为空，人工分摊批次不能重复。")
     if not isinstance(settlement_feedback_ids, (tuple, list)):
         raise ValidationError({"settlement_feedback_ids": "请提供结算来源列表。"})
     feedback_ids = [_id(identifier, "settlement_feedback_ids") for identifier in settlement_feedback_ids]
@@ -145,6 +150,8 @@ def _inputs(*, project_version_id, settlement_feedback_ids, expense_sources, com
         "include_sales_expense": include_sales_expense,
         "finance_input_id": _optional_id(finance_input_id, "finance_input_id"),
         "allocation_batch_id": _optional_id(allocation_batch_id, "allocation_batch_id"),
+        # 空列表沿用原快照，旧版签认和重试仍可复用。
+        **({"additional_labor_batch_ids": sorted(extra_batches)} if extra_batches else {}),
         "current_month_metric_id": _optional_id(current_month_metric_id, "current_month_metric_id"),
         "previous_month_metric_id": _optional_id(previous_month_metric_id, "previous_month_metric_id"),
     }
@@ -158,11 +165,18 @@ def _line(kind, component, reference_field, row_id, amount, basis):
 
 
 def _source_basis(record):
-    return {
+    basis = {
         "source_system_code": record.source_system_code, "source_record_key": record.source_record_key,
         "source_version_key": record.source_version_key, "source_line_key": record.source_line_key,
         "revision_no": record.revision_no,
     }
+    if isinstance(record, ExpenseInput) and record.source_system_code == "MBOSS_REIMBURSEMENT":
+        from apps.finance.models import ReimbursementPaymentLine
+        payment = ReimbursementPaymentLine.objects.filter(expense_input_id=record.pk).select_related("approval").first()
+        if payment:
+            basis.update(payment_reference=payment.payment_reference, paid_on=payment.paid_on.isoformat(),
+                         approval_round=payment.approval.round_no, approved_line_no=payment.line_no)
+    return basis
 
 
 def _expense_rows(project_id, month, sources):
@@ -271,12 +285,12 @@ def _sources(project_id, month, inputs):
             )
             row.update(expense_input_id=record.pk, consumption_key=f"{KIND.SHARED_EXPENSE}:{allocation.pk}:{project_id}")
             rows.append(row)
-    batch = inputs["allocation_batch_id"]
-    for allocation in sorted(_labor_rows(batch, project_id, month), key=lambda row: row.pk):
-        rows.append(_line(
-            KIND.LABOR, COMPONENT.LABOR_COST, "labor_allocation_id", allocation.pk, allocation.allocated_amount,
-            {"allocation_batch_id": batch, "allocation_source_id": allocation.source_id},
-        ))
+    for batch in (inputs["allocation_batch_id"], *inputs.get("additional_labor_batch_ids", ())):
+        for allocation in sorted(_labor_rows(batch, project_id, month), key=lambda row: row.pk):
+            rows.append(_line(
+                KIND.LABOR, COMPONENT.LABOR_COST, "labor_allocation_id", allocation.pk, allocation.allocated_amount,
+                {"allocation_batch_id": batch, "allocation_source_id": allocation.source_id},
+            ))
     return rows
 
 
@@ -335,7 +349,8 @@ def _calculate(project_id, month, inputs, replacing_result_id=None):
     if inputs["allocation_batch_id"] is not None:
         # 同一员工锁串行工资、社保更正和采用其成本的月结确认。
         employees = LaborAllocationSource.objects.filter(
-            batch_id=inputs["allocation_batch_id"], allocations__project_id=project_id,
+            batch_id__in=(inputs["allocation_batch_id"], *inputs.get("additional_labor_batch_ids", ())),
+            allocations__project_id=project_id,
         ).order_by().values("employee_month_cost__employee_id")
         list(Employee.objects.select_for_update().filter(pk__in=employees).order_by("pk").values_list("pk", flat=True))
     _lock_month_expenses(inputs, replacing_result_id)
@@ -356,7 +371,7 @@ def record_month_result(
     *, project_id, period_month, project_version_id, settlement_feedback_ids=(), expense_sources=(),
     complete_cost_components=(), include_sales_expense=None, finance_input_id=None, allocation_batch_id=None,
     current_month_metric_id=None, previous_month_metric_id=None, supersedes_id=None, correction_reason=None,
-    shared_expense_sources=(), actor_id=None,
+    shared_expense_sources=(), additional_labor_batch_ids=(), reviewed_source_digest=None, actor_id=None,
 ):
     """保存明确选择的月度来源及结果。缺失保持待补齐，修订新增版本。"""
     month = _month(period_month, "period_month")
@@ -370,7 +385,10 @@ def record_month_result(
         complete_cost_components=complete_cost_components, include_sales_expense=include_sales_expense,
         finance_input_id=finance_input_id, allocation_batch_id=allocation_batch_id, current_month_metric_id=current_month_metric_id,
         previous_month_metric_id=previous_month_metric_id, shared_expense_sources=shared_expense_sources,
+        additional_labor_batch_ids=additional_labor_batch_ids,
     )
+    if reviewed_source_digest is not None:
+        inputs["reviewed_source_digest"] = reviewed_source_digest
     versions = MonthResult.objects.filter(project=project, period_month=month)
     existing = versions.filter(supersedes_id=previous_id).first()
     if existing is not None and existing.calculation_snapshot.get("inputs") == inputs and existing.remark == reason:
@@ -448,6 +466,33 @@ def month_result_source_reviews(result_ids):
 
     def add(result_id, component, code, message):
         grouped.setdefault(result_id, {}).setdefault((code, message), set()).add(component)
+
+    # 全量核对版本还须识别月结后新增的收入、费用、分摊或尚未归集的实播人员。
+    from .close_review import ClosingSources
+    current = {}
+    reviewed = MonthResult.objects.filter(pk__in=result_ids, calculation_snapshot__inputs__reviewed_source_digest__isnull=False)
+    for result in reviewed.select_related("project_version"):
+        scope = (result.project_version_id, result.period_month)
+        if scope not in current:
+            current[scope] = ClosingSources(result.project_version, result.period_month)
+        sources = current[scope]
+        adopted = result.calculation_snapshot["inputs"]
+        comparisons = (
+            (COMPONENT.RECOGNIZED_INCOME, set(adopted["settlement_feedback_ids"]) != {r.pk for r in sources.income}),
+            (COMPONENT.LABOR_COST, bool(sources.labor_issue) or set(filter(None,(
+                adopted["allocation_batch_id"], *adopted.get("additional_labor_batch_ids", ())))) != set(sources.labor)),
+        )
+        for component, changed in comparisons:
+            if changed:
+                add(result.pk, component, "FULL_SCOPE_CHANGED", "完整月结范围内现有来源已变化，请重新核对。")
+        if sources.digest != adopted["reviewed_source_digest"]:
+            old_direct = {s["expense_input_id"] for s in adopted["expense_sources"]}
+            old_shared = {s["expense_allocation_id"] for s in adopted.get("shared_expense_sources", ())}
+            if (old_direct != {f.row.pk for f in sources.expenses if f.share_id is None}
+                or old_shared != {f.share_id for f in sources.expenses if f.share_id is not None}
+                or adopted["finance_input_id"] != (sources.finance.pk if sources.finance else None)):
+                for component in (COMPONENT.BUSINESS_COST,COMPONENT.MANAGEMENT_COST,COMPONENT.SALES_COST):
+                    add(result.pk, component, "FULL_SCOPE_CHANGED", "完整月结范围内现有来源已变化，请重新核对。")
 
     for row in expense_source_review_details(result_ids):
         add(*row)

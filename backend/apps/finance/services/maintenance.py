@@ -7,6 +7,7 @@ from apps.finance.commands import APPROVAL
 from apps.finance.models import FinancialAction, ReceivableCorrection
 from apps.finance.services import receivables as ar
 from apps.finance.services.reimbursements import get_reimbursement, record_reimbursement
+from apps.finance.services import payments
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.services.finance_inputs import record_settlement_feedback
 from apps.pm.services.metrics import _digest
@@ -74,6 +75,7 @@ def update_receivable(row, code, data, event, actor):
             amount=ar._amount(data["amount"]),
             receivable_no=_required_text(data["receivable_no"], "receivable_no", 128),
             source_record_key=source,
+            settlement_feedback_id=data.get("settlement_feedback_id", row.settlement_feedback_id),
         )
     elif code == "void_draft":
         touch(row, actor.pk, status_code="VOID")
@@ -139,6 +141,10 @@ def update_receipt(row, code, data, event, actor):
 
 def update_expense(row, code, data, event, actor):
     """每次重新提交从部门经理开始，并保留每一轮签审当时的完整原单。"""
+    if code in payments.PAYMENT_ACTIONS:
+        payments.apply_payment(row, code, data, event, actor)
+        touch(row, actor.pk)
+        return
     if code == "edit":
         record_reimbursement(
             **data,

@@ -5,12 +5,15 @@ from datetime import date
 from django.core.exceptions import ValidationError
 from django.urls import path
 
+from .monthly_roi_api import urlpatterns as monthly_roi_urls
+
 from apps.org.models import Department
 from apps.infra.api.pagination import APIPagination
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import command_projection
 from .declaration import DEPARTMENT_WRITE, EMPLOYEE_WRITE, POSITION_WRITE
 from .models import Position
+from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
 from .services.employment import AssignmentDetails, hire_employee
 from .services.positions import create_position
@@ -81,6 +84,7 @@ class Employees(BusinessListView):
     writable_fields = EMPLOYEE_WRITE
     required_fields = tuple(field for field in EMPLOYEE_WRITE if field != "employee_no")
     read_fields = {
+        "account_id": "employment.employee.account_id",
         "id": "pk", "employee_id": "employment.employee_id", "full_name": "employment.employee.full_name",
         "hired_on": "employment.hired_on", "employee_no": "employment.employee_no", "department_id": "department_id",
         "position_id": "position_id", "position_name": "position_name", "employment_type_code": "employment_type_code",
@@ -117,6 +121,7 @@ class Employees(BusinessListView):
 
 
 urlpatterns = [
+    *monthly_roi_urls,
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),
     path("employees/", Employees.as_view()), path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),
@@ -130,3 +135,5 @@ for prefix, resource, handler, specs in (
     for command in specs:
         urlpatterns.append(path(f"{prefix}/<int:pk>/{command}/", handler.as_view(
             resource_code=resource, action_map={"post": command})))
+
+urlpatterns += processing_urls

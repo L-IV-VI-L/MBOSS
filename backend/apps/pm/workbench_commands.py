@@ -10,12 +10,13 @@ from apps.rbac.api.business import BusinessListView, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.models import GrantField
 from apps.rbac.services.policy import PolicyDenied
-from .models import Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, Project, Shift, ShiftChange
+from .models import Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, Shift, ShiftChange
 from .services.metrics import revise_metric_capture
 from .services.operations import _project_lock, _required_text
 from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
 from .services.scheduling import review_shift_change, revise_shift
 from .services.workbench_changes import catalog_change, member_change, room_change
+from .close_source_detail import adopted_project_sources
 from .services.workbench_months import adopted_source_rows, confirm_new_month, month_sources
 from .workbench_specs import specs
 
@@ -37,6 +38,8 @@ def available(row, kind, action):
     if kind in ("client", "room") and action in ("enable", "disable"):
         active = row.status_code == Client.Status.ACTIVE if kind == "client" else row.is_active
         return active == (action == "disable")
+    if kind == "month_result" and action == "recalculate" and row.calculation_snapshot.get("inputs", {}).get("reviewed_source_digest"):
+        return False
     if kind == "project":
         return row.status_code == Project.Status.ONGOING
     if kind in ("member", "project_room"):
@@ -94,6 +97,8 @@ class PMList(BusinessListView):
                                      available=visible_predicate(self.policy, self.resource_code, row, kind, states))
         if kind in ("month_metric", "month_result", "shift") and "id" in result:
             extra = ("pending_change_id", "change_reason") if kind == "shift" else ("source_summary","source_version","revision_no","review_summary")
+            if kind == "month_result":
+                extra = (*extra,"source_document")
             if any(states[field] == GrantField.ReadState.PLAIN for field in extra):
                 actions["actions"].insert(0, "detail")
         return {**result, **actions} if actions["actions"] or kind == "reading" else result
@@ -212,7 +217,16 @@ class PMDetail(ResourceAPIView):
         validate_query(request)
         view = self.list_view()
         view.policy = self.policy
-        row = related(self.policy, self.resource_code, view.queryset(), pk=pk)
+        query = view.queryset()
+        frozen = {}
+        if self.resource_code == "pm.month_result":
+            # 归属由该版本当时的项目部门决定；历史版本详情沿用相同的行级与字段授权。
+            query = MonthResult.objects.filter(status_code=ConfirmationStatus.CONFIRMED).select_related("project_version")
+        row = related(self.policy, self.resource_code, query, pk=pk)
+        if isinstance(row, MonthResult):
+            from .declaration import RESULT_MONEY
+            frozen = self.policy.project(self.resource_code, "view", row, {key:getattr(row,key) for key in RESULT_MONEY})
+            frozen = {k:v for k,v in frozen.items() if k in RESULT_MONEY}
         view.prepare_page([row])
         result = BusinessListView.present(view,row)
         if isinstance(row, Shift):
@@ -228,8 +242,13 @@ class PMDetail(ResourceAPIView):
             if any(states[key] == GrantField.ReadState.PLAIN for key in ("source_summary","source_version","review_summary")):
                 result.update(self.policy.project(self.resource_code,"view",row,month_sources(row)))
             sections = []
-            if "source_summary" in result or "source_version" in result:
-                evidence = [self.policy.project(self.resource_code, "view", row, values) for values in adopted_source_rows(row)]
+            if frozen and getattr(row,"requires_source_review",False) and result.get("requires_source_review") is True:
+                sections.append({"title":"本版确认时的项目金额（元）", "rows":[frozen]})
+            if ("source_summary" in result or "source_version" in result or states.get("source_document") == GrantField.ReadState.PLAIN):
+                if isinstance(row, MonthResult):
+                    evidence = adopted_project_sources(self.policy,row)
+                else:
+                    evidence = [self.policy.project(self.resource_code,"view",row,values) for values in adopted_source_rows(row)]
                 if evidence:
                     sections.append({"title":"本版采用的来源记录", "rows":evidence})
             if "revision_no" in result:

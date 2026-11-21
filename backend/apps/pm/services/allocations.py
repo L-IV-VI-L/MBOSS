@@ -351,6 +351,24 @@ def _seal_amounts(amounts, purpose, identity):
     return seal_payroll_payload({key: format(value, "f") for key, value in amounts.items()}, purpose=purpose, identity=identity)
 
 
+def _participant_version_digest(participant_ids):
+    return sha256(json.dumps(sorted(participant_ids), separators=(",",":")).encode()).hexdigest()
+
+
+def whole_month_live_basis_changed(batch):
+    """正式全月实播分摊会因新增、替换或失效的参与段变更，含后来才出现的其他项目。"""
+    digest = batch.coverage_snapshot.get("whole_month_participant_digest")
+    if digest is None:
+        return False
+    from .live_fact_versions import with_current_live_participants
+    people = batch.sources.values("employee_month_cost__employee_id")
+    month = batch.period_month
+    last = month.replace(day=monthrange(month.year,month.month)[1])
+    facts = with_current_live_participants(LiveParticipant.objects.filter(
+        employee_id__in=people, role_code="HOST", left_at__isnull=False, session__business_date__range=(month,last)))
+    return digest != _participant_version_digest(facts.values_list("pk",flat=True))
+
+
 def _batch_identity(batch_code, revision_no):
     return [batch_code, revision_no]
 
@@ -398,6 +416,8 @@ def record_labor_allocation_batch(*, batch_code, period_month, rule_version, cov
     if evidence:
         manifest["suggestion_evidence"] = evidence
         coverage_snapshot["suggestion_project_ids"] = sorted({key for item in evidence for key in item["basis"]["project_ids"]})
+    if rule == "WB-LIVE-TIME-V1" and len(evidence) == 1 and evidence[0]["basis"]["method_code"] == "LIVE_TIME":
+        coverage_snapshot["whole_month_participant_digest"] = _participant_version_digest(row[0] for row in evidence[0]["facts"])
     totals = {key: sum((amounts[key] for _, amounts, _, _ in items), ZERO) for key in (
         "source_amount", "allocated_amount", "unallocated_amount", "rounding_difference",
     )}

@@ -4,6 +4,7 @@ from django.db.models import Q
 from apps.finance.models import Receivable, Reimbursement
 from apps.finance.commands import RULES
 from .invoice_declaration import INVOICE
+from .income_declaration import INCOME, RECONCILIATION
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.rbac.services.declarations import (
     ActionSpec, FieldClass, FieldSpec, MenuSpec, ModuleSpec, Ownership, OwnershipAdapter, ResourceSpec,
@@ -19,6 +20,7 @@ LINE_KEYS = ("category_code", "subcategory_code", "amount", "project_id", "descr
              "month_reimbursement_total", "month_budget", "used_budget")
 LABELS = {
     "project_id": "品牌项目", "receivable_no": "应收单号", "amount": "金额", "balance": "未核销余额",
+    "settlement_feedback_id": "关联结算版本",
     "age_days": "账龄天数", "overdue_days": "逾期天数", "aging_bucket": "逾期区间",
     "recognized_on": "确认日期", "due_on": "到期日", "source_record_key": "来源单号", "status_code": "状态",
     "receipt_id": "到账凭据", "allocation_id": "原核销凭据", "effective_on": "生效日", "refund_id": "退款凭据",
@@ -32,6 +34,11 @@ LABELS = {
     "movements": "核销流水", "kind": "核销类型", "revision_no": "版本",
     "correction_reason":"办理说明", "corrected_amount":"更正后本金", "corrections":"应收更正记录",
     "approval_history":"办理记录", "approval_round":"提交轮次",
+    "approved_line_no":"终审原单行号", "paid_on":"实际付款日", "payment_reference":"付款凭据号",
+    "paid_amount":"本次付款金额", "expense_category_code":"项目费用科目", "payment_line_id":"付款行编号",
+    "share_amount":"该项目分摊金额", "payment_history":"实际付款与成本归属",
+    "approval_id":"终审记录编号", "assignment":"付款费用归属", "expense_input_id":"项目费用编号",
+    "expense_allocation_id":"共享费用分摊编号",
 }
 
 
@@ -66,12 +73,14 @@ def _resource(key, name, model, writable, readonly, actions, path):
 
 CONFIRM = ActionSpec("confirm", "确认", state_rule="按原单状态与当前有效版本确认")
 MODULE = ModuleSpec("finance", "财务管理", (
-    _resource("receivable", "正式应收", Receivable, (*AR_CREATE, "receipt_id", "effective_on", "allocation_id", "refund_id","correction_reason","corrected_amount"),
+    _resource("receivable", "正式应收", Receivable, (*AR_CREATE, "settlement_feedback_id", "receipt_id", "effective_on", "allocation_id", "refund_id","correction_reason","corrected_amount"),
               ("balance", "age_days", "overdue_days", "aging_bucket", "status_code", "movements", "kind","corrections"),
               (CONFIRM, ActionSpec("allocate", "核销", allows_write=True, state_rule="同项目确认应收与到账且余额足够"),
                ActionSpec("reverse", "冲回", allows_write=True, state_rule="原核销尚有可冲回余额")), "/finance/receivables"),
     _resource("receipt", "回款记录", SettlementFeedback, (*CASH_CREATE,"correction_reason"), ("status_code", "revision_no"), (CONFIRM,), "/finance/receipts"),
-    _resource("reimbursement", "费用报销", Reimbursement, (*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS),"correction_reason"),
-              ("status_code", "total_amount","approval_history","approval_round"), (), "/finance/reimbursements"),
-    INVOICE,
+    _resource("reimbursement", "费用报销", Reimbursement, (*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS),"correction_reason",
+              "approved_line_no","paid_on","payment_reference","paid_amount","expense_category_code","payment_line_id","project_id","share_amount"),
+              ("status_code", "total_amount","approval_history","approval_round","payment_history","approval_id",
+               "assignment","expense_input_id","expense_allocation_id"), (), "/finance/reimbursements"),
+    INVOICE, INCOME, RECONCILIATION,
 ))

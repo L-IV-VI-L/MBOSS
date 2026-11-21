@@ -46,6 +46,7 @@ CATALOG = {
     "month_result": {"recalculate": command("复核并确认新版本", "change_reason")},
 }
 LABELS = {
+    "source_document":"原单及行号",
     "status_code":"状态", "is_active":"启用状态", "expected_revision_no":"当前项目版本",
     "base_revision_no":"当前排班版本", "pending_change_id":"待审申请编号", "review_note":"审核说明",
     "effective_at":"生效时间", "effective_on":"生效日期", "ends_on":"项目结束日期",
@@ -57,7 +58,7 @@ DISPLAY = {
     "client":("status_code",), "room":("is_active",), "member":("status_code",), "project_room":("status_code",),
     "reading":("revision_no",),
     "month_metric":("source_summary","source_version","review_summary"),
-    "month_result":("source_summary","source_version","review_summary"),
+    "month_result":("source_summary","source_version","review_summary","source_document"),
 }
 
 

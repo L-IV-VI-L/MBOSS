@@ -2,7 +2,10 @@
 
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec, ModuleSpec
+from .live_declaration import LIVE_RESOURCES
 from .models import Client, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, ProjectRoom, Shift
+from .close_declaration import CLOSE
+from .labor_declaration import LABOR
 from .workbench_specs import extend
 
 CLIENT_WRITE = ("name", "short_name")
@@ -60,4 +63,4 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
                   masked=("total_gmv", "total_ad_spend", "final_gsv", "implied_refund_rate")),
     form_resource("month_result", "项目月结", MonthResult, "/pm/month-results", RESULT_FIELDS,
                   department_path="project_version.department_id", masked=RESULT_MONEY),
-))), sort_order=20)
+))) + LIVE_RESOURCES + (LABOR, CLOSE), sort_order=20)

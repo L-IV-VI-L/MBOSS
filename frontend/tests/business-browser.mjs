@@ -31,7 +31,12 @@ async function navigationLayoutWorkflow(page) {
   await check(payrollLink).toHaveCount(0)
   await people.press('Enter')
   await check(people).toHaveAttribute('aria-expanded', 'true')
-  await check(payrollLink).toBeVisible()
+  // 两组均展开时工资入口位于侧栏末尾；实际点击可检出固定侧栏无法滚动的回归。
+  await payrollLink.click()
+  await check(page.getByRole('heading', { name: '工资核算', exact: true })).toBeVisible()
+  await check(projects).toHaveAttribute('aria-expanded', 'true')
+  await check.poll(() => page.getByRole('complementary').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+  await projectLink.click()
   await people.press('Space')
   await check(payrollLink).toHaveCount(0)
   await projects.click()
@@ -77,6 +82,14 @@ async function narrowNavigationWorkflow(page) {
     ['人工成本分摊', '人工成本分摊'], ['客户与直播间', '客户与直播间'], ['项目管理', '项目管理']]) {
     await openBusinessPage(page, link)
     await check(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    if (link === '工资核算') {
+      // 打开并取消真实表单，避免顶部导航遮住按钮仍被“可见”断言放过。
+      await button(page, '创建工资批次').click()
+      const dialog = page.getByRole('dialog', { name: '创建工资批次' })
+      await check(field(dialog, '批次编号')).toBeVisible()
+      await button(dialog, '取消').click()
+      await check(dialog).toBeHidden()
+    }
     await check.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   }
 }
@@ -1529,6 +1542,8 @@ async function financeWorkflow(page, day) {
   await field(dialog, '基础成本（元）').fill('200.00')
   await field(dialog, '销售费用（元）').fill('100.00')
   await field(dialog, '来源记录编号').fill('联验月度成本来源')
+  // 该行仅含样本金和销售费，随后采用的两品牌共享租金另有原单，不能将整单合计与明细叠加。
+  await field(dialog, '原财务单据行号（仅逐行核对时填写）').fill('COST-001')
   await button(dialog, '保存登记').click()
   await check(dialog).toBeHidden()
   await confirm(page.getByRole('row').filter({ hasText: '联验品牌项目' }))

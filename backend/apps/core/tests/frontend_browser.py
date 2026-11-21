@@ -62,6 +62,10 @@ class FrontendBrowserTests(LiveServerTestCase):
         Project.objects.create(client=brand, department=department, project_code='EDGE-P', code_month=month,
                                sequence_no=1, name='联验应收项目', starts_on=month, create_request_key='edge-project',
                                create_request_fingerprint='b' * 64)
+        from apps.finance.tests.invoice_browser_data import seed_expired_invoice
+        from apps.hr.tests.processing_fixtures import seed_processing_browser
+        seed_expired_invoice(Project.objects.get(project_code='EDGE-P'), admin)
+        payroll_social = seed_processing_browser()
         set_module_enabled('rbac', True, actor=admin, catalog=catalog)
         # 超级身份不绕过 infra 资源授权；演示账号也必须显式分配受保护能力。
         set_module_enabled('infra', True, actor=admin, catalog=catalog)
@@ -102,11 +106,20 @@ class FrontendBrowserTests(LiveServerTestCase):
         set_delegation(actor=admin, catalog=catalog, manager_role_id=manager.pk, target_role_id=target.pk, can_assign=True, can_edit=True)
         # 只允许成员委派的目标，元信息即使存在 edit Grant 仍只读。
         set_delegation(actor=admin, catalog=catalog, manager_role_id=manager.pk, target_role_id=readonly.pk, can_assign=True, can_edit=False)
+        # 给正式整月绩效页面准备两段已确认来源，使用该夹具的随机测试库。
+        from apps.hr.tests.test_monthly_roi import MonthlyRoiFixtures
+        class BrowserRoiSeed(MonthlyRoiFixtures):
+            pass
+        BrowserRoiSeed.setUpTestData()
+        roi_seed = BrowserRoiSeed()
+        roi_seed.segment(1, '6000', '2000')
+        roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
         environment.update({
             'PATH': str(node.parent) + os.pathsep + environment.get('PATH', ''),
             'MBOSS_API_TARGET': self.live_server_url,
             'MBOSS_E2E_ADMIN_PASSWORD': root_password,
+            'MBOSS_E2E_PAYROLL_SOCIAL_ID': str(payroll_social),
             'MBOSS_E2E_HR_READER_PASSWORD': hr_reader_password,
             'MBOSS_E2E_MEMBER_PASSWORD': user_password,
             'MBOSS_E2E_NEW_PASSWORD': new_password,

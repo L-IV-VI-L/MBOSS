@@ -1,4 +1,6 @@
 /** 正式业务路由和表单字段。每个页面只使用服务端返回的可读字段、可写字段和动作。 */
+import { closeReviewLabels } from './closeReviewActions'
+import { payrollProcessingLabels } from './payrollProcessingActions'
 import { formatDateTime } from '../shared/dateTime'
 
 export interface Resource {
@@ -11,10 +13,15 @@ function entry(system: string, key: string, slug: string, name: string, columns:
     fields: fields.split(' ').filter(Boolean), optional: optional.split(' ').filter(Boolean), createLabel, identity }
 }
 export const businessResources: Resource[] = [
+  entry('hr','payroll_run','payroll-runs','工资核算','id period_month employee_name department_name batch_code batch_revision status_code attendance_id wage_sources performance_ids adjustment_ids gross_amount gross_confirmed_at social_input_id tax_input_id net_amount confirmed_at','assignment_id period_month performance_ids adjustment_ids performance_merge_basis','performance_ids adjustment_ids performance_merge_basis','试算工资'),
+  entry('hr','employee_cost','employee-costs','人员月成本','id period_month employee_name revision_no status_code cost_amount payroll_record_ids social_input_id incomplete_reason','payroll_record_ids social_input_id prior_cost_id change_reason','prior_cost_id change_reason','核算人员成本'),
+  { ...entry('pm','close_review','close-reviews','项目月结核对','period_month project_name income_basis labor_basis expense_basis source_issue base_result_id',''), supportsPeriodFilter:true },
+  entry('pm','labor_share','labor-shares','项目人工分摊','project_id period_month employee_name numerator denominator allocated_amount allocation_batch_id revision_no cost_id cost_version payroll_versions social_versions needs_review','cost_id remainder_project_id prior_batch_id change_reason','remainder_project_id prior_batch_id change_reason','按实播确认分摊'),
   entry('hr','department','departments','组织部门','name code parent_id is_active','code name parent_id','parent_id','新建部门'),
   entry('hr','position','positions','岗位管理','name code department_id is_active','department_id code name','','新建岗位'),
-  entry('hr','employee','employees','员工花名册','full_name employee_no hired_on left_on department_id position_name employment_type_code','full_name employee_no hired_on department_id position_id employment_type_code','employee_no','登记入职','employee_id'),
+  entry('hr','employee','employees','员工花名册','full_name employee_no account_id hired_on left_on department_id position_name employment_type_code','full_name employee_no hired_on department_id position_id employment_type_code','employee_no','登记入职','employee_id'),
   { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },
+  entry('hr','monthly_roi','monthly-roi','整月绩效核对','employee_name room_name role_name',''),
   entry('pm','client','clients','客户档案','name client_code short_name status_code','name short_name','short_name','新建客户'),
   entry('pm','room','rooms','直播间','name room_code is_active','room_code name','','新建直播间'),
   entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code','name client_id department_id starts_on room_ids leader_id host_ids target_month target_gsv target_settlement target_roi base_service_fee commission_rate','','创建项目'),
@@ -22,14 +29,30 @@ export const businessResources: Resource[] = [
   entry('pm','member','members','直播间成员','id project_room_id employee_id role_code valid_from valid_to','project_room_id employee_id role_code valid_from valid_to','valid_to','绑定成员'),
   entry('pm','shift','shifts','排班','business_date shift_code project_room_id planned_start_at planned_end_at status_code','project_room_id shift_code business_date planned_start_at planned_end_at host_id','','创建排班'),
   entry('pm','reading','readings','项目经营读数','business_date project_id project_room_id captured_at gmv ad_spend gsv status_code','project_room_id business_date captured_at gmv ad_spend gsv','gmv ad_spend gsv','录入经营读数'),
+  entry('pm','live_session','live-sessions','实播场次','id project_room_id business_date actual_start_at actual_end_at planned_shift_id revision_no supersedes_id correction_reason status_code','project_room_id business_date actual_start_at actual_end_at planned_shift_id','planned_shift_id','登记实播场次'),
+  entry('pm','participant','participants','实播参与段','id session_id member_id employee_id role_code joined_at left_at performance_share revision_no supersedes_id correction_reason status_code','session_id member_id joined_at left_at performance_share','performance_share','登记参与段'),
+  entry('pm','live_interval','live-intervals','场次经营区间','id session_id interval_start_at interval_end_at gmv ad_spend source_reference revision_no supersedes_id correction_reason status_code','session_id interval_start_at interval_end_at gmv ad_spend source_reference','gmv ad_spend','登记区间读数'),
+  entry('pm','attribution','attributions','个人业绩归因','id participant_id session_metric_id personal_gsv personal_ad_spend source_reference revision_no supersedes_id correction_reason status_code','participant_id session_metric_id personal_gsv personal_ad_spend source_reference','personal_gsv personal_ad_spend','登记个人归因'),
   entry('pm','month_metric','monthly-metrics','月度经营指标','period_month project_id revision_no requires_source_review total_gmv total_ad_spend final_gsv implied_refund_rate live_duration_seconds',''),
   entry('pm','month_result','month-results','项目月结','period_month project_id revision_no requires_source_review result_basis_code income_basis_code selected_income_amount business_cost labor_cost management_cost sales_expense total_cost profit_amount',''),
-  entry('finance','receivable','receivables','正式应收','receivable_no project_id amount balance recognized_on due_on age_days overdue_days aging_bucket status_code source_record_key','project_id receivable_no amount recognized_on due_on source_record_key','','登记应收'),
+  { ...entry('finance','income','income','结算收入台账','settlement_no project_id business_period_month settlement_period_month settled_at recognized_income_amount revision_no status_code source_reference','project_id settlement_no business_period_month settlement_period_month settled_at recognized_income_amount source_reference','','登记收入结算'), supportsPeriodFilter:true },
+  { ...entry('finance','reconciliation','reconciliation','项目月度对账','project_name period_month month_income month_invoiced month_cash month_applied closing_balance',''), supportsPeriodFilter:true },
+  entry('finance','receivable','receivables','正式应收','receivable_no project_id amount balance recognized_on due_on age_days overdue_days aging_bucket status_code source_record_key settlement_feedback_id','project_id receivable_no amount recognized_on due_on source_record_key settlement_feedback_id','settlement_feedback_id','登记应收'),
   entry('finance','receipt','receipts','回款记录','financial_record_key project_id collection_amount occurred_at business_period_month settlement_period_month status_code revision_no','project_id financial_record_key collection_amount occurred_at business_period_month settlement_period_month','','添加回款'),
   entry('finance','reimbursement','reimbursements','费用报销','voucher_no company_name department_id applicant_id reimbursement_date total_amount status_code','company_name department_id applicant_id reimbursement_date voucher_no attachment_count over_budget_reason lines','over_budget_reason','填写报销单'),
   entry('finance','invoice','invoices','开票台账','invoice_no project_id buyer_name issued_on gross_amount status_code revision_no original_file','project_id business_period_month settlement_period_month issued_on subject_code issuer_name invoice_type invoice_code invoice_no net_amount tax_amount gross_amount source_record_key','invoice_code net_amount tax_amount','登记开票'),
 ]
 export const labels: Record<string,string> = {
+  ...payrollProcessingLabels, ...closeReviewLabels,
+  actual_start_at:'实际上播时间',actual_end_at:'实际下播时间',planned_shift_id:'来源排班',session_id:'实播场次',
+  member_id:'项目成员',joined_at:'实际参与开始',left_at:'实际参与结束',performance_share:'主播业绩份额（0 至 1）',
+  interval_start_at:'区间开始时间',interval_end_at:'区间结束时间',source_reference:'原始来源依据',
+  participant_id:'实播参与段',session_metric_id:'场次经营区间',personal_gsv:'个人 GSV（元）',
+  personal_ad_spend:'个人投放消耗（元）',supersedes_id:'上一版本编号',
+  settlement_no:'结算单号',settled_at:'结算时间（北京时间）',recognized_income_amount:'确认收入（元）',
+  settlement_feedback_id:'关联结算版本',
+  project_name:'项目名称',month_income:'业务月收入（元）',month_invoiced:'本月净开票（元）',month_cash:'本月到账（元）',
+  month_applied:'本月净核销（元）',closing_balance:'月末应收余额（元）',
   left_on:'最后在职日',ends_on:'结束日期',approval_history:'签审记录',approval_round:'审批轮次',corrections:'金额更正记录',movements:'核销流水',
   replacement_room_id:'新直播间',action:'办理操作',actor_id:'经办账号编号',created_at:'办理时间',from_state:'办理前状态',to_state:'办理后状态',snapshot:'当时的报销单',correction_reason:'办理说明',
   id:'记录编号',role_code:'成员角色', employee_id:'员工', name:'名称', code:'编码', parent_id:'上级部门', is_active:'启用状态', department_id:'部门',
@@ -64,6 +87,10 @@ export const options: Record<string, Record<string,string>> = {
     ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',OTHER:'其他费用' },
 }
 export const relations: Record<string,string> = {
+  assignment_id:'/hr/employees',payroll_record_ids:'/hr/payroll-runs',cost_id:'/hr/employee-costs',prior_cost_id:'/hr/employee-costs',remainder_project_id:'/pm/projects',
+  planned_shift_id:'/pm/shifts',session_id:'/pm/live-sessions',member_id:'/pm/members',
+  settlement_feedback_id:'/finance/income',
+  participant_id:'/pm/participants',session_metric_id:'/pm/live-intervals',
   room_id:'/pm/rooms',replacement_room_id:'/pm/rooms',
   employee_id:'/hr/employees',parent_id:'/hr/departments',department_id:'/hr/departments',position_id:'/hr/positions',client_id:'/pm/clients',
   room_ids:'/pm/rooms',project_id:'/pm/projects',leader_id:'/hr/employees',host_ids:'/hr/employees',host_id:'/hr/employees',applicant_id:'/hr/employees',
@@ -75,7 +102,7 @@ export function display(key: string, value: unknown) {
   if (value === '***') return value
   if (key.endsWith('_at')) return formatDateTime(value)
   if (key.endsWith('_month') && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(0, 7)
-  if (key === 'requires_source_review' && typeof value === 'boolean') return value ? '待复核' : '有效'
+  if ((key === 'requires_source_review' || key === 'needs_review') && typeof value === 'boolean') return value ? '待复核' : '有效'
   if (typeof value === 'boolean') return value ? '有效' : '停用'
   if (['status_code','kind','from_state','to_state'].includes(key)) {
     const names: Record<string,string> = { DRAFT:'草稿',CONFIRMED:'已确认',INCOMPLETE:'待补齐',VOID:'已作废',ONGOING:'进行中',ENDED:'已结束',ALLOCATE:'核销',REVERSE:'冲回' }

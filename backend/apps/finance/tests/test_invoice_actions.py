@@ -1,4 +1,7 @@
 """通过同源 Session 验证开票、项目版本反馈、私有原件和旧版打印。"""
+from datetime import datetime
+from decimal import Decimal
+from unittest.mock import patch
 from django.test import Client, TestCase, override_settings
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
@@ -72,6 +75,120 @@ class InvoiceActionsTests(TestCase):
         self.assertEqual(response.status_code,400)
         self.assertEqual(self.action(other,"void","discard").status_code,204)
         self.assertEqual(self.action(other,"confirm","after-void").status_code,400)
+
+    def test_beijing_cutoff_and_stale_correction_draft(self):
+        """确认时刻用 UTC 输入；末日最后一微秒可办，旧版和新版共用首次确认日。"""
+        self.assertEqual(self.create("deadline").status_code, 204)
+        root = Invoice.objects.get()
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-07-31T16:01:00+00:00")):
+            self.assertEqual(self.action(root, "confirm", "confirm-root").status_code, 204)
+        deadline = "2026-08-31"
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-08-31T15:59:59.999999+00:00")):
+            self.assertEqual(self.action(root, "revise", "within", correction_reason="实票日期复核").status_code, 204)
+            second = Invoice.objects.get(revision_no=2)
+            self.assertEqual(self.action(second, "confirm", "confirm-within").status_code, 204)
+            detail = self.client.get(f"{self.invoices}{second.pk}/").json()
+            self.assertEqual(detail["correction_deadline"], deadline)
+            self.assertIn("revise", detail["actions"])
+            self.assertEqual(self.action(second, "revise", "pending", correction_reason="待核").status_code, 204)
+            third = Invoice.objects.get(revision_no=3)
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-08-31T16:00:00+00:00")):
+            self.assertEqual(self.action(third, "update", "late-edit", issuer_name="迟到更正").status_code, 400)
+            self.assertEqual(self.action(third, "confirm", "late-confirm").status_code, 400)
+            self.assertEqual(self.client.get(f"{self.invoices}{third.pk}/").json()["actions"], ["void"])
+            self.assertEqual(self.action(third, "void", "discard-late").status_code, 204)
+            self.assertEqual(self.action(second, "revise", "late-revise", correction_reason="超期").status_code, 400)
+            detail = self.client.get(f"{self.invoices}{second.pk}/").json()
+            self.assertNotIn("revise", detail["actions"])
+            self.assertIn("credit", detail["actions"])
+            self.assertEqual(SettlementFeedback.objects.count(), 2)
+
+    def test_late_actual_credit_and_reissue_preserve_original_and_signed_feedback(self):
+        """原件和正票不变，部分冲红检查余额，重开使用独立实际票号和凭据。"""
+        self.assertEqual(self.create("except-root").status_code, 204)
+        root = Invoice.objects.get()
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-08-20T02:00:00+00:00")):
+            self.assertEqual(self.action(root, "confirm", "root-sign").status_code, 204)
+        content = b"%PDF-1.4\n% historical invoice\n%%EOF"
+        url = f"{self.invoices}{root.pk}/original/"
+        self.assertEqual(self.attach(url, content).status_code, 204)
+        fields = dict(issued_on="2026-09-25", business_period_month="2026-09-01", settlement_period_month="2026-09-01",
+                      invoice_no="RED-24", gross_amount="80.00", exception_voucher="财务红票凭据24")
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-09-25T04:00:00+00:00")):
+            self.assertEqual(self.action(root, "credit", "missing-proof", **{**fields, "exception_voucher":" "}).status_code, 400)
+            self.assertEqual(self.action(root, "credit", "red-1", **fields).status_code, 204)
+            red = Invoice.objects.get(request_key="red-1")
+            self.assertEqual(self.action(red, "confirm", "red-confirm").status_code, 204)
+            self.assertEqual(self.action(root, "replace", "blocked-after-partial", **{**fields, "cancellation_on":"2026-09-25","gross_amount":"106"}).status_code, 400)
+            self.assertEqual(self.action(root, "credit", "over-red", **{**fields, "invoice_no":"RED-25", "gross_amount":"26.01"}).status_code, 400)
+            self.assertEqual(self.action(red, "reissue", "over-reissue", **{**fields, "invoice_no":"BAD-25","gross_amount":"80.01"}).status_code, 400)
+            self.assertEqual(self.action(red, "reissue", "new-paper", **{**fields, "invoice_no":"NEW-25", "exception_voucher":"重开凭据25"}).status_code, 204)
+            replacement = Invoice.objects.get(request_key="new-paper")
+            self.assertEqual(self.action(replacement, "update", "inflate", gross_amount="80.01").status_code, 400)
+            self.assertEqual(self.action(replacement, "confirm", "new-sign").status_code, 204)
+            self.assertEqual(self.action(red, "reissue", "twice", **fields).status_code, 400)
+        self.assertEqual((red.exception_origin_id, replacement.exception_origin_id), (root.pk, red.pk))
+        self.assertEqual(self.client.get(url).content, content)
+        facts = list(SettlementFeedback.objects.order_by("pk").values_list("invoice_amount", "related_financial_record_key"))
+        self.assertEqual(facts, [(Decimal("106"), None), (Decimal("-80"), "INV-00041"), (Decimal("80"), "RED-24")])
+        # 普通账号没有新动作授权，直接构造另办请求也不允许写入。
+        staff = User.objects.create_user("invoice_plain", PASSWORD, department=self.department, must_change_password=False)
+        restricted = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(restricted, staff.username).status_code, 200)
+        self.assertEqual(submit(restricted, f"{self.invoices}{root.pk}/credit/", {**fields,"request_key":"denied","action_version":1}).status_code, 403)
+
+    def test_full_replacement_posts_original_cancellation_once_on_effective_date(self):
+        self.assertEqual(self.create("original").status_code, 204)
+        origin = Invoice.objects.get()
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-08-21T00:00:00+08:00")):
+            self.assertEqual(self.action(origin, "confirm", "confirm-origin").status_code, 204)
+        origin.refresh_from_db()
+        original_confirmation = origin.confirmed_at
+        old_pdf = b"%PDF-1.4\n% original\n%%EOF"
+        new_pdf = b"%PDF-1.4\n% replacement\n%%EOF"
+        source_url = f"{self.invoices}{origin.pk}/original/"
+        self.assertEqual(self.attach(source_url, old_pdf).status_code, 204)
+        fields = dict(issued_on="2026-10-01", invoice_no="ACTUAL-REPLACEMENT", business_period_month="2026-10-01",
+                      settlement_period_month="2026-10-01", gross_amount="106", net_amount="104", tax_amount="2",
+                      exception_voucher="VOID-PROOF-09", cancellation_on="2026-09-30")
+        with patch("apps.finance.services.invoices.now", return_value=datetime.fromisoformat("2026-10-01T12:00:00+08:00")):
+            self.assertIn("replace", self.client.get(f"{self.invoices}{origin.pk}/").json()["actions"])
+            missing_date = {k:v for k, v in fields.items() if k != "cancellation_on"}
+            self.assertEqual(self.action(origin, "replace", "no-date", **missing_date).status_code, 400)
+            self.assertEqual(self.action(origin, "replace", "no-proof", **{**fields,"exception_voucher":" "}).status_code, 400)
+            self.assertEqual(self.action(origin, "replace", "partial", **{**fields,"gross_amount":"100","net_amount":"98"}).status_code, 400)
+            self.assertEqual(self.action(origin, "replace", "replace", **fields).status_code, 204)
+            self.assertEqual(self.action(origin, "replace", "second", **fields).status_code, 400)
+            self.assertEqual(self.action(origin, "credit", "also-credit", **missing_date).status_code, 400)
+            replacement = Invoice.objects.get(request_key="replace")
+            self.assertEqual(SettlementFeedback.objects.count(), 1)
+            request = {"request_key":"confirm-new", "action_version":replacement.action_version}
+            for _ in range(2):
+                self.assertEqual(submit(self.client, f"{self.invoices}{replacement.pk}/confirm/", request).status_code, 204)
+            replacement.refresh_from_db()
+            self.assertEqual(self.action(replacement, "revise", "revise-new", correction_reason="复核票面名称").status_code, 204)
+            revised = Invoice.objects.get(request_key="revise-new")
+            self.assertEqual(self.action(revised, "confirm", "confirm-revised").status_code, 204)
+            self.assertEqual(revised.cancellation_feedback_id, replacement.cancellation_feedback_id)
+        self.assertEqual(self.attach(f"{self.invoices}{replacement.pk}/original/", new_pdf).status_code, 204)
+        self.assertEqual(self.client.get(source_url).content, old_pdf)
+        self.assertEqual(self.client.get(f"{self.invoices}{replacement.pk}/original/").content, new_pdf)
+        cancellation = SettlementFeedback.objects.get(source_system_code="MBOSS_INVOICE_CANCEL")
+        self.assertEqual(cancellation.pk, replacement.cancellation_feedback_id)
+        self.assertEqual((cancellation.invoice_amount, cancellation.tax_amount, cancellation.recognized_income_amount),
+                         (Decimal("-106"), Decimal("-6"), None))
+        self.assertEqual((cancellation.business_period_month.isoformat(), cancellation.settlement_period_month.isoformat(),
+                          cancellation.occurred_at.isoformat(), cancellation.related_financial_record_key),
+                         ("2026-09-01", "2026-09-01", "2026-09-29T16:00:00+00:00", origin.invoice_no))
+        self.assertEqual((replacement.feedback.invoice_amount, replacement.feedback.tax_amount, replacement.feedback.recognized_income_amount),
+                         (Decimal("106"), Decimal("2"), None))
+        origin.refresh_from_db()
+        self.assertEqual(origin.confirmed_at, original_confirmation)
+        self.assertNotIn("replace", self.client.get(f"{self.invoices}{origin.pk}/").json()["actions"])
+        for month, amount in (("2026-08", "106.00"), ("2026-09", "-106.00"), ("2026-10", "106.00")):
+            report = self.client.get(f"/api/finance/reconciliation/{origin.project_id}/", {"period_month": month})
+            self.assertEqual(report.status_code, 200)
+            self.assertEqual((report.json()["month_invoiced"], report.json()["month_income"]), (amount, "0.00"))
 
     def test_staff_original_requires_matching_view_and_download_grants_after_revocation(self):
         rows = []

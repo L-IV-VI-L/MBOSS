@@ -11,6 +11,12 @@ class Invoice(ConfirmableRecord):
     invoice_key = models.UUIDField(default=uuid.uuid4, editable=False)
     revision_no = models.PositiveIntegerField(default=1)
     supersedes = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    # 登记更正使用 supersedes；实际冲红与重开各有独立票号、原件和开票事实。
+    exception_origin = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT, related_name="exception_invoices")
+    exception_kind = models.CharField(max_length=12, blank=True, choices=(("CREDIT", "冲红"), ("REISSUE", "凭红票重开"), ("REPLACE", "原票全额作废后换开")))
+    exception_voucher = models.CharField(max_length=128, blank=True)
+    cancellation_on = models.DateField(null=True, blank=True)
+    cancellation_feedback = models.ForeignKey("pm.SettlementFeedback", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     project = models.ForeignKey("pm.Project", on_delete=models.PROTECT, related_name="+")
     client = models.ForeignKey("pm.Client", on_delete=models.PROTECT, related_name="+")
     business_period_month = models.DateField()

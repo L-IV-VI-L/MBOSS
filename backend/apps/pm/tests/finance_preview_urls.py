@@ -55,7 +55,7 @@ ENDPOINTS = {
     "monthly-inputs": SourceEndpoint(
         MonthlyFinanceInput, record_monthly_finance_input, confirm_monthly_finance_input,
         (*SOURCE_REQUIRED, "project_id", "period_month"),
-        (*SOURCE_OPTIONAL, "expected_collection_on", "project_penalty", "base_cost", "expense_rate", "sales_expense", "input_note"),
+        (*SOURCE_OPTIONAL, "source_line_key", "expected_collection_on", "project_penalty", "base_cost", "expense_rate", "sales_expense", "input_note"),
     ),
     "expenses": SourceEndpoint(
         ExpenseInput, record_expense_input, confirm_expense_input,
@@ -76,7 +76,7 @@ ENDPOINTS = {
 }
 
 TEXT_LIMITS = {
-    "source_record_key": 128, "source_version_key": 64, "source_reference": 255,
+    "source_record_key": 128, "source_version_key": 64, "source_line_key": 64, "source_reference": 255,
     "feedback_key": 128, "financial_record_key": 128, "related_financial_record_key": 128,
     "expense_key": 128, "allocation_rule_version": 64, "assessment_point": 128,
     "description": 4000, "input_note": 4000, "allocation_basis": 4000, "treatment_note": 4000,

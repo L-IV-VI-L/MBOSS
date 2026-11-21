@@ -171,6 +171,10 @@ def confirm_receivable(receivable_id, *, actor_id=None):
         return row
     if row.status_code != ConfirmationStatus.DRAFT:
         raise ValidationError("须补齐确认日、到期日及原单再确认。")
+    if row.settlement_feedback_id is not None and not with_current_settlement_feedback(
+            SettlementFeedback.objects.filter(project_id=row.project_id, feedback_kind_code="SETTLEMENT")
+    ).filter(pk=row.settlement_feedback_id).exists():
+        raise ValidationError("关联结算版本已变化，请根据当前确认版登记应收。")
     return _mark_confirmed(row, actor_id)
 
 

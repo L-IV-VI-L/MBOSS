@@ -2,12 +2,23 @@
 import type {ActionCatalog} from './rowActions'
 
 const reason = { correction_reason:'办理说明' }
+const paymentLabels = {
+  approved_line_no:'终审原单行号', paid_on:'实际付款日', payment_reference:'付款凭据号', paid_amount:'本次付款金额（元）',
+  expense_category_code:'项目费用科目', payment_line_id:'付款行编号', share_amount:'该项目分摊金额（元）',
+  payment_history:'实际付款与成本归属', approval_id:'终审记录编号', assignment:'费用归属', expense_input_id:'项目费用编号',
+  allocation_id:'分摊版本编号', shares:'已确认项目份额', unallocated_amount:'待分配金额（元）', correction_reason:'归属依据',
+}
 const receiptFields = ['collection_amount','occurred_at','business_period_month','settlement_period_month','correction_reason']
 const sign = (label:string) => ({label,fields:['correction_reason'],optional:['correction_reason'],labels:{correction_reason:'审批意见（选填）'},
   confirm:'请核对当前轮次的报销金额和明细后签审。'})
 const actions:ActionCatalog = {
+  'finance.income.menu.list': {
+    confirm:{label:'确认结算收入',confirm:'确认后按结算单的业务归属月登记项目收入。'},
+    revise:{label:'更正结算收入',fields:['business_period_month','settlement_period_month','settled_at','recognized_income_amount','source_reference','correction_reason'],
+      prefill:true,confirm:'更正草稿确认后替代原版，原结算记录可在台账查阅。'},
+  },
   'finance.receivable.menu.list': {
-    edit:{label:'编辑草稿',fields:['receivable_no','recognized_on','due_on','source_record_key','amount'],prefill:true},
+    edit:{label:'编辑草稿',fields:['receivable_no','recognized_on','due_on','source_record_key','amount','settlement_feedback_id'],optional:['settlement_feedback_id'],prefill:true},
     complete:{label:'补齐资料',fields:['recognized_on','due_on','source_record_key'],prefill:true},
     void_draft:{label:'作废草稿',fields:['correction_reason'],labels:reason,danger:true,confirm:'作废后保留原单，不能再确认。'},
     correct_amount:{label:'更正应收金额',fields:['corrected_amount','effective_on','correction_reason'],
@@ -19,6 +30,14 @@ const actions:ActionCatalog = {
     void_draft:{label:'作废草稿',fields:['correction_reason'],labels:reason,danger:true,confirm:'确认作废这笔回款草稿？'},
   },
   'finance.reimbursement.menu.list': {
+    detail:{label:'查看详情', detail:true, labels:paymentLabels},
+    pay_line:{label:'登记实际付款',fields:['approved_line_no','paid_on','payment_reference','paid_amount','expense_category_code'],
+      labels:paymentLabels,options:{expense_category_code:{TRAVEL:'差旅',DEPRECIATION:'折旧',ENTERTAINMENT:'招待',LOW_VALUE:'低值易耗',
+        ACTOR:'演员',PROP:'道具',RENT:'租金',OTHER:'其他'}},confirm:'按终审明细行登记实际付款。成本归入付款月，分次付款分别登记银行凭据。'},
+    share_payment:{label:'登记共享分摊',fields:['payment_line_id','project_id','share_amount','correction_reason'],labels:paymentLabels,
+      confirm:'从详情选择待归属或共享的付款行。填写该项目累计分摊金额，其他项目份额保留。'},
+    company_payment:{label:'确认公司承担',fields:['payment_line_id','correction_reason'],labels:paymentLabels,
+      confirm:'请从详情核对待归属付款行。公司承担金额留在财务，不计入项目成本。'},
     edit:{label:'继续编辑',fields:['company_name','reimbursement_date','voucher_no','attachment_count','over_budget_reason','lines'],
       optional:['over_budget_reason'],prefill:true,detailPrefill:true},
     discard:{label:'删除草稿',danger:true,confirm:'确认删除从未提交的报销草稿？'},

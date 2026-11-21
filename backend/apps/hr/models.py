@@ -74,6 +74,8 @@ class Employee(HrRecord):
         ACTIVE = "ACTIVE", "可用"
         ARCHIVED = "ARCHIVED", "已归档"
 
+    # SELF 权限来自显式的一对一绑定，未绑定的员工不会匹配任何登录账号。
+    account = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
     full_name = models.CharField(max_length=64)
     record_state_code = models.CharField(
         max_length=32, choices=State, default=State.ACTIVE

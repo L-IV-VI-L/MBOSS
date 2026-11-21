@@ -1,4 +1,6 @@
 /** 展示描述按模块维护，是否允许行操作始终由后端按记录返回。 */
+import { closeReviewActions } from './closeReviewActions'
+import { payrollProcessingActions } from './payrollProcessingActions'
 import hrActions from './hrActions'
 import pmActions from './pmActions'
 import financeActions from './financeActions'
@@ -17,4 +19,4 @@ export interface RowAction {
   options?:Record<string,Record<string,string>>
 }
 export type ActionCatalog = Record<string,Record<string,RowAction>>
-export const catalog:ActionCatalog = {...hrActions,...pmActions,...financeActions,...invoiceActions}
+export const catalog:ActionCatalog = {...closeReviewActions,...payrollProcessingActions,...hrActions,...pmActions,...financeActions,...invoiceActions}

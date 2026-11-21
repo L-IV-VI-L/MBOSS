@@ -1,12 +1,9 @@
 """项目工作区正式接口。使用服务端归属确认候选，调用已有的建档和排班事务。"""
 
-from datetime import date, datetime
-from hashlib import sha256
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.urls import path
-from django.utils import timezone
+from django.urls import include, path
 from rest_framework.response import Response
 
 from apps.hr.urls import active_assignments, department
@@ -23,37 +20,15 @@ from .models import (Client, ConfirmationStatus, LiveRoom, MetricCapture, Monthl
                      ProjectMember, ProjectRoom, Shift)
 from .services.catalog import create_live_room
 from .services.metrics import confirm_metric_capture, record_metric_capture
+from .close_api import urlpatterns as close_urls
+from .labor_api import urlpatterns as labor_urls
 from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
 from .services.operating_rollups import stale_rollup_session_ids
 from .services.operations import record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import create_shift
+from .workbench_params import day, instant, request_key, room_link
 from .workbench_commands import PMList, annotated, command_routes
-
-
-def day(value):
-    try:
-        return date.fromisoformat(value)
-    except (TypeError, ValueError) as exc:
-        raise ValidationError("日期格式无效。") from exc
-
-
-def instant(value):
-    try:
-        stamp = datetime.fromisoformat(value)
-        if timezone.is_naive(stamp):
-            raise ValueError
-        return stamp
-    except (TypeError, ValueError) as exc:
-        raise ValidationError("时间应包含时区。") from exc
-
-
-def request_key(request, resource):
-    """应用原有业务幂等键；账号与操作一并入键，阻止跨账号碰撞探测。"""
-    value = request.headers.get("Idempotency-Key")
-    if not value or not value.isascii() or not 1 <= len(value) <= 128:
-        raise ValidationError("缺少有效的提交标识。")
-    return sha256(f"{resource}:{request.user.pk}:{value}".encode()).hexdigest()
 
 
 def employee(context, value):
@@ -61,13 +36,6 @@ def employee(context, value):
     if context.read_fields("hr.employee", "view", row)["employee_id"] != GrantField.ReadState.PLAIN:
         raise PolicyDenied("field")
     return row.employment.employee_id
-
-
-def room_link(context, value):
-    selectable = ProjectRoom.objects.select_related("project").filter(status_code=ConfirmationStatus.CONFIRMED)
-    room = related(context, "pm.project_room", selectable, pk=positive_id(value))
-    context.require_object("pm.project", "view", room.project)
-    return room
 
 
 class Clients(PMList):
@@ -257,6 +225,7 @@ class MonthResults(PMList):
 
 
 urlpatterns = [
+    path("", include("apps.pm.live_workbench")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
     path("readings/", Readings.as_view()), path("readings/<int:pk>/confirm/", ConfirmReading.as_view()),
@@ -266,3 +235,7 @@ urlpatterns = [
 urlpatterns += command_routes((("clients", Clients), ("rooms", Rooms), ("projects", Projects),
                                ("project-rooms", ProjectRooms), ("members", Members), ("shifts", Shifts),
                                ("readings", Readings), ("monthly-metrics", MonthlyMetrics), ("month-results", MonthResults)))
+
+urlpatterns += labor_urls
+
+urlpatterns += close_urls

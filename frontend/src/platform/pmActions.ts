@@ -16,6 +16,18 @@ const recalculate = { label: '复核并确认新版本', fields: ['change_reason
 const sources = { label: '查看来源和版本', detail: true, labels }
 
 const actions: ActionCatalog = {
+  'pm.live_session.menu.manage': {
+    revise:{label:'更正实播时段',fields:['business_date','actual_start_at','actual_end_at','correction_reason'],prefill:true},
+  },
+  'pm.participant.menu.manage': {
+    revise:{label:'更正参与段',fields:['member_id','joined_at','left_at','performance_share','correction_reason'],optional:['performance_share'],prefill:true},
+  },
+  'pm.live_interval.menu.manage': {
+    revise:{label:'更正区间读数',fields:['gmv','ad_spend','source_reference','correction_reason'],optional:['gmv','ad_spend'],prefill:true},
+  },
+  'pm.attribution.menu.manage': {
+    revise:{label:'更正个人归因',fields:['session_metric_id','personal_gsv','personal_ad_spend','source_reference','correction_reason'],optional:['personal_gsv','personal_ad_spend'],prefill:true},
+  },
   'pm.client.menu.manage': {
     edit: { label: '编辑客户', fields: ['name', 'short_name'], optional: ['short_name'], prefill: true },
     disable: { label: '停用客户', danger: true, confirm: '停用后无法为该客户新建项目。' },

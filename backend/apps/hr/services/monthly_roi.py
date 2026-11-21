@@ -1,0 +1,174 @@
+"""从当前实播参与段逐段核实指定直播间角色的个人月度 GSV 与消耗。"""
+
+from collections import defaultdict
+from datetime import timedelta
+from decimal import Decimal, localcontext
+
+from django.core.exceptions import ValidationError
+from django.core.validators import DecimalValidator
+from django.db.models import Exists, F, OuterRef, Q, Subquery, Sum
+
+from apps.hr.models import Employment
+from apps.pm.models import ConfirmationStatus, LiveParticipant, PerformanceAttribution
+from apps.hr.performance_input_models import PerformanceInputSource
+from apps.pm.services.live_fact_versions import with_current_live_participants
+from apps.pm.services.metrics import with_current_performance_attribution
+from kit.money import div
+
+
+def _other_employment(employment_id):
+    return Employment.objects.filter(employee_id=OuterRef("employee_id"), hired_on__lte=OuterRef("session__business_date"),
+                                     status_code=ConfirmationStatus.CONFIRMED).exclude(pk=employment_id).filter(
+        Q(left_on__isnull=True) | Q(left_on__gte=OuterRef("session__business_date")),
+    )
+
+
+def changed_monthly_roi_sources(sources):
+    """供批量的工资采用与导出查询判断：整月双指标输入有新归因或遗漏参与时间。"""
+    # 本查询从绩效输入关联参与段。时间总和只统计 GSV 行，每个归因只计一次。
+    facts = with_current_live_participants(LiveParticipant.objects.filter(
+        employee_id=OuterRef("employee_id"), role_code=OuterRef("member_plan__role_code"),
+        session__project_room_id=OuterRef("member_plan__project_room_id"),
+        session__business_date__gte=OuterRef("business_period_start"),
+        session__business_date__lt=OuterRef("business_period_end"),
+    ))
+    lines = PerformanceInputSource.objects.filter(metric_code="personal_gsv")
+    accounted = lines.filter(performance_input_id=OuterRef(OuterRef("pk")), attribution__live_participant_id=OuterRef("pk"))
+    durations = accounted.values("performance_input_id").annotate(total=Sum("attribution__session_metric__duration_seconds"))
+    missing_time = facts.annotate(accounted_seconds=Subquery(durations.values("total")[:1])).filter(
+        Q(accounted_seconds__isnull=True) | ~Q(accounted_seconds=F("duration_seconds"))
+        | Exists(_other_employment(OuterRef(OuterRef("employment_id")))),
+    )
+    # 同时检测已占满时长后再补登的另一条归因。即使重叠，也必须由经办人复核。
+    scoped = PerformanceAttribution.objects.filter(
+        live_participant__employee_id=OuterRef("employee_id"), live_participant__role_code=OuterRef("member_plan__role_code"),
+        live_participant__session__project_room_id=OuterRef("member_plan__project_room_id"),
+        live_participant__session__business_date__gte=OuterRef("business_period_start"),
+        live_participant__session__business_date__lt=OuterRef("business_period_end"),
+    )
+    already_used = lines.filter(performance_input_id=OuterRef(OuterRef("pk")), attribution_id=OuterRef("pk"))
+    extra = with_current_performance_attribution(scoped).filter(~Exists(already_used))
+    return (
+        Q(status_code__in=("DRAFT", "CONFIRMED"), member_plan__scope_code="ROOM", business_period_start__day=1, business_period_end__day=1,
+          business_period_end__lte=F("business_period_start") + timedelta(days=31))
+        & Exists(sources.filter(metric_code="personal_gsv")) & Exists(sources.filter(metric_code="personal_ad_spend"))
+        & (Exists(missing_time) | Exists(extra)
+           | Exists(sources.filter(metric_code="personal_ad_spend", attribution__session_metric__ad_spend__isnull=True)))
+    )
+
+
+def personal_gsv(row):
+    """个人 GSV 只能取同一参与人、同一经营区间的已确认原读数。"""
+    source, metric = row.gsv_source_capture, row.session_metric
+    if source is None or source.status_code != ConfirmationStatus.CONFIRMED or source.gsv != row.attributed_gsv or (
+        source.live_participant_id != row.live_participant_id or source.session_id != metric.session_id
+        or source.scope_code != "PARTICIPANT" or source.reading_kind_code != "INTERVAL"
+        or (source.coverage_start_at, source.coverage_end_at) != (metric.interval_start_at, metric.interval_end_at)
+    ):
+        return None
+    return row.attributed_gsv
+
+
+def room_roi_coverage(employee_id, room_id, role_code, start, end, selected_ids, employment_id):
+    """以业务日锁定实播范围，分别核对物理版本、连续覆盖与归因读数。"""
+    facts = with_current_live_participants(LiveParticipant.objects.filter(
+        employee_id=employee_id, role_code=role_code, session__project_room_id=room_id,
+        session__business_date__gte=start, session__business_date__lt=end,
+    )).annotate(ambiguous_employment=Exists(_other_employment(employment_id))).select_related("session").order_by(
+        "session__business_date", "joined_at", "pk",
+    )
+    participants = list(facts)
+    confirmed = PerformanceAttribution.objects.filter(status_code=ConfirmationStatus.CONFIRMED)
+    newer = confirmed.filter(live_participant_id=OuterRef("live_participant_id"), metric_key=OuterRef("metric_key"),
+                             revision_no__gt=OuterRef("revision_no"))
+    usable = with_current_performance_attribution(PerformanceAttribution.objects.filter(pk=OuterRef("pk")))
+    rows = confirmed.filter(live_participant_id__in=[p.pk for p in participants]).filter(~Exists(newer)).annotate(
+        current=Exists(usable),
+    ).select_related("session_metric", "gsv_source_capture").order_by(
+        "live_participant_id", "session_metric__interval_start_at", "pk",
+    )
+    by_participant = defaultdict(list)
+    for row in rows:
+        by_participant[row.live_participant_id].append(row)
+    selected = None if selected_ids is None else set(selected_ids)
+    issues, details, expected, gsv_values, spend_values = [], [], set(), [], []
+
+    def issue(code, message, participant_id=None, attribution_id=None):
+        issues.append({"code": code, "message": message, "participant_id": participant_id, "attribution_id": attribution_id})
+
+    if not participants:
+        issue("NO_PARTICIPANTS", "没有该任用、房间及角色的已确认实播参与段。")
+    for participant in participants:
+        if participant.ambiguous_employment:
+            issue("EMPLOYMENT_AMBIGUOUS", "该参与段的业务日存在其他已确认任用，请先核对归属。", participant.pk)
+        cursor = participant.joined_at
+        participant_rows = by_participant[participant.pk]
+        detail = {
+            "participant_id": participant.pk, "participant_revision": participant.revision_no, "member_id": participant.member_id,
+            "session_id": participant.session_id, "session_revision": participant.session.revision_no,
+            "business_date": participant.session.business_date, "joined_at": participant.joined_at,
+            "left_at": participant.left_at, "attribution_ids": [], "attributions": [],
+        }
+        details.append(detail)
+        if not participant_rows:
+            issue("MISSING_ATTRIBUTION", "该实播参与段尚无确认归因。", participant.pk)
+            continue
+        for row in participant_rows:
+            metric, row_id = row.session_metric, row.pk
+            detail["attributions"].append({
+                "attribution_id": row_id, "revision_no": row.revision_no, "session_metric_id": metric.pk,
+                "interval_start_at": metric.interval_start_at, "interval_end_at": metric.interval_end_at,
+                "gsv_source_capture_id": row.gsv_source_capture_id, "baseline_capture_id": metric.baseline_capture_id,
+                "end_capture_id": metric.end_capture_id, "current": row.current,
+            })
+            if not row.current:
+                issue("STALE_SOURCE", "归因依赖的实播或经营读数已更正，请复核并确认新版本。", participant.pk, row_id)
+                continue
+            expected.add(row_id)
+            detail["attribution_ids"].append(row_id)
+            if selected is not None and row_id not in selected:
+                issue("OMITTED_ATTRIBUTION", "该段当前确认的归因尚未选用。", participant.pk, row_id)
+            if (metric.interval_start_at != cursor or participant.left_at is None
+                or not participant.joined_at <= metric.interval_start_at < metric.interval_end_at <= participant.left_at
+                or metric.session_id != participant.session_id or row.metric_key != metric.metric_key
+                or row.member_id is None or row.member_id != participant.member_id):
+                issue("INTERVAL_MISMATCH", "经营区间有空档、重叠或与实际参与段不符。", participant.pk, row_id)
+            cursor = metric.interval_end_at
+            gsv = personal_gsv(row)
+            if gsv is None:
+                issue("MISSING_GSV", "缺少同一实播区间的个人 GSV 来源。", participant.pk, row_id)
+            else:
+                gsv_values.append(gsv)
+            if row.attributed_ad_spend is None or metric.ad_spend is None:
+                issue("MISSING_SPEND", "缺少个人消耗或可复核的区间消耗。", participant.pk, row_id)
+            else:
+                spend_values.append(row.attributed_ad_spend)
+        if detail["attribution_ids"] and cursor != participant.left_at:
+            issue("UNCOVERED_END", "归因未覆盖至该参与段的实际结束时刻。", participant.pk)
+    for row_id in sorted((selected or set()) - expected):
+        issue("UNEXPECTED_ATTRIBUTION", "所选归因已过期或不在本月房间与角色范围内。", attribution_id=row_id)
+
+    gsv = spend = roi = None
+    # 选段齐全后，两种金额分别保留已核实的合计。一项缺数只使对应合计和比值留空。
+    codes = {entry["code"] for entry in issues}
+    if not codes - {"MISSING_GSV", "MISSING_SPEND"}:
+        with localcontext() as context:
+            context.prec = 40
+            gsv = None if "MISSING_GSV" in codes else sum(gsv_values, Decimal(0))
+            spend = None if "MISSING_SPEND" in codes else sum(spend_values, Decimal(0))
+            try:
+                for amount in (gsv, spend):
+                    if amount is not None:
+                        DecimalValidator(22, 6)(amount)
+            except ValidationError:
+                issue("TOTAL_OUT_OF_RANGE", "个人归因合计超出可采用金额范围。")
+                gsv = spend = None
+            if spend and gsv is not None:
+                roi = div(gsv, spend, quantize=False)
+    return {
+        "status": "INCOMPLETE" if issues else ("ZERO_SPEND" if not spend else "COMPLETE"),
+        "expected_attribution_ids": sorted(expected), "issues": issues, "participants": details,
+        "personal_gsv": format(gsv, "f") if gsv is not None else None,
+        "personal_ad_spend": format(spend, "f") if spend is not None else None,
+        "roi": format(roi, "f") if roi is not None else None,
+    }

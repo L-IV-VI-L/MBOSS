@@ -209,3 +209,4 @@ class ReceivableCorrection(ProjectRecord):
 
 # Django 在载入财务应用模型时一并注册开票及原件模型。
 from .invoice_models import Invoice, InvoiceOriginal  # noqa: E402,F401
+from .payment_models import ReimbursementPaymentLine  # noqa: E402,F401

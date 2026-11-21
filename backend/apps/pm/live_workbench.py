@@ -1,0 +1,202 @@
+"""正式实播台账。按项目部门限定列表、关联输入和每一笔确认或更正。"""
+
+from django.core.exceptions import ValidationError
+from django.urls import path
+
+from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
+from apps.rbac.api.row_commands import RowCommand, command_projection
+from .live_declaration import ATTRIBUTION, INTERVAL, PARTICIPANT, SESSION
+from .models import LiveParticipant, LiveSession, PerformanceAttribution, ProjectMember, SessionMetric, Shift
+from .services.metrics import confirm_performance_attribution, confirm_session_metric
+from .services.operations import (confirm_live_participant, confirm_live_session, record_live_participant,
+                                  record_live_session, revise_live_participant, revise_live_session)
+from .services.workbench_live import register_attribution, register_interval
+from .workbench_params import day, instant, request_key, room_link
+
+
+class LiveLedger(BusinessListView):
+    """同一业务视图提供创建、确认和版本更正。所有确认均以服务端记录为准。"""
+
+    def present(self, row):
+        values = {key: getattr(row, key) for key in ("id", "status_code", "revision_no", "supersedes_id", "correction_reason")}
+        values.update(self.values(row))
+        data = self.policy.project(self.resource_code, "view", row, values)
+        # 动作可见性不能泄露被裁剪的记录状态。
+        if data.get("status_code") in ("DRAFT", "CONFIRMED"):
+            data.update(command_projection(
+                self.policy, self.resource_code, row, self.commands,
+                available=lambda cmd: (cmd == "confirm" and row.status_code == "DRAFT") or
+                (cmd == "revise" and row.status_code == "CONFIRMED" and self.can_revise(row) and not self.newer(row)),
+            ))
+        return data
+
+    def values(self, row):
+        return {key: getattr(row, key) for key in self.writable_fields}
+
+    def newer(self, row):
+        return self.queryset().filter(supersedes_id=row.pk).exclude(status_code="VOID").exists()
+
+    def can_revise(self, row):
+        return True
+
+
+class Sessions(LiveLedger):
+    resource_code = "pm.live_session"
+    writable_fields, required_fields = SESSION, SESSION[:-1]
+    commands = {"confirm": ((), ()), "revise": (("business_date", "actual_start_at", "actual_end_at", "correction_reason"), ())}
+    confirm = staticmethod(confirm_live_session)
+
+    def queryset(self):
+        return LiveSession.objects.select_related("project_room__project")
+
+    def create(self, context, data):
+        room = room_link(context, data["project_room_id"])
+        check_target(context, self.resource_code, room.project.department_id, data)
+        shift = None
+        if data.get("planned_shift_id") is not None:
+            shift = related(context, "pm.shift", Shift.objects.filter(project_room=room), pk=positive_id(data["planned_shift_id"]))
+        return record_live_session(
+            project_room_id=room.pk, planned_shift_id=shift.pk if shift else None, business_date=day(data["business_date"]),
+            actual_start_at=instant(data["actual_start_at"]), actual_end_at=instant(data["actual_end_at"]),
+            session_key=request_key(self.request, self.resource_code), actor_id=context.current_user().pk,
+        )
+
+    def revise(self, context, row, data):
+        return revise_live_session(row.pk, actual_start_at=instant(data["actual_start_at"]),
+                                   actual_end_at=instant(data["actual_end_at"]), business_date=day(data["business_date"]),
+                                   correction_reason=data["correction_reason"], actor_id=context.current_user().pk)
+
+
+class Participants(LiveLedger):
+    resource_code = "pm.participant"
+    writable_fields, required_fields = PARTICIPANT, PARTICIPANT[:-1]
+    commands = {"confirm": ((), ()), "revise": (("member_id", "joined_at", "left_at", "correction_reason"), ("performance_share",))}
+    confirm = staticmethod(confirm_live_participant)
+
+    def queryset(self):
+        return LiveParticipant.objects.select_related("session__project_room__project")
+
+    def values(self, row):
+        return {**super().values(row), "employee_id": row.employee_id, "role_code": row.role_code}
+
+    def membership(self, context, session, data):
+        return related(context, "pm.member", ProjectMember.objects.filter(project_room_id=session.project_room_id),
+                       pk=positive_id(data["member_id"]))
+
+    def create(self, context, data):
+        session = related(context, "pm.live_session", Sessions().queryset(), pk=positive_id(data["session_id"]))
+        check_target(context, self.resource_code, session.project_room.project.department_id, data)
+        member = self.membership(context, session, data)
+        return record_live_participant(
+            session_id=session.pk, member_id=member.pk, employee_id=member.employee_id, role_code=member.role_code,
+            joined_at=instant(data["joined_at"]), left_at=instant(data["left_at"]),
+            performance_share=data.get("performance_share"), actor_id=context.current_user().pk,
+        )
+
+    def revise(self, context, row, data):
+        member = self.membership(context, row.session, data)
+        return revise_live_participant(row.pk, member_id=member.pk, joined_at=instant(data["joined_at"]),
+                                       left_at=instant(data["left_at"]), performance_share=data.get("performance_share", row.performance_share),
+                                       correction_reason=data["correction_reason"], actor_id=context.current_user().pk)
+
+
+class Intervals(LiveLedger):
+    resource_code = "pm.live_interval"
+    writable_fields = INTERVAL
+    required_fields = ("session_id", "interval_start_at", "interval_end_at", "source_reference")
+    commands = {"confirm": ((), ()), "revise": (("source_reference", "correction_reason"), ("gmv", "ad_spend"))}
+    confirm = staticmethod(confirm_session_metric)
+
+    def queryset(self):
+        return SessionMetric.objects.select_related("session__project_room__project", "end_capture")
+
+    def can_revise(self, row):
+        # 只为本工作台生成的区间显示此处的简式更正，累计与导入保留原录入口径。
+        return row.end_capture.source_system_code == "MBOSS_WORKBENCH" and not row.baseline_capture_id and row.gsv is None and row.roi is None
+
+    def values(self, row):
+        return {**{key: getattr(row, key) for key in INTERVAL if key != "source_reference"},
+                "source_reference": row.end_capture.source_reference}
+
+    def create(self, context, data):
+        session = related(context, "pm.live_session", Sessions().queryset(), pk=positive_id(data["session_id"]))
+        check_target(context, self.resource_code, session.project_room.project.department_id, data)
+        return register_interval(session, instant(data["interval_start_at"]), instant(data["interval_end_at"]),
+                                 data, request_key(self.request, self.resource_code), context.current_user().pk)
+
+    def revise(self, context, row, data):
+        # 更正表单可能只获准编辑一项金额，未提交字段继续采用原区间值。
+        for field in ("gmv", "ad_spend"):
+            data.setdefault(field, getattr(row, field))
+        if not self.can_revise(row):
+            raise ValidationError("该区间采用累计或其他来源，须沿原来源更正。")
+        return register_interval(row.session, row.interval_start_at, row.interval_end_at, data,
+                                 request_key(self.request, self.resource_code), context.current_user().pk, prior=row)
+
+
+class Attributions(LiveLedger):
+    resource_code = "pm.attribution"
+    writable_fields = ATTRIBUTION
+    required_fields = ("participant_id", "session_metric_id", "source_reference")
+    commands = {"confirm": ((), ()), "revise": (("session_metric_id", "source_reference", "correction_reason"),
+                                              ("personal_gsv", "personal_ad_spend"))}
+    confirm = staticmethod(confirm_performance_attribution)
+
+    def queryset(self):
+        return PerformanceAttribution.objects.select_related("live_participant__session__project_room__project", "session_metric")
+
+    def values(self, row):
+        return {"participant_id": row.live_participant_id, "session_metric_id": row.session_metric_id,
+                "personal_gsv": row.attributed_gsv, "personal_ad_spend": row.attributed_ad_spend,
+                "source_reference": row.calculation_snapshot.get("note")}
+
+    def metric(self, context, participant, data):
+        return related(context, "pm.live_interval", Intervals().queryset().filter(session_id=participant.session_id),
+                       pk=positive_id(data["session_metric_id"]))
+
+    def can_revise(self, row):
+        return row.attribution_method_code == "MANUAL" and row.attributed_gmv is None
+
+    def create(self, context, data):
+        participant = related(context, "pm.participant", Participants().queryset(), pk=positive_id(data["participant_id"]))
+        check_target(context, self.resource_code, participant.session.project_room.project.department_id, data)
+        return register_attribution(participant, self.metric(context, participant, data), data,
+                                    request_key(self.request, self.resource_code), context.current_user().pk)
+
+    def revise(self, context, row, data):
+        metric = self.metric(context, row.live_participant, data)
+        if metric.metric_key != row.metric_key:
+            raise ValidationError("更正应使用同一经营区间的当前版本。")
+        if not self.can_revise(row):
+            raise ValidationError("该归因须沿原计算方法更正。")
+        data.setdefault("personal_gsv", row.attributed_gsv)
+        data.setdefault("personal_ad_spend", row.attributed_ad_spend)
+        return register_attribution(row.live_participant, metric, data, request_key(self.request, self.resource_code),
+                                    context.current_user().pk, prior=row)
+
+
+class LiveCommand(RowCommand):
+    ledger_class = None
+
+    def get_queryset(self):
+        return self.ledger_class().queryset()
+
+    def apply(self, context, row, data):
+        ledger = self.ledger_class()
+        ledger.request = self.request
+        if self.action == "confirm":
+            ledger.confirm(row.pk, actor_id=context.current_user().pk)
+        else:
+            if row.status_code != "CONFIRMED":
+                raise ValidationError("请选择已确认的来源版本。")
+            ledger.revise(context, row, data)
+
+
+urlpatterns = []
+for slug, view in (("live-sessions", Sessions), ("participants", Participants), ("live-intervals", Intervals),
+                   ("attributions", Attributions)):
+    urlpatterns.append(path(f"{slug}/", view.as_view()))
+    for action in view.commands:
+        urlpatterns.append(path(f"{slug}/<int:pk>/{action}/", LiveCommand.as_view(
+            ledger_class=view, resource_code=view.resource_code, action_map={"post": action}, specs=view.commands,
+        )))

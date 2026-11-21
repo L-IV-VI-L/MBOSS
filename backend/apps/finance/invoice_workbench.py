@@ -16,28 +16,35 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
-from .invoice_declaration import HEAD, EDIT, AMEND, TITLES
+from .invoice_declaration import HEAD, EDIT, AMEND, TITLES, EXCEPTION_REQUIRED, EXCEPTION_OPTIONAL
 from .invoice_models import Invoice, InvoiceOriginal
 from .services import invoices
 
 RESOURCE = "finance.invoice"
 SPECS = {"update":((),EDIT),"confirm":((),()),"void":((),()),"revise":(("correction_reason",),tuple(k for k in AMEND if k!="correction_reason"))}
+SPECS.update({cmd: (EXCEPTION_REQUIRED, EXCEPTION_OPTIONAL) for cmd in ("credit", "reissue")})
+SPECS["replace"] = ((*EXCEPTION_REQUIRED, "cancellation_on"), EXCEPTION_OPTIONAL)
 
 
 def scoped(context):
     source=InvoiceOriginal.objects.filter(invoice_id=OuterRef("pk"))
+    root = Invoice.objects.filter(invoice_key=OuterRef("invoice_key"), revision_no=1)
     return context.scope(RESOURCE,"view").filter(Invoice.objects.select_related("project")).annotate(
-        has_original=Exists(source),original_name=Subquery(source.values("filename")[:1]))
+        has_original=Exists(source),original_name=Subquery(source.values("filename")[:1]),
+        first_confirmation=Subquery(root.values("confirmed_at")[:1]))
 
 
 def row_output(context,row):
-    values={k:getattr(row,k) for k in TITLES if k!="original_file"}
+    deadline = invoices.correction_deadline(row)
+    values={k:getattr(row,k) for k in TITLES if k not in ("original_file", "correction_deadline")}
+    values.update(correction_deadline=deadline, exception_kind=row.get_exception_kind_display() or "普通开票")
     values.update(id=row.pk,original_file="已归档" if row.has_original else "待归档")
     data=context.project(RESOURCE,"view",row,values)
     specs={**SPECS,"update":((),AMEND if row.supersedes_id else EDIT)}
-    allowed=lambda cmd: (row.status_code=="CONFIRMED" and invoices.current_confirmed(row)) if cmd=="revise" else row.status_code=="DRAFT"
+    if row.exception_origin_id and not row.supersedes_id:
+        specs["update"] = ((), tuple(k for k in (*EXCEPTION_REQUIRED, *EXCEPTION_OPTIONAL) if k != "exception_voucher"))
     if data.get("status_code") in ("CONFIRMED","DRAFT","VOID"):
-        data.update(command_projection(context,RESOURCE,row,specs,available=allowed))
+        data.update(command_projection(context,RESOURCE,row,specs,available=lambda cmd: invoices.command_available(row, cmd, deadline)))
     else:
         data.update(actions=[],action_fields={})
     if data.get("status_code")=="CONFIRMED" and data.get("original_file") in ("已归档","待归档"):

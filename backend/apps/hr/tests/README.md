@@ -1,5 +1,6 @@
 # 人力资源测试
 
+- `test_monthly_roi.py`、`test_monthly_roi_api.py` 覆盖整月归因、缺段、来源更正与实际工作台的授权、重复提交、核准历史。
 - `test_schema.py` 检查隔离 MySQL 库迁移后的员工、任用和方案结构、物理约束及跨模块外键，并验证 HR 接口在权限统一接入前未挂载。
 - `test_employment.py` 检查入离职、转岗、任用历史和并发再入职。
 - `test_performance.py` 检查公式输入、样例证据、三类方案绑定及历史更正。
