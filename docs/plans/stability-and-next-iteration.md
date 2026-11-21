@@ -18,6 +18,14 @@
 
 旧发票按票号、原始来源文本及原开票反馈回查。迁移保留旧票登记时的关联；即使旧票的来源文本恰好等于某张结算单号，也须由经办人明确采用结算后，才会在新票上建立结构化关联。[六岗联调](../../backend/apps/pm/tests/test_three_system_month_close.py) · [存量发票升级](../../backend/apps/finance/tests/test_invoice_settlement_migration.py)
 
+功能提交 `bdb95a1`。原有 37 个权限资源通过兼容性检查，Django 模型与迁移一致。14 项正式开票与结算收入接口回归通过，最终字段权限专项另验 3 项，覆盖结算金额、来源业务月及发票侧读取权限受限的普通账号。分次开票与历史版本、物理迁移与六岗办理各验 2 项。[接口权限](../../backend/apps/finance/tests/test_invoice_settlement_workbench.py) · [发票版本](../../backend/apps/finance/tests/test_invoice_settlement_versions.py)
+
+正式工作台 28 项 Edge 流程通过，独立业务预览 2 项通过。普通财务账号从九月青禾品牌结算原额 7,100 元登记十月发票；切换业务月后保留手填的 6,900.25 元，补齐理由后确认。按月核得九月收入 6,800 元、十月净开票 6,900.25 元。首轮新增用例在发票确认后读取刷新中的表格而超时，等待已确认行及可见按钮后整套复跑通过。[普通角色浏览器用例](../../frontend/tests/invoice-settlement.spec.ts)
+
+隔离 MySQL 后端全量 864/864 项通过，用例耗时 884.076 秒。最终的原单字段权限另以提交版本独立复跑 3 项。前端类型检查和正式构建通过，测试库及临时授权已清理。
+
+迁移 `fin.0008_invoice_settlement_basis` 已在隔离库验证，持久库和演练实例待发布升级。下一项为 FIN-06 分次回款核销预览。按拟用到账凭据和核销生效日展示本次核销额、预计剩余应收，用第二笔跨月到账及冲回对照预览值与最终余额。
+
 <a id="fin02-project-income"></a>
 
 ## FIN-02 项目月收入台账

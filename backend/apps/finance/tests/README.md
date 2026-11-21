@@ -7,3 +7,5 @@
 旧驾驶舱样本选取 2026 年 8 至 9 月三个项目的 6 条月明细，保留固定来源版本和原行号。按项目及月汇总核对预估、实收与预计未回款，回款服务用例使用显式 TEST 单号和模拟时间验证登记、确认及重送。 [月度样本](legacy_cockpit_months.json) · [金额对照](test_legacy_cockpit_sample.py) · [回款服务回归](test_cockpit_receipts.py)
 
 报销测试覆盖多行保存、预算空值和零、精确合计、重送、主单与明细回查，以及隔离请求校验。
+
+结算开票分别覆盖[普通财务接口及字段范围](test_invoice_settlement_workbench.py)、[首次开票与后续更正的版本留存](test_invoice_settlement_versions.py)和[旧票升级](test_invoice_settlement_migration.py)。从已确认结算到开票、对账与项目利润的同月样本见[六岗联调](../../pm/tests/test_three_system_month_close.py)。

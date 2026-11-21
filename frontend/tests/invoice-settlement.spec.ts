@@ -3,9 +3,13 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function rowAction(page:Page,row:Locator,name:string) {
   const direct = row.getByRole('button',{name,exact:true})
+  // 保存后列表先清空再重取。需等真实行及其操作出现后再判断窄屏菜单。
+  await expect(row).toBeVisible()
+  const more = row.getByRole('button',{name:/^(更多)?操作$/})
+  await expect(direct.or(more).first()).toBeVisible()
   if (await direct.count()) await direct.click()
   else {
-    await row.getByRole('button',{name:/^(更多)?操作$/}).click()
+    await more.click()
     await page.getByRole('menuitem',{name,exact:true}).click()
   }
 }
@@ -54,6 +58,7 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await expect(confirm).toContainText('6900.25')
   await confirm.getByRole('button',{name:'提交'}).click()
   await expect(confirm).toBeHidden()
+  await expect(row).toContainText('已确认')
   await rowAction(page,row,'查看详情')
   const drawer = page.locator('.ant-drawer-content:visible')
   for (const text of ['FIN02-SET-09','7100.00','6900.25',reason]) await expect(drawer).toContainText(text)
