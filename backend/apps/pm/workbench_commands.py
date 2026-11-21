@@ -97,6 +97,8 @@ class PMList(BusinessListView):
                                      available=visible_predicate(self.policy, self.resource_code, row, kind, states))
         if kind in ("month_metric", "month_result", "shift") and "id" in result:
             extra = ("pending_change_id", "change_reason") if kind == "shift" else ("source_summary","source_version","revision_no","review_summary")
+            if kind == "month_metric":
+                extra = (*extra, "source_record_key", "source_line_key")
             if kind == "month_result":
                 extra = (*extra,"source_document")
             if any(states[field] == GrantField.ReadState.PLAIN for field in extra):

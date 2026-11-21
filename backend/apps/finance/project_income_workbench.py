@@ -71,20 +71,21 @@ class IncomeRow:
             if field == "department_name":
                 names = {k: self.values[k] for k in ("department_name", "project_name", "project_code") if self.visible(k)}
                 if names:
-                    rows[(source["source_type"], source["source_id"])] = {**source, **names}
+                    line = {**source, **names}
+                    if not plain(self.pm, "expected_revision_no"):
+                        line.pop("revision_no", None)
+                    rows[(source["source_type"], source["source_id"])] = line
                 continue
             if not self.visible(field):
                 continue
             line = rows.setdefault((source["source_type"], source["source_id"]), dict(source))
             line[field] = self.values[field]
             if field == "actual_gsv":
-                if not plain(self.metric, "source_summary"):
-                    for column in ("source_reference", "document_no", "source_line"):
+                for column, permission in (("source_reference", "source_summary"), ("document_no", "source_record_key"),
+                                           ("source_line", "source_line_key"), ("source_version", "source_version"),
+                                           ("revision_no", "revision_no")):
+                    if not plain(self.metric, permission):
                         line.pop(column, None)
-                if not plain(self.metric, "revision_no"):
-                    line.pop("revision_no", None)
-                if not plain(self.metric, "source_version"):
-                    line.pop("source_version", None)
         return list(rows.values())
 
     def settlement_evidence(self):
@@ -126,6 +127,8 @@ class IncomeRow:
                                 "receivable_id": debt.pk, "effective_on": move.effective_on, "amount": money.fmt(move.amount)}
                     if move.original_id and plain(self.ar, "allocation_id"):
                         movement["allocation_id"] = move.original_id
+                    if move.refund_id and move.kind == "REVERSE" and plain(self.ar, "refund_id"):
+                        movement["refund_id"] = move.refund_id
                     if plain(self.ar, "receipt_id") and plain(self.receipt, "id") and move.receipt.project_id == self.version.project_id:
                         movement["receipt_id"] = move.receipt_id
                         # 到账原单与核销流水各有编号。分次核销或冲回共用凭据时，原单只列一行。

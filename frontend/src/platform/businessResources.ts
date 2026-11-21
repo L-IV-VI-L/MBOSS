@@ -55,7 +55,7 @@ export const labels: Record<string,string> = {
   actual_start_at:'实际上播时间',actual_end_at:'实际下播时间',planned_shift_id:'来源排班',session_id:'实播场次',
   member_id:'项目成员',joined_at:'实际参与开始',left_at:'实际参与结束',performance_share:'主播业绩份额（0 至 1）',
   interval_start_at:'区间开始时间',interval_end_at:'区间结束时间',source_reference:'原始来源依据',
-  participant_id:'实播参与段',session_metric_id:'场次经营区间',personal_gsv:'个人 GSV（元）',
+  source_line_key:'来源行号',participant_id:'实播参与段',session_metric_id:'场次经营区间',personal_gsv:'个人 GSV（元）',
   personal_ad_spend:'个人投放消耗（元）',supersedes_id:'上一版本编号',
   settlement_no:'结算单号',settled_at:'结算时间（北京时间）',settlement_amount:'实际结款（元）',recognized_income_amount:'确认收入（元）',
   settlement_feedback_id:'关联结算版本',

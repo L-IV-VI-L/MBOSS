@@ -13,10 +13,7 @@ def _amount(record, field):
 def _source(record, source_type):
     """提供已采用的具体业务行，外部来源的记录、行号和版本独立保留。"""
     evidence = {"source_type": source_type, "source_id": record.pk, "revision_no": record.revision_no}
-    if isinstance(record, MonthlyTarget):
-        # 目标首录和更正以项目目标编号追溯，原始预算内容不随汇总下发。
-        evidence["submitted_on"] = record.submitted_on.isoformat()
-    elif isinstance(record, (MonthlyMetric, MonthlyFinanceInput)):
+    if isinstance(record, (MonthlyMetric, MonthlyFinanceInput)):
         evidence.update(document_no=record.source_record_key, source_version=record.source_version_key,
                         source_line=record.source_line_key, source_reference=record.source_reference)
     return evidence
@@ -34,7 +31,7 @@ def get_project_sources(versions, month, *, detail=False):
     identity = ("id", "project_id", "revision_no")
     external = ("source_record_key", "source_version_key", "source_line_key", "source_reference") if detail else ()
     targets = latest_project_rows(MonthlyTarget.objects.filter(**filters).only(
-        *identity, "target_gsv", "target_settlement", "submitted_on"))
+        *identity, "target_gsv", "target_settlement"))
     metrics = latest_project_rows(MonthlyMetric.objects.filter(**filters).select_related("project_version").only(
         *identity, "project_version__department_id", "final_gsv", *external))
     penalties = latest_project_rows(MonthlyFinanceInput.objects.filter(**filters).only(

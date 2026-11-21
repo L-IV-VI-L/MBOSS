@@ -87,12 +87,19 @@ class ProjectIncomeLedgerTests(TestCase):
         self.assertEqual([r["document_no"] for r in evidence if r["source_type"] == "核销"], ["CASH0"])
         self.assertIsNone(self.detail("2026-09")["remaining_amount"])
         first = debt.movements.order_by("effective_on").first()
+        refund = record_settlement_feedback(project_id=self.p.pk, feedback_key="RF8", feedback_kind_code="REFUND",
+            financial_record_key="RF8", related_financial_record_key="CASH0", source_record_key="RF8", source_version_key="1",
+            business_period_month=date(2026, 8, 1), settlement_period_month=date(2026, 8, 1), collection_amount="-100",
+            occurred_at=timezone.make_aware(datetime(2026, 8, 25)))
+        confirm_settlement_feedback(refund.pk)
         self.post(f"{self.url}{debt.pk}/reverse/", {"allocation_id": first.pk, "amount":"100",
-                                                    "effective_on":"2026-08-25", "request_key":"undo100"})
+                                                    "effective_on":"2026-08-25", "refund_id":refund.pk, "request_key":"undo100"})
         amended = self.detail()
         self.assertEqual((amended["received_amount"], amended["remaining_amount"]), ("200.00", "800.00"))
         reverse, = [r for s in amended["sections"] for r in s["rows"] if r["source_type"] == "核销冲回"]
         self.assertEqual(reverse["allocation_id"], first.pk)
+        self.assertEqual(reverse["refund_id"], refund.pk)
+        self.assertNotIn("source_resource", reverse)
         documents = {r["source_resource"]: r for s in amended["sections"] for r in s["rows"] if "source_resource" in r}
         self.assertEqual(documents["finance.income"]["source_id"], settlement.pk)
         self.assertEqual(documents["finance.receipt"]["source_id"], first.receipt_id)
@@ -104,13 +111,39 @@ class ProjectIncomeLedgerTests(TestCase):
             department=self.department, department_ids=(self.department.pk,), menus={"finance.project_income"},
             rights={"finance.project_income":"view", "finance.income":"view", "finance.receivable":"view"},
             read_fields={"finance.project_income":{"period_month","received_amount","evidence"},
-                         "finance.income":{"business_period_month","status_code"}})
+                         "finance.income":{"business_period_month","status_code"},
+                         "finance.receivable":{"settlement_feedback_id","status_code","recognized_on","movements","kind",
+                                               "effective_on","amount","receipt_id","allocation_id"}})
         sign_in(self.client, reader.username)
         permitted = [r for s in self.detail()["sections"] for r in s["rows"]]
         self.assertFalse(any(r.get("source_resource") == "finance.receipt" for r in permitted))
         limited = [r for r in permitted if r["source_type"] in ("核销", "核销冲回")]
         self.assertEqual(len(limited), 2)
-        self.assertTrue(all(not {"document_no","receipt_id"} & line.keys() for line in limited))
+        self.assertTrue(all(not {"document_no","receipt_id","refund_id"} & line.keys() for line in limited))
+
+    def test_revising_business_month_keeps_confirmed_debt_with_its_original_settlement(self):
+        """结算移月改变收入归属，已确认应收仍能按建单采用的版本回查。"""
+        original = self.settlement(settlement_amount="800.00")
+        debt = self.debt("AR-ORIGINAL", original)
+        original.refresh_from_db()
+        self.post(f"{self.income}{original.pk}/revise/", {
+            "request_key": "move-to-september", "action_version": version(original),
+            "business_period_month": "2026-09-01", "settlement_period_month": "2026-09-01",
+            "settled_at": "2026-09-08T11:00:00+08:00", "recognized_income_amount": "990.00",
+            "source_reference": "双方重签的结算依据", "correction_reason": "双方更正归属月",
+        })
+        revision = SettlementFeedback.objects.get(supersedes=original)
+        self.assertEqual(self.detail()["recognized_income"], "1000.00")
+        self.post(f"{self.income}{revision.pk}/confirm/", {
+            "request_key": "confirm-new-month", "action_version": version(revision),
+        })
+        august = self.detail()
+        september = self.detail("2026-09")
+        self.assertEqual((august["recognized_income"], august["remaining_amount"]), (None, "1000.00"))
+        self.assertEqual((september["recognized_income"], september["remaining_amount"]), ("990.00", None))
+        line, = [row for section in august["sections"] for row in section["rows"]
+                 if row.get("source_resource") == "finance.receivable"]
+        self.assertEqual((line["source_id"], line["settlement_feedback_id"]), (debt.pk, original.pk))
 
     def test_missing_sources_zero_and_partial_totals_remain_distinct(self):
         empty = self.detail()
@@ -128,18 +161,23 @@ class ProjectIncomeLedgerTests(TestCase):
 
     def test_scoped_fields_evidence_and_historical_project_department(self):
         self.settlement(settlement_amount="800")
+        full = [r for s in self.detail()["sections"] for r in s["rows"] if r["source_type"] == "项目归属版本"]
+        self.assertEqual(full[0]["revision_no"], self.p.versions.get().revision_no)
         viewer = create_operator(admin=self.admin, catalog=get_catalog(), username="ledger_reader", password=PASSWORD,
             department=self.department, department_ids=(self.department.pk,),
-            rights={"finance.project_income":"view", "finance.income":"view"}, menus={"finance.project_income"},
-            read_fields={"finance.project_income":{"period_month","recognized_income","income_status","actual_settlement","evidence"},
+            rights={"finance.project_income":"view", "finance.income":"view","pm.project":"view"}, menus={"finance.project_income"},
+            read_fields={"finance.project_income":{"period_month","recognized_income","income_status","actual_settlement","project_name","evidence"},
+                "pm.project":{"name"},
                 "finance.income":{"recognized_income_amount","business_period_month","status_code"}})
         sign_in(self.client, viewer.username)
         entry = self.detail()
         self.assertEqual(entry["recognized_income"], "1000.00")
         self.assertNotIn("actual_settlement", entry)
-        rows = [r for section in entry["sections"] for r in section["rows"]]
-        self.assertEqual(len(rows), 1)
-        self.assertFalse({"actual_settlement","document_no","source_reference","revision_no"} & rows[0].keys())
+        rows = {r["source_type"]: r for section in entry["sections"] for r in section["rows"]}
+        self.assertEqual(rows.keys(), {"已确认结算","项目归属版本"})
+        self.assertFalse({"actual_settlement","document_no","source_reference","revision_no"} & rows["已确认结算"].keys())
+        self.assertEqual(rows["项目归属版本"]["project_name"], self.p.name)
+        self.assertNotIn("revision_no", rows["项目归属版本"])
         self.assertEqual(self.client.get(f"{self.report}{self.projects[1].pk}/", {"period_month":"2026-08"}).status_code, 403)
         # 当月部门仍能看到历史项目行，源结算已归新部门时不能透过报表读取。
         self.p.department = self.other
@@ -169,12 +207,26 @@ class ProjectIncomeLedgerTests(TestCase):
             final_gsv="987.123456", source_system_code="MANUAL", source_record_key="restricted-document",
             source_version_key="restricted-version", source_line_key="restricted-line", source_reference="restricted-note",
             live_duration_seconds=0, input_manifest_digest="a"*64, input_manifest={}, status_code="CONFIRMED", confirmed_at=timezone.now())
-        user = create_operator(admin=self.admin, catalog=get_catalog(), username="metric_reader", password=PASSWORD,
-            department=self.department, department_ids=(self.department.pk,), rights={"finance.project_income":"view","pm.month_metric":"view"},
-            menus={"finance.project_income"}, read_fields={"finance.project_income":{"period_month","actual_gsv","evidence"},
-                                                         "pm.month_metric":{"period_month","final_gsv"}})
-        sign_in(self.client, user.username)
-        record = self.detail()
-        self.assertEqual(record["actual_gsv"], "987.123456")
-        lines = [r for section in record["sections"] for r in section["rows"]]
-        self.assertEqual(lines, [{"source_type":"项目月指标","source_id":metric.pk,"actual_gsv":"987.123456"}])
+        original_url = f"/api/pm/monthly-metrics/{metric.pk}/"
+        original = self.client.get(original_url).json()
+        self.assertEqual((original["source_record_key"], original["source_line_key"]), ("restricted-document","restricted-line"))
+        full = next(r for s in self.detail()["sections"] for r in s["rows"] if r["source_type"] == "项目月指标")
+        self.assertEqual((full["document_no"],full["source_line"],full["source_reference"]),
+                         ("restricted-document","restricted-line","restricted-note"))
+        for field, expected in (("source_summary", {"source_reference": "restricted-note"}),
+                                ("source_record_key", {"document_no": "restricted-document"}),
+                                ("source_line_key", {"source_line": "restricted-line"})):
+            with self.subTest(field=field):
+                user = create_operator(admin=self.admin, catalog=get_catalog(), username="metric_"+field, password=PASSWORD,
+                    department=self.department, department_ids=(self.department.pk,),
+                    rights={"finance.project_income":"view","pm.month_metric":"view"}, menus={"finance.project_income","pm.month_metric"},
+                    read_fields={"finance.project_income":{"period_month","actual_gsv","evidence"},
+                                 "pm.month_metric":{"period_month","final_gsv",field}})
+                sign_in(self.client, user.username)
+                original = self.client.get(original_url).json()
+                self.assertEqual(original[field], next(iter(expected.values())))
+                self.assertEqual(original.keys() & {"source_record_key","source_line_key","source_summary"}, {field})
+                record = self.detail()
+                self.assertEqual(record["actual_gsv"], "987.123456")
+                lines = [r for section in record["sections"] for r in section["rows"]]
+                self.assertEqual(lines, [{"source_type":"项目月指标","source_id":metric.pk,"actual_gsv":"987.123456",**expected}])

@@ -42,7 +42,9 @@ class ProjectIncomeSourceTests(TestCase):
         first, second = rows[self.first.pk], rows[self.second.pk]
         self.assertEqual((first["planned_gsv"], first["planned_settlement"], first["actual_gsv"], first["penalty_amount"]),
                          ("20.000000", "750.00", "10.005001", "9.50"))
-        self.assertEqual(first["sources"]["planned_gsv"]["source_id"], target.pk)
+        target_source = {"source_type": "项目月目标", "source_id": target.pk, "revision_no": 1}
+        self.assertEqual(first["sources"]["planned_gsv"], target_source)
+        self.assertEqual(first["sources"]["planned_settlement"], target_source)
         self.assertEqual(first["sources"]["actual_gsv"]["source_id"], metric.pk)
         self.assertEqual(first["sources"]["penalty_amount"], {
             "source_type":"项目月度财务输入", "source_id":penalty.pk, "revision_no":1, "document_no":"FIN-PEN-NOV",
@@ -69,7 +71,8 @@ class ProjectIncomeSourceTests(TestCase):
         december = get_project_sources(month_versions(later_month), later_month)[self.first.pk]
         self.assertIsNone(november["planned_gsv"])
         self.assertEqual(november["planned_settlement"], "1000.00")
-        self.assertEqual(november["sources"]["planned_gsv"]["source_id"], self.draft.pk)
+        self.assertEqual(november["sources"]["planned_settlement"],
+                         {"source_type": "项目月目标", "source_id": self.draft.pk, "revision_no": self.draft.revision_no})
         self.assertEqual(december["planned_gsv"], "9876.540000")
         self.assertIsNone(december["actual_gsv"])
 

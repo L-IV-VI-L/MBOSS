@@ -25,6 +25,7 @@ MONTH_FIELDS = {"id": "编号", "project_id": "项目", "period_month": "所属�
 METRIC_FIELDS = {
     **MONTH_FIELDS, "total_gmv": "总成交金额", "total_ad_spend": "总广告消耗", "final_gsv": "确认 GSV",
     "implied_refund_rate": "退款率", "live_duration_seconds": "实播时长（秒）",
+    "source_record_key": "来源单号", "source_line_key": "来源行号",
 }
 RESULT_MONEY = {"selected_income_amount": "采用收入", "business_cost": "主营业务成本", "labor_cost": "人工成本",
                 "management_cost": "管理费用", "sales_expense": "销售费用", "total_cost": "总成本", "profit_amount": "利润"}
