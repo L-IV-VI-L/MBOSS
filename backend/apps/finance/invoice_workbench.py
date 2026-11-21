@@ -12,12 +12,16 @@ from apps.infra.api.files import FileSessionAuthentication
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.infra.services.private_files import filename, validate_content
 from apps.pm.models import Project
+from apps.pm.finance_input_models import SettlementFeedback
 from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import positive_id
 from apps.rbac.api.row_commands import command_projection
+from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .invoice_declaration import HEAD, EDIT, AMEND, TITLES, EXCEPTION_REQUIRED, EXCEPTION_OPTIONAL
 from .invoice_models import Invoice, InvoiceOriginal
+from . import invoice_source_access as sources
 from .services import invoices
 
 RESOURCE = "finance.invoice"
@@ -29,14 +33,16 @@ SPECS["replace"] = ((*EXCEPTION_REQUIRED, "cancellation_on"), EXCEPTION_OPTIONAL
 def scoped(context):
     source=InvoiceOriginal.objects.filter(invoice_id=OuterRef("pk"))
     root = Invoice.objects.filter(invoice_key=OuterRef("invoice_key"), revision_no=1)
-    return context.scope(RESOURCE,"view").filter(Invoice.objects.select_related("project")).annotate(
+    return context.scope(RESOURCE,"view").filter(Invoice.objects.select_related("project","settlement_feedback__project")).annotate(
         has_original=Exists(source),original_name=Subquery(source.values("filename")[:1]),
         first_confirmation=Subquery(root.values("confirmed_at")[:1]))
 
 
 def row_output(context,row):
     deadline = invoices.correction_deadline(row)
-    values={k:getattr(row,k) for k in TITLES if k not in ("original_file", "correction_deadline")}
+    derived = {"original_file", "correction_deadline", *sources.LINK_FIELDS, "settlement_revision_no", "initial_adjustment_reason"}
+    values={k:getattr(row,k) for k in TITLES if k not in derived}
+    values.update(sources.source_evidence(context,row))
     values.update(correction_deadline=deadline, exception_kind=row.get_exception_kind_display() or "普通开票")
     values.update(id=row.pk,original_file="已归档" if row.has_original else "待归档")
     data=context.project(RESOURCE,"view",row,values)
@@ -45,6 +51,14 @@ def row_output(context,row):
         specs["update"] = ((), tuple(k for k in (*EXCEPTION_REQUIRED, *EXCEPTION_OPTIONAL) if k != "exception_voucher"))
     if data.get("status_code") in ("CONFIRMED","DRAFT","VOID"):
         data.update(command_projection(context,RESOURCE,row,specs,available=lambda cmd: invoices.command_available(row, cmd, deadline)))
+        if row.settlement_feedback_id and not row.supersedes_id and row.status_code == "DRAFT":
+            try:
+                sources.require_source_fields(context,Ownership(department_id=row.project.department_id))
+            except PolicyDenied:
+                for cmd in ("update","confirm"):
+                    if cmd in data["actions"]:
+                        data["actions"].remove(cmd)
+                    data["action_fields"].pop(cmd,None)
     else:
         data.update(actions=[],action_fields={})
     if data.get("status_code")=="CONFIRMED" and data.get("original_file") in ("已归档","待归档"):
@@ -96,6 +110,8 @@ class InvoiceRows(ResourceAPIView):
                 raise PolicyDenied()
             owner=context.require_create(RESOURCE,{"department_id":project.department_id})
             context.require_write_fields(RESOURCE,"create",owner,values.keys())
+            if values.get("settlement_feedback_id") is not None:
+                sources.require_selected_source(context,project,values["settlement_feedback_id"])
             row=invoices.draft(project,values,context.current_user(),key)
             record_change(actor=request.user,action="policy.write",target=row,resource=RESOURCE+".action.create")
         return Response(status=204)
@@ -121,10 +137,48 @@ class InvoiceCommand(ResourceAPIView):
             context.require_object(RESOURCE,self.action,row)
             if values:
                 context.require_write_fields(RESOURCE,self.action,row,values.keys())
-            Project.objects.select_for_update().get(pk=row.project_id)
+            project=Project.objects.select_for_update().get(pk=row.project_id)
+            if row.settlement_feedback_id and not row.supersedes_id and self.action in ("update","confirm"):
+                sources.require_selected_source(context,project,row.settlement_feedback_id)
             invoices.apply_command(row,self.action,values,context.current_user(),key,version)
             record_change(actor=request.user,action="policy.write",target=row,resource=RESOURCE+".action."+self.action)
         return Response(status=204)
+
+
+class InvoiceSettlementOptions(ResourceAPIView):
+    """按选定项目和业务月列出可用结算，返回金额使用原单实际结款的精度。"""
+    resource_code = RESOURCE
+    action_map = {"get": "create"}
+
+    def get(self, request):
+        from .income_workbench import report_month
+        params = request.query_params
+        for key in ("project_id", "settlement_feedback_id"):
+            if key in params and (not params[key].isascii() or not params[key].isdigit() or len(params[key]) > 19):
+                raise ValidationError("来源查询编号无效。")
+        if "project_id" not in params or "period_month" not in params:
+            raise ValidationError("请选择项目和业务月。")
+        project = Project.objects.filter(pk=positive_id(int(params["project_id"]))).first()
+        if project is None:
+            raise PolicyDenied()
+        target, source = sources.require_start(self.policy,project)
+        rows = self.policy.scope(sources.INCOME,"view").filter(SettlementFeedback.objects.all())
+        rows = invoices.invoice_settlement_sources(rows).filter(project=project, business_period_month=report_month(request))
+        if "settlement_feedback_id" in params:
+            rows = rows.filter(pk=positive_id(int(params["settlement_feedback_id"])))
+        pager = APIPagination()
+        pager.allowed_query_params = (*pager.allowed_query_params,"project_id","period_month","settlement_feedback_id")
+        page = pager.paginate_queryset(rows.order_by("financial_record_key","pk"),request)
+        options = []
+        for row in page:
+            option = {"id": row.pk, "settlement_no": row.financial_record_key,
+                      "business_period_month":row.business_period_month, "suggested_gross_amount":format(row.settlement_amount,"f")}
+            if target["settlement_revision_no"] == source["revision_no"] == "PLAIN":
+                option["revision_no"] = row.revision_no
+            if target["settlement_period_month"] == source["settlement_period_month"] == "PLAIN":
+                option["settlement_period_month"] = row.settlement_period_month
+            options.append(option)
+        return pager.get_paginated_response(options)
 
 
 class Original(ResourceAPIView):

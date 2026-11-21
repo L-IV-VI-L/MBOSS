@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 三系统正式资源共用的列表和操作表单。字段及操作均以本次授权投影为准。 */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from '../api'
 import { session } from '../session'
@@ -8,6 +9,7 @@ import { businessResources, commandFields, commandNames, display, labels, lineFi
 import LedgerField from '../LedgerField.vue'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
+import InvoiceSettlement from '../InvoiceSettlement.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
@@ -32,6 +34,7 @@ const vTableScroll:ObjectDirective<HTMLElement,string>={
 }
 
 const props = defineProps<{ resource:Resource }>()
+const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 interface Page extends ApiPage<Row> { capabilities?:{ can_create:boolean; create_fields:string[] } }
 type Choice = {value:number;label:string}
@@ -42,6 +45,7 @@ const employmentState = ref('current')
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
+const isInvoice = props.resource.menu === 'finance.invoice.menu.list'
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
@@ -62,6 +66,28 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>()
+// 用十进制文本比较金额，避免大额票据经浏览器浮点数转换后丢失分位差额。
+function comparableAmount(value:unknown) {
+  const match = /^\+?(\d+)(?:\.(\d+))?$/.exec(String(value ?? '').trim())
+  return match && match[1].replace(/^0+(?=\d)/,'') + '.' + (match[2] ?? '').replace(/0+$/,'')
+}
+const referenceAmount = computed(() => action.value === 'create' ? suggestedGross.value : current.value?.suggested_gross_amount)
+const missingReason = '票面金额与结算建议不同，请填写首次调额理由。'
+const adjustsInvoice = computed(() => isInvoice && comparableAmount(referenceAmount.value) !== null
+  && comparableAmount(form.value.gross_amount) !== null && comparableAmount(form.value.gross_amount) !== comparableAmount(referenceAmount.value))
+function selectInvoiceSource(id?:number, amount?:string, settlementMonth?:string) {
+  const data = form.value
+  if (data.gross_amount == null || data.gross_amount === '' || (suggestedGross.value !== undefined &&
+      comparableAmount(data.gross_amount) === comparableAmount(suggestedGross.value))) data.gross_amount = amount
+  const nextMonth = settlementMonth?.slice(0,7)
+  if (!data.settlement_period_month || data.settlement_period_month === sourceSettlementMonth.value) {
+    data.settlement_period_month = nextMonth
+  }
+  sourceSettlementMonth.value = nextMonth
+  if (id !== data.settlement_feedback_id) delete data.initial_adjustment_reason
+  data.settlement_feedback_id = id; suggestedGross.value = amount
+}
 // 天、小时与场次间没有固定换算；经办人主动切换单位后，重新填写本次计薪口径。
 watch(() => form.value.unit_code, (unit, previous) => {
   if (isAttendance && action.value && unit && previous && unit !== previous) {
@@ -115,6 +141,7 @@ const objectLabel = (row:Row) => row.name ?? row.full_name ?? row.voucher_no ?? 
 function rowButtons(row:Row) {
   if (!Number.isSafeInteger(row.id)) return []
   const buttons = (row.actions as string[] ?? []).flatMap(key => {
+    if (key === 'start_invoice' && !session.menus.some(m=>m.code==='finance.invoice.menu.list')) return []
     const label = actions[key]?.label ?? commandNames[key]
     return label ? [{key,label,danger:actions[key]?.danger}] : []
   })
@@ -122,6 +149,11 @@ function rowButtons(row:Row) {
   return buttons
 }
 async function selectAction(cmd:string,row:Row) {
+  if (cmd==='start_invoice') {
+    await router.push({path:'/finance/invoices', query:{settlement_feedback_id:String(row.id),
+      project_id:String(row.project_id), period_month:String(row.business_period_month).slice(0,7)}})
+    return
+  }
   if (cmd==='detail' || actions[cmd]?.detail) return showDetail(row)
   if (cmd==='print_original') {
     try { await openInvoiceOriginal(props.resource.api+row.id+'/original/') } catch (reason) { message.error(reason instanceof Error ? reason.message : errorMessage(reason)) }
@@ -190,7 +222,8 @@ async function loadChoices() {
   const token = ++formGeneration
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
-  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !(isAttendance && k==='assignment_id'))
+  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !(isAttendance && k==='assignment_id')
+    && !(isInvoice && k==='settlement_feedback_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
@@ -217,6 +250,7 @@ async function loadChoices() {
 
 async function open(kind:string, row?:Row) {
   current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}
+  suggestedGross.value = undefined; sourceSettlementMonth.value = undefined
   original.value=undefined; prefillBusy.value=false; prefillFailed.value=false
   if (kind==='create' && fields.value.includes('lines')) form.value.lines = [{ uiKey:crypto.randomUUID() }]
   if (fields.value.includes('attachment_count')) form.value.attachment_count = 0
@@ -254,7 +288,17 @@ function cleaned(field:string, value:any):any {
 }
 function payload() {
   const data:Row = {}
+  if (isInvoice && action.value === 'create' && form.value.settlement_feedback_id && suggestedGross.value === undefined) {
+    throw new Error('请重新选择可用的结算单，或清除关联后手工开票。')
+  }
+  if (adjustsInvoice.value && action.value === 'create' && !fields.value.includes('initial_adjustment_reason')) {
+    throw new Error('当前账号缺少首次调额理由的录入权限，请核对本次价税合计及办理权限。')
+  }
+  if (adjustsInvoice.value && fields.value.includes('initial_adjustment_reason') && !String(form.value.initial_adjustment_reason ?? '').trim()) {
+    throw new Error(missingReason)
+  }
   for (const field of fields.value) {
+    if (field === 'initial_adjustment_reason' && action.value === 'create' && !adjustsInvoice.value) continue
     const value = form.value[field]
     if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
       if (optional.value.includes(field)) {
@@ -382,11 +426,26 @@ function changeFilter(event: Event, kind: 'period' | 'asOf') {
   else asOf.value = value
   void load(1)
 }
+async function loadLanding() {
+  const from = route.query
+  await load()
+  if (!isInvoice || !from.settlement_feedback_id || route.path !== props.resource.path) return
+  const sourceId = Number(from.settlement_feedback_id), projectId = Number(from.project_id)
+  // 路由只传来源编号与筛选条件，自动选中后仍由结算候选和写入接口分别校验。
+  await router.replace({path:route.path})
+  if (!canCreate.value || !allowed.value.includes('settlement_feedback_id') || !Number.isSafeInteger(sourceId)
+      || sourceId < 1 || !Number.isSafeInteger(projectId) || projectId < 1 || typeof from.period_month !== 'string'
+      || !/^\d{4}-(0[1-9]|1[0-2])$/.test(from.period_month)) {
+    error.value = '无法从该结算单登记开票，请重新核对结算版本和办理权限。'; return
+  }
+  void open('create')
+  Object.assign(form.value,{project_id:projectId,business_period_month:from.period_month,settlement_feedback_id:sourceId})
+}
 onMounted(()=>{
   // 同样的浏览器宽度下，侧栏收起/展开会改变台账可用空间。
   panelObserver=new ResizeObserver(([entry])=>{compact.value=entry.contentRect.width<=720})
   if(panel.value) panelObserver.observe(panel.value)
-  void load()
+  void loadLanding()
   window.addEventListener('focus',refreshOnFocus)
 })
 onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration; window.removeEventListener('focus',refreshOnFocus) })
@@ -414,14 +473,33 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
+    <p v-if="isInvoice && current && (action==='confirm' || action==='update') && comparableAmount(current.suggested_gross_amount) !== null">
+      <template v-if="current.settlement_no">结算原单 {{ current.settlement_no }} · </template>建议开票金额 {{ current.suggested_gross_amount }} 元
+      <template v-if="action==='confirm' && comparableAmount(current.gross_amount) !== null"> · 本次价税合计 {{ current.gross_amount }} 元</template>
+    </p>
+    <p v-if="isInvoice && current?.settlement_feedback_id && (action==='confirm' || action==='update') && current.revision_no===1">
+      如果结算原单已更正，请作废这张草稿后从新结算版本登记。
+    </p>
     <p v-if="activeSpec?.confirm">{{ activeSpec.confirm }}</p>
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
     <a-form layout="vertical" @submit.prevent="submit">
       <div class="form-grid"><template v-for="field in fields" :key="field">
         <AttendanceAssignment v-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
+        <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
+          :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"
+          @select="selectInvoiceSource" />
         <RoiPlanScope v-else-if="isRoiPlan && field==='project_room_id' && action" v-model:room-id="form.project_room_id" v-model:role="form.role_code"
           :valid-from="form.valid_from" :valid-to="form.valid_to" :disabled="saving" />
+        <template v-else-if="isInvoice && field==='initial_adjustment_reason'">
+          <a-form-item v-if="adjustsInvoice || (action==='update' && current?.settlement_feedback_id)"
+            label="首次调额理由" html-for="business-initial_adjustment_reason" :required="adjustsInvoice"
+            :validate-status="formError===missingReason && !form[field]?.trim() ? 'error' : undefined">
+            <a-textarea id="business-initial_adjustment_reason" v-model:value="form[field]" :maxlength="255"
+              :disabled="saving || prefillBusy" :aria-required="adjustsInvoice" aria-describedby="invoice-adjustment-help" />
+            <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
+          </a-form-item>
+        </template>
         <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
       <template v-if="fields.includes('lines')">

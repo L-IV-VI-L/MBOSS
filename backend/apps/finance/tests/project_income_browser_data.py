@@ -16,7 +16,7 @@ from apps.pm.services.project_lifecycle import confirm_monthly_target, record_mo
 
 
 def seed_income_project(admin, catalog):
-    """九月有计划、实绩、扣罚及分次到账，十月仅有一项明确为零的扣罚。"""
+    """同一部门的财务经办人核对九月结算，用实际结款作十月开票参考。"""
     month, next_month = date(2026, 9, 1), date(2026, 10, 1)
     zone = ZoneInfo("Asia/Shanghai")
     starts = datetime(2026, 9, 1, tzinfo=zone)
@@ -58,7 +58,10 @@ def seed_income_project(admin, catalog):
 
     password = secrets.token_urlsafe(24) + "Aa1!"
     rights = {resource: "view" for resource in (
-        "finance.project_income", "finance.income", "finance.receivable", "finance.receipt", "pm.project", "pm.month_metric")}
+        "finance.project_income", "finance.income", "finance.receivable", "finance.receipt", "finance.reconciliation",
+        "pm.project", "pm.month_metric")}
+    rights["finance.invoice"] = "view create update confirm"
     create_operator(admin=admin, catalog=catalog, username="browser_income_finance", password=password,
-                    department=dept, department_ids=(dept.pk,), rights=rights, menus={"finance.project_income"})
+                    department=dept, department_ids=(dept.pk,), rights=rights,
+                    menus={"finance.project_income", "finance.income", "finance.invoice", "finance.reconciliation", "pm.project"})
     return {"MBOSS_E2E_INCOME_FINANCE_PASSWORD": password}

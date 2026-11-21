@@ -31,6 +31,11 @@ class Invoice(ConfirmableRecord):
     net_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     tax_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     gross_amount = models.DecimalField(max_digits=18, decimal_places=2)
+    # 首版发票可采用一版已确认的结算。原单全额供经办人核对，分次开票可另填票面及理由。
+    settlement_feedback = models.ForeignKey("pm.SettlementFeedback", null=True, blank=True,
+                                            on_delete=models.PROTECT, related_name="+")
+    suggested_gross_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    initial_adjustment_reason = models.CharField(max_length=255, blank=True)
     source_record_key = models.CharField(max_length=128)
     # 唯一根身份只在首次确认时写入，后续版本沿用该根，避免一张票跨项目重复确认。
     external_identity = models.CharField(max_length=64, unique=True, null=True, blank=True)

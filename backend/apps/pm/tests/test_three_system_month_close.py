@@ -183,11 +183,22 @@ class ThreeSystemMonthCloseTests(TestCase):
         source, = self.get("finance",income,{"period_month":"2026-11"})["results"]
         self.post("finance",f"{income}{source['id']}/confirm/",dict(request_key="round-sign",action_version=source["action_version"]))
         invoices = FIN+"invoices/"
+        selected, = self.get("finance", invoices+"settlement-options/", {
+            "project_id": project, "period_month": "2026-11", "settlement_feedback_id": source["id"],
+        })["results"]
+        self.assertEqual((selected["id"], selected["settlement_no"], Decimal(selected["suggested_gross_amount"])),
+                         (source["id"], "SET-ROUND-11", 1250))
+        # 财务按原结款 1,250 元核对本次票面 1,060 元，保留客户确认的分次开票依据。
+        reason = "客户签收本次开票 1,060 元，余款待另行核对"
         self.post("finance",invoices,dict(project_id=project,business_period_month="2026-11-01",settlement_period_month="2026-12-01",
                   issued_on="2026-12-02",subject_code="A", issuer_name="合成主体",invoice_type="电子普票",invoice_no="INV-ROUND",
-                  gross_amount="1000",source_record_key="SET-ROUND-11",request_key="round-invoice"))
+                  gross_amount="1060",net_amount="1000",tax_amount="60",settlement_feedback_id=selected["id"],
+                  initial_adjustment_reason=reason,source_record_key="SET-ROUND-11",request_key="round-invoice"))
         inv, = self.get("finance",invoices)["results"]
         self.post("finance",f"{invoices}{inv['id']}/confirm/",dict(request_key="round-invoice-confirm",action_version=inv["action_version"]))
+        signed = self.get("finance", f"{invoices}{inv['id']}/")
+        self.assertEqual((signed["settlement_feedback_id"], signed["initial_adjustment_reason"]), (source["id"], reason))
+        self.assertEqual((Decimal(signed["suggested_gross_amount"]), Decimal(signed["gross_amount"])), (1250, 1060))
         ars, receipts = FIN+"receivables/", FIN+"receipts/"
         self.post("finance",ars,dict(project_id=project,amount="1000",receivable_no="AR-ROUND",recognized_on="2026-11-30",
                   due_on="2026-11-30",settlement_feedback_id=source["id"],source_record_key="SET-ROUND-11",request_key="round-ar"))
@@ -206,7 +217,7 @@ class ThreeSystemMonthCloseTests(TestCase):
         move = next(m["id"] for m in ar["movements"] if Decimal(m["amount"]) == 500)
         self.post("finance",path+"reverse/",dict(allocation_id=move,effective_on="2026-12-05",amount="100",request_key="reverse-100"))
         keys = ("month_income","month_invoiced","month_cash","month_applied","closing_balance")
-        for month, expected in (("2026-11",[1000,0,300,300,700]),("2026-12",[0,1000,500,400,300])):
+        for month, expected in (("2026-11",[1000,0,300,300,700]),("2026-12",[0,1060,500,400,300])):
             report = self.get("finance",f"{FIN}reconciliation/{project}/",{"period_month":month})
             self.assertEqual([Decimal(report[key]) for key in keys],expected)
         # 在次月收款和冲回均已发生后回看十一月，项目月台账仍按十一月底的应收计算。

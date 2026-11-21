@@ -4,8 +4,10 @@ from apps.rbac.services.declarations import ActionSpec, FieldClass, FieldSpec, M
 from .invoice_models import Invoice
 
 HEAD = ("project_id","business_period_month","settlement_period_month","issued_on","subject_code","issuer_name",
-        "invoice_type","invoice_code","invoice_no","net_amount","tax_amount","gross_amount","source_record_key")
-EDIT = tuple(k for k in HEAD if k != "project_id")
+        "invoice_type","invoice_code","invoice_no","net_amount","tax_amount","gross_amount","source_record_key",
+        "settlement_feedback_id","initial_adjustment_reason")
+# 选定的结算版本随原发票留存，首次草稿只允许补改差异说明。
+EDIT = tuple(k for k in HEAD if k not in ("project_id","settlement_feedback_id"))
 AMEND = ("business_period_month","settlement_period_month","issued_on","issuer_name","net_amount","tax_amount","gross_amount","correction_reason")
 EXCEPTION_REQUIRED = ("business_period_month","settlement_period_month","issued_on","invoice_no","gross_amount","exception_voucher")
 EXCEPTION_OPTIONAL = ("invoice_code","net_amount","tax_amount")
@@ -17,6 +19,9 @@ TITLES = {"project_id":"项目","client_id":"客户","business_period_month":"�
 TITLES.update(exception_origin_id="关联原票版本编号", exception_kind="票据办理类型", exception_voucher="冲红或重开凭据号",
               cancellation_on="原票作废或冲减生效日", cancellation_feedback_id="原票全额冲销反馈编号",
               correction_deadline="登记更正截止日（北京时间）")
+TITLES.update(settlement_feedback_id="采用的结算版本编号", settlement_no="关联结算单号",
+              settlement_revision_no="采用的结算版次", suggested_gross_amount="结算原单参考金额",
+              initial_adjustment_reason="首次开票调额理由")
 WRITABLE = {*HEAD,"correction_reason","original_file","exception_voucher","cancellation_on"}
 INVOICE = ResourceSpec(
     "invoice","开票台账","finance.invoice.project_department.v1",

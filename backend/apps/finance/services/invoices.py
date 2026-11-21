@@ -8,12 +8,13 @@ from django.core.exceptions import ValidationError
 from django.db.models import Exists, Max, OuterRef, Sum
 from django.utils import timezone
 from django.utils.timezone import now
+from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import Project
-from apps.pm.services.finance_inputs import record_settlement_feedback, confirm_settlement_feedback
+from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback, with_current_settlement_feedback
 from ..invoice_declaration import AMEND, EDIT, HEAD, EXCEPTION_REQUIRED, EXCEPTION_OPTIONAL
 from ..invoice_models import Invoice
 
-OPTIONAL = {"net_amount","tax_amount","invoice_code"}
+OPTIONAL = {"net_amount","tax_amount","invoice_code","settlement_feedback_id","initial_adjustment_reason"}
 REQUIRED = set(HEAD) - OPTIONAL
 BEIJING = ZoneInfo("Asia/Shanghai")
 
@@ -44,7 +45,40 @@ def assign(row, values, allowed):
     if values.keys() - set(allowed):
         raise ValidationError("发票字段不合法。")
     for key,val in values.items():
+        if key == "initial_adjustment_reason" and not isinstance(val, str):
+            raise ValidationError("首次调额理由须为文本。")
         setattr(row,key,val.strip() if isinstance(val,str) else val)
+
+
+def invoice_settlement_sources(queryset):
+    """选出可用于普通发票的确认版本；同项目同月的原单号沿用项目月台账的判重口径。"""
+    current = with_current_settlement_feedback(SettlementFeedback.objects.filter(
+        feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT))
+    same_number = current.filter(
+        project_id=OuterRef("project_id"), business_period_month=OuterRef("business_period_month"),
+        financial_record_key=OuterRef("financial_record_key"),
+    ).exclude(pk=OuterRef("pk"))
+    return with_current_settlement_feedback(queryset).filter(
+        ~Exists(same_number), feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT, settlement_amount__gte=0)
+
+
+def _settlement_reference(row):
+    """调用方持有项目锁，登记或确认前重查同项目同业务月的有效原单。"""
+    sources = invoice_settlement_sources(SettlementFeedback.objects.all())
+    source = sources.filter(pk=row.settlement_feedback_id, project_id=row.project_id,
+                            business_period_month=row.business_period_month).first()
+    if source is None:
+        raise ValidationError("结算依据已变化或不适用于该项目和业务月，请重新核对有效结算单。")
+    return source
+
+
+def _check_initial_amount(row):
+    """首次普通登记比较原单全额与票面，更正版本沿用首次依据和理由。"""
+    if row.settlement_feedback_id is None:
+        if row.initial_adjustment_reason:
+            raise ValidationError("首次调额理由需关联已确认结算单。")
+    elif row.gross_amount != row.suggested_gross_amount and not row.initial_adjustment_reason:
+        raise ValidationError("票面价税合计与结算原单全额不同，请填写首次调额理由。")
 
 
 def draft(project, values, actor, request_key):
@@ -59,8 +93,15 @@ def draft(project, values, actor, request_key):
         raise ValidationError("请填写开票必需字段。")
     row=Invoice(project=project,client_id=project.client_id,buyer_name=project.client.name,created_by=actor,updated_by=actor,
                 request_key=key,request_fingerprint=sig)
-    assign(row,{k:v for k,v in values.items() if k!="project_id"},EDIT)
+    assign(row,{k:v for k,v in values.items() if k not in ("project_id", "settlement_feedback_id")},EDIT)
+    source_id = values.get("settlement_feedback_id")
+    if source_id is not None:
+        if type(source_id) is not int or source_id <= 0:
+            raise ValidationError("请选择有效的结算原单。")
+        row.settlement_feedback_id = source_id
+        row.suggested_gross_amount = _settlement_reference(row).settlement_amount
     validate_invoice(row)
+    _check_initial_amount(row)
     row.save()
     return row
 
@@ -193,6 +234,7 @@ def apply_command(row, cmd, values, actor, request_key, expected):
         latest=Invoice.objects.filter(invoice_key=row.invoice_key).aggregate(n=Max("revision_no"))["n"]
         changed=Invoice(invoice_key=row.invoice_key,revision_no=latest+1,supersedes=row,client_id=row.client_id,
                         buyer_name=row.buyer_name,created_by=actor,updated_by=actor,request_key=key,request_fingerprint=sig,
+                        suggested_gross_amount=row.suggested_gross_amount,
                         exception_origin_id=row.exception_origin_id,exception_voucher=row.exception_voucher,exception_kind=row.exception_kind,
                         cancellation_on=row.cancellation_on, cancellation_feedback_id=row.cancellation_feedback_id,
                         **{k:getattr(row,k) for k in HEAD})
@@ -209,12 +251,20 @@ def apply_command(row, cmd, values, actor, request_key, expected):
                 allowed = tuple(k for k in (*EXCEPTION_REQUIRED, *EXCEPTION_OPTIONAL) if k != "exception_voucher")
             assign(row,values,allowed)
             validate_invoice(row)
+            if not row.supersedes_id and not row.exception_origin_id:
+                if row.settlement_feedback_id and row.business_period_month != row.settlement_feedback.business_period_month:
+                    raise ValidationError("业务月须与采用的结算原单一致。")
+                _check_initial_amount(row)
             _validate_exception(row)
         elif cmd=="void":
             row.status_code="VOID"
         elif cmd=="confirm":
             validate_invoice(row)
             _validate_exception(row)
+            if not row.supersedes_id and not row.exception_origin_id:
+                if row.settlement_feedback_id and _settlement_reference(row).settlement_amount != row.suggested_gross_amount:
+                    raise ValidationError("结算参考金额已变化，请重新核对原单。")
+                _check_initial_amount(row)
             sign = -1 if row.exception_kind == "CREDIT" else 1
             if row.supersedes_id is None:
                 row.external_identity=fingerprint([row.subject_code.upper(),row.invoice_type.upper(),

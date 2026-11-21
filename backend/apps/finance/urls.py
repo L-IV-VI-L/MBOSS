@@ -3,7 +3,7 @@ from django.urls import include, path
 from .reconciliation_workbench import Reconciliation
 from .project_income_workbench import ProjectIncomeLedger
 from .workbench import FinanceCommand, Receipts, Receivables, Reimbursements
-from .invoice_workbench import InvoiceCommand, InvoiceRows, Original, SPECS
+from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOptions, Original, SPECS
 
 urlpatterns = [
     path("project-income/", ProjectIncomeLedger.as_view()),
@@ -12,6 +12,7 @@ urlpatterns = [
     path("reconciliation/", Reconciliation.as_view()),
     path("reconciliation/<int:pk>/", Reconciliation.as_view()),
     path("invoices/", InvoiceRows.as_view()),
+    path("invoices/settlement-options/", InvoiceSettlementOptions.as_view()),
     path("invoices/<int:pk>/", InvoiceRows.as_view(action_map={"get":"view"})),
     path("invoices/<int:pk>/original/", Original.as_view()),
     *(path("invoices/<int:pk>/"+action+"/", InvoiceCommand.as_view(action_map={"post":action})) for action in SPECS),

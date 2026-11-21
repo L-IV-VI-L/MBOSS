@@ -13,6 +13,7 @@ const sign = (label:string) => ({label,fields:['correction_reason'],optional:['c
   confirm:'请核对当前轮次的报销金额和明细后签审。'})
 const actions:ActionCatalog = {
   'finance.income.menu.list': {
+    start_invoice:{label:'按结算开票'},
     confirm:{label:'确认结算收入',confirm:'确认后按结算单的业务归属月登记项目收入。'},
     revise:{label:'更正结算收入',fields:['business_period_month','settlement_period_month','settled_at','settlement_amount','recognized_income_amount','source_reference','correction_reason'],
       optional:['settlement_amount'],clearable:['settlement_amount'],

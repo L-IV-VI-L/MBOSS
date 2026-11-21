@@ -17,6 +17,8 @@ from apps.rbac.api.row_commands import command_projection
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied
 from .income_declaration import AMEND_FIELDS, OPTIONAL_SOURCE_FIELDS, SOURCE_FIELDS
+from .invoice_source_access import can_start
+from .services.invoices import invoice_settlement_sources
 from .models import FinancialAction
 from .services.income import record_income
 from .services.maintenance import version
@@ -44,7 +46,7 @@ class IncomeLedger(ResourceAPIView):
     def queryset(self):
         return SettlementFeedback.objects.select_related("project").filter(feedback_kind_code="SETTLEMENT")
 
-    def present(self, row):
+    def present(self, row, offer_invoice=False):
         values = {key: getattr(row, key) for key in ("id", "project_id", "business_period_month", "settlement_period_month",
                   "recognized_income_amount", "settlement_amount", "source_reference", "status_code", "revision_no", "supersedes_id", "correction_reason")}
         values.update(settlement_no=row.financial_record_key, settled_at=row.occurred_at)
@@ -55,7 +57,22 @@ class IncomeLedger(ResourceAPIView):
                         latest and ((cmd == "confirm" and row.status_code == "DRAFT") or
                                     (cmd == "revise" and row.status_code == "CONFIRMED"))))
             data["action_version"] = version(row)
+        if offer_invoice:
+            data.setdefault("actions", []).append("start_invoice")
         return data
+
+    def for_display(self, rows):
+        """整页一次核对结算候选有效性，允许启动开票的动作另按项目部门校验。"""
+        candidates = invoice_settlement_sources(self.queryset().filter(pk__in=[row.pk for row in rows]))
+        invoice_sources = set(candidates.values_list("pk", flat=True))
+        departments = {}
+        results = []
+        for row in rows:
+            department_id = row.project.department_id
+            if row.pk in invoice_sources and department_id not in departments:
+                departments[department_id] = can_start(self.policy, row)
+            results.append(self.present(row, row.pk in invoice_sources and departments[department_id]))
+        return results
 
     def get(self, request, pk=None):
         rows = self.policy.scope(self.resource_code, "view").filter(self.queryset())
@@ -64,7 +81,7 @@ class IncomeLedger(ResourceAPIView):
             row = rows.filter(pk=pk).first()
             if row is None:
                 raise PolicyDenied()
-            return Response(self.present(row))
+            return Response(self.for_display([row])[0])
         if "period_month" in request.query_params:
             # 按已授权的业务月过滤，避免通过选择月份探测隐藏字段。
             month = report_month(request)
@@ -78,7 +95,7 @@ class IncomeLedger(ResourceAPIView):
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "current")
         page = pager.paginate_queryset(rows.order_by("-pk"), request)
-        result = pager.get_paginated_response([self.present(r) for r in page])
+        result = pager.get_paginated_response(self.for_display(page))
         result.data["capabilities"] = self.policy.create_capabilities(self.resource_code, (*SOURCE_FIELDS, *OPTIONAL_SOURCE_FIELDS))
         return result
 
