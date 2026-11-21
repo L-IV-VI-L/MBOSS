@@ -1,14 +1,21 @@
 /** 在真实隔离工作台办理工资、人员成本及 30/70 项目分摊。输入只取合成业务夹具。 */
 import { expect, test } from '@playwright/test'
 
-test('HR确认的工资和单位社保在两个项目按实播分摊', async ({ page }) => {
-  test.setTimeout(90000)
-  await page.goto('/login')
-  await page.getByRole('textbox', { name:'登录名', exact:true }).fill('browser_admin')
-  await page.getByLabel('密码', { exact:true }).fill(process.env.MBOSS_E2E_ADMIN_PASSWORD!)
-  await page.getByRole('button', { name:'登录', exact:true }).click()
+test('HR、财务与项目负责人按各自权限签收同月工资、结算和项目利润', async ({ page }) => {
+  test.setTimeout(150000)
   const nav = page.getByRole('navigation',{name:'主导航',exact:true})
-  await expect(nav).toBeVisible()
+  async function login(name:string, password:string) {
+    await page.goto('/login')
+    await page.getByRole('textbox',{name:'登录名',exact:true}).fill(name)
+    await page.getByLabel('密码',{exact:true}).fill(password)
+    await page.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(nav).toBeVisible()
+  }
+  async function logout() {
+    await page.getByRole('button',{name:'账号菜单',exact:true}).click()
+    await page.getByRole('button',{name:'退出登录',exact:true}).click()
+    await expect(page.getByRole('textbox',{name:'登录名',exact:true})).toBeVisible()
+  }
   async function open(system:string, label:string) {
     const group = nav.getByRole('button',{name:system,exact:true})
     if(await group.getAttribute('aria-expanded')==='false') await group.click()
@@ -19,10 +26,11 @@ test('HR确认的工资和单位社保在两个项目按实播分摊', async ({ 
     await dialog.getByRole('button',{name:'提交',exact:true}).click()
     await expect(dialog).toBeHidden()
   }
-  async function choose(field:string, label:string) {
+  async function choose(field:string, label:string | RegExp) {
     await dialog.locator('#business-'+field).click()
     await dialog.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).first().click()
   }
+  await login('browser_round_hr',process.env.MBOSS_E2E_ROUND_HR_PASSWORD!)
   await open('人力资源','工资核算')
   await page.getByRole('button',{name:'试算工资'}).click()
   await choose('assignment_id','合成WEBPAY')
@@ -45,11 +53,32 @@ test('HR确认的工资和单位社保在两个项目按实播分摊', async ({ 
   await dialog.locator('#business-social_input_id').fill(process.env.MBOSS_E2E_PAYROLL_SOCIAL_ID!)
   await save()
   await expect(row).toContainText('1200.00')
+  const costId = (await row.getByRole('cell').first().innerText()).trim()
+  expect(costId).toMatch(/^\d+$/)
   await row.getByRole('button',{name:'确认成本',exact:true}).click()
   await save()
+  await logout()
+
+  await login('browser_round_finance',process.env.MBOSS_E2E_ROUND_FINANCE_PASSWORD!)
+  expect((await page.request.get('/api/hr/payroll-runs/')).status()).toBe(403)
+  await open('财务管理','结算收入台账')
+  await page.getByRole('button',{name:'登记收入结算'}).click()
+  await choose('project_id','工资分摊项目1')
+  const settlement = {settlement_no:'WEBPAY-SETTLEMENT',business_period_month:'2026-11',settlement_period_month:'2026-12',
+    settled_at:'2026-12-03T10:00:00',recognized_income_amount:'1000',source_reference:'三岗同月签收结算原单'}
+  for (const [field,value] of Object.entries(settlement)) await dialog.locator('#business-'+field).fill(value)
+  await save()
+  const financial = page.getByRole('row').filter({hasText:'WEBPAY-SETTLEMENT'})
+  await financial.getByRole('button',{name:'确认结算收入',exact:true}).click()
+  await save()
+  await expect(financial).toContainText('已确认')
+  await logout()
+
+  await login('browser_round_pm',process.env.MBOSS_E2E_ROUND_PM_PASSWORD!)
+  expect((await page.request.get('/api/hr/payroll-runs/')).status()).toBe(403)
   await open('项目管理','项目人工分摊')
   await page.getByRole('button',{name:'按实播确认分摊'}).click()
-  await choose('cost_id','合成WEBPAY')
+  await choose('cost_id',new RegExp('#'+costId+'$'))
   await save()
   await expect(page.getByRole('cell',{name:'360.00',exact:true})).toBeVisible()
   await expect(page.getByRole('cell',{name:'840.00',exact:true})).toBeVisible()

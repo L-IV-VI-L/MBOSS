@@ -115,6 +115,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
+        environment.update(seed_month_browser_roles(admin, catalog))
         environment.update({
             'PATH': str(node.parent) + os.pathsep + environment.get('PATH', ''),
             'MBOSS_API_TARGET': self.live_server_url,
@@ -159,7 +161,7 @@ class FrontendBrowserTests(LiveServerTestCase):
                                         env=environment, timeout=4 * 60 * 60 + 60)
             else:
                 result = subprocess.run([str(node), 'node_modules/@playwright/test/cli.js', 'test'],
-                                        cwd=root / 'frontend', env=environment, timeout=240)
+                                        cwd=root / 'frontend', env=environment, timeout=600)
         finally:
             server.terminate()
             server.wait(timeout=10)

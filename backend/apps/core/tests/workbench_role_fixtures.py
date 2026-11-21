@@ -1,0 +1,61 @@
+"""隔离联调库中的普通岗位、菜单与独立账号。真实岗位只通过其已授权的工作台办理。"""
+import secrets
+
+from apps.core.models import User
+from apps.org.models import Department
+from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+
+
+def create_operator(*, admin, catalog, username, password, department, department_ids, rights, menus, read_fields=None):
+    actor = User.objects.create_user(username, password, department=department, must_change_password=False)
+    role = create_role(actor=admin, catalog=catalog, code=username, name="联调 " + username, protected=True)
+    grants, menu_codes = [], []
+    for resource, actions in rights.items():
+        spec = catalog.resources[resource]
+        if resource in menus:
+            menu_codes.extend(f"{resource}.menu.{menu.key}" for menu in spec.menus)
+        visible = (read_fields or {}).get(resource)
+        scope = "CUSTOM" if "CUSTOM" in spec.scopes else "ALL"
+        for key in actions.split():
+            action = next(a for a in spec.actions if a.key == key)
+            fields = []
+            for field in spec.fields:
+                if not field.needs_permission:
+                    continue
+                if key == "view" and (visible is None or field.key in visible):
+                    fields.append(FieldRule(f"{resource}.field.{field.key}", "PLAIN"))
+                elif action.allows_write and field.writable:
+                    fields.append(FieldRule(f"{resource}.field.{field.key}", "HIDDEN", can_write=True))
+            grants.append(GrantRule(f"{resource}.action.{key}", scope,
+                                    tuple(department_ids) if scope == "CUSTOM" else (), tuple(fields)))
+    replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=tuple(menu_codes), grants=tuple(grants))
+    assign_role(actor=admin, catalog=catalog, role_id=role.pk, user_id=actor.pk)
+    return actor
+
+
+def seed_month_browser_roles(admin, catalog):
+    """工资属一个部门，项目负责人覆盖本样本的两个部门。只把一次性密码传给本轮 Edge 进程。"""
+    payroll = Department.objects.get(code="BROWSER-PAY")
+    operations = Department.objects.get(code="BROWSER-OPS")
+    hr = {"hr.employee": "view", "hr.payroll_run": "view create confirm_gross register_tax confirm_net",
+          "hr.employee_cost": "view create confirm_cost"}
+    finance = {"pm.project": "view", "finance.income": "view create confirm"}
+    pm = {"pm.project": "view", "hr.employee_cost": "view", "pm.labor_share": "view create",
+          "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
+    projects = {"name", "project_code"}
+    roles = (
+        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll_run", "hr.employee_cost"},
+         {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name"}}),
+        ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
+        ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.labor_share", "pm.close_review", "pm.month_result"},
+         {"pm.project": projects, "hr.employee_cost": {"status_code", "revision_no"},
+          "finance.income": {"settlement_no", "source_reference", "status_code", "recognized_income_amount",
+                             "project_id", "business_period_month", "settlement_period_month", "revision_no"}}),
+    )
+    credentials = {}
+    for name, rights, departments, menus, fields in roles:
+        password = secrets.token_urlsafe(24) + "Aa1!"
+        create_operator(admin=admin, catalog=catalog, username="browser_round_" + name, password=password, department=payroll,
+                        department_ids=departments, rights=rights, menus=menus, read_fields=fields)
+        credentials[f"MBOSS_E2E_ROUND_{name.upper()}_PASSWORD"] = password
+    return credentials

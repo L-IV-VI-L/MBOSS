@@ -17,7 +17,11 @@ async function save(page:Page) {
 
 async function choose(page:Page, field:string, label:string | RegExp) {
   const form = page.getByRole('dialog')
-  await form.locator('#business-'+field).click()
+  const input = form.locator('#business-'+field)
+  await input.click()
+  // 搜索已知标签，使不在首屏虚拟列表中的场次也能像经办人一样选到。
+  const search = typeof label === 'string' ? label : label.source.replace(/^\^/, '').replace(/\$$/, '')
+  await input.fill(search)
   await form.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).click()
 }
 

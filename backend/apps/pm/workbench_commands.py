@@ -17,7 +17,7 @@ from .services.project_lifecycle import _active, end_project, replace_project_ro
 from .services.scheduling import review_shift_change, revise_shift
 from .services.workbench_changes import catalog_change, member_change, room_change
 from .close_source_detail import adopted_project_sources
-from .services.workbench_months import adopted_source_rows, confirm_new_month, month_sources
+from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources
 from .workbench_specs import specs
 
 
@@ -248,7 +248,7 @@ class PMDetail(ResourceAPIView):
                 if isinstance(row, MonthResult):
                     evidence = adopted_project_sources(self.policy,row)
                 else:
-                    evidence = [self.policy.project(self.resource_code,"view",row,values) for values in adopted_source_rows(row)]
+                    evidence = [self.policy.project(self.resource_code,"view",row,values) for values in adopted_operating_days(row)]
                 if evidence:
                     sections.append({"title":"本版采用的来源记录", "rows":evidence})
             if "revision_no" in result:

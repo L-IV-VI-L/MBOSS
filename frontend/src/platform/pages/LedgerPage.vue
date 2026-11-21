@@ -275,8 +275,12 @@ function tableColumns(entries:Row[]) {
   const keys = new Set(entries.flatMap(e=>Object.keys(e)))
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','sections','source_title'])
-const detailLabel = (key:string) => actions.detail?.labels?.[key] ?? fieldLabel(key)
+const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource'])
+const detailLabel = (key:string) => {
+  const source = detail.value?.source_resource
+  const sourceLabels = source ? (catalog[source+'.menu.list'] ?? catalog[source+'.menu.manage'])?.detail?.labels : undefined
+  return sourceLabels?.[key] ?? actions.detail?.labels?.[key] ?? fieldLabel(key)
+}
 function detailValue(key:string,value:unknown) {
   if(value && typeof value==='object') return JSON.stringify(value,null,2)
   return display(key,value)

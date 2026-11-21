@@ -164,6 +164,23 @@ class CloseReviewWorkbenchTests(TestCase):
         for r in evidence:
             if "open_source" in r:
                 self.assertEqual(self.client.get(f"{source_url}{r['open_source']}/").status_code,403)
+        replace_authorizations(actor=self.user,catalog=get_catalog(),role_id=role.pk,grants=(
+            GrantRule("pm.month_result.action.view","DEPT",fields=fields),
+            GrantRule("pm.labor_share.action.view","DEPT",fields=(FieldRule("pm.labor_share.field.allocated_amount","MASKED"),)),
+            GrantRule("finance.income.action.view","DEPT",fields=(FieldRule("finance.income.field.settlement_no","PLAIN"),)),
+        ))
+        limited_detail = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
+        adopted = next(s["rows"] for s in limited_detail["sections"] if s["title"] == "本版采用的来源记录")
+        allocated = next(r for r in adopted if "人工分摊" in r["source_summary"])
+        self.assertEqual(allocated["used_amount"],"***")
+        personal = self.client.get(f"{source_url}{allocated['open_source']}/").json()
+        self.assertEqual(personal["allocated_amount"],"***")
+        self.assertNotIn("employee_name",personal)
+        settled = next(r for r in adopted if "结算确认" in r["source_summary"])
+        income_detail = self.client.get(f"{source_url}{settled['open_source']}/").json()
+        self.assertEqual(income_detail["settlement_no"],"settlement-A")
+        self.assertNotIn("recognized_income_amount",income_detail)
+        self.assertNotIn("open_source",next(r for r in adopted if "项目费用" in r["source_summary"]))
 
     def test_close_permission_enforces_department_and_evidence_fields(self):
         from apps.org.models import Department

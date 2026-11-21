@@ -67,16 +67,7 @@ def seed_processing_browser():
     other = Department.objects.create(code="BROWSER-OPS", name="浏览器分摊部门")
     job, _, social = create_employee("WEBPAY", department)
     first, _ = create_projects(job, department, other)
-    from apps.pm.services.finance_inputs import (
-        confirm_expense_input, confirm_settlement_feedback, record_expense_input, record_settlement_feedback,
-    )
-    confirm_settlement_feedback(record_settlement_feedback(
-        project_id=first.pk, feedback_key="WEBPAY-INCOME", business_period_month=MONTH,
-        settlement_period_month=date(2026,12,1), feedback_kind_code="SETTLEMENT",
-        financial_record_key="WEBPAY-SETTLEMENT", occurred_at=datetime(2026,12,3,tzinfo=ZONE),
-        source_record_key="WEBPAY-INCOME", source_version_key="1", source_system_code="FINANCE",
-        recognized_income_amount="1000",
-    ).pk)
+    from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
     confirm_expense_input(record_expense_input(
         project_id=first.pk, expense_key="WEBPAY-EXP", period_month=MONTH, expense_category_code="RENT",
         assignment_code="DIRECT", amount="80", source_record_key="WEBPAY-EXP",

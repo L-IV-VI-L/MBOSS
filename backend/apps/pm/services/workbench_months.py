@@ -29,14 +29,12 @@ def month_sources(row):
             "review_summary": "；".join(sorted({review_labels.get(r["code"],"来源待复核") for r in reviews})) or "所用来源当前有效"}
 
 
-def adopted_source_rows(row):
-    """提供项目级确认依据编号；个人分摊统一显示批次，经营日只呈现冻结时采用的场次编号。"""
-    if isinstance(row, MonthlyMetric):
-        days = row.input_manifest.get("rollup", {}).get("days", [])
-        return [{"source_summary":day.get("business_date"), "source_version":
-                 "、".join(str(session["session_id"]) for session in day.get("sessions", [])) or "无实播"}
-                for day in days]
-
+def adopted_operating_days(row):
+    """按经营指标冻结清单列出当日采用的实播场次编号。"""
+    days = row.input_manifest.get("rollup", {}).get("days", [])
+    return [{"source_summary":day.get("business_date"), "source_version":
+             "、".join(str(session["session_id"]) for session in day.get("sessions", [])) or "无实播"}
+            for day in days]
 
 
 def current_id(model, pk, keys):

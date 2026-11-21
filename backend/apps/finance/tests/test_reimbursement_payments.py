@@ -100,6 +100,8 @@ class ReimbursementPaymentTests(TestCase):
         self.assertEqual(sign_in(reader, staff.username).status_code, 200)
         view = reader.get(path)
         self.assertEqual(view.status_code, 200)
-        self.assertEqual(view.json()["payment_history"], [{"approval_round": 2}])
+        # 原单两级科目已授权，因此也可在付款明细中看到；专属付款字段仍各自受控。
+        self.assertEqual(view.json()["payment_history"], [{"approval_round": 2, "category_code":"MANAGEMENT",
+                                                         "subcategory_code":"TRAVEL"}])
         self.assertNotIn(b"HIDDEN-VOUCHER", view.content)
         self.assertEqual(submit(reader, path + "pay_line/", {**direct, "request_key":"staff-pay","action_version":1}).status_code, 403)

@@ -8,12 +8,12 @@ from django.test import Client, TestCase, override_settings
 
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
+from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import ReimbursementPaymentLine
 from apps.hr.tests.processing_fixtures import MONTH, ZONE, create_employee
 from apps.hr.tests.test_monthly_roi import MonthlyRoiFixtures
 from apps.org.models import Department
 from apps.pm.models import LiveParticipant, LiveSession, MonthResult, PerformanceAttribution, ProjectRoom, SessionMetric, Shift
-from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
 
@@ -48,23 +48,8 @@ class ThreeSystemMonthCloseTests(TestCase):
 
     def operator(self, who, rights):
         """每一岗独立账号与授权。部门业务按选定部门，只有全局目录使用 ALL。"""
-        actor = User.objects.create_user("round_" + who, PASSWORD, department=self.dept, must_change_password=False)
-        role = create_role(actor=self.root, catalog=self.catalog, code="round_" + who, name="同月联调 " + who, protected=True)
-        grants = []
-        menus = []
-        for resource, actions in rights.items():
-            spec = self.catalog.resources[resource]
-            menus.extend(f"{resource}.menu.{menu.key}" for menu in spec.menus)
-            for key in actions.split():
-                action = next(a for a in spec.actions if a.key == key)
-                fields = tuple(FieldRule(f"{resource}.field.{field.key}", "PLAIN" if key == "view" else "HIDDEN",
-                                         can_write=bool(field.writable and action.allows_write))
-                               for field in spec.fields if field.needs_permission and (key == "view" or field.writable and action.allows_write))
-                scoped = "CUSTOM" in spec.scopes
-                grants.append(GrantRule(f"{resource}.action.{key}", "CUSTOM" if scoped else "ALL",
-                                        (self.dept.pk,) if scoped else (), fields))
-        replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, menus=tuple(menus), grants=tuple(grants))
-        assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=actor.pk)
+        actor = create_operator(admin=self.root, catalog=self.catalog, username="round_" + who, password=PASSWORD,
+                                department=self.dept, department_ids=(self.dept.pk,), rights=rights, menus=rights)
         client = Client(enforce_csrf_checks=True)
         self.assertEqual(sign_in(client, actor.username).status_code, 200)
         self.users[who], self.clients[who] = actor, client

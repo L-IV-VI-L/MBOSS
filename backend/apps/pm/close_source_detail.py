@@ -127,7 +127,7 @@ class AdoptedSourceDetail(ResourceAPIView):
             payload = view.present(record)
         for key in ("actions","action_fields","action_version"):
             payload.pop(key,None)
-        return Response({**payload, "source_title":title})
+        return Response({**payload, "source_title":title, "source_resource":view.resource_code})
 
 
 urlpatterns = [path("month-results/<int:pk>/sources/<int:source_pk>/",AdoptedSourceDetail.as_view())]
