@@ -4,6 +4,8 @@
 
 ## 文件与使用
 
+- [下一轮开发计划与稳定性验证](stability-and-next-iteration.md)记录 11 月 21 日的全量回归、预览导航断点、同月金额对账样本及下一轮验收条件。
+
 - [项目管理与 HR 实施归档](pm-hr-implementation.md)：按业务开发文档记录每批模型、功能、验证和待确认事项。
 
 - [数据字典与数据库设计复评](data-dictionary-design-review.md)记录原始需求覆盖、物理字典差异、工资及成本反例和修复验收建议。
