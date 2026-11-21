@@ -64,8 +64,15 @@ class FrontendBrowserTests(LiveServerTestCase):
                                create_request_fingerprint='b' * 64)
         from apps.finance.tests.invoice_browser_data import seed_expired_invoice
         from apps.hr.tests.processing_fixtures import seed_processing_browser
+        from apps.hr.models import Assignment
+        from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment
         seed_expired_invoice(Project.objects.get(project_code='EDGE-P'), admin)
         payroll_social = seed_processing_browser()
+        # 历史出勤样本只准备已结束的任职，首次登记由 HR 通过所属月查找。
+        archived_job = hire_employee(full_name='历史出勤样本', employee_no='EDGE-PAST',
+            hired_on=date(2024, 11, 1), assignment=AssignmentDetails(Department.objects.get(code='BROWSER-PAY').pk,
+                '主播', Assignment.EmploymentType.REGULAR))
+        leave_employment(employment_id=archived_job.pk, left_on=date(2024, 11, 20))
         set_module_enabled('rbac', True, actor=admin, catalog=catalog)
         # 超级身份不绕过 infra 资源授权；演示账号也必须显式分配受保护能力。
         set_module_enabled('infra', True, actor=admin, catalog=catalog)
@@ -106,11 +113,12 @@ class FrontendBrowserTests(LiveServerTestCase):
         set_delegation(actor=admin, catalog=catalog, manager_role_id=manager.pk, target_role_id=target.pk, can_assign=True, can_edit=True)
         # 只允许成员委派的目标，元信息即使存在 edit Grant 仍只读。
         set_delegation(actor=admin, catalog=catalog, manager_role_id=manager.pk, target_role_id=readonly.pk, can_assign=True, can_edit=False)
-        # 给正式整月绩效页面准备两段已确认来源，使用该夹具的随机测试库。
+        # 只准备两段实际来源。方案由普通 HR 经办人从正式界面试算、发布和绑定。
+        from apps.hr.tests.test_performance_inputs import PerformanceInputTests
         from apps.hr.tests.test_monthly_roi import MonthlyRoiFixtures
         class BrowserRoiSeed(MonthlyRoiFixtures):
             pass
-        BrowserRoiSeed.setUpTestData()
+        PerformanceInputTests.setUpTestData.__func__(BrowserRoiSeed)
         roi_seed = BrowserRoiSeed()
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')

@@ -11,9 +11,8 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import ReimbursementPaymentLine
 from apps.hr.tests.processing_fixtures import MONTH, ZONE, create_employee
-from apps.hr.tests.test_monthly_roi import MonthlyRoiFixtures
 from apps.org.models import Department
-from apps.pm.models import LiveParticipant, LiveSession, MonthResult, PerformanceAttribution, ProjectRoom, SessionMetric, Shift
+from apps.pm.models import LiveParticipant, LiveSession, MonthResult, PerformanceAttribution, SessionMetric, Shift
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
 
@@ -28,7 +27,7 @@ class ThreeSystemMonthCloseTests(TestCase):
         self.root = User.objects.create_superuser("round_admin", PASSWORD, must_change_password=False)
         synchronize_catalog(self.catalog, publish_workbench=True, enable_workbench=True)
         self.dept = Department.objects.create(code="MONTH-CLOSE", name="样本项目部")
-        self.job, self.assignment, self.social = create_employee("MONTH-HOST", self.dept)
+        self.job, self.assignment, self.social = create_employee("MONTH-HOST", self.dept, with_attendance=False)
         self.users, self.clients, self.tokens = {}, {}, {}
 
         self.operator("pm", {"pm.client":"view create", "pm.room":"view create", "pm.project":"view create",
@@ -37,7 +36,8 @@ class ThreeSystemMonthCloseTests(TestCase):
                      "pm.live_interval":"view create confirm", "pm.attribution":"view create confirm",
                      "pm.labor_share":"view create", "pm.close_review":"view close_month", "pm.month_result":"view",
                      "hr.employee":"view", "hr.department":"view", "hr.employee_cost":"view"})
-        self.operator("hr", {"hr.employee":"view", "hr.monthly_roi":"view confirm",
+        self.operator("hr", {"hr.employee":"view", "hr.monthly_roi":"view confirm", "pm.project_room":"view",
+                     "hr.attendance_month":"view create confirm", "hr.roi_plan":"view create",
                      "hr.payroll_run":"view create confirm_gross register_tax confirm_net", "hr.payroll":"view",
                      "hr.employee_cost":"view create confirm_cost"})
         self.operator("finance", {"pm.project":"view", "finance.income":"view create confirm",
@@ -109,14 +109,39 @@ class ThreeSystemMonthCloseTests(TestCase):
                  personal_ad_spend=spend, source_reference=f"个人-{day}"), "attr")
             confirm("attributions", PerformanceAttribution.objects.get(live_participant=participant))
 
+    def confirm_attendance(self):
+        """HR 填写并确认本月计薪出勤；工资记录必须指向这次确认的版本。"""
+        url = HR + "attendance-months/"
+        fields = {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat(), "unit_code": "DAY",
+                  "required_units": "20", "credited_units": "20", "source_reference": "ROUND-ATT-11 签核出勤表"}
+        self.post("hr", url, fields, key="round-attendance")
+        attendance, = self.get("hr", url)["results"]
+        confirm_url = f"{url}{attendance['id']}/confirm/"
+        self.post("pm", confirm_url, expected=403)
+        self.post("hr", confirm_url, key="confirm-round-attendance")
+        confirmed, = self.get("hr", url)["results"]
+        self.assertEqual(confirmed["status_code"], "CONFIRMED")
+        return confirmed["id"]
+
+    def bind_monthly_roi(self, link_id, member_id):
+        """由 HR 试算并发布本房间角色的零计薪方案，再从成员月绩效找到绑定。"""
+        url = HR + "roi-plans/"
+        fields = {"project_room_id": link_id, "role_code": "HOST", "plan_name": "11月主播 ROI 核对",
+                  "valid_from": MONTH.isoformat(), "payout_mode": "METRIC_ONLY",
+                  "sample_gsv": "18000", "sample_spend": "8000", "expected_roi": "2.25"}
+        self.post("pm", url, fields, key="pm-roi-denied", expected=403)
+        self.post("hr", url, fields, key="hr-round-roi")
+        binding, = self.get("hr", url)["results"]
+        options = self.get("hr", f"{HR}monthly-roi/{member_id}/", {"period_month": "2026-11"})["choices"]
+        self.assertIn(binding["id"], [row["id"] for row in options["plans"]])
+        return binding["id"]
+
     def payroll(self, a):
         _, link_id, member_id = a
-        # 采用通过审批的合成 ROI 方案；金额组件显式为零，工资仍须采用并追溯该绩效版本。
-        class Plan(MonthlyRoiFixtures):
-            room = ProjectRoom.objects.get(pk=link_id)
-        binding = Plan.roi_binding()
+        attendance_id = self.confirm_attendance()
+        binding_id = self.bind_monthly_roi(link_id, member_id)
         url = f"{HR}monthly-roi/{member_id}/"
-        criteria = {"period_month":"2026-11","employment_id":self.job.pk,"member_plan_id":binding.pk}
+        criteria = {"period_month":"2026-11","employment_id":self.job.pk,"member_plan_id":binding_id}
         report = self.get("hr", url, criteria)
         self.assertEqual([Decimal(report[k]) for k in ("personal_gsv","personal_ad_spend","roi")],
                          [Decimal("18000"),Decimal("8000"),Decimal("2.25")])
@@ -127,6 +152,7 @@ class ThreeSystemMonthCloseTests(TestCase):
         runs = HR+"payroll-runs/"
         self.post("hr",runs,dict(assignment_id=self.assignment.pk, period_month=MONTH.isoformat(), performance_ids=[evaluated]))
         row, = self.get("hr",runs)["results"]
+        self.assertEqual(row["attendance_id"], attendance_id)
         self.assertIn(str(evaluated),str(row["performance_ids"]))
         self.assertEqual(Decimal(row["gross_amount"]),1000)
         line = f"{runs}{row['id']}/"

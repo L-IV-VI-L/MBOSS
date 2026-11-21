@@ -37,6 +37,27 @@ class ProcessingWorkbenchTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["results"]
 
+    def test_payroll_uses_confirmed_attendance_from_workbench(self):
+        """应出勤先登记，待实际数确认后按 18/20 折算，工资保存采用版本。"""
+        _, assignment, _ = create_employee("ATTEND-B", self.dept, with_attendance=False)
+        attendance = "/api/hr/attendance-months/"
+        runs = "/api/hr/payroll-runs/"
+        run_fields = {"period_month": MONTH.isoformat(), "assignment_id": assignment.pk}
+        self.post(attendance, {**run_fields, "required_units": "20", "unit_code": "DAY",
+                              "source_reference": "B 员工月度应出勤表"})
+        first, = [r for r in self.rows(attendance) if r["source_reference"] == "B 员工月度应出勤表"]
+        self.post(runs, run_fields, expected=400)
+        self.post(f"{attendance}{first['id']}/revise/", {
+            "required_units": "20", "credited_units": "18", "unit_code": "DAY",
+            "source_reference": "B 员工核签实到表", "adjustment_reason": "月末补入实到天数",
+        })
+        second, = [r for r in self.rows(attendance) if r["supersedes_id"] == first["id"]]
+        self.post(f"{attendance}{second['id']}/confirm/")
+        self.post(runs, run_fields)
+        calculated, = self.rows(runs)
+        self.assertEqual(calculated["attendance_id"], second["id"])
+        self.assertEqual(calculated["gross_amount"], "900.00")
+
     def payroll(self, job, assignment, social):
         url = "/api/hr/payroll-runs/"
         args = {"assignment_id":assignment.pk, "period_month":MONTH.isoformat()}

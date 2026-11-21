@@ -1,17 +1,39 @@
-/** 真实隔离库中的月 ROI 两段样本，经正式页面核对并确认。 */
+/** 普通 HR 为两段已确认归因发布新方案，并在同一账号核对整月 ROI。 */
 import { expect, test } from '@playwright/test'
 
-test('HR 正式工作台从两段归因确认整月绩效', async ({ page }) => {
+test('HR 试算并绑定直播间方案后从两段归因确认整月绩效', async ({ page }) => {
+  test.setTimeout(90000)
   await page.goto('/login')
-  await page.getByRole('textbox', { name: '登录名', exact: true }).fill('browser_admin')
-  await page.getByLabel('密码', { exact: true }).fill(process.env.MBOSS_E2E_ADMIN_PASSWORD!)
+  await page.getByRole('textbox', { name: '登录名', exact: true }).fill('browser_roi_hr')
+  await page.getByLabel('密码', { exact: true }).fill(process.env.MBOSS_E2E_ROI_HR_PASSWORD!)
   const login = page.waitForResponse(r => r.url().endsWith('/api/core/auth/login/') && r.request().method() === 'POST')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   expect((await login).ok()).toBeTruthy()
+  await page.goto('/hr/roi-plans')
+  await page.getByRole('button',{name:'发布并绑定方案'}).click()
+  const dialog = page.getByRole('dialog')
+  async function choose(field:string,label:string) {
+    await dialog.locator('#business-'+field).click()
+    await dialog.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).click()
+  }
+  await dialog.getByLabel('方案名称').fill('EDGE 主播整月 ROI')
+  await dialog.getByLabel('生效日期').fill('2026-11-01')
+  await choose('project_room_id','测试品牌 1 · 测试直播间')
+  await choose('role_code','主播')
+  await choose('payout_mode','仅核对 ROI，计薪贡献 0 元')
+  await dialog.getByLabel('试算个人 GSV（元）').fill('18000')
+  await dialog.getByLabel('试算个人消耗（元）').fill('8000')
+  await dialog.getByLabel('预期 ROI').fill('2.25')
+  await dialog.getByRole('button',{name:'提交'}).click()
+  await expect(dialog).toBeHidden()
+  const plan = page.getByRole('row').filter({hasText:'EDGE 主播整月 ROI'})
+  await expect(plan).toContainText('已确认')
+  await expect(plan).toContainText('2.25')
   await page.goto('/hr/monthly-roi')
   await expect(page.getByRole('heading', {name:'整月绩效核对'})).toBeVisible()
   await page.getByLabel('业务月').fill('2026-11')
   await page.getByLabel('直播间成员').selectOption({label:'测试主播 · 测试直播间 · 主播'})
+  await expect(page.getByLabel('适用方案').locator('option:checked')).toContainText('EDGE 主播整月 ROI')
   await expect(page.getByRole('region', {name:'实际参与与归因明细'})).toContainText('第 1 版')
   await expect(page.getByText('2.25', {exact:true})).toBeVisible()
   const post = page.waitForResponse(r => r.url().endsWith('/confirm/') && r.request().method() === 'POST')

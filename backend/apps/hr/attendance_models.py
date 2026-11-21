@@ -32,6 +32,8 @@ class AttendanceMonth(AttendanceSourceFields, ReviewableRecord):
         SESSION = "SESSION", "场"
 
     employee = models.ForeignKey("hr.Employee", on_delete=models.PROTECT, related_name="attendance_months")
+    # 按本版出勤月的任职历史冻结。无任用、跨部门或资料不足时仅全域经办可见。
+    department = models.ForeignKey("org.Department", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     employment = models.ForeignKey(
         "hr.Employment", on_delete=models.PROTECT, related_name="attendance_months", null=True, blank=True
     )

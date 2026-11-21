@@ -38,14 +38,14 @@ def seed_month_browser_roles(admin, catalog):
     payroll = Department.objects.get(code="BROWSER-PAY")
     operations = Department.objects.get(code="BROWSER-OPS")
     hr = {"hr.employee": "view", "hr.payroll_run": "view create confirm_gross register_tax confirm_net",
-          "hr.employee_cost": "view create confirm_cost"}
+          "hr.employee_cost": "view create confirm_cost", "hr.attendance_month": "view create confirm"}
     finance = {"pm.project": "view", "finance.income": "view create confirm"}
     pm = {"pm.project": "view", "hr.employee_cost": "view", "pm.labor_share": "view create",
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
     projects = {"name", "project_code"}
     roles = (
-        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll_run", "hr.employee_cost"},
-         {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name"}}),
+        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month"},
+         {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "hired_on", "left_on", "effective_on"}}),
         ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.labor_share", "pm.close_review", "pm.month_result"},
          {"pm.project": projects, "hr.employee_cost": {"status_code", "revision_no"},
@@ -58,4 +58,15 @@ def seed_month_browser_roles(admin, catalog):
         create_operator(admin=admin, catalog=catalog, username="browser_round_" + name, password=password, department=payroll,
                         department_ids=departments, rights=rights, menus=menus, read_fields=fields)
         credentials[f"MBOSS_E2E_ROUND_{name.upper()}_PASSWORD"] = password
+    # 用 ROI 样本所属部门的普通经办人发布方案，读取项目与成员只为选择适用范围。
+    roi_department = Department.objects.get(code="ops")
+    roi_password = secrets.token_urlsafe(24) + "Aa1!"
+    roi_rights = {"hr.roi_plan":"view create", "hr.monthly_roi":"view confirm",
+                  "pm.project_room":"view", "pm.project":"view", "pm.room":"view", "pm.member":"view"}
+    create_operator(admin=admin, catalog=catalog, username="browser_roi_hr", password=roi_password,
+                    department=roi_department, department_ids=(roi_department.pk,), rights=roi_rights,
+                    menus=tuple(roi_rights), read_fields={"pm.project":{"name"}, "pm.room":{"name"},
+                    "pm.project_room":{"project_id","room_id","valid_from","valid_to"},
+                    "pm.member":{"project_room_id","role_code","status_code","valid_from","valid_to"}})
+    credentials["MBOSS_E2E_ROI_HR_PASSWORD"] = roi_password
     return credentials

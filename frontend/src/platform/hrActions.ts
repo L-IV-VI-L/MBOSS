@@ -8,6 +8,11 @@ const catalog = {
   delete: { label:'删除', danger:true, confirm:'确认删除这条误建记录？系统将核查引用，已使用的记录请停用。' },
 }
 const hrActions:ActionCatalog = {
+  'hr.attendance_month.menu.manage': {
+    confirm:{label:'确认出勤',confirm:'请核对所属月份、单位、计薪实际出勤量和来源依据。确认后工资试算可采用此版本。'},
+    revise:{label:'更正出勤',fields:['unit_code','required_units','credited_units','rest_units','source_reference','adjustment_reason'],
+      optional:['credited_units','rest_units'],prefill:true},
+  },
   'hr.department.menu.manage': { ...catalog, reparent:{
     label:'调整上级', fields:['parent_id'], optional:['parent_id'], prefill:true, labels:{parent_id:'上级部门（留空为顶级部门）'},
   }},

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /** 三系统正式资源共用的列表和操作表单。字段及操作均以本次授权投影为准。 */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from '../api'
 import { session } from '../session'
-import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, type Resource } from '../businessResources'
+import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
+import AttendanceAssignment from '../AttendanceAssignment.vue'
+import RoiPlanScope from '../RoiPlanScope.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
@@ -42,6 +44,8 @@ const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
+const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
+const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const departmentNames = ref(new Map<number, string>())
 const positionGroups = ref<InstanceType<typeof PositionGroups>>()
 const panel = ref<HTMLElement>()
@@ -57,6 +61,12 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+// 天、小时与场次间没有固定换算；经办人主动切换单位后，重新填写本次计薪口径。
+watch(() => form.value.unit_code, (unit, previous) => {
+  if (isAttendance && action.value && unit && previous && unit !== previous) {
+    for (const field of ['required_units','credited_units','rest_units']) delete form.value[field]
+  }
+})
 const detail = ref<Row>(), detailOpen = ref(false), detailError = ref(''), detailBusy = ref(false)
 const choices = ref<Record<string,Choice[]>>({}), choiceBusy = ref(false)
 const prefillBusy = ref(false), prefillFailed = ref(false), original = ref<File>()
@@ -65,7 +75,8 @@ const optional = computed(() => action.value==='create' ? props.resource.optiona
 const writable = computed<string[]>(() => action.value==='create' ? allowed.value : current.value?.action_fields?.[action.value] ?? [])
 const fields = computed(() => action.value === 'create' ? props.resource.fields.filter(k=>allowed.value.includes(k)) :
   (activeSpec.value?.fields ?? commandFields[action.value] ?? []).filter(k => writable.value.includes(k)))
-const fieldLabel=(key:string)=> (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined) ?? labels[key] ?? key
+const fieldLabel=(key:string)=> (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
+  ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 直播间编号和状态是短值。给这两列保留稳定比例，名称使用其余空间并可换行。
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
 const columns = computed(() => props.resource.columns.filter(k=>rows.value.some(row=>Object.hasOwn(row,k))).map(k=>({
@@ -152,7 +163,9 @@ function choiceLabel(r:Row, id:number) {
 async function loadChoices() {
   const token = ++formGeneration
   choiceBusy.value = true
-  const targets = new Set(fields.value.map(k=>relations[k]).filter(Boolean))
+  // 方案的直播间与角色由联动选择器一起读取。
+  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !(isAttendance && k==='assignment_id'))
+    .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
   try {
@@ -326,7 +339,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :data-source="rows" :pagination="false" :row-key="(row:Row) => row.id ?? rows.indexOf(row)" :loading="loading" :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
-        <span v-else class="ledger-cell">{{ display(column.key,record[column.key]) }}</span>
+        <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : display(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
   </section>
@@ -338,7 +351,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
     <a-form layout="vertical" @submit.prevent="submit">
-      <div class="form-grid"><template v-for="field in fields" :key="field"><LedgerField v-if="field!=='lines'" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" /></template></div>
+      <div class="form-grid"><template v-for="field in fields" :key="field">
+        <AttendanceAssignment v-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
+        <RoiPlanScope v-else-if="isRoiPlan && field==='project_room_id' && action" v-model:room-id="form.project_room_id" v-model:role="form.role_code"
+          :valid-from="form.valid_from" :valid-to="form.valid_to" :disabled="saving" />
+        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+      </template></div>
       <template v-if="fields.includes('lines')">
         <p v-if="prefillBusy || choiceBusy" role="status">正在读取费用明细…</p>
         <div v-else-if="!prefillFailed" :inert="saving"><ReimbursementLines v-model="form.lines" :projects="choices[relations.project_id]" :allowed="writable" /></div>

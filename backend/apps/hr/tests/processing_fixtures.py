@@ -17,7 +17,8 @@ ZONE = ZoneInfo("Asia/Shanghai")
 
 
 
-def create_employee(key, dept):
+def create_employee(key, dept, *, with_attendance=True):
+    """准备计薪主档；从工作台办理出勤的用例只预置工资标准和社保。"""
     job = hire_employee(full_name=f"合成{key}", employee_no=key, hired_on=MONTH,
                         assignment=AssignmentDetails(dept.pk, "主播", Assignment.EmploymentType.REGULAR))
     confirm_wage_standard(record_wage_standard(
@@ -25,10 +26,11 @@ def create_employee(key, dept):
         source_record_key=f"WAGE-{key}", source_version_key="1", items=[{"item_code":"BASIC","item_name_snapshot":"基本工资",
             "amount":"1000","attendance_policy_code":"PRORATE"}],
     ).pk)
-    confirm_attendance_month(record_attendance_month(
-        employee_id=job.employee_id, employment_id=job.pk, period_month=MONTH, unit_code="DAY",
-        required_units="20", credited_units="20", source=AttendanceSource("MANUAL", f"ATT-{key}", "1"),
-    ).pk)
+    if with_attendance:
+        confirm_attendance_month(record_attendance_month(
+            employee_id=job.employee_id, employment_id=job.pk, period_month=MONTH, unit_code="DAY",
+            required_units="20", credited_units="20", source=AttendanceSource("MANUAL", f"ATT-{key}", "1"),
+        ).pk)
     social = confirm_social_input(record_social_input(employee_id=job.employee_id, period_month=MONTH,
         source_system_code="FINANCE", source_record_key=f"SOC-{key}", source_version_key="1",
         personal_amount="100", employer_amount="200").pk)
@@ -62,10 +64,10 @@ def create_projects(job, department, other_department):
 
 
 def seed_processing_browser():
-    """提供已确认出勤、工资标准、社保及实播，工资与分摊由真实浏览器办理。"""
+    """提供工资标准、社保及实播，由岗位账号在浏览器办理出勤、工资与分摊。"""
     department = Department.objects.create(code="BROWSER-PAY", name="浏览器计薪部门")
     other = Department.objects.create(code="BROWSER-OPS", name="浏览器分摊部门")
-    job, _, social = create_employee("WEBPAY", department)
+    job, _, social = create_employee("WEBPAY", department, with_attendance=False)
     first, _ = create_projects(job, department, other)
     from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
     confirm_expense_input(record_expense_input(

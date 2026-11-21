@@ -36,6 +36,8 @@ class RowCommand(ResourceAPIView):
     """POST 路由固定命令。锁内重读有效业务记录，变更与成功审计原子提交。"""
 
     specs = {}
+    # 需先锁定关联业务对象的服务自行在事务内重读并锁定目标，避免与其既有锁序相反。
+    lock_row_first = True
 
     def allowed(self, context, row, action):
         return True
@@ -49,7 +51,9 @@ class RowCommand(ResourceAPIView):
         with transaction.atomic(), control_transaction():
             context = for_user(request.user)
             query = context.scope(self.resource_code, "view").filter(self.get_queryset())
-            row = query.select_for_update().filter(pk=pk).first()
+            if self.lock_row_first:
+                query = query.select_for_update()
+            row = query.filter(pk=pk).first()
             if row is None:
                 raise PolicyDenied()
             context.require_object(self.resource_code, self.action, row)

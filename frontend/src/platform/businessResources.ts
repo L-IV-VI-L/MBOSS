@@ -13,6 +13,10 @@ function entry(system: string, key: string, slug: string, name: string, columns:
     fields: fields.split(' ').filter(Boolean), optional: optional.split(' ').filter(Boolean), createLabel, identity }
 }
 export const businessResources: Resource[] = [
+  { ...entry('hr','attendance_month','attendance-months','月度出勤','id period_month employee_name employee_no unit_code required_units credited_units rest_units status_code revision_no source_reference supersedes_id adjustment_reason',
+    'period_month assignment_id unit_code required_units credited_units rest_units source_reference','credited_units rest_units','登记月度出勤'), supportsPeriodFilter:true },
+  entry('hr','roi_plan','roi-plans','整月 ROI 方案','plan_name project_name room_name role_code valid_from valid_to payout_mode sample_gsv sample_spend expected_roi plan_version_id status_code',
+    'plan_name valid_from valid_to project_room_id role_code payout_mode sample_gsv sample_spend expected_roi','valid_to','发布并绑定方案'),
   entry('hr','payroll_run','payroll-runs','工资核算','id period_month employee_name department_name batch_code batch_revision status_code attendance_id wage_sources performance_ids adjustment_ids gross_amount gross_confirmed_at social_input_id tax_input_id net_amount confirmed_at','assignment_id period_month performance_ids adjustment_ids performance_merge_basis','performance_ids adjustment_ids performance_merge_basis','试算工资'),
   entry('hr','employee_cost','employee-costs','人员月成本','id period_month employee_name revision_no status_code cost_amount payroll_record_ids social_input_id incomplete_reason','payroll_record_ids social_input_id prior_cost_id change_reason','prior_cost_id change_reason','核算人员成本'),
   { ...entry('pm','close_review','close-reviews','项目月结核对','period_month project_name income_basis labor_basis expense_basis source_issue base_result_id',''), supportsPeriodFilter:true },
@@ -44,6 +48,9 @@ export const businessResources: Resource[] = [
 ]
 export const labels: Record<string,string> = {
   ...payrollProcessingLabels, ...closeReviewLabels,
+  unit_code:'出勤单位',required_units:'应出勤量',credited_units:'计薪实际出勤量',rest_units:'休息量',adjustment_reason:'出勤更正原因',
+  plan_name:'方案名称',room_name:'直播间名称',payout_mode:'计薪方式',plan_version_id:'方案版本编号',
+  sample_gsv:'试算个人 GSV（元）',sample_spend:'试算个人消耗（元）',expected_roi:'预期 ROI',
   actual_start_at:'实际上播时间',actual_end_at:'实际下播时间',planned_shift_id:'来源排班',session_id:'实播场次',
   member_id:'项目成员',joined_at:'实际参与开始',left_at:'实际参与结束',performance_share:'主播业绩份额（0 至 1）',
   interval_start_at:'区间开始时间',interval_end_at:'区间结束时间',source_reference:'原始来源依据',
@@ -78,6 +85,8 @@ export const labels: Record<string,string> = {
 }
 
 export const options: Record<string, Record<string,string>> = {
+  unit_code:{DAY:'天',HOUR:'小时',SESSION:'场次'},
+  payout_mode:{METRIC_ONLY:'仅核对 ROI，计薪贡献 0 元'},
   aging_bucket:{CURRENT:'未逾期',DAYS_01_30:'逾期 1～30 天',DAYS_31_60:'逾期 31～60 天',DAYS_61_90:'逾期 61～90 天',DAYS_91_PLUS:'逾期 91 天及以上',SETTLED:'已结清'},
   employment_type_code:{ REGULAR:'正式员工', PROBATION:'试用期', INTERN:'实习生', PART_TIME:'兼职' },
   role_code:{HOST:'主播',CONTROL:'场控'},
@@ -86,6 +95,8 @@ export const options: Record<string, Record<string,string>> = {
   subcategory_code:{ EQUIPMENT:'设备采购',TRAVEL:'差旅费用',OFFICE:'办公费用',ENTERTAINMENT:'招待费用',RENT_UTILITIES:'房租水电',BENEFITS:'福利及补贴',
     ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',OTHER:'其他费用' },
 }
+// 方案可绑定到已登记的五种直播间角色；其他业务表单仍使用其本身的角色集合。
+export const roiPlanRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营', PM:'PM'}
 export const relations: Record<string,string> = {
   assignment_id:'/hr/employees',payroll_record_ids:'/hr/payroll-runs',cost_id:'/hr/employee-costs',prior_cost_id:'/hr/employee-costs',remainder_project_id:'/pm/projects',
   planned_shift_id:'/pm/shifts',session_id:'/pm/live-sessions',member_id:'/pm/members',
@@ -105,7 +116,7 @@ export function display(key: string, value: unknown) {
   if ((key === 'requires_source_review' || key === 'needs_review') && typeof value === 'boolean') return value ? '待复核' : '有效'
   if (typeof value === 'boolean') return value ? '有效' : '停用'
   if (['status_code','kind','from_state','to_state'].includes(key)) {
-    const names: Record<string,string> = { DRAFT:'草稿',CONFIRMED:'已确认',INCOMPLETE:'待补齐',VOID:'已作废',ONGOING:'进行中',ENDED:'已结束',ALLOCATE:'核销',REVERSE:'冲回' }
+    const names: Record<string,string> = { DRAFT:'草稿',CONFIRMED:'已确认',SUPERSEDED:'已有后续版本',INCOMPLETE:'待补齐',VOID:'已作废',ONGOING:'进行中',ENDED:'已结束',ALLOCATE:'核销',REVERSE:'冲回' }
     const states:Record<string,string>={ACTIVE:'启用',INACTIVE:'停用',DEPARTMENT:'待部门经理审批',LEADER:'待分管领导审批',FINANCE:'待财务审批',
       GENERAL:'待总经理审批',RETURNED:'已退回',APPROVED:'审批通过',DISCARDED:'已删除',CANCELLED:'已取消',PENDING:'待审批',REJECTED:'已驳回'}
     return names[String(value)] ?? states[String(value)] ?? String(value)

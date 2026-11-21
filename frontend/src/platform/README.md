@@ -21,3 +21,5 @@
 统一工作台的系统分组维护在 resourceMenus.ts，正式业务表单与路由对应表维护在 businessResources.ts。AccountRoles.vue 按账号维护普通角色，LedgerField.vue 和 ReimbursementLines.vue 处理正式业务表单。
 
 payrollProcessingActions.ts 定义工资、成本及分摊的表单与字段标签，动作由后端按行授权返回。
+
+月度出勤使用 LedgerPage 的登记、确认和更正表单。AttendanceAssignment.vue 按所属月选择当时有效的任职。整月 ROI 方案在台账试算、发布并绑定，RoiPlanScope.vue 按可读项目直播间和有效期提供适用范围。

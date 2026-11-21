@@ -5,8 +5,10 @@ from dataclasses import replace
 from apps.org.models import Department
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec, ModuleSpec
+from .attendance_declaration import ATTENDANCE
 from .processing_declaration import COST, RUN, employee_self_scope
 from .monthly_roi_declaration import MONTHLY_ROI
+from .roi_plan_declaration import ROI_PLAN
 from .models import Assignment, Position
 from .payroll_models import PayrollRecord
 from .workbench_specs import ACTION_LABELS, CATALOG_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
@@ -56,6 +58,6 @@ MODULE = ModuleSpec("hr", "人力资源", (
         "account_id":"登录账号", "expected_account_id":"原绑定账号",
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
         extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no")),
-    MONTHLY_ROI,
+    ATTENDANCE, ROI_PLAN, MONTHLY_ROI,
     RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

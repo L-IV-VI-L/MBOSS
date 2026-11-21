@@ -1,5 +1,7 @@
 # 人力资源测试
 
+- `test_attendance_workbench.py` 覆盖出勤单位、待补实际数、部门历史、授权及存量回填。`test_processing_workbench.py` 验证薪资采用正式出勤版本。`test_roi_plan_api.py` 从经办账号发布并绑定方案，核对试算、重叠范围及历史记录。
+
 - `test_monthly_roi.py`、`test_monthly_roi_api.py` 覆盖整月归因、缺段、来源更正与实际工作台的授权、重复提交、核准历史。
 - `test_schema.py` 检查隔离 MySQL 库迁移后的员工、任用和方案结构、物理约束及跨模块外键，并验证 HR 接口在权限统一接入前未挂载。
 - `test_employment.py` 检查入离职、转岗、任用历史和并发再入职。

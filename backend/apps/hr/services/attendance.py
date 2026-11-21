@@ -12,7 +12,8 @@ from django.db.models import Exists, Max, OuterRef, Prefetch
 from django.utils import timezone
 
 from apps.hr.attendance_models import AttendanceEvidence, AttendanceMonth
-from apps.hr.models import Employee, Employment, RecordStatus
+from apps.hr.models import Assignment, Employee, Employment, RecordStatus
+from .attendance_ownership import month_department
 from apps.pm.models import LiveParticipant, Project
 from apps.pm.services.live_fact_versions import with_current_live_participants
 
@@ -358,6 +359,7 @@ def _prepare_attendance_month(
     )
     record = AttendanceMonth(
         **values,
+        department_id=month_department(Assignment, employment, period_month),
         revision_no=last_revision + 1,
         supersedes=previous,
         status_code=RecordStatus.DRAFT if complete else RecordStatus.INCOMPLETE,
