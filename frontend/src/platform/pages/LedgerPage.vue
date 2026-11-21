@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /** 三系统正式资源共用的列表和操作表单。字段及操作均以本次授权投影为准。 */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from '../api'
 import { session } from '../session'
@@ -42,6 +42,7 @@ const employmentState = ref('current')
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
+const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
@@ -76,11 +77,31 @@ const writable = computed<string[]>(() => action.value==='create' ? allowed.valu
 const fields = computed(() => action.value === 'create' ? props.resource.fields.filter(k=>allowed.value.includes(k)) :
   (activeSpec.value?.fields ?? commandFields[action.value] ?? []).filter(k => writable.value.includes(k)))
 const fieldLabel=(key:string)=> (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
+  ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
+// 收入、实际结款与该业务月应收的月底净核销分别取数，列名保留日期和金额口径。
+const projectIncomeLabels:Record<string,string> = {
+  row_number:'序号', department_name:'部门', project_name:'项目名称', project_code:'项目编号', planned_gsv:'规划 GSV',
+  actual_gsv:'实际 GSV', planned_settlement:'规划结款', actual_settlement:'实际结款', penalty_amount:'当月扣罚',
+  recognized_income:'确认收入', income_status:'收入状态', received_amount:'截至月底净核销', remaining_amount:'月底剩余应收',
+  payment_status:'回款情况', source_type:'来源类型', source_id:'来源编号', document_no:'原单号', revision_no:'版本',
+  source_version:'来源版本', source_line:'原单行号', submitted_on:'提交日期', source_reference:'原单依据',
+  receivable_id:'应收编号', settlement_feedback_id:'关联结算编号', effective_on:'生效日期', amount:'本次金额',
+}
+const projectIncomeAmounts = new Set(['planned_gsv','actual_gsv','planned_settlement','actual_settlement',
+  'penalty_amount','recognized_income','received_amount','remaining_amount'])
+function displayedValue(key:string, value:unknown) {
+  const text = display(key, value)
+  if (!isProjectIncome || !projectIncomeAmounts.has(key) || !/^-?\d+(?:\.\d+)?$/.test(text)) return text
+  // 直接格式化后端十进制文本，不经浮点数，保留分以下有意义的精度。
+  const [integer, fraction = ''] = text.split('.')
+  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + fraction.replace(/0+$/, '').padEnd(2, '0')
+}
 // 直播间编号和状态是短值。给这两列保留稳定比例，名称使用其余空间并可换行。
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
 const columns = computed(() => props.resource.columns.filter(k=>rows.value.some(row=>Object.hasOwn(row,k))).map(k=>({
   title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
+  align:isProjectIncome && projectIncomeAmounts.has(k) ? 'right' as const : undefined,
 })))
 const hasDetail = props.resource.system === 'finance'
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
@@ -97,7 +118,7 @@ function rowButtons(row:Row) {
     const label = actions[key]?.label ?? commandNames[key]
     return label ? [{key,label,danger:actions[key]?.danger}] : []
   })
-  if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:'查看详情',danger:false})
+  if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProjectIncome ? '查看依据' : '查看详情',danger:false})
   return buttons
 }
 async function selectAction(cmd:string,row:Row) {
@@ -142,7 +163,12 @@ async function load(target = page.value) {
       departmentNames.value = names
       rows.value = positions
     } else {
-      rows.value = result.results
+      // 项目月收入台账的序号跨页连续，明细仍按真正的项目主键与月份打开。
+      rows.value = isProjectIncome ? result.results.map((row, index) => ({...row, row_number:(target - 1) * 20 + index + 1})) : result.results
+      const month = result.results[0]?.period_month
+      if (isProjectIncome && !periodMonth.value && typeof month === 'string' && /^\d{4}-\d{2}/.test(month)) {
+        periodMonth.value = month.slice(0, 7)
+      }
     }
     total.value = isPosition ? rows.value.length : result.count; page.value = target
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
@@ -231,7 +257,12 @@ function payload() {
   for (const field of fields.value) {
     const value = form.value[field]
     if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
-      if (optional.value.includes(field)) continue
+      if (optional.value.includes(field)) {
+        // 经办人清空原先可读的值才提交 null；受限值或旧表单省略的字段继续沿用。
+        const previous = current.value?.[field]
+        if (activeSpec.value?.clearable?.includes(field) && previous != null && previous !== '***') data[field] = null
+        continue
+      }
       throw new Error('请填写' + (activeSpec.value?.labels?.[field] ?? fieldLabel(field)) + '。')
     }
     if (field === 'lines') {
@@ -269,34 +300,70 @@ async function submit() {
   } catch (reason) { formError.value=errorMessage(reason) } finally { saving.value=false }
 }
 const sourceParent = ref<number>()
-async function showDetail(row:Row, sourceLine?:number) {
-  sourceParent.value = sourceLine === undefined ? undefined : row.id
+// 正式原单只认工作台内的三种只读资源和正整数主键；应收保持报表的截止日。
+const financeOriginals = new Map(businessResources.filter(r=>[
+  'finance.income.menu.list','finance.receivable.menu.list','finance.receipt.menu.list',
+].includes(r.menu)).map(r=>[r.menu.replace('.menu.list',''),r]))
+const financeSource = ref<{resource:Resource; asOf:string; projectId:number; month:string; buttonKey:string}>()
+function originalResource(row:Row) {
+  if (!isProjectIncome || financeSource.value || !Number.isSafeInteger(row.source_id) || row.source_id < 1) return
+  if (row.source_resource === 'finance.receivable' && !/^\d{4}-\d{2}-\d{2}$/.test(row.as_of ?? '')) return
+  return financeOriginals.get(row.source_resource)
+}
+async function loadDetail(url:string) {
   const token=++detailGeneration
   detail.value=undefined;detailError.value='';detailOpen.value=true;detailBusy.value=true
   try {
-    const params = new URLSearchParams()
-    if (isReceivable && asOf.value) params.set('as_of', asOf.value)
-    if (props.resource.menu === 'finance.reconciliation.menu.list' && periodMonth.value) params.set('period_month', periodMonth.value)
-    const query = params.size ? '?' + params : ''
-    const suffix = sourceLine === undefined ? '' : 'sources/' + sourceLine + '/'
-    const result=await request<Row>(props.resource.api + row.id + '/' + suffix + query)
+    const result=await request<Row>(url)
     if (detailGeneration===token) detail.value=result
   } catch (reason) { if (detailGeneration===token) detailError.value=errorMessage(reason) }
   finally { if (detailGeneration===token) detailBusy.value=false }
 }
+async function showDetail(row:Row, sourceLine?:number, month=periodMonth.value) {
+  financeSource.value=undefined
+  sourceParent.value = sourceLine === undefined ? undefined : row.id
+  const params = new URLSearchParams()
+  if (isReceivable && asOf.value) params.set('as_of', asOf.value)
+  if ((isProjectIncome || props.resource.menu === 'finance.reconciliation.menu.list') && month) params.set('period_month',month)
+  const suffix = sourceLine === undefined ? '' : 'sources/' + sourceLine + '/'
+  await loadDetail(props.resource.api + row.id + '/' + suffix + (params.size ? '?' + params : ''))
+}
+async function openFinanceOriginal(row:Row) {
+  const resource = originalResource(row)
+  if (!resource || !Number.isSafeInteger(detail.value?.id)) return
+  const date = row.source_resource === 'finance.receivable' ? row.as_of : ''
+  financeSource.value = {resource,asOf:date,projectId:detail.value!.id,month:periodMonth.value,
+    buttonKey:row.source_resource+':'+row.source_id}
+  await loadDetail(resource.api + row.source_id + '/' + (date ? '?' + new URLSearchParams({as_of:date}) : ''))
+}
+async function returnToProjectIncome() {
+  const origin = financeSource.value
+  if (!origin) return
+  await showDetail({id:origin.projectId},undefined,origin.month)
+  await nextTick()
+  document.querySelector<HTMLButtonElement>('button[data-finance-original="'+origin.buttonKey+'"]')?.focus()
+}
 function tableColumns(entries:Row[]) {
   const keys = new Set(entries.flatMap(e=>Object.keys(e)))
+  if (isProjectIncome && !financeSource.value) {
+    keys.delete('source_resource')
+    keys.delete('as_of')
+    if (entries.some(originalResource)) keys.add('open_finance_original')
+  }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
 const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource'])
 const detailLabel = (key:string) => {
+  if (key==='open_finance_original') return '操作'
+  if (financeSource.value) return labels[key] ?? key
   const source = detail.value?.source_resource
   const sourceLabels = source ? (catalog[source+'.menu.list'] ?? catalog[source+'.menu.manage'])?.detail?.labels : undefined
   return sourceLabels?.[key] ?? actions.detail?.labels?.[key] ?? fieldLabel(key)
 }
 function detailValue(key:string,value:unknown) {
   if(value && typeof value==='object') return JSON.stringify(value,null,2)
-  return display(key,value)
+  if (financeSource.value) return display(key,value)
+  return displayedValue(key,value)
 }
 const detailKeys = computed(()=>Object.keys(detail.value ?? {}).filter(k=>!internalFields.has(k) && (detail.value![k]===null || typeof detail.value![k]!=='object')))
 const detailTables = computed(()=> {
@@ -327,7 +394,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 <template>
   <div class="page-heading"><h1>{{ resource.name }}</h1><a-button v-if="canCreate" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
-  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ isPosition ? '部门岗位' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
+  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters"><label v-if="resource.supportsPeriodFilter">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isEmployee">任职状态 <select v-model="employmentState" @change="load(1)"><option value="current">在职</option><option value="left">已离职</option></select></label>
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="load()">刷新</a-button></div></div>
@@ -339,7 +406,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :data-source="rows" :pagination="false" :row-key="(row:Row) => row.id ?? rows.indexOf(row)" :loading="loading" :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
-        <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : display(column.key,record[column.key]) }}</span>
+        <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
   </section>
@@ -363,8 +430,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-form>
   </a-modal>
-  <a-drawer :open="detailOpen" :title="detail?.source_title ?? (resource.name+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
+  <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
+    <a-button v-if="financeSource" type="link" @click="returnToProjectIncome">返回项目月收入依据</a-button>
+    <p v-if="financeSource?.asOf">截至 {{ financeSource.asOf }}</p>
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
       <dl class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
@@ -372,7 +441,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h3>{{ section.title }}</h3>
         <a-table v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">
           <template #bodyCell="{column,record}">
-            <a-button v-if="resource.menu==='pm.month_result.menu.manage' && column.key==='open_source' && Number.isSafeInteger(record.open_source) && detail && Number.isSafeInteger(detail.id)" type="link"
+            <template v-if="column.key==='open_finance_original'">
+              <a-button v-if="originalResource(record)" type="link" :data-finance-original="record.source_resource+':'+record.source_id"
+                @click="openFinanceOriginal(record)">查看原单</a-button>
+            </template>
+            <a-button v-else-if="resource.menu==='pm.month_result.menu.manage' && column.key==='open_source' && Number.isSafeInteger(record.open_source) && detail && Number.isSafeInteger(detail.id)" type="link"
               @click="showDetail(detail,record.open_source)">打开原始依据</a-button>
             <a-button v-else-if="resource.menu==='pm.month_result.menu.manage' && section.title==='历次确认版本' && column.key==='revision_no' && Number.isSafeInteger(record.id)" type="link"
               :aria-label="'查看月结版本 '+record.revision_no" @click="showDetail(record)">查看版本 {{record.revision_no}}</a-button>

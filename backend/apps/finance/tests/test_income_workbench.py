@@ -2,6 +2,7 @@
 from django.test import Client, TestCase, override_settings
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.finance.income_declaration import AMEND_FIELDS
 from apps.finance.invoice_models import Invoice
 from apps.finance.models import Receivable, ReceivableAllocation
 from apps.finance.services.maintenance import version
@@ -21,10 +22,10 @@ class IncomeWorkbenchTests(TestCase):
         response = submit(self.client, url, body)
         self.assertEqual(response.status_code, expected, response.content)
 
-    def source(self):
+    def source(self, **fields):
         values = {"project_id": self.projects[0].pk, "settlement_no": "SET-8", "business_period_month": "2026-08-01",
                   "settlement_period_month": "2026-09-01", "settled_at": "2026-09-02T10:00:00+08:00",
-                  "recognized_income_amount": "1000.00", "source_reference": "双方结算单", "request_key": "income"}
+                  "recognized_income_amount": "1000.00", "source_reference": "双方结算单", "request_key": "income", **fields}
         self.post(self.income, values)
         self.post(self.income, values)
         self.post(self.income, {**values, "settlement_no": "SET-DIFF"}, 400)
@@ -34,6 +35,47 @@ class IncomeWorkbenchTests(TestCase):
         response = self.client.get(f"{self.report}{self.projects[0].pk}/", {"period_month": month})
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
+
+    def test_separate_actual_settlement_survives_income_revisions(self):
+        """实际结款可以独立更正、核实为零或撤回；旧客户端省略时沿用原值。"""
+        row, values = self.source(settlement_amount="1250.25")
+        record = self.client.get(f"{self.income}{row.pk}/").json()
+        self.assertEqual((record["settlement_amount"], record["recognized_income_amount"]), ("1250.25", "1000.00"))
+        base = {key: values[key] for key in ("business_period_month", "settlement_period_month", "settled_at",
+                                              "recognized_income_amount", "source_reference")}
+        for index, (change, expected) in enumerate((({}, "1250.25"), ({"settlement_amount": "0"}, "0.00"),
+                                                    ({"settlement_amount": None}, None))):
+            self.post(f"{self.income}{row.pk}/confirm/", {"request_key": f"sign-{index}", "action_version": version(row)})
+            row.refresh_from_db()
+            amendment = {**base, **change, "correction_reason": "复核实际结款原单",
+                         "request_key": f"amend-{index}", "action_version": version(row)}
+            self.post(f"{self.income}{row.pk}/revise/", amendment)
+            row = SettlementFeedback.objects.get(supersedes=row)
+            detail = self.client.get(f"{self.income}{row.pk}/").json()
+            self.assertEqual((detail["settlement_amount"], detail["recognized_income_amount"]), (expected, "1000.00"))
+
+    def test_existing_revision_grant_preserves_restricted_settlement(self):
+        """旧角色仍能更正获准的收入字段；附带未获准的实际结款必须拒绝。"""
+        row, values = self.source(settlement_amount="725.40")
+        url = f"{self.income}{row.pk}/"
+        self.post(url + "confirm/", {"request_key": "sign", "action_version": version(row)})
+        actor = User.objects.create_user("income_editor", PASSWORD, department=self.department, must_change_password=False)
+        catalog = get_catalog()
+        role = create_role(actor=self.admin, catalog=catalog, code="income_editor", name="收入更正")
+        fields = tuple(FieldRule("finance.income.field." + key, "HIDDEN", can_write=True) for key in AMEND_FIELDS)
+        replace_authorizations(actor=self.admin, catalog=catalog, role_id=role.pk, grants=(
+            GrantRule("finance.income.action.view", "DEPT", fields=(FieldRule("finance.income.field.status_code", "PLAIN"),)),
+            GrantRule("finance.income.action.revise", "DEPT", fields=fields),
+        ))
+        assign_role(actor=self.admin, catalog=catalog, role_id=role.pk, user_id=actor.pk)
+        self.assertEqual(sign_in(self.client, actor.username).status_code, 200)
+        original = self.client.get(url).json()
+        self.assertNotIn("settlement_amount", original)
+        amendment = {key: values[key] for key in AMEND_FIELDS if key in values}
+        amendment.update(action_version=original["action_version"], request_key="partial-rights", correction_reason="订正结算依据")
+        self.post(url + "revise/", {**amendment, "settlement_amount": "0"}, 403)
+        self.post(url + "revise/", amendment)
+        self.assertEqual(SettlementFeedback.objects.get(supersedes=row).settlement_amount, row.settlement_amount)
 
     def test_income_revisions_move_business_month_only_after_confirmation(self):
         original, values = self.source()

@@ -1,10 +1,13 @@
 """正式财务接口，同源 Session 与每个动作的资源策略同时生效。"""
 from django.urls import include, path
 from .reconciliation_workbench import Reconciliation
+from .project_income_workbench import ProjectIncomeLedger
 from .workbench import FinanceCommand, Receipts, Receivables, Reimbursements
 from .invoice_workbench import InvoiceCommand, InvoiceRows, Original, SPECS
 
 urlpatterns = [
+    path("project-income/", ProjectIncomeLedger.as_view()),
+    path("project-income/<int:pk>/", ProjectIncomeLedger.as_view()),
     path("", include("apps.finance.income_workbench")),
     path("reconciliation/", Reconciliation.as_view()),
     path("reconciliation/<int:pk>/", Reconciliation.as_view()),

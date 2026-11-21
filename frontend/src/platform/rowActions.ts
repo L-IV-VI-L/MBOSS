@@ -10,6 +10,7 @@ export interface RowAction {
   label:string
   fields?:string[]
   optional?:string[]
+  clearable?:string[]
   prefill?:boolean
   detailPrefill?:boolean
   detail?:boolean

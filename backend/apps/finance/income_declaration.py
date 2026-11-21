@@ -7,11 +7,13 @@ from apps.rbac.services.declarations import ActionSpec, MenuSpec
 
 SOURCE_FIELDS = ("project_id", "settlement_no", "business_period_month", "settlement_period_month",
                  "settled_at", "recognized_income_amount", "source_reference")
+OPTIONAL_SOURCE_FIELDS = ("settlement_amount",)
 AMEND_FIELDS = ("business_period_month", "settlement_period_month", "settled_at", "recognized_income_amount",
                 "source_reference", "correction_reason")
 SOURCE_LABELS = {
     "id": "编号", "project_id": "项目", "settlement_no": "结算单号", "business_period_month": "业务归属月",
     "settlement_period_month": "结算月", "settled_at": "结算时间", "recognized_income_amount": "确认收入",
+    "settlement_amount": "实际结款",
     "source_reference": "结算依据", "revision_no": "版本", "supersedes_id": "上一版本", "correction_reason": "更正原因",
     "status_code": "状态",
 }
@@ -28,7 +30,8 @@ def with_list_menu(resource):
 
 INCOME = with_list_menu(form_resource(
     "income", "结算收入台账", SettlementFeedback, "/finance/income", SOURCE_LABELS,
-    department_path="project.department_id", writable=(*SOURCE_FIELDS, "correction_reason"), masked=("recognized_income_amount",),
+    department_path="project.department_id", writable=(*SOURCE_FIELDS, *OPTIONAL_SOURCE_FIELDS, "correction_reason"),
+    masked=("recognized_income_amount", "settlement_amount"),
     extra_actions=(ActionSpec("confirm", "确认收入", state_rule="确认当前结算草稿后计入其业务月"),
                    ActionSpec("revise", "更正结算", allows_write=True, state_rule="保留原结算并确认新版本")),
 ))

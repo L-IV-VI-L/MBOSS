@@ -2,6 +2,8 @@
 
 覆盖截至日金额、部分及跨月核销、冲回、重送、期初补录、反馈更正和并发。同目录预览路由仅用于隔离业务联验。
 
+[项目月收入工作台](test_project_income_workbench.py)覆盖收入与结款分别取数、跨月回看、原单冲突及权限裁剪。[项目来源](test_project_income_sources.py)核对有效版本、批量读取和零值保留。[浏览器样本](project_income_browser_data.py)提供普通财务账号与两个月的项目数据。
+
 旧驾驶舱样本选取 2026 年 8 至 9 月三个项目的 6 条月明细，保留固定来源版本和原行号。按项目及月汇总核对预估、实收与预计未回款，回款服务用例使用显式 TEST 单号和模拟时间验证登记、确认及重送。 [月度样本](legacy_cockpit_months.json) · [金额对照](test_legacy_cockpit_sample.py) · [回款服务回归](test_cockpit_receipts.py)
 
 报销测试覆盖多行保存、预算空值和零、精确合计、重送、主单与明细回查，以及隔离请求校验。

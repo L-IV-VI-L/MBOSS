@@ -16,7 +16,7 @@ from apps.rbac.api.business import check_target, positive_id, related
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied
-from .income_declaration import AMEND_FIELDS, SOURCE_FIELDS
+from .income_declaration import AMEND_FIELDS, OPTIONAL_SOURCE_FIELDS, SOURCE_FIELDS
 from .models import FinancialAction
 from .services.income import record_income
 from .services.maintenance import version
@@ -39,14 +39,14 @@ def report_month(request):
 class IncomeLedger(ResourceAPIView):
     resource_code = "finance.income"
     action_map = {"get": "view", "post": "create"}
-    commands = {"confirm": ((), ()), "revise": (AMEND_FIELDS, ())}
+    commands = {"confirm": ((), ()), "revise": (AMEND_FIELDS, OPTIONAL_SOURCE_FIELDS)}
 
     def queryset(self):
         return SettlementFeedback.objects.select_related("project").filter(feedback_kind_code="SETTLEMENT")
 
     def present(self, row):
         values = {key: getattr(row, key) for key in ("id", "project_id", "business_period_month", "settlement_period_month",
-                  "recognized_income_amount", "source_reference", "status_code", "revision_no", "supersedes_id", "correction_reason")}
+                  "recognized_income_amount", "settlement_amount", "source_reference", "status_code", "revision_no", "supersedes_id", "correction_reason")}
         values.update(settlement_no=row.financial_record_key, settled_at=row.occurred_at)
         data = self.policy.project(self.resource_code, "view", row, values)
         if data.get("status_code") in ("DRAFT", "CONFIRMED"):
@@ -79,12 +79,12 @@ class IncomeLedger(ResourceAPIView):
         pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "current")
         page = pager.paginate_queryset(rows.order_by("-pk"), request)
         result = pager.get_paginated_response([self.present(r) for r in page])
-        result.data["capabilities"] = self.policy.create_capabilities(self.resource_code, SOURCE_FIELDS)
+        result.data["capabilities"] = self.policy.create_capabilities(self.resource_code, (*SOURCE_FIELDS, *OPTIONAL_SOURCE_FIELDS))
         return result
 
     def post(self, request):
         validate_query(request)
-        values = _data(request, (*SOURCE_FIELDS, "request_key"))
+        values = _data(request, (*SOURCE_FIELDS, "request_key"), OPTIONAL_SOURCE_FIELDS)
         key = _required_text(values.pop("request_key"), "request_key", 64)
         with control_transaction():
             project = related(self.policy, "pm.project", Project.objects.all(), pk=positive_id(values["project_id"]))
@@ -107,8 +107,8 @@ class IncomeCommand(IncomeLedger):
     def post(self, request, pk):
         validate_query(request)
         action = self.action
-        keys = self.commands[action][0]
-        values = _data(request, (*keys, "action_version", "request_key"))
+        required, optional = self.commands[action]
+        values = _data(request, (*required, "action_version", "request_key"), optional)
         key = _required_text(values.pop("request_key"), "request_key", 64)
         expected = values.pop("action_version")
         with control_transaction():
@@ -117,8 +117,8 @@ class IncomeCommand(IncomeLedger):
             row = self.policy.scope(self.resource_code, action).get(self.queryset().select_for_update(), pk)
             if self.policy.read_fields(self.resource_code, "view", row)["status_code"] != "PLAIN":
                 raise PolicyDenied()
-            if keys:
-                self.policy.require_write_fields(self.resource_code, action, row, keys)
+            if values:
+                self.policy.require_write_fields(self.resource_code, action, row, values.keys())
             signature = _digest([self.resource_code, action, pk, request.user.pk, expected, values])
             previous = FinancialAction.objects.filter(request_key=key).first()
             if previous:

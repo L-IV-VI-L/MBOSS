@@ -1,0 +1,64 @@
+"""给隔离 Edge 工作台准备跨月结款与部分核销样本，账号仅能查看本部门。"""
+import secrets
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+from apps.core.tests.workbench_role_fixtures import create_operator
+from apps.finance.services.receivables import allocate_receivable, confirm_receivable, record_receivable
+from apps.org.models import Department
+from apps.pm.models import Client, Project, ProjectVersion
+from apps.pm.services.finance_inputs import (
+    confirm_monthly_finance_input, confirm_settlement_feedback, record_monthly_finance_input,
+    record_settlement_feedback,
+)
+from apps.pm.services.operations import confirm_monthly_metric, record_monthly_metric
+from apps.pm.services.project_lifecycle import confirm_monthly_target, record_monthly_target
+
+
+def seed_income_project(admin, catalog):
+    """九月有计划、实绩、扣罚及分次到账，十月仅有一项明确为零的扣罚。"""
+    month, next_month = date(2026, 9, 1), date(2026, 10, 1)
+    zone = ZoneInfo("Asia/Shanghai")
+    starts = datetime(2026, 9, 1, tzinfo=zone)
+    dept = Department.objects.create(code="FIN02-EDGE", name="品牌财务一部")
+    client = Client.objects.create(client_code="FIN02-EDGE", code_month=month, sequence_no=9821,
+        name="月台账客户", create_request_key="fin02-client", create_request_fingerprint="a" * 64)
+    project = Project.objects.create(client=client, department=dept, project_code="FIN02-P9821", name="青禾品牌",
+        code_month=month, sequence_no=9821, starts_on=month,
+        create_request_key="fin02-project", create_request_fingerprint="b" * 64)
+    version = ProjectVersion.objects.create(project=project, revision_no=1, department=dept,
+        department_name_snapshot=dept.name, project_name_snapshot=project.name, project_status_code=project.status_code,
+        effective_from_at=starts, recorded_at=starts)
+    confirm_monthly_target(record_monthly_target(project_id=project.pk, period_month=month,
+        request_key="FIN02-TARGET", target_gsv="10000", target_settlement="8000").pk)
+    confirm_monthly_metric(record_monthly_metric(project_id=project.pk, project_version_id=version.pk,
+        period_month=month, source_system_code="MANUAL", source_record_key="FIN02-GSV", source_version_key="1",
+        source_line_key="ROOT", live_duration_seconds=3600, final_gsv="9250.125",
+        gsv_confirmation_note="合成品牌月账单核对", input_manifest={}).pk)
+    for period, amount in ((month, "60.50"), (next_month, "0")):
+        confirm_monthly_finance_input(record_monthly_finance_input(project_id=project.pk, period_month=period,
+            source_record_key=f"FIN02-PEN-{period.month}", source_version_key="1", project_penalty=amount).pk)
+
+    def feedback(key, kind, on, **amounts):
+        return confirm_settlement_feedback(record_settlement_feedback(project_id=project.pk, feedback_key=key,
+            business_period_month=month, settlement_period_month=on.date().replace(day=1), feedback_kind_code=kind,
+            financial_record_key=key, occurred_at=on, source_record_key=key, source_version_key="1", **amounts).pk)
+
+    settlement = feedback("FIN02-SET-09", "SETTLEMENT", datetime(2026, 9, 20, 10, tzinfo=zone),
+                          recognized_income_amount="6800", settlement_amount="7100")
+    receivable = confirm_receivable(record_receivable(project_id=project.pk, request_key="fin02-ar",
+        receivable_no="FIN02-AR-09", amount="6800", recognized_on=date(2026, 9, 20), due_on=date(2026, 9, 28),
+        source_record_key="FIN02-AR-09", settlement_feedback_id=settlement.pk, business_period_month=month).pk)
+    # 十月经办的第二次核销不会改变九月底的剩余 5,000 元。
+    for on, amount in ((date(2026, 9, 25), "1800"), (date(2026, 10, 5), "500")):
+        document = f"FIN02-CASH-{on.month}"
+        receipt = feedback(document, "COLLECTION", datetime.combine(on, datetime.min.time(), zone),
+                           collection_amount=amount)
+        allocate_receivable(receivable.pk, request_key=document, receipt_id=receipt.pk, effective_on=on, amount=amount)
+
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    rights = {resource: "view" for resource in (
+        "finance.project_income", "finance.income", "finance.receivable", "finance.receipt", "pm.project", "pm.month_metric")}
+    create_operator(admin=admin, catalog=catalog, username="browser_income_finance", password=password,
+                    department=dept, department_ids=(dept.pk,), rights=rights, menus={"finance.project_income"})
+    return {"MBOSS_E2E_INCOME_FINANCE_PASSWORD": password}

@@ -5,6 +5,7 @@ from apps.finance.models import Receivable, Reimbursement
 from apps.finance.commands import RULES
 from .invoice_declaration import INVOICE
 from .income_declaration import INCOME, RECONCILIATION
+from .project_income_declaration import PROJECT_INCOME
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.rbac.services.declarations import (
     ActionSpec, FieldClass, FieldSpec, MenuSpec, ModuleSpec, Ownership, OwnershipAdapter, ResourceSpec,
@@ -82,5 +83,5 @@ MODULE = ModuleSpec("finance", "财务管理", (
               "approved_line_no","paid_on","payment_reference","paid_amount","expense_category_code","payment_line_id","project_id","share_amount"),
               ("status_code", "total_amount","approval_history","approval_round","payment_history","approval_id",
                "assignment","expense_input_id","expense_allocation_id"), (), "/finance/reimbursements"),
-    INVOICE, INCOME, RECONCILIATION,
+    INVOICE, INCOME, RECONCILIATION, PROJECT_INCOME,
 ))

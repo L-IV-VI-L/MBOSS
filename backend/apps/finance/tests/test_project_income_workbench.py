@@ -1,0 +1,180 @@
+"""FIN-02 正式入口验证业务月、原始凭据、应收月末回放和独立字段范围。"""
+from datetime import date, datetime
+
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.core.tests.workbench_role_fixtures import create_operator
+from apps.finance.models import Receivable
+from apps.finance.services.maintenance import version
+from apps.finance.tests import test_workbench
+from apps.pm.finance_input_models import SettlementFeedback
+from apps.pm.models import MonthlyMetric, ProjectVersion
+from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class ProjectIncomeLedgerTests(TestCase):
+    report = "/api/finance/project-income/"
+    income = "/api/finance/income/"
+
+    def setUp(self):
+        test_workbench.FinanceWorkbenchTests.setUp(self)
+        self.p = self.projects[0]
+        for project in self.projects:
+            self.add_version(project, project.department, 8, 1)
+
+    def add_version(self, project, department, month, revision):
+        start = timezone.make_aware(datetime(2026, month, 1))
+        return ProjectVersion.objects.create(project=project, department=department, revision_no=revision,
+            department_name_snapshot=department.name, project_name_snapshot=project.name,
+            effective_from_at=start, recorded_at=start, project_status_code=project.status_code)
+
+    def post(self, url, data):
+        response = submit(self.client, url, data)
+        self.assertEqual(response.status_code, 204, response.content)
+
+    def detail(self, month="2026-08"):
+        response = self.client.get(f"{self.report}{self.p.pk}/", {"period_month": month})
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def settlement(self, number="SET8", **fields):
+        self.post(self.income, {"project_id": self.p.pk, "settlement_no": number, "business_period_month": "2026-08-01",
+            "settlement_period_month": "2026-09-01", "settled_at": "2026-09-02T10:00:00+08:00",
+            "recognized_income_amount": "1000.00", "source_reference": "已签结算单", "request_key": "new"+number, **fields})
+        row = SettlementFeedback.objects.get(financial_record_key=number)
+        self.post(f"{self.income}{row.pk}/confirm/", {"request_key": "confirm"+number, "action_version": version(row)})
+        return row
+
+    def debt(self, number, settlement=None):
+        data = {"request_key": number, "receivable_no": number, "project_id": self.p.pk, "amount": "1000",
+                "due_on": "2026-08-31", "recognized_on": "2026-08-10", "source_record_key": "SOURCE"+number}
+        if settlement is not None:
+            data["settlement_feedback_id"] = settlement.pk
+        self.post(self.url, data)
+        debt = Receivable.objects.get(receivable_no=number)
+        self.post(f"{self.url}{debt.pk}/confirm/", {})
+        return debt
+
+    def test_one_row_per_project_with_distinct_business_income_and_month_end_debt(self):
+        settlement = self.settlement(settlement_amount="800.00")
+        debt = self.debt("AR8", settlement)
+        self.debt("UNLINKED")
+        url = "/api/finance/receipts/"
+        for index, (day, amount) in enumerate((("2026-08-20", "300"), ("2026-09-02", "500"))):
+            key = f"CASH{index}"
+            self.post(url, {"project_id": self.p.pk, "financial_record_key": key, "occurred_at": day+"T10:00:00+08:00",
+                "business_period_month": "2026-08-01", "settlement_period_month": "2026-09-01", "collection_amount": amount,
+                "request_key": key})
+            receipt = SettlementFeedback.objects.get(financial_record_key=key)
+            self.post(f"{url}{receipt.pk}/confirm/", {})
+            self.post(f"{self.url}{debt.pk}/allocate/", {"receipt_id": receipt.pk, "amount": amount,
+                      "effective_on": day, "request_key": "A"+key})
+        listing = self.client.get(self.report, {"period_month": "2026-08", "page_size": 1}).json()
+        self.assertEqual(listing["count"], 2)
+        row, = listing["results"]
+        self.assertEqual((row["actual_settlement"], row["recognized_income"]), ("800.00", "1000.00"))
+        self.assertEqual((row["received_amount"], row["remaining_amount"], row["payment_status"]),
+                         ("300.00", "700.00", "部分核销"))
+        self.assertNotIn("sections", row)
+        evidence = [r for section in self.detail()["sections"] for r in section["rows"]]
+        self.assertTrue(any(r.get("document_no") == "SET8" and r["revision_no"] == 1 for r in evidence))
+        self.assertTrue(any(r.get("document_no") == "AR8" and r["source_id"] == debt.pk for r in evidence))
+        self.assertFalse(any(r.get("document_no") == "UNLINKED" for r in evidence))
+        self.assertEqual([r["amount"] for r in evidence if r["source_type"] == "核销"], ["300.00"])
+        self.assertEqual([r["document_no"] for r in evidence if r["source_type"] == "核销"], ["CASH0"])
+        self.assertIsNone(self.detail("2026-09")["remaining_amount"])
+        first = debt.movements.order_by("effective_on").first()
+        self.post(f"{self.url}{debt.pk}/reverse/", {"allocation_id": first.pk, "amount":"100",
+                                                    "effective_on":"2026-08-25", "request_key":"undo100"})
+        amended = self.detail()
+        self.assertEqual((amended["received_amount"], amended["remaining_amount"]), ("200.00", "800.00"))
+        reverse, = [r for s in amended["sections"] for r in s["rows"] if r["source_type"] == "核销冲回"]
+        self.assertEqual(reverse["allocation_id"], first.pk)
+        documents = {r["source_resource"]: r for s in amended["sections"] for r in s["rows"] if "source_resource" in r}
+        self.assertEqual(documents["finance.income"]["source_id"], settlement.pk)
+        self.assertEqual(documents["finance.receipt"]["source_id"], first.receipt_id)
+        self.assertEqual(documents["finance.receivable"]["as_of"], "2026-08-31")
+        original = self.client.get(f"{self.url}{debt.pk}/", {"as_of": documents["finance.receivable"]["as_of"]})
+        self.assertEqual(original.json()["balance"], amended["remaining_amount"])
+        # 只获应收与核销明细权限时，不能用到账单号或关联编号反查独立的回款原单。
+        reader = create_operator(admin=self.admin, catalog=get_catalog(), username="ledger_ar_reader", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,), menus={"finance.project_income"},
+            rights={"finance.project_income":"view", "finance.income":"view", "finance.receivable":"view"},
+            read_fields={"finance.project_income":{"period_month","received_amount","evidence"},
+                         "finance.income":{"business_period_month","status_code"}})
+        sign_in(self.client, reader.username)
+        permitted = [r for s in self.detail()["sections"] for r in s["rows"]]
+        self.assertFalse(any(r.get("source_resource") == "finance.receipt" for r in permitted))
+        limited = [r for r in permitted if r["source_type"] in ("核销", "核销冲回")]
+        self.assertEqual(len(limited), 2)
+        self.assertTrue(all(not {"document_no","receipt_id"} & line.keys() for line in limited))
+
+    def test_missing_sources_zero_and_partial_totals_remain_distinct(self):
+        empty = self.detail()
+        self.assertIsNone(empty["actual_settlement"])
+        self.assertIsNone(empty["recognized_income"])
+        self.assertEqual(empty["income_status"], "待确认")
+        self.settlement(settlement_amount="0", recognized_income_amount="0")
+        zero = self.detail()
+        self.assertEqual((zero["actual_settlement"], zero["recognized_income"], zero["income_status"]),
+                         ("0.00", "0.00", "已确认"))
+        self.settlement("SECOND")
+        partial = self.detail()
+        self.assertIsNone(partial["actual_settlement"])
+        self.assertEqual(partial["recognized_income"], "1000.00")
+
+    def test_scoped_fields_evidence_and_historical_project_department(self):
+        self.settlement(settlement_amount="800")
+        viewer = create_operator(admin=self.admin, catalog=get_catalog(), username="ledger_reader", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,),
+            rights={"finance.project_income":"view", "finance.income":"view"}, menus={"finance.project_income"},
+            read_fields={"finance.project_income":{"period_month","recognized_income","income_status","actual_settlement","evidence"},
+                "finance.income":{"recognized_income_amount","business_period_month","status_code"}})
+        sign_in(self.client, viewer.username)
+        entry = self.detail()
+        self.assertEqual(entry["recognized_income"], "1000.00")
+        self.assertNotIn("actual_settlement", entry)
+        rows = [r for section in entry["sections"] for r in section["rows"]]
+        self.assertEqual(len(rows), 1)
+        self.assertFalse({"actual_settlement","document_no","source_reference","revision_no"} & rows[0].keys())
+        self.assertEqual(self.client.get(f"{self.report}{self.projects[1].pk}/", {"period_month":"2026-08"}).status_code, 403)
+        # 当月部门仍能看到历史项目行，源结算已归新部门时不能透过报表读取。
+        self.p.department = self.other
+        self.p.save(update_fields=["department"])
+        self.add_version(self.p, self.other, 9, 2)
+        historic = self.detail()
+        self.assertNotIn("recognized_income", historic)
+        self.assertEqual(historic["sections"], [])
+        self.assertEqual(self.client.get(self.report, {"period_month":"2026-09"}).json()["count"], 0)
+
+    def test_imported_duplicate_document_number_uses_same_collation_as_reconciliation(self):
+        original = self.settlement("SET8", settlement_amount="1000")
+        duplicate = record_settlement_feedback(project_id=self.p.pk, feedback_key="other-import-chain",
+            business_period_month=original.business_period_month, settlement_period_month=original.settlement_period_month,
+            feedback_kind_code="SETTLEMENT", financial_record_key="set8", occurred_at=original.occurred_at,
+            source_record_key="old-import", source_version_key="1", recognized_income_amount="1", settlement_amount="1")
+        confirm_settlement_feedback(duplicate.pk)
+        report = self.detail()
+        other = self.client.get(f"/api/finance/reconciliation/{self.p.pk}/", {"period_month": "2026-08"}).json()
+        self.assertIsNone(other["month_income"])
+        self.assertEqual(report["recognized_income"], other["month_income"])
+        self.assertIsNone(report["actual_settlement"])
+        self.assertEqual(report["income_status"], "待核对")
+
+    def test_monthly_gsv_amount_permission_does_not_grant_original_document_fields(self):
+        metric = MonthlyMetric.objects.create(project=self.p, project_version=self.p.versions.get(), period_month=date(2026,8,1),
+            final_gsv="987.123456", source_system_code="MANUAL", source_record_key="restricted-document",
+            source_version_key="restricted-version", source_line_key="restricted-line", source_reference="restricted-note",
+            live_duration_seconds=0, input_manifest_digest="a"*64, input_manifest={}, status_code="CONFIRMED", confirmed_at=timezone.now())
+        user = create_operator(admin=self.admin, catalog=get_catalog(), username="metric_reader", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,), rights={"finance.project_income":"view","pm.month_metric":"view"},
+            menus={"finance.project_income"}, read_fields={"finance.project_income":{"period_month","actual_gsv","evidence"},
+                                                         "pm.month_metric":{"period_month","final_gsv"}})
+        sign_in(self.client, user.username)
+        record = self.detail()
+        self.assertEqual(record["actual_gsv"], "987.123456")
+        lines = [r for section in record["sections"] for r in section["rows"]]
+        self.assertEqual(lines, [{"source_type":"项目月指标","source_id":metric.pk,"actual_gsv":"987.123456"}])

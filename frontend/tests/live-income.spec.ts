@@ -32,7 +32,7 @@ test('结算收入按业务月出现在财务对账页',async ({page})=>{
   await choose(page,'project_id','联验应收项目 · EDGE-P')
   const form = page.getByRole('dialog')
   for (const [field,value] of Object.entries({settlement_no:'EDGE-SET-JAN',business_period_month:'2027-01',settlement_period_month:'2027-02',
-    settled_at:'2027-02-03T10:00:00',recognized_income_amount:'1234.56',source_reference:'联合签字原单 EDGE-SET-JAN'})) {
+    settled_at:'2027-02-03T10:00:00',settlement_amount:'1300.75',recognized_income_amount:'1234.56',source_reference:'联合签字原单 EDGE-SET-JAN'})) {
     await form.locator('#business-'+field).fill(value)
   }
   await save(page)
@@ -40,6 +40,18 @@ test('结算收入按业务月出现在财务对账页',async ({page})=>{
   await row.getByRole('button',{name:'确认结算收入'}).click()
   await save(page)
   await expect(row).toContainText('已确认')
+  await expect(row).toContainText('1300.75')
+  await row.getByRole('button',{name:'更正结算收入'}).click()
+  const actualSettlement = form.locator('#business-settlement_amount')
+  await expect(actualSettlement).toHaveValue('1300.75')
+  await actualSettlement.fill('')
+  await form.locator('#business-correction_reason').fill('客户撤回实际结款数字，确认收入仍按原单')
+  await save(page)
+  // 清空是一次有依据的更正。原版仍保存 1,300.75，草稿不应把清空误记为零或沿用旧值。
+  const incomeRows = await page.request.get('/api/finance/income/?period_month=2027-01')
+  expect(incomeRows.ok()).toBeTruthy()
+  const versions = (await incomeRows.json()).results.filter((r:{settlement_no:string}) => r.settlement_no === 'EDGE-SET-JAN')
+  expect(versions.map((r:{settlement_amount:string|null}) => r.settlement_amount)).toEqual([null, '1300.75'])
   await page.goto('/finance/reconciliation')
   await page.getByLabel('所属月份').fill('2027-01')
   const project = page.getByRole('row').filter({hasText:'联验应收项目'})

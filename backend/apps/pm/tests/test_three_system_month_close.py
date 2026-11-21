@@ -40,7 +40,7 @@ class ThreeSystemMonthCloseTests(TestCase):
                      "hr.attendance_month":"view create confirm", "hr.roi_plan":"view create",
                      "hr.payroll_run":"view create confirm_gross register_tax confirm_net", "hr.payroll":"view",
                      "hr.employee_cost":"view create confirm_cost"})
-        self.operator("finance", {"pm.project":"view", "finance.income":"view create confirm",
+        self.operator("finance", {"pm.project":"view", "finance.income":"view create confirm", "finance.project_income":"view",
                      "finance.reconciliation":"view", "finance.invoice":"view create confirm", "finance.receipt":"view create confirm",
                      "finance.receivable":"view create confirm allocate reverse", "finance.reimbursement":"view create submit finance_approve pay_line"})
         for who, cmd in (("dept_manager","dept_approve"), ("leader","lead_approve"), ("general","general_approve")):
@@ -177,7 +177,8 @@ class ThreeSystemMonthCloseTests(TestCase):
     def income_and_receivables(self, project):
         income = FIN+"income/"
         self.post("finance", income, dict(project_id=project, settlement_no="SET-ROUND-11", business_period_month="2026-11-01",
-                  settlement_period_month="2026-12-01", settled_at="2026-12-01T10:00:00+08:00", recognized_income_amount="1000",
+                  settlement_period_month="2026-12-01", settled_at="2026-12-01T10:00:00+08:00",
+                  settlement_amount="1250", recognized_income_amount="1000",
                   source_reference="项目A十一月确认结算单", request_key="round-income"))
         source, = self.get("finance",income,{"period_month":"2026-11"})["results"]
         self.post("finance",f"{income}{source['id']}/confirm/",dict(request_key="round-sign",action_version=source["action_version"]))
@@ -208,6 +209,13 @@ class ThreeSystemMonthCloseTests(TestCase):
         for month, expected in (("2026-11",[1000,0,300,300,700]),("2026-12",[0,1000,500,400,300])):
             report = self.get("finance",f"{FIN}reconciliation/{project}/",{"period_month":month})
             self.assertEqual([Decimal(report[key]) for key in keys],expected)
+        # 在次月收款和冲回均已发生后回看十一月，项目月台账仍按十一月底的应收计算。
+        ledger = self.get("finance", f"{FIN}project-income/{project}/", {"period_month": "2026-11"})
+        self.assertEqual((ledger["project_name"], ledger["department_name"]), ("联调A", "样本项目部"))
+        amounts = ("planned_gsv", "planned_settlement", "actual_settlement", "recognized_income",
+                   "received_amount", "remaining_amount")
+        self.assertEqual([Decimal(ledger[field]) for field in amounts], [20000, 1000, 1250, 1000, 300, 700])
+        self.assertIn("SET-ROUND-11", str(ledger["sections"]))
         return source["id"]
 
     def expense_and_close(self, project, allocation_id, settlement_id):
