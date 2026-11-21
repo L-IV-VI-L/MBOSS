@@ -11,10 +11,12 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from apps.hr.models import Assignment, AttendanceMonth, Employee, PayrollAdjustment, PayrollBatch, PayrollLine, RecordStatus
+from apps.hr.services.attendance import _lock_live_projects, assert_attendance_live_evidence_current, attendance_live_project_ids
 from apps.hr.services.payroll import (
     _amount, _batch, _date, _digest, _effective_wages, _gross_fingerprint, _open, _payable_dates,
     _prorated_wage_amount, _seal, _segment_identity, _text, _wage_amounts, payroll_line_amount,
 )
+from apps.hr.services.payroll_versions import effective_payroll_records
 from kit import money
 
 
@@ -67,8 +69,8 @@ def _original_lines():
         line_code="ATTENDANCE", wage_standard_id__isnull=False,
         payroll_record__attendance_month_id__isnull=False, payroll_record__status_code=_CONFIRMED,
         payroll_record__employment__status_code=_CONFIRMED,
-        payroll_record__gross_confirmed_at__isnull=False, payroll_record__batch__closed_at__isnull=False,
-        payroll_record__batch__status_code=_CONFIRMED, payroll_record__batch__successor__isnull=True,
+        payroll_record_id__in=effective_payroll_records("net"), payroll_record__batch__closed_at__isnull=False,
+        payroll_record__batch__status_code=_CONFIRMED,
         payroll_record__batch__batch_kind_code=PayrollBatch.Kind.REGULAR,
     ).select_related("payroll_record__batch", "payroll_record__attendance_month", "payroll_record__employment")
 
@@ -97,6 +99,29 @@ def _find_line(line_id):
     return line
 
 
+def _newest_confirmed_attendance_ids(original_ids):
+    originals = AttendanceMonth.objects.filter(pk__in=original_ids)
+    heads = []
+    for original in originals:
+        head = AttendanceMonth.objects.filter(
+            employee_id=original.employee_id, employment_id=original.employment_id, period_month=original.period_month,
+            status_code=_CONFIRMED,
+        ).order_by("-revision_no").values_list("pk", flat=True).first()
+        if head:
+            heads.append(head)
+    return heads
+
+
+def attendance_adjustment_project_ids(adjustments):
+    """取本次补差使用的新出勤的项目锁，原冻结基线仅供读取。"""
+    attendance_ids = []
+    for adjustment in adjustments.filter(source_system_code=ATTENDANCE_DELTA_SOURCE):
+        target = _open(adjustment).get("revised_attendance_id")
+        if type(target) is int and target > 0:
+            attendance_ids.append(target)
+    return attendance_live_project_ids(attendance_ids)
+
+
 def _confirmed_revised_attendance(payroll, original):
     if (original.status_code != _CONFIRMED or original.employee_id != payroll.employee_id
             or original.employment_id != payroll.employment_id):
@@ -116,6 +141,7 @@ def _confirmed_revised_attendance(payroll, original):
     if (revised.unit_code != original.unit_code or revised.unit_code == AttendanceMonth.Unit.UNRESOLVED
             or revised.required_units is None or revised.required_units <= 0 or revised.credited_units is None):
         raise ValidationError("新版出勤须沿用原计薪单位，且确认应出勤和计薪数量。")
+    assert_attendance_live_evidence_current(revised)
     return revised
 
 
@@ -173,9 +199,9 @@ def batch_has_attendance_correction(batch):
 
 
 def _confirmed_adoptions(adjustments):
-    used = PayrollLine.objects.filter(adjustment__in=adjustments, payroll_record__gross_confirmed_at__isnull=False).exclude(
-        payroll_record__status_code=_VOID,
-    ).exclude(payroll_record__batch__status_code=_VOID).select_related("payroll_record__batch")
+    used = PayrollLine.objects.filter(
+        adjustment__in=adjustments, payroll_record_id__in=effective_payroll_records("gross"),
+    ).select_related("payroll_record__batch")
     adoptions = {}
     for line in used:
         if line.adjustment_id in adoptions:
@@ -203,7 +229,7 @@ def _ledger(line, original, original_amount):
             continue
         batch = used.payroll_record.batch
         if (superseded or adjustment.status_code != _CONFIRMED
-                or batch.batch_kind_code != PayrollBatch.Kind.SUPPLEMENT or hasattr(batch, "successor")):
+                or batch.batch_kind_code != PayrollBatch.Kind.SUPPLEMENT):
             raise ValidationError("出勤补差采用的批次版本无法核对。")
         if not batch.closed_at:
             waiting = True
@@ -273,10 +299,16 @@ def record_attendance_correction(*, original_line_id, period_month, reason, prev
         return replay
     line = _find_line(original_line_id)
     _batch(line.payroll_record.batch_id)
+    attendance_ids = _newest_confirmed_attendance_ids([line.payroll_record.attendance_month_id])
+    _lock_live_projects(attendance_live_project_ids(attendance_ids))
     Employee.objects.select_for_update().get(pk=line.payroll_record.employee_id)
     replay = _replayed_adjustment(origin, period_month, reason, replace_pending_id)
     if replay is not None:
         return replay
+
+    # 员工锁之前如出现更正，只允许本次继续使用已经锁定的新版。
+    if _newest_confirmed_attendance_ids([line.payroll_record.attendance_month_id]) != attendance_ids:
+        raise ValidationError(_STALE)
 
     line = _find_line(original_line_id)
     review = _review(line)

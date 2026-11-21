@@ -1,15 +1,18 @@
 """验证花名册业务的日期边界、身份稳定和事务回滚。"""
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import date
 from threading import Barrier
+from unittest.mock import patch
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import close_old_connections, connections
-from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 
-from apps.hr.models import Assignment, Employee, Employment, RecordStatus
+from apps.hr.models import Assignment, Employee, Employment, Position, RecordStatus
 from apps.hr.services.employment import (
     AssignmentDetails,
     get_roster,
@@ -89,6 +92,66 @@ class EmploymentServiceTests(TestCase):
         self.assertEqual(
             (new.department_name_snapshot, new.position_name), ("品牌组", "场控")
         )
+
+    def test_omitted_transfer_grade_uses_effective_assignment_instead_of_later_snapshot(self):
+        employment = hire_employee(
+            full_name="历史岗级", employee_no="H0011", hired_on=date(2026, 10, 1),
+            assignment=replace(self.details, position_grade_level=0),
+        )
+        later = transfer_assignment(
+            employment_id=employment.pk, effective_on=date(2026, 10, 20),
+            assignment=replace(self.details, position_grade_level=3),
+        )
+        middle = transfer_assignment(
+            employment_id=employment.pk, effective_on=date(2026, 10, 10), assignment=self.details,
+        )
+        cleared = transfer_assignment(
+            employment_id=employment.pk, effective_on=date(2026, 10, 15),
+            assignment=replace(self.details, position_grade_level=None),
+        )
+        self.assertEqual((middle.position_grade_level, later.position_grade_level, cleared.position_grade_level), (0, 3, None))
+        self.assertEqual(list(employment.assignments.order_by("valid_from").values_list("position_grade_level", flat=True)),
+                         [0, 0, None, 3])
+
+    @override_settings(ROOT_URLCONF="apps.pm.tests.business_browser_urls", MBOSS_BUSINESS_PREVIEW=True)
+    def test_preview_grade_lifecycle_and_historical_roster(self):
+        position = Position.objects.create(department=self.department, code="host", name="主播")
+        params = {"department_id": self.department.pk, "position_id": position.pk, "employment_type_code": "REGULAR"}
+        configured = settings.DATABASES["default"]["NAME"]
+        with patch("apps.pm.tests.business_preview_urls.PREVIEW_DATABASE", re.compile(re.escape(configured))):
+            hire = {"full_name": "岗级联验", "hired_on": "2026-10-01", **params}
+            for invalid in ("0", True, 1.5, 2**31, -(2**31) - 1):
+                result = self.client.post("/api/preview/employees/", hire | {"position_grade_level": invalid}, content_type="application/json")
+                self.assertEqual(result.status_code, 400)
+            self.assertFalse(Employee.objects.exists())
+            result = self.client.post("/api/preview/employees/", hire | {"position_grade_level": 0}, content_type="application/json")
+            self.assertEqual(result.status_code, 201)
+            first = result.json()
+            base = f"/api/preview/employments/{first['id']}/"
+            for day, grade_change in (
+                ("2026-10-02", {}), ("2026-10-03", {"position_grade_level": None}),
+                ("2026-10-04", {"position_grade_level": -2}),
+            ):
+                result = self.client.post(base + "transfer/", params | {"effective_on": day} | grade_change,
+                                          content_type="application/json")
+                self.assertEqual(result.status_code, 200)
+            old = self.client.get("/api/preview/roster/", {"as_of": "2026-10-02", "grade_min": 0, "grade_max": 0})
+            self.assertEqual(old.json()["items"][0]["position_grade_level"], 0)
+            profile = self.client.get(f"/api/preview/employee-profiles/{first['employee_id']}/", {"employment_id": first["id"]})
+            self.assertEqual([row["position_grade_level"] for row in profile.json()["assignments"]], [-2, None, 0, 0])
+            result = self.client.post(base + "leave/", {"left_on": "2026-10-05"}, content_type="application/json")
+            self.assertEqual(result.status_code, 200)
+            rehire_url = f"/api/preview/employees/{first['employee_id']}/rehire/"
+            result = self.client.post(rehire_url, params | {"hired_on": "2026-10-06"}, content_type="application/json")
+            self.assertEqual(result.status_code, 201)
+            second = Employment.objects.get(pk=result.json()["id"])
+            self.assertIsNone(second.assignments.get().position_grade_level)
+            self.assertNotEqual(second.employee_no, first["employee_no"])
+            leave_employment(employment_id=second.pk, left_on=date(2026, 10, 7))
+            result = self.client.post(rehire_url, params | {"hired_on": "2026-10-08", "position_grade_level": 0},
+                                      content_type="application/json")
+            self.assertEqual(result.status_code, 201)
+            self.assertEqual(Assignment.objects.get(employment_id=result.json()["id"]).position_grade_level, 0)
 
     def test_failed_transfer_keeps_original_open_assignment(self):
         employment = self.hire()

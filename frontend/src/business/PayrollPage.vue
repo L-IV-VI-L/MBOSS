@@ -3,9 +3,13 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
 import EmployeeMonthPayroll from './EmployeeMonthPayroll.vue'
+import PayrollMonthPayment from './PayrollMonthPayment.vue'
+import PayrollBatchCoverage from './PayrollBatchCoverage.vue'
 import PayrollBatchReconciliation from './PayrollBatchReconciliation.vue'
 import PayrollGrossHandoff from './PayrollGrossHandoff.vue'
+import PayrollNetArchive from './PayrollNetArchive.vue'
 import PayrollSlipDialog from './PayrollSlipDialog.vue'
+import PayrollSourceReadiness from './PayrollSourceReadiness.vue'
 import PayrollTaxImport from './PayrollTaxImport.vue'
 import RoleMergeReview from './RoleMergeReview.vue'
 import { type RoleMergePolicy, type RoleMergeRequest, type RoleMergeRun, roleMergeKey } from './role-merge'
@@ -26,6 +30,7 @@ interface PayrollRow {
   id: number; batch_id: number; employee_id: number; employee_name: string; employee_no: string | null; status_code: string
   gross_amount: string | null; net_amount: string | null; gross_fingerprint: string | null; latest_tax_id: number | null
   incomplete_reason: string; payment_status: string | null
+  attendance_live_evidence_needs_review: boolean
 }
 interface PerformanceOption extends Option {
   project_room_id: number | null; project_room_label: string | null; role_merge_policy: RoleMergePolicy | null
@@ -38,6 +43,7 @@ interface WageSegment {
 }
 interface WageContext { segments: WageSegment[]; unit: string; required_units: string; credited_units: string }
 const wageIssues = {
+  attendance_live_evidence_changed: '出勤采用的实播场次或参与段已更正，请更正并确认出勤。',
   wage_segments_changed: '出勤期间的工资标准已有变化，请在新批次版本重新试算。',
   wage_segment_attendance_mismatch: '分段出勤合计与确认的月度出勤不一致。',
   wage_segment_review_required: '请逐段核定金额、出勤和依据。工资版本变化后请重新读取。',
@@ -83,6 +89,7 @@ interface SegmentEntry {
   required_units: string; credited_units: string; prorated_base: string; fixed_amount: string; source_reference: string
 }
 interface Details {
+  record: PayrollRow
   lines: {
     code: string; amount: string; wage_standard_id: number | null
     source: { original_payroll_record_id?: number; original_period_month?: string; from?: string; to?: string
@@ -113,6 +120,7 @@ const columns = [
   { key: 'payment', title: '财务付款回执', width: 125 }, { key: 'actions', title: '操作', width: 275 },
 ]
 const month = ref('')
+const readinessDialog = ref<InstanceType<typeof PayrollSourceReadiness>>()
 const today = ref('')
 const context = ref<Context>()
 const batchId = ref<number>()
@@ -558,9 +566,13 @@ async function confirmAdjustment(id: number) {
   finally { saving.value = false }
 }
 
-async function view(row: PayrollRow) {
+async function viewPayrollRecord(id: number) {
   error.value = ''
-  try { details.value = await request<Details>(`${base}${row.id}/`); detailRow.value = row }
+  try {
+    const response = await request<Details>(`${base}${id}/`)
+    detailRow.value = response.record
+    details.value = response
+  }
   catch (failure) { error.value = errorMessage(failure) }
 }
 
@@ -568,6 +580,7 @@ function state(row: PayrollRow) {
   if (row.status_code === 'CONFIRMED') return '实发已确认'
   if (row.latest_tax_id) return '税额已回填'
   if (row.gross_fingerprint) return '应发已确认 · 待税额'
+  if (row.attendance_live_evidence_needs_review) return '实播依据待复核'
   return row.status_code === 'DRAFT' ? '应发待复核' : '资料待补齐'
 }
 </script>
@@ -585,13 +598,18 @@ function state(row: PayrollRow) {
     <EmployeeMonthPayroll :month="appliedMonth" :disabled="!active || loading" />
   </a-form>
 
+  <PayrollMonthPayment :month="active ? appliedMonth : ''" />
   <section class="business-panel business-table" aria-label="工资结果">
     <div class="business-actions payroll-actions">
       <a-button type="primary" :disabled="!editable || !prepareJobs.length" @click="open('prepare')">试算应发</a-button>
       <a-button v-if="editable && rows.length && !rows.some(row => row.payment_status === '已付款')" @click="open('reviseBatch')">更正批次</a-button>
       <a-button :disabled="!editable || !rows.length" @click="open('close')">封账</a-button>
       <PayrollBatchReconciliation v-if="active && batch" :batch-id="batch.id" :batch-label="batch.label" />
+      <PayrollBatchCoverage v-if="active && batch" :batch-id="batch.id" :batch-label="batch.label"
+        @review="(id, label) => readinessDialog?.openForEmployment(id, label)" @payroll="viewPayrollRecord" />
+      <PayrollSourceReadiness v-if="active && batch" ref="readinessDialog" :batch-id="batch.id" :batch-label="batch.label" />
       <PayrollGrossHandoff v-if="active && batch" :batch-id="batch.id" :batch-label="batch.label" />
+      <PayrollNetArchive v-if="active && batch" :batch-id="batch.id" :batch-label="batch.label" />
       <PayrollTaxImport v-if="active && batch && batch.status_code !== 'VOID'" :batch-id="batch.id" :batch-label="batch.label"
         :historical="!batch.current" @imported="reload" />
       <a-tag v-if="batch?.closed" color="success">已封账</a-tag>
@@ -604,13 +622,14 @@ function state(row: PayrollRow) {
         <template v-if="column.key === 'person'"><strong>{{ record.employee_name }}</strong><br>{{ record.employee_no ?? '任用待匹配' }}</template>
         <span v-else-if="column.key === 'gross'">{{ record.gross_amount ?? '待试算' }}</span>
         <span v-else-if="column.key === 'net'">{{ record.net_amount ?? '待确认' }}</span>
-        <a-tag v-else-if="column.key === 'status'" :color="record.status_code === 'CONFIRMED' ? 'success' : 'default'">{{ state(record) }}</a-tag>
+        <a-tag v-else-if="column.key === 'status'" :color="record.status_code === 'CONFIRMED' ? 'success' : record.attendance_live_evidence_needs_review ? 'orange' : 'default'">{{ state(record) }}</a-tag>
         <span v-else-if="column.key === 'payment'">{{ record.payment_status ?? '暂无回执' }}</span>
         <div v-else-if="column.key === 'actions'" class="business-actions">
-          <a-button type="link" size="small" @click="view(record)">查看依据</a-button>
+          <a-button type="link" size="small" @click="viewPayrollRecord(record.id)">查看依据</a-button>
           <a-button v-if="record.status_code === 'CONFIRMED' && batch?.status_code !== 'VOID'" type="link" size="small"
             @click="slipPayrollId = record.id">工资核对单</a-button>
-          <a-button v-if="editable && !record.gross_fingerprint && record.gross_amount !== null" type="link" size="small" @click="open('gross', record)">确认应发</a-button>
+          <a-button v-if="editable && !record.gross_fingerprint && record.gross_amount !== null" type="link" size="small"
+            :disabled="record.attendance_live_evidence_needs_review" @click="open('gross', record)">确认应发</a-button>
           <a-button v-if="record.gross_fingerprint && record.status_code !== 'CONFIRMED'" type="link" size="small" @click="open('tax', record)">登记财务税额</a-button>
           <a-button v-if="editable && record.latest_tax_id && record.status_code !== 'CONFIRMED'" type="link" size="small" @click="open('net', record)">确认实发</a-button>
           <a-button v-if="record.status_code === 'CONFIRMED' && !record.payment_status" type="link" size="small" @click="open('payment', record)">登记付款回执</a-button>
@@ -905,7 +924,7 @@ function state(row: PayrollRow) {
 
   <a-modal wrap-class-name="business-dialog" :open="!!details" title="工资依据与财务交接" :footer="null" @cancel="details = undefined">
     <template v-if="details && detailRow">
-      <p>{{ detailRow.employee_name }} · {{ detailRow.employee_no }}</p>
+      <p>{{ detailRow.employee_name }} · {{ detailRow.employee_no ?? '任用待匹配' }}</p>
       <dl class="payroll-detail"><dt>应发</dt><dd>{{ detailRow.gross_amount ?? '待试算' }}</dd><dt>实发</dt><dd>{{ detailRow.net_amount ?? '待确认' }}</dd></dl>
       <ul class="business-list"><li v-for="(line, index) in details.lines" :key="index">
         {{ codes[line.code] ?? line.code }} · {{ line.amount }} 元

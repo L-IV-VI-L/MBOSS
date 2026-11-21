@@ -40,6 +40,7 @@ labels = [
     'apps.infra.tests',
     'apps.hr.tests',
     'apps.pm.tests',
+    'apps.finance.tests',
 ]
 if frontend_mode:
     labels = ['apps.core.tests.frontend_browser']

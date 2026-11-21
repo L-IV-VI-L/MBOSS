@@ -223,6 +223,22 @@ class PolicyContext:
         if not self._resolve(resource, action).grants:
             raise PolicyDenied("action")
 
+    def create_capabilities(self, resource, field_names):
+        """返回当前账号至少在某个有效范围可申请写入的字段；提交时再次核验目标及字段。"""
+        try:
+            resolved = self._resolve(resource, "create")
+        except PolicyDenied as error:
+            if error.reason in {"module", "action"}:
+                return {"can_create": False, "create_fields": []}
+            raise
+        offered = set(field_names)
+        fields = []
+        if resolved.action.allows_write:
+            for field in resolved.spec.fields:
+                if field.key in offered and any(self._writable(grant, field, resource) for grant, _ in resolved.grants):
+                    fields.append(field.key)
+        return {"can_create": bool(resolved.action.allows_write and resolved.grants), "create_fields": fields}
+
     def scope(self, resource, action):
         """返回只绑定当前资源和动作的句柄，不返回可跨请求复用的 Grant 快照。"""
         self._resolve(resource, action)
@@ -303,14 +319,14 @@ class PolicyContext:
             result[field.key] = state
         return MappingProxyType(result)
 
-    def project(self, resource, action, record, values):
-        """只投影已分类的后端标量值，脱敏先于响应；子资源必须独立调用策略。"""
+    def project(self, resource, action, record, values, *, plain_loaders=None):
+        """明文授权后才调用对应的受控读取器。脱敏可直接使用后端提供的占位值。"""
         states = self.read_fields(resource, action, record)
         spec = self.catalog.resources[resource]
         result, sensitive = {}, 0
         for field in spec.fields:
             state = states[field.key]
-            if field.key not in values or state == GrantField.ReadState.HIDDEN:
+            if state == GrantField.ReadState.HIDDEN or field.key not in values:
                 continue
             value = values[field.key]
             if state == GrantField.ReadState.MASKED:
@@ -318,12 +334,31 @@ class PolicyContext:
                     value = field.masker(value)
                 except Exception as error:
                     raise PolicyDenied("field") from error
+            elif plain_loaders and field.key in plain_loaders:
+                value = plain_loaders[field.key](record)
             result[field.key] = _scalar(value)
             sensitive += bool(field.is_sensitive)
         if sensitive:
             from apps.infra.services.authorization_audit import record_read
             record_read(actor=self.current_user(), resource=resource, action=action, target=getattr(record, "pk", None))
         return result
+
+    def _writable(self, grant, field, resource):
+        """写入能力提示与提交复核使用相同的字段声明、角色保护及 GrantField。"""
+        if not field.writable or (field.is_sensitive and not grant.role.is_protected):
+            return False
+        permission = self._field_policy(grant, field, resource)
+        return bool(permission and permission.can_write)
+
+    def object_write_fields(self, resource, action, record, field_names):
+        """取得具体记录当前动作可写的字段，超范围与无动作统一拒绝。"""
+        resolved = self._resolve(resource, action)
+        grants = self._eligible(resolved, record)
+        if not resolved.action.allows_write:
+            return []
+        offered = set(field_names)
+        return [field.key for field in resolved.spec.fields
+                if field.key in offered and any(self._writable(grant, field, resource) for grant in grants)]
 
     def require_write_fields(self, resource, action, record, fields):
         """读写独立且逐字段检查，任何未知或未授权字段拒绝整个操作。"""
@@ -334,10 +369,7 @@ class PolicyContext:
         declared = {field.key: field for field in resolved.spec.fields}
         for key in fields:
             field = declared.get(key)
-            if field is None or not field.writable:
-                raise PolicyDenied("field")
-            if not any((policy := self._field_policy(grant, field, resource)) is not None and policy.can_write
-                       and (not field.is_sensitive or grant.role.is_protected) for grant in grants):
+            if field is None or not any(self._writable(grant, field, resource) for grant in grants):
                 raise PolicyDenied("field")
 
     def require_update(self, resource, action, record, validated_values):

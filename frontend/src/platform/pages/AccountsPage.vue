@@ -1,18 +1,20 @@
 <script setup lang="ts">
-/** 账号控制面只调用已有超级接口；角色分配在角色页面处理。 */
+/** 账号控制面只调用已有超级接口；角色按系统筛选并在账号页分配。 */
 import { reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import type { Account, Department } from '../../shared/types'
 import { allPages, errorMessage, request } from '../api'
+import AccountRoles from '../AccountRoles.vue'
 import { usePage } from '../usePage'
 
 const { rows, total, page, busy, error, load } = usePage<Account>('/api/core/accounts/')
 const open = ref(false), saving = ref(false), formError = ref('')
 const mode = ref<'create' | 'edit' | 'password'>('create')
 const target = ref<Account | null>(null)
+const roleAccount = ref<Account | null>(null)
 const departments = ref<Department[]>([])
 const form = reactive({ username: '', display_name: '', department_id: null as number | null, password: '' })
-const columns = [{ title: '账号', key: 'identity' }, { title: '管理身份', key: 'identityType' }, { title: '状态', key: 'status' }, { title: '操作', key: 'actions', width: 270 }]
+const columns = [{ title: '账号', key: 'identity' }, { title: '管理身份', key: 'identityType' }, { title: '状态', key: 'status' }, { title: '操作', key: 'actions', width: 312 }]
 async function edit(kind: typeof mode.value, account: Account | null = null) {
   mode.value = kind; target.value = account; formError.value = ''
   Object.assign(form, { username: account?.username || '', display_name: account?.display_name || '', department_id: account?.department_id ?? null, password: '' })
@@ -46,10 +48,11 @@ function close() { open.value = false; form.password = ''; formError.value = '' 
         <template v-if="column.key === 'identity'"><strong>{{ record.display_name || record.username }}</strong><div class="cell-secondary">{{ record.username }}</div></template>
         <template v-else-if="column.key === 'identityType'"><a-tag :color="record.is_superuser ? 'gold' : 'default'">{{ record.is_superuser ? '超级控制面' : '普通账号' }}</a-tag></template>
         <template v-else-if="column.key === 'status'"><a-tag :color="record.is_active ? 'green' : 'default'">{{ record.is_active ? '有效' : '已停用' }}</a-tag><a-tag v-if="record.must_change_password" color="orange">待改密</a-tag></template>
-        <template v-else-if="column.key === 'actions'"><div class="row-actions"><a-button type="link" size="small" @click="edit('edit', record)">编辑</a-button><a-button type="link" size="small" @click="edit('password', record)">重置密码</a-button><a-popconfirm :title="record.is_active ? '停用账号并使已有登录失效？' : '重新启用此账号？'" @confirm="toggle(record)"><a-button type="link" size="small" :danger="record.is_active">{{ record.is_active ? '停用' : '启用' }}</a-button></a-popconfirm></div></template>
+        <template v-else-if="column.key === 'actions'"><div class="row-actions"><a-button type="link" size="small" @click="roleAccount = record">分配角色</a-button><a-button type="link" size="small" @click="edit('edit', record)">编辑</a-button><a-button type="link" size="small" @click="edit('password', record)">重置密码</a-button><a-popconfirm :title="record.is_active ? '停用账号并使已有登录失效？' : '重新启用此账号？'" @confirm="toggle(record)"><a-button type="link" size="small" :danger="record.is_active">{{ record.is_active ? '停用' : '启用' }}</a-button></a-popconfirm></div></template>
       </template>
     </a-table><div class="pagination"><a-pagination :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
   </section>
+  <AccountRoles v-if="roleAccount" :account="roleAccount" @close="roleAccount = null" />
   <a-modal :open="open" :title="mode === 'create' ? '新建账号' : mode === 'edit' ? '编辑账号' : '重置密码'" :confirm-loading="saving" :ok-button-props="{ disabled: mode !== 'edit' && form.password.length < 12 }" ok-text="保存账号" @ok="save" @cancel="close">
     <a-alert v-if="formError" :message="formError" type="error" show-icon class="form-alert" role="alert" />
     <a-form layout="vertical">

@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 
+from django.db.models import Exists, OuterRef
 from django.http import JsonResponse
-from django.urls import path
+from django.urls import include, path
 from django.utils import timezone
 
 from apps.org.models import Department
@@ -16,13 +17,14 @@ from apps.pm.services.finance_inputs import (
     record_expense_input, record_monthly_finance_input, record_settlement_feedback,
 )
 from apps.pm.services.revenue_estimates import (
-    calculate_project_revenue_estimate, confirm_project_revenue_estimate, get_revenue_estimate_context,
-    record_project_revenue_estimate,
+    calculate_project_revenue_estimate, confirm_project_revenue_estimate, get_project_penalty_estimate_review,
+    get_revenue_estimate_context, record_project_revenue_estimate,
 )
 from apps.pm.services.violations import confirm_violation, confirm_violation_party, record_violation, record_violation_party
 from apps.pm.tests.business_preview_urls import (
     MAX_ROWS, PreviewRequestError, _body, _date, _decimal_text, _id, _query, _text, _today, preview_endpoint,
 )
+from apps.pm.tests.collection_review_preview_urls import _identifier
 from apps.pm.tests.expense_allocation_preview_urls import urlpatterns as expense_allocation_urls
 from apps.pm.tests.schedule_preview_urls import _local_datetime
 from apps.pm.violations_models import Violation, ViolationParty
@@ -137,9 +139,12 @@ def _payload(record, source):
 @preview_endpoint("GET")
 def options(request):
     _query(request, set())
-    sessions = LiveSession.objects.exclude(status_code=ConfirmationStatus.VOID).select_related("project_room__room")
+    from apps.pm.services.business_days import active_live_sessions
+    from apps.pm.services.live_fact_versions import with_current_live_participants
+
+    sessions = active_live_sessions(LiveSession.objects.all()).select_related("project_room__room")
     members = ProjectMember.objects.filter(status_code=ConfirmationStatus.CONFIRMED).select_related("employee", "project_room__room")
-    participants = LiveParticipant.objects.filter(status_code=ConfirmationStatus.CONFIRMED).select_related("session__project_room", "employee")
+    participants = with_current_live_participants(LiveParticipant.objects.all()).select_related("session__project_room", "employee")
     violations = Violation.objects.filter(status_code=ConfirmationStatus.CONFIRMED).exclude(
         pk__in=Violation.objects.filter(status_code=ConfirmationStatus.CONFIRMED, supersedes__isnull=False).values("supersedes_id"),
     )
@@ -191,6 +196,34 @@ def confirm(request, section, record_id):
     _body(request, set())
     source = ENDPOINTS[section]
     return JsonResponse(_payload(source.confirm(_id(record_id)), source))
+
+
+@preview_endpoint("GET")
+def project_receipts(request):
+    """财务登记页按项目回查所有到账版本和待确认草稿，独立于应收清单。"""
+    query = _query(request, {"project_id", "page"})
+    project_id = _identifier(query.get("project_id", ""))
+    page_number = _identifier(query.get("page", "1"))
+    if not Project.objects.filter(pk=project_id).exists():
+        raise PreviewRequestError(404)
+    # 新草稿阻止旧草稿确认，只有新的确认版本才替代旧确认凭据。
+    later = SettlementFeedback.objects.filter(feedback_key=OuterRef("feedback_key"), revision_no__gt=OuterRef("revision_no"))
+    rows = SettlementFeedback.objects.filter(project_id=project_id, feedback_kind_code=SettlementFeedback.Kind.COLLECTION).annotate(
+        has_later=Exists(later), has_later_confirmed=Exists(later.filter(status_code=ConfirmationStatus.CONFIRMED)),
+    )
+    total = rows.count()
+    page_size = 20
+    start = (page_number - 1) * page_size
+    selected = rows.order_by("-id")[start:start + page_size] if start < total else []
+    return JsonResponse({"total_count": total, "page_size": page_size, "items": [
+        {"id": row.id, "financial_record_key": row.financial_record_key, "revision_no": row.revision_no,
+         "status_code": row.status_code, "collection_amount": _decimal_text(row.collection_amount),
+         "can_confirm": row.status_code == ConfirmationStatus.DRAFT and not row.has_later,
+         "is_effective": row.status_code == ConfirmationStatus.CONFIRMED and not row.has_later_confirmed,
+         "occurred_at": _local_time(row.occurred_at), "business_period_month": row.business_period_month,
+         "settlement_period_month": row.settlement_period_month}
+        for row in selected
+    ]})
 
 
 def _estimate_summary(record):
@@ -263,13 +296,26 @@ def estimate_confirm(request, estimate_id):
     return JsonResponse(_estimate_summary(record))
 
 
+@preview_endpoint("GET")
+def estimate_penalty_review(request, estimate_id):
+    query = _query(request, {"project_id"})
+    try:
+        review = get_project_penalty_estimate_review(project_id=_estimate_project(query), estimate_id=_id(estimate_id))
+    except (Project.DoesNotExist, ProjectRevenueEstimate.DoesNotExist):
+        raise PreviewRequestError(404) from None
+    return JsonResponse(review)
+
+
 urlpatterns = [
+    path("", include("apps.pm.tests.collection_review_preview_urls")),
     *expense_allocation_urls,
     path("api/preview/finance-sources/options/", options),
+    path("api/preview/finance-sources/project-receipts/", project_receipts),
     path("api/preview/finance-sources/revenue-estimates/", revenue_estimates),
     path("api/preview/finance-sources/revenue-estimates/calculate/", estimate_trial),
     path("api/preview/finance-sources/revenue-estimates/<int:estimate_id>/", estimate_detail),
     path("api/preview/finance-sources/revenue-estimates/<int:estimate_id>/confirm/", estimate_confirm),
+    path("api/preview/finance-sources/revenue-estimates/<int:estimate_id>/penalty-review/", estimate_penalty_review),
 ]
 for section in ENDPOINTS:
     urlpatterns.extend([

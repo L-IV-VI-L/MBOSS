@@ -3,6 +3,7 @@
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { Modal, message } from 'ant-design-vue'
+import { formatDateTime } from '../../shared/dateTime'
 import type { PrivateFileRecord } from '../../shared/types'
 import { downloadFile, errorMessage, request, uploadFile } from '../api'
 import { session } from '../session'
@@ -11,8 +12,7 @@ import { useResourcePage } from '../useResourcePage'
 const { rows, total, page, busy, error, load, canUpload } = useResourcePage<PrivateFileRecord>(() => '/api/infra/files/')
 const selected = shallowRef<File | null>(null), input = ref<HTMLInputElement | null>(null)
 const working = ref(false), problem = ref('')
-const columns = [{ title: '文件', key: 'name' }, { title: '大小', key: 'size' }, { title: '到期时间（设备时区）', key: 'expires' }, { title: '操作', key: 'action', width: 180 }]
-const date = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+const columns = [{ title: '文件', key: 'name' }, { title: '大小', key: 'size' }, { title: '到期时间（北京时间）', key: 'expires' }, { title: '操作', key: 'action', width: 180 }]
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
 function size(bytes?: number) { return bytes === undefined ? '未授权查看' : bytes < 1024 ? `${number.format(bytes)} B` : `${number.format(bytes / 1024)} KiB` }
 function clear() { selected.value = null; if (input.value) input.value.value = '' }
@@ -64,9 +64,9 @@ onUnmounted(() => window.removeEventListener('beforeunload', beforeUnload))
     <div class="table-toolbar"><h2>有效文件 <span class="count-badge">{{ total }}</span></h2></div>
     <a-table :columns="columns" :data-source="rows" row-key="id" :pagination="false" :loading="busy" :scroll="{ x: 720 }">
       <template #bodyCell="{ column, record }">
-        <template v-if="column.key === 'name'"><strong>{{ record.filename ?? `文件 #${record.id}` }}</strong><div class="cell-secondary">上传于 {{ date.format(new Date(record.created_at)) }}</div></template>
+        <template v-if="column.key === 'name'"><strong>{{ record.filename ?? `文件 #${record.id}` }}</strong><div class="cell-secondary">上传于 {{ formatDateTime(record.created_at) }}</div></template>
         <template v-else-if="column.key === 'size'">{{ size(record.size_bytes) }}</template>
-        <template v-else-if="column.key === 'expires'">{{ record.expires_at ? date.format(new Date(record.expires_at)) : '未授权查看' }}</template>
+        <template v-else-if="column.key === 'expires'">{{ record.expires_at === undefined ? '未授权查看' : formatDateTime(record.expires_at) }}</template>
         <template v-else-if="column.key === 'action'"><a-space wrap><a-button v-if="record.can_download" type="link" :disabled="working || busy" @click="operate(record, 'download')">下载</a-button><a-popconfirm v-if="record.can_revoke" title="撤销后无法再下载此文件，确认撤销？" ok-text="确认撤销" cancel-text="取消" :disabled="working || busy" @confirm="operate(record, 'revoke')"><a-button type="link" danger :disabled="working || busy">撤销</a-button></a-popconfirm></a-space></template>
       </template>
     </a-table><div class="pagination"><a-pagination :current="page" :total="total" :page-size="20" :show-size-changer="false" :disabled="working" @change="load" /></div>

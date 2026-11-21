@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.pm.allocation_models import LaborAllocationBatch
 from apps.pm.models import ConfirmationStatus, ExpenseInput, MonthlyFinanceInput, MonthlyMetric, Project, ProjectVersion, SettlementFeedback
-from apps.pm.month_result_models import MonthResult
+from apps.pm.month_result_models import MonthResult, MonthResultSource
 from apps.pm.services.allocations import current_project_labor_batches
 from apps.pm.services.expense_allocation import ExpenseBalanceConflict, get_confirmed_project_expense_shares
 from apps.pm.services.month_results import (
@@ -25,6 +25,14 @@ AMOUNTS = (
     "recognized_income_amount", "business_cost", "labor_cost", "management_cost", "sales_expense", "total_cost", "profit_amount",
 )
 REFERENCES = ("finance_input_id", "allocation_batch_id", "current_month_metric_id", "previous_month_metric_id", "supersedes_id")
+SOURCE_REFERENCES = {
+    MonthResultSource.Kind.TERMS: ("terms_id", "terms__revision_no"),
+    MonthResultSource.Kind.SETTLEMENT: ("settlement_feedback_id", "settlement_feedback__revision_no"),
+    MonthResultSource.Kind.MONTHLY_FINANCE: ("monthly_finance_input_id", "monthly_finance_input__revision_no"),
+    MonthResultSource.Kind.EXPENSE: ("expense_input_id", "expense_input__revision_no"),
+    MonthResultSource.Kind.SHARED_EXPENSE: ("expense_allocation_id", "expense_allocation__revision_no"),
+    MonthResultSource.Kind.LABOR: ("labor_allocation_id", "labor_allocation__source__batch__revision_no"),
+}
 
 
 def _options(records, label):
@@ -158,7 +166,43 @@ def confirm(request, result_id):
     return JsonResponse({"id": result.id, "status_code": result.status_code, "revision_no": result.revision_no})
 
 
+@preview_endpoint("GET")
+def snapshot(request, result_id):
+    """仅按所选品牌和物理主键返回一版确认月结的冻结依据。"""
+    query = _query(request, {"project_id"})
+    raw = query.get("project_id", "")
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 19:
+        raise PreviewRequestError(400)
+    project_id = _id(int(raw))
+    result = MonthResult.objects.filter(
+        pk=_id(result_id), project_id=project_id, status_code=ConfirmationStatus.CONFIRMED,
+    ).annotate(source_count=Count("sources")).first()
+    if result is None:
+        raise PreviewRequestError(404)
+    current = _latest_confirmed(
+        MonthResult, ("project_id", "period_month"), project_id=project_id, period_month=result.period_month,
+    ).values_list("pk", flat=True).first()
+    reviews = month_result_source_reviews([result.pk]).get(result.pk, [])
+    payload = _payload(result, reviews, current)
+    fields = {field for reference in SOURCE_REFERENCES.values() for field in reference}
+    sources = result.sources.order_by("line_no").values("id", "line_no", "source_kind_code", "component_code", "used_amount", *sorted(fields))
+    lines = []
+    for line in sources[:MAX_ROWS]:
+        source_id, version = SOURCE_REFERENCES[line["source_kind_code"]]
+        lines.append({
+            "id": line["id"], "line_no": line["line_no"], "source_kind_code": line["source_kind_code"],
+            "component_code": line["component_code"], "source_id": line[source_id], "source_revision_no": line[version],
+            "used_amount": None if line["source_kind_code"] == MonthResultSource.Kind.LABOR else _decimal_text(line["used_amount"]),
+        })
+    return JsonResponse({
+        **payload, "project_id": result.project_id, "period_month": result.period_month, "project_version_id": result.project_version_id,
+        "income_basis_code": result.income_basis_code, "selected_income_amount": _decimal_text(result.selected_income_amount),
+        "sources": lines, "sources_total_count": result.source_count,
+    })
+
+
 urlpatterns = [
     path("api/preview/month-results/", month_results),
     path("api/preview/month-results/<int:result_id>/confirm/", confirm),
+    path("api/preview/month-results/<int:result_id>/snapshot/", snapshot),
 ]

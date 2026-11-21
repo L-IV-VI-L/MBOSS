@@ -12,7 +12,7 @@ from apps.pm.models import MonthlyMetric, Project, ProjectTerms
 from apps.pm.services.finance_inputs import _month, _snapshot
 from apps.pm.services.metrics import CONFIRMED, DRAFT, INCOMPLETE, _digest, _next_revision, _optional_text, _require_latest
 from apps.pm.services.operations import _decimal, _get, _mark_confirmed, _project_lock, _required_text
-from kit.money import add, mul, round_money, sum_money
+from kit.money import add, mul, round_money, sub, sum_money
 
 
 CALCULATION_VERSION = "PM_REVENUE_ESTIMATE_V1"
@@ -250,6 +250,12 @@ def record_project_revenue_estimate(*, project_id, period_month, layout_token, i
     return record
 
 
+def _recalculate_saved_estimate(project, record):
+    snapshot = record.calculation_snapshot
+    inputs = {segment["key"]: segment["input"] for segment in snapshot["segments"] if segment["input"]}
+    return _calculate(project, record.period_month, snapshot["layout_token"], inputs)
+
+
 @transaction.atomic
 def confirm_project_revenue_estimate(*, project_id, estimate_id, actor_id=None):
     """复核当前预估的条款和依据，旧已复核快照保留原值。"""
@@ -261,8 +267,73 @@ def confirm_project_revenue_estimate(*, project_id, estimate_id, actor_id=None):
     if record.status_code != DRAFT:
         raise ValidationError({"estimate_id": "收费分段或预估依据仍待补齐。"})
     _require_latest(records.filter(period_month=record.period_month), record)
-    snapshot = record.calculation_snapshot
-    inputs = {segment["key"]: segment["input"] for segment in snapshot["segments"] if segment["input"]}
-    if _calculate(project, record.period_month, snapshot["layout_token"], inputs) != snapshot:
+    if _recalculate_saved_estimate(project, record) != record.calculation_snapshot:
         raise ValidationError({"estimate_id": "条款或已确认 GSV 依据发生变化，请登记预估更正版本。"})
     return _mark_confirmed(record, actor_id)
+
+
+def _review_versions(query):
+    newest_first = query.order_by("-revision_no")
+    confirmed = newest_first.filter(status_code=CONFIRMED).first()
+    latest = newest_first.first()
+    pending = latest if latest is not None and latest.status_code in (DRAFT, INCOMPLETE) else None
+    return confirmed, pending
+
+
+def _version_ref(record):
+    if record is None:
+        return None
+    return {"id": record.pk, "revision_no": record.revision_no, "status_code": record.status_code}
+
+
+def _penalty_review_status(project, estimate, current_estimate, penalty):
+    if estimate.status_code != CONFIRMED:
+        return "ESTIMATE_UNCONFIRMED"
+    if estimate.pk != current_estimate.pk:
+        return "ESTIMATE_SUPERSEDED"
+    try:
+        if _recalculate_saved_estimate(project, estimate) != estimate.calculation_snapshot:
+            return "ESTIMATE_NEEDS_REVIEW"
+    except ValidationError:
+        return "ESTIMATE_NEEDS_REVIEW"
+    if penalty is None:
+        return "PENALTY_SOURCE_MISSING"
+    if penalty.project_penalty is None:
+        return "PENALTY_UNRECORDED"
+    if penalty.project_penalty < 0:
+        return "PENALTY_NEGATIVE"
+    return "READY"
+
+
+@transaction.atomic
+def get_project_penalty_estimate_review(*, project_id, estimate_id):
+    """核对收入预估与同品牌业务月扣罚，保留两套独立确认事实。"""
+    # 沿用同品牌写入使用的锁，在同一组来源版本下完成复核。
+    project = Project.objects.select_for_update().get(pk=project_id)
+    estimate = project.revenue_estimates.get(pk=estimate_id)
+    month = estimate.period_month
+    current_estimate, pending_estimate = _review_versions(project.revenue_estimates.filter(period_month=month))
+    penalty, pending_penalty = _review_versions(project.monthly_finance_inputs.filter(period_month=month))
+    status = _penalty_review_status(project, estimate, current_estimate, penalty)
+    return {
+        "project_id": project.pk,
+        "period_month": month.isoformat(),
+        "review_status": status,
+        "estimate": {
+            **_version_ref(estimate),
+            "estimated_amount": format(estimate.estimated_amount, ".2f") if estimate.estimated_amount is not None else None,
+        },
+        "current_confirmed_estimate": _version_ref(current_estimate),
+        "pending_estimate": _version_ref(pending_estimate),
+        "penalty_source": None if penalty is None else {
+            **_version_ref(penalty),
+            "project_penalty": format(penalty.project_penalty, ".2f") if penalty.project_penalty is not None else None,
+            "source_system_code": penalty.source_system_code,
+            "source_record_key": penalty.source_record_key,
+            "source_version_key": penalty.source_version_key,
+            "source_line_key": penalty.source_line_key,
+            "source_reference": penalty.source_reference,
+        },
+        "pending_penalty_source": _version_ref(pending_penalty),
+        "adjusted_estimated_amount": format(sub(estimate.estimated_amount, penalty.project_penalty), ".2f") if status == "READY" else None,
+    }

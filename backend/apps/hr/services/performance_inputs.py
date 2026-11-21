@@ -38,6 +38,7 @@ PROJECT_METRIC_FIELDS = {
 }
 NO_LIVE_DEPENDENT_METRICS = ("project_gmv", "project_ad_spend")
 NO_LIVE_REVIEW_MESSAGE = "采用的月度经营无实播依据已失效，请等待项目重新确认月报后复核。"
+LIVE_FACT_REVIEW_MESSAGE = "月报采用的实播依据已有确认更正，请重新核对月度 GMV、消耗。"
 PROJECT_TARGET_FIELDS = {
     "target_gsv": ("target_gsv", "CNY"),
     "target_settlement": ("target_settlement", "CNY"),
@@ -305,13 +306,12 @@ def _monthly_sources_need_review():
     return stale(MonthlyMetric, "monthly_metric") | stale(MonthlyTarget, "target")
 
 
-def _no_live_sources_need_review(sources):
+def _invalidated_rollups_need_review(sources, invalidated):
     # 旧单品牌输入共用消耗列。若只有个人消耗，归因明细有相应来源行。
     personal_ad_spend = sources.filter(source_kind_code=KIND.ATTRIBUTION, metric_code="personal_ad_spend")
     direct_metrics = Q(extra_source_manifest__has_any_keys=NO_LIVE_DEPENDENT_METRICS) | (
         Q(ad_spend_amount__isnull=False) & ~Exists(personal_ad_spend)
     )
-    invalidated = Q(monthly_metric__no_live_invalidated_at__isnull=False)
     managed_metrics = sources.filter(invalidated, source_kind_code=KIND.PROJECT_METRIC,
                                      metric_code__in=NO_LIVE_DEPENDENT_METRICS)
     return (invalidated & direct_metrics) | Exists(managed_metrics)
@@ -327,8 +327,12 @@ def _inputs_needing_source_review():
     stale_settlement = Q(settlement_feedback_id__isnull=False) & ~Exists(current_settlement)
     stale_lines = sources.filter(stale_attribution | stale_settlement | _monthly_sources_need_review())
     new_binding = MemberPlan.objects.filter(supersedes_id=OuterRef("member_plan_id"), status_code=CONFIRMED)
+    invalid_rollup = Q(monthly_metric__no_live_invalidated_at__isnull=False) | Q(
+        monthly_metric__live_fact_invalidated_at__isnull=False,
+    )
     return PerformanceInput.objects.filter(
-        _monthly_sources_need_review() | _no_live_sources_need_review(sources) | Exists(stale_lines) | Exists(new_binding),
+        _monthly_sources_need_review() | _invalidated_rollups_need_review(sources, invalid_rollup)
+        | Exists(stale_lines) | Exists(new_binding),
     )
 
 
@@ -348,7 +352,14 @@ def assert_performance_input_sources_current(performance_input_id):
         if PerformanceInput.objects.filter(pk=performance_input_id, member_plan__revisions__status_code=CONFIRMED).exists():
             raise ValidationError("采用的适用方案绑定已有确认更正，请从原绩效输入更正后复核。")
         sources = PerformanceInputSource.objects.filter(performance_input_id=OuterRef("pk"))
-        if PerformanceInput.objects.filter(_no_live_sources_need_review(sources), pk=performance_input_id).exists():
+        rows = PerformanceInput.objects.filter(pk=performance_input_id)
+        if rows.filter(_invalidated_rollups_need_review(
+            sources, Q(monthly_metric__live_fact_invalidated_at__isnull=False),
+        )).exists():
+            raise ValidationError(LIVE_FACT_REVIEW_MESSAGE)
+        if rows.filter(_invalidated_rollups_need_review(
+            sources, Q(monthly_metric__no_live_invalidated_at__isnull=False),
+        )).exists():
             raise ValidationError(NO_LIVE_REVIEW_MESSAGE)
         raise ValidationError("采用的项目来源已有确认更正，请从原绩效输入更正后复核。")
 
@@ -476,8 +487,14 @@ def uses_no_live_dependent_metrics(definitions):
 
 
 def _month_value(source, code, field, unit, expected_unit, *, managed):
-    if code in NO_LIVE_DEPENDENT_METRICS and unit == expected_unit and source.no_live_invalidated_at is not None:
-        raise ValidationError({"managed_projects" if managed else "monthly_metric_id": NO_LIVE_REVIEW_MESSAGE})
+    if code in NO_LIVE_DEPENDENT_METRICS and unit == expected_unit:
+        message = None
+        if source.live_fact_invalidated_at is not None:
+            message = LIVE_FACT_REVIEW_MESSAGE
+        elif source.no_live_invalidated_at is not None:
+            message = NO_LIVE_REVIEW_MESSAGE
+        if message is not None:
+            raise ValidationError({"managed_projects" if managed else "monthly_metric_id": message})
     return getattr(source, field)
 
 

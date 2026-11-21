@@ -1,5 +1,7 @@
 /** 路由只做交互守卫；每个实际 API 仍由后端重新授权。 */
 import { createRouter, createWebHistory } from 'vue-router'
+import { businessResources } from './businessResources'
+import { systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
 
 export const router = createRouter({
@@ -9,6 +11,10 @@ export const router = createRouter({
     { path: '/unavailable', component: () => import('./pages/UnavailablePage.vue'), meta: { public: true } },
     { path: '/', component: () => import('./AppShell.vue'), children: [
       { path: '', component: () => import('./pages/HomePage.vue'), meta: { title: '工作台' } },
+      ...systems.map(area => ({ path: area.path.slice(1), component: () => import('./pages/SystemPage.vue'),
+        props: { systemKey: area.key }, meta: { title: area.name, system: area.key } })),
+      ...businessResources.map(item => ({ path: item.path.slice(1), component: () => import('./pages/LedgerPage.vue'),
+        props: { resource: item }, meta: { title: item.name, menu: item.menu } })),
       { path: 'password', component: () => import('./pages/PasswordPage.vue'), meta: { title: '修改密码' } },
       { path: 'accounts', component: () => import('./pages/AccountsPage.vue'), meta: { title: '账号管理', control: true } },
       { path: 'roles', component: () => import('./pages/RolesPage.vue'), meta: { title: '角色与权限', control: true } },
@@ -30,6 +36,7 @@ router.beforeEach(async (to) => {
   if (!session.user) return to.meta.public ? true : '/login'
   if (session.user.must_change_password && to.path !== '/password') return '/password'
   if (to.path === '/login') return '/'
+  if (typeof to.meta.system === 'string' && !systemLinks(to.meta.system).length) return '/'
   if (to.meta.control && !session.platformControl) return '/'
   if (to.meta.menu && !session.menus.some(menu => menu.code === to.meta.menu)) return '/'
   return true

@@ -10,15 +10,19 @@ from django.utils import timezone
 
 from apps.hr.models import Employee
 from apps.org.models import Department
-from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectRoom, ProjectVersion
+from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, LiveSession, Project, ProjectRoom, ProjectVersion
+from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
 from apps.pm.services.operations import (
     confirm_live_participant,
     confirm_live_session,
     confirm_monthly_metric,
+    discard_live_session_revision,
     record_live_participant,
     record_live_session,
     record_monthly_metric,
     record_project_member,
+    revise_live_participant,
+    revise_live_session,
 )
 
 
@@ -156,6 +160,63 @@ class ProjectOperationsTests(TestCase):
                 joined_at=self.started_at + timedelta(minutes=30),
                 left_at=session.actual_end_at,
             )
+
+    def test_session_revision_preserves_the_original_and_switches_only_when_confirmed(self):
+        end = self.started_at + timedelta(hours=2)
+        original = confirm_live_session(record_live_session(
+            project_room_id=self.room1.pk, session_key="actual-correction", actual_start_at=self.started_at,
+            actual_end_at=end, business_date=self.started_at.date(),
+        ).pk)
+        member = self._host(self.room1)
+        participant = confirm_live_participant(record_live_participant(
+            session_id=original.pk, member_id=member.pk, employee_id=member.employee_id, role_code=member.role_code,
+            joined_at=self.started_at, left_at=end,
+        ).pk)
+        new_day = original.business_date + timedelta(days=1)
+        values = dict(actual_start_at=self.started_at, actual_end_at=end + timedelta(hours=1),
+                      business_date=new_day, correction_reason="复核下播时刻及业务日")
+        draft = revise_live_session(original.pk, **values)
+        self.assertEqual(draft.status_code, ConfirmationStatus.DRAFT)
+        self.assertEqual(revise_live_session(original.pk, **values).pk, draft.pk)
+        self.assertTrue(with_current_live_sessions(LiveSession.objects.filter(pk=original.pk)).exists())
+        self.assertTrue(with_current_live_participants(LiveParticipant.objects.filter(pk=participant.pk)).exists())
+        with self.assertRaises(ValidationError):
+            revise_live_session(original.pk, **{**values, "correction_reason": "另一份更正"})
+        first_draft_id = draft.pk
+        discard_live_session_revision(first_draft_id)
+        self.assertFalse(LiveSession.objects.filter(pk=first_draft_id).exists())
+        draft = revise_live_session(original.pk, **values)
+        self.assertEqual(confirm_live_session(draft.pk).duration_seconds, 10800)
+        with self.assertRaises(ValidationError):
+            discard_live_session_revision(draft.pk)
+        self.assertFalse(with_current_live_sessions(LiveSession.objects.filter(business_date=original.business_date)).exists())
+        self.assertEqual(with_current_live_sessions(LiveSession.objects.filter(business_date=new_day)).get(), draft)
+        self.assertFalse(with_current_live_participants(LiveParticipant.objects.filter(pk=participant.pk)).exists())
+        original.refresh_from_db()
+        participant.refresh_from_db()
+        self.assertEqual((original.actual_end_at, participant.left_at, participant.session_id), (end, end, original.pk))
+        self.assertEqual(confirm_live_session(original.pk).pk, original.pk)
+
+    def test_participant_revision_changes_employee_without_consuming_its_old_host_share(self):
+        end = self.started_at + timedelta(hours=2)
+        original = confirm_live_session(record_live_session(
+            project_room_id=self.room1.pk, session_key="participant-correction", actual_start_at=self.started_at,
+            actual_end_at=end, business_date=self.started_at.date(),
+        ).pk)
+        first, second = self._host(self.room1), self._host(self.room1, self.second_employee)
+        initial = confirm_live_participant(record_live_participant(
+            session_id=original.pk, member_id=first.pk, employee_id=first.employee_id, role_code=first.role_code,
+            joined_at=self.started_at, left_at=end, performance_share="0.8",
+        ).pk)
+        new_values = dict(member_id=second.pk, joined_at=self.started_at, left_at=end,
+                          performance_share="0.8", correction_reason="复核实际主播")
+        draft = revise_live_participant(initial.pk, **new_values)
+        self.assertEqual(revise_live_participant(initial.pk, **new_values).pk, draft.pk)
+        self.assertEqual(with_current_live_participants(original.participants.all()).get().pk, initial.pk)
+        self.assertEqual(confirm_live_participant(draft.pk).employee_id, second.employee_id)
+        self.assertEqual(with_current_live_participants(original.participants.all()).get().pk, draft.pk)
+        self.assertEqual(original.participants.get(pk=initial.pk).employee_id, first.employee_id)
+        self.assertTrue(with_current_live_sessions(LiveSession.objects.filter(pk=original.pk)).exists())
 
     def test_overlapping_host_shares_are_checked_without_default_allocation(self):
         first = self._host(self.room1)

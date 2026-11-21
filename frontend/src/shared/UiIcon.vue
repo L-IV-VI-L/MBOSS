@@ -11,6 +11,11 @@ const paths: Record<string, string> = {
   arrow: 'M5 12h14M13 6l6 6-6 6',
   check: 'm5 12 4 4L19 6',
   chevron: 'm9 5 7 7-7 7',
+  panelClose: 'M3 4h18v16H3zM9 4v16m8-11-3 3 3 3',
+  panelOpen: 'M3 4h18v16H3zM9 4v16m5-11 3 3-3 3',
+  close: 'm6 6 12 12M18 6 6 18',
+  menu: 'M3 6h18M3 12h18M3 18h18',
+  signOut: 'M10 4H4v16h6m5-12 4 4-4 4m-7-4h11',
 }
 </script>
 

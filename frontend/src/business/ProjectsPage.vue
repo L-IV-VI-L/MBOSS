@@ -936,7 +936,6 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', guardUnload))
   overflow-wrap: anywhere;
 }
 .projects-wizard {
-  max-width: 960px;
   padding: 28px;
 }
 .projects-steps {

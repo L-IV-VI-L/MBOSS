@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import date
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef
 from django.utils.crypto import constant_time_compare, salted_hmac
 
 from apps.hr.models import MemberPlan, RecordStatus
@@ -14,6 +14,7 @@ from apps.hr.payroll_models import PayrollBatch, PayrollLine, PayrollRecord
 from apps.hr.performance_input_models import PerformanceInput
 from apps.hr.performance_result_models import PerformanceItem
 from apps.hr.services.performance import normalize_role_merge_policy
+from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.pm.models import ProjectRoom
 from kit.money import fmt, sum_money
 
@@ -113,18 +114,12 @@ def _item_scope(item):
 
 
 def _prior_performance_lines(job, batch):
-    later_frozen = PayrollRecord.objects.filter(
-        employment_id=OuterRef("payroll_record__employment_id"),
-        batch__batch_code=OuterRef("payroll_record__batch__batch_code"),
-        batch__revision_no__gt=OuterRef("payroll_record__batch__revision_no"),
-        gross_confirmed_at__isnull=False,
-    ).exclude(Q(status_code=RecordStatus.VOID) | Q(batch__status_code=RecordStatus.VOID))
-    # 新草稿不能使已确认工资对其他批次失去防重作用。
+    candidates = PayrollRecord.objects.filter(employment=job, batch__period_month=batch.period_month).exclude(
+        batch__batch_code=batch.batch_code,
+    )
     return PayrollLine.objects.filter(
-        ~Exists(later_frozen), payroll_record__employment=job, payroll_record__batch__period_month=batch.period_month,
-        payroll_record__gross_confirmed_at__isnull=False, performance_item_id__isnull=False,
-    ).exclude(Q(payroll_record__batch__batch_code=batch.batch_code) | Q(payroll_record__status_code=RecordStatus.VOID)
-              | Q(payroll_record__batch__status_code=RecordStatus.VOID)).select_related(
+        payroll_record_id__in=effective_payroll_records("gross", candidates), performance_item_id__isnull=False,
+    ).select_related(
         "performance_item__member_plan", "performance_item__performance_input",
     )
 

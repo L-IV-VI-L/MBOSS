@@ -2,6 +2,8 @@
 /** 选定员工后查看任职历史，受限联系方式由操作人主动打开。 */
 import { onMounted, reactive, ref } from 'vue'
 import { errorMessage, request } from '../platform/api'
+import EmployeeProjectHistory from './EmployeeProjectHistory.vue'
+import EmployeeScheduleImpact from './EmployeeScheduleImpact.vue'
 import './records.css'
 
 interface Job {
@@ -19,7 +21,7 @@ interface Contacts {
 }
 interface PrivateDetails { contacts: Contacts; identity_registered: boolean; identity_type_code: string | null }
 
-const props = defineProps<{ employeeId: number; employmentId: number }>()
+const props = defineProps<{ employeeId: number; employmentId: number; today: string }>()
 const emit = defineEmits<{ close: []; changed: [] }>()
 const profile = ref<Profile>()
 const name = ref('')
@@ -173,13 +175,20 @@ onMounted(load)
             <strong>{{ assignment.employment_type }} · {{ assignment.change_type }}</strong>
             <span class="employee-profile-meta">{{ assignment.valid_from }} 至 {{ assignment.valid_to ?? '持续' }}</span>
             <div>{{ [assignment.department_name, assignment.position_name, assignment.job_title].filter(Boolean).join(' · ') || '—' }}</div>
-            <span v-if="assignment.grade_code || assignment.manager_name" class="muted">
-              {{ [assignment.grade_code, assignment.manager_name && ('直属上级 ' + assignment.manager_name)].filter(Boolean).join(' · ') }}
+            <span class="muted">
+              {{ [
+                '岗级 ' + (assignment.position_grade_level ?? '未登记'),
+                assignment.grade_code && ('职级 ' + assignment.grade_code),
+                assignment.manager_name && ('直属上级 ' + assignment.manager_name),
+              ].filter(Boolean).join(' · ') }}
             </span>
             <p v-if="assignment.change_reason" class="muted">{{ assignment.change_reason }}</p>
           </li>
         </ul>
       </section>
+      <EmployeeProjectHistory :employee-id="props.employeeId" :employment-id="props.employmentId" :disabled="saving" />
+      <EmployeeScheduleImpact v-if="profile.employment" :employee-id="props.employeeId" :employment-id="props.employmentId" :today="props.today" />
+
       <section class="employee-profile-section" aria-labelledby="employee-private-heading">
         <h2 id="employee-private-heading">受限资料</h2>
         <a-button v-if="!sensitive" :loading="loadingSensitive" :disabled="saving" @click="loadSensitive">查看和编辑受限资料</a-button>

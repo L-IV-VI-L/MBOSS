@@ -8,7 +8,7 @@
 - [usePage.ts](usePage.ts)：分页加载、错误清空和过期响应隔离。
 - [useResourcePage.ts](useResourcePage.ts)：字典/审计/文件分页及服务端能力提示，重新激活重读、清空旧数据并隔离过期响应。
 - [resourceMenus.ts](resourceMenus.ts)：已接入菜单的固定路由映射，导航与工作台共用。
-- [AppShell.vue](AppShell.vue)：响应式布局和后端能力控制的导航。
+- [AppShell.vue](AppShell.vue) 管理桌面侧栏、窄屏导航抽屉、当前位置和账号菜单。[WorkspaceNav.vue](WorkspaceNav.vue) 负责按系统展开授权入口，桌面图标栏和移动导航共用同一份菜单。
 - [RoleEditor.vue](RoleEditor.vue)：角色元信息、保护标记、完整授权、成员及委派。
 - [DelegatedRoleEditor.vue](DelegatedRoleEditor.vue)：普通委派的受限详情、获准元信息及成员维护；未保存确认、逐页读取和撤权清理。
 - [DictionaryEditor.vue](DictionaryEditor.vue)：字典字段授权、稳定编码、未保存确认及状态修改确认；只提交获准字段。
@@ -17,3 +17,5 @@
 依赖[统一权限契约 v1](../../../docs/authorization-contract.md)和[API 规范](../../../docs/api-conventions.md)。身份只从 Session 取得，控制面入口来自后端 capabilities；不读角色中文名推断权限。普通账号显示本人工作台和后端菜单，不读取超级目录。
 
 完整角色配置仅供后端允许的平台控制面使用；普通委派使用独立受限端点，读权与写权不互推。业务菜单按后端返回展示，仅为已接入的稳定菜单编码生成白名单路由；未接入的页面明确标注，不链接到任意后端提供地址。生产同源路由及 HTTPS 由部署阶段配置。
+
+统一工作台的系统分组维护在 resourceMenus.ts，正式业务表单与路由对应表维护在 businessResources.ts。AccountRoles.vue 按账号维护普通角色，LedgerField.vue 和 ReimbursementLines.vue 处理正式业务表单。

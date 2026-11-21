@@ -6,6 +6,16 @@
 
 - [项目管理与 HR 实施归档](pm-hr-implementation.md)：按业务开发文档记录每批模型、功能、验证和待确认事项。
 
+- [数据字典与数据库设计复评](data-dictionary-design-review.md)记录原始需求覆盖、物理字典差异、工资及成本反例和修复验收建议。
+
+- [三系统线路图与实现修订建议](three-system-flow-alignment.md)记录线路图与网页版、字段字典、第 33、34 阶段复验和财务一期的修订建议。
+
+- [三系统原图需求与 5184 工作台实现差距核对](three-system-functional-gap-review.md)保留 2026-11-21 的逐项证据、9 条跨系统衔接及待确认口径。
+
+- [三系统首轮开发与验收交接](three-system-first-round-handoff.md)汇总经办入口、待定财务口径及同项目同月的复验样本。
+
+- [统一工作台和权限接入计划](unified-platform-onboarding.md)记录统一登录、按系统授角色、四层权限和超管自动全权，待财务数据库设计评审后执行。
+
 - [platform-acceptance.md](platform-acceptance.md)：BASE-12 使用与模块接入说明、现有本机验收证据、复验顺序及独立环境重建等未完成项。
 
 - [dictionary-audit-implementation.md](dictionary-audit-implementation.md)：BASE-09 字典模型、显式权限接入、只读审计查询、界面及隔离验收。

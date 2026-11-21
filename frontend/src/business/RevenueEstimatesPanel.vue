@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 按已确认收费窗口录入预估依据，并查看独立复核版本。 */
+import { formatBeijingDateTime } from '../shared/dateTime'
 import { computed, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
 
@@ -28,6 +29,17 @@ interface Summary {
 }
 interface Detail extends Summary { snapshot: Calculation }
 interface Context { layout: { window: Window | null; segments: Segment[] }; layout_token: string; gsv_sources: GsvSource[]; items: Summary[] }
+interface VersionRef { id: number; revision_no: number; status_code: string }
+interface PenaltySource extends VersionRef {
+  project_penalty: string | null; source_system_code: string; source_record_key: string
+  source_version_key: string; source_line_key: string; source_reference: string | null
+}
+interface PenaltyReview {
+  period_month: string; review_status: string; estimate: VersionRef & { estimated_amount: string | null }
+  current_confirmed_estimate: VersionRef | null; pending_estimate: VersionRef | null
+  penalty_source: PenaltySource | null; pending_penalty_source: VersionRef | null
+  adjusted_estimated_amount: string | null
+}
 
 const props = defineProps<{ projects: ProjectOption[]; defaultMonth: string }>()
 const endpoint = '/api/preview/finance-sources/revenue-estimates/'
@@ -44,10 +56,18 @@ const issueLabels: Record<string, string> = {
   MISSING_CHARGE_BASIS: '请填写计费基数或折算佣金额及依据。', GSV_SOURCE_CHANGED: '已确认 GSV 来源已变化，请重新选择。',
   GSV_BASE_EXCEEDED: '各段采用的基数合计超过同一 GSV 来源的确认值。', ESTIMATE_LIMIT: '预估金额超出可保存范围。',
 }
+const penaltyIssues: Record<string, string> = {
+  ESTIMATE_UNCONFIRMED: '所选收入预估尚未复核。',
+  ESTIMATE_SUPERSEDED: '所选预估已有更新的已复核版本，原金额可在快照中查看。',
+  ESTIMATE_NEEDS_REVIEW: '所选预估的项目期间、收费条款或 GSV 依据已变化，请更正并复核预估。',
+  PENALTY_SOURCE_MISSING: '本月缺少已确认的月度财务输入。',
+  PENALTY_UNRECORDED: '本月已确认的月度财务输入未录入项目扣罚。',
+  PENALTY_NEGATIVE: '本月已确认的项目扣罚为负值，金额口径待核。',
+}
 const historyColumns = [
   { key: 'revision', title: '预估版本', width: 120 }, { key: 'segments', title: '收费段数', dataIndex: 'segment_count', width: 100 },
   { key: 'amount', title: '预估金额（元）', dataIndex: 'estimated_amount', width: 145 }, { key: 'status', title: '状态', width: 130 },
-  { key: 'actions', title: '操作', width: 245 },
+  { key: 'actions', title: '操作', width: 360 },
 ]
 const projectId = ref<number>()
 const month = ref(props.defaultMonth)
@@ -56,9 +76,10 @@ const draft = ref<Record<string, Inputs>>({})
 const calculation = ref<Calculation>()
 const calculationInput = ref('')
 const detail = ref<Detail>()
+const penaltyReview = ref<PenaltyReview>()
 const predecessor = ref<Summary>()
 const correctionReason = ref('')
-const action = ref<'load' | 'trial' | 'save' | 'detail' | 'confirm'>()
+const action = ref<'load' | 'trial' | 'save' | 'detail' | 'confirm' | 'penalty'>()
 const failure = ref('')
 const notice = ref('')
 let scopeVersion = 0
@@ -80,6 +101,7 @@ watch([projectId, month], () => {
   context.value = undefined
   calculation.value = undefined
   detail.value = undefined
+  penaltyReview.value = undefined
   predecessor.value = undefined
   correctionReason.value = ''
   requestIdentity = undefined
@@ -240,6 +262,21 @@ async function confirm(record: Summary) {
     action.value = undefined
   }
 }
+
+async function showPenaltyReview(record: Summary) {
+  if (action.value || !projectId.value) return
+  const scope = scopeVersion
+  action.value = 'penalty'
+  failure.value = ''
+  try {
+    const result = await request<PenaltyReview>(`${endpoint}${record.id}/penalty-review/?project_id=${projectId.value}`)
+    if (scope === scopeVersion) penaltyReview.value = result
+  } catch (error) {
+    if (scope === scopeVersion) failure.value = errorMessage(error)
+  } finally {
+    action.value = undefined
+  }
+}
 </script>
 
 <template>
@@ -322,7 +359,7 @@ async function confirm(record: Summary) {
       </section>
     </template>
     <h2 class="revenue-history">预估版本</h2>
-    <a-table row-key="id" :columns="historyColumns" :data-source="context.items" size="middle" :scroll="{ x: 740 }"
+    <a-table row-key="id" :columns="historyColumns" :data-source="context.items" size="middle" :scroll="{ x: 855 }"
       :pagination="{ pageSize: 12 }" :locale="{ emptyText: '本月暂无预估版本。' }">
       <template #bodyCell="{ column, record }">
         <span v-if="column.key === 'revision'">V{{ record.revision_no }}</span>
@@ -332,6 +369,7 @@ async function confirm(record: Summary) {
         </a-tag>
         <div v-else-if="column.key === 'actions'" class="business-actions">
           <a-button type="link" size="small" :disabled="!!action" @click="showRecord(record)">查看快照</a-button>
+          <a-button type="link" size="small" :disabled="!!action" @click="showPenaltyReview(record)">核对项目扣罚</a-button>
           <a-button v-if="record.is_latest && record.status_code !== 'VOID'" type="link" size="small" :disabled="!!action"
             @click="showRecord(record, true)">更正预估</a-button>
           <a-popconfirm v-if="record.is_latest && record.status_code === 'DRAFT'" title="复核此版收入预估？"
@@ -346,7 +384,7 @@ async function confirm(record: Summary) {
   <a-modal wrap-class-name="business-dialog" :open="!!detail" title="收入预估快照" :width="700" :footer="null" @cancel="detail = undefined">
     <template v-if="detail">
       <p>预估 V{{ detail.revision_no }} · {{ statuses[detail.status_code] }} · {{ cash(detail.estimated_amount) }}</p>
-      <p v-if="detail.confirmed_at" class="muted">复核时间 {{ detail.confirmed_at.replace('T', ' ') }}</p>
+      <p v-if="detail.confirmed_at" class="muted">复核时间 {{ formatBeijingDateTime(detail.confirmed_at) }}</p>
       <p v-if="detail.correction_reason">更正原因 {{ detail.correction_reason }}</p>
       <ul class="business-list">
         <li v-for="segment in detail.snapshot.segments" :key="segment.key">
@@ -362,6 +400,33 @@ async function confirm(record: Summary) {
       </ul>
     </template>
   </a-modal>
+
+  <a-modal wrap-class-name="business-dialog" :open="!!penaltyReview" title="项目扣罚核对" :width="660" :footer="null"
+    @cancel="penaltyReview = undefined">
+    <template v-if="penaltyReview">
+      <p class="muted">业务月 {{ penaltyReview.period_month.slice(0, 7) }} · 预估 V{{ penaltyReview.estimate.revision_no }}
+        · #{{ penaltyReview.estimate.id }} · {{ statuses[penaltyReview.estimate.status_code] }}</p>
+      <a-alert v-if="penaltyReview.review_status !== 'READY'" type="warning" show-icon class="business-alert"
+        :message="penaltyIssues[penaltyReview.review_status]" />
+      <dl class="penalty-values">
+        <div><dt>扣罚前预估</dt><dd>{{ cash(penaltyReview.estimate.estimated_amount) }}</dd></div>
+        <div><dt>项目扣罚</dt><dd>{{ cash(penaltyReview.penalty_source?.project_penalty) }}</dd></div>
+        <div><dt>扣罚后预估</dt><dd>{{ penaltyReview.adjusted_estimated_amount == null ? '待核对' : cash(penaltyReview.adjusted_estimated_amount) }}</dd></div>
+      </dl>
+      <template v-if="penaltyReview.penalty_source">
+        <p class="penalty-source"><strong>本月已确认扣罚来源</strong> V{{ penaltyReview.penalty_source.revision_no }} · #{{ penaltyReview.penalty_source.id }}</p>
+        <p class="muted penalty-source">{{ penaltyReview.penalty_source.source_system_code }} · {{ penaltyReview.penalty_source.source_record_key }}
+          · 来源版本 {{ penaltyReview.penalty_source.source_version_key }} · {{ penaltyReview.penalty_source.source_line_key }}
+          <template v-if="penaltyReview.penalty_source.source_reference"> · {{ penaltyReview.penalty_source.source_reference }}</template></p>
+      </template>
+      <p v-if="penaltyReview.pending_penalty_source">月度财务输入 V{{ penaltyReview.pending_penalty_source.revision_no }}
+        · #{{ penaltyReview.pending_penalty_source.id }} · 待确认</p>
+      <p v-if="penaltyReview.current_confirmed_estimate && penaltyReview.current_confirmed_estimate.id !== penaltyReview.estimate.id">
+        当前已复核预估 V{{ penaltyReview.current_confirmed_estimate.revision_no }} · #{{ penaltyReview.current_confirmed_estimate.id }}</p>
+      <p v-if="penaltyReview.pending_estimate && penaltyReview.pending_estimate.id !== penaltyReview.estimate.id">
+        待复核预估 V{{ penaltyReview.pending_estimate.revision_no }} · #{{ penaltyReview.pending_estimate.id }}</p>
+    </template>
+  </a-modal>
 </template>
 
 <style scoped>
@@ -370,4 +435,8 @@ async function confirm(record: Summary) {
 .revenue-segment legend { width: auto; margin-bottom: 0; padding: 0 6px; font-size: inherit; font-weight: 600; }
 .revenue-terms { overflow-wrap: anywhere; margin: 4px 0 8px; }
 .revenue-history { margin: 16px 0 8px; font-size: 16px; }
+.penalty-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.penalty-values > div { padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.penalty-values dd { margin: 4px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.penalty-source { overflow-wrap: anywhere; }
 </style>

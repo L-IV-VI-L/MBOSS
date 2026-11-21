@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from apps.hr.models import Employee
 from apps.org.models import Department
-from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectMember, ProjectRoom, ProjectVersion
+from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, Project, ProjectMember, ProjectRoom, ProjectVersion
 from apps.pm.project_lifecycle_models import TargetBreakdown
 from apps.pm.services.business_days import record_business_day_review
 from apps.pm.services.metrics import (
@@ -182,6 +182,33 @@ class TargetGsvComparisonTests(TestCase):
         row = self.report()["items"][0]
         self.assertEqual((row["status_code"], row["actual_gsv"], row["confirmed_gsv_subtotal"]), ("NO_GSV_SOURCE", None, None))
         self.assertEqual(row["evidence"]["sources"], [])
+
+    def test_corrected_participant_no_longer_contributes_to_old_employee_target(self):
+        self.budget(member=self.member)
+        session = self.session("corrected-person")
+        original = self.participant(session)
+        room_capture = self.capture(session, "corrected-person-room-gsv", amount="80")
+        interval = self.interval(session, room_capture)
+        capture = self.capture(session, "corrected-person-personal-gsv", amount="30", participant=original)
+        confirm_performance_attribution(record_performance_attribution(
+            live_participant_id=original.pk, session_metric_id=interval.pk, attribution_method_code="HOST_SHARE",
+            gsv_source_capture_id=capture.pk,
+        ).pk)
+        replacement_employee = Employee.objects.create(full_name="更正实际主播")
+        member = record_project_member(project_id=self.project.pk, project_room_id=self.link.pk,
+                                       employee_id=replacement_employee.pk, role_code="HOST", valid_from=self.month)
+        replacement = LiveParticipant.objects.create(
+            session=session, employee=replacement_employee, member=member, role_code="HOST",
+            joined_at=original.joined_at, left_at=original.left_at, participant_key=original.participant_key,
+            revision_no=2, supersedes=original, correction_reason="核对实际参与人",
+        )
+        self.assertEqual(self.report("EMPLOYEE")["items"][0]["actual_gsv"], Decimal(30))
+        LiveParticipant.objects.filter(pk=replacement.pk).update(status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
+        host = self.report("EMPLOYEE")["items"][0]
+        self.assertEqual((host["status_code"], host["actual_gsv"], host["evidence"]["participant_ids"]),
+                         ("NO_CONFIRMED_ACTIVITY", None, []))
+        self.assertEqual(self.report()["items"][0]["actual_gsv"], Decimal(80))
+        self.assertEqual(LiveParticipant.objects.get(pk=original.pk).employee_id, self.person.pk)
 
     def test_overlapping_activities_are_never_summed(self):
         self.budget()

@@ -9,7 +9,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
-from apps.pm.finance_input_models import ExpenseAllocation, ExpenseInput
+from apps.pm.finance_input_models import ExpenseAllocation, ExpenseInput, MonthlyFinanceInput
 from apps.pm.models import ConfirmationStatus, Project, ProjectVersion
 from apps.pm.month_result_models import MonthResult, MonthResultSource
 from apps.pm.services.finance_inputs import _month
@@ -33,17 +33,19 @@ def _id(value, field):
     return value
 
 
-def _origin(record):
-    return [getattr(record, field).casefold() for field in EXPENSE_ORIGIN_FIELDS]
+def expense_origin(record):
+    """可跨录入入口比对的稳定原单行身份。"""
+    return tuple(getattr(record, field).casefold() for field in EXPENSE_ORIGIN_FIELDS)
 
 
-def _origin_filter(record):
-    return Q(**{f"{field}__iexact": getattr(record, field) for field in EXPENSE_ORIGIN_FIELDS})
+def expense_origin_filter(record, relation=""):
+    """按原单行查询，且保留金额用途及版本为独立属性。"""
+    return Q(**{f"{relation}{field}__iexact": getattr(record, field) for field in EXPENSE_ORIGIN_FIELDS})
 
 
 def _check_origin_alias(record):
     # 业务费用编号之外，还核对原单据稳定行，避免改名形成第二条费用链。
-    if ExpenseInput.objects.filter(_origin_filter(record), status_code=CONFIRMED).exclude(expense_key=record.expense_key).exists():
+    if ExpenseInput.objects.filter(expense_origin_filter(record), status_code=CONFIRMED).exclude(expense_key=record.expense_key).exists():
         raise ValidationError({"expense_input_id": "同一原始财务来源已使用其他费用编号，请先核对来源归属。"})
 
 
@@ -77,7 +79,7 @@ def _source(input_id, root):
     record = _get(_current_confirmed(ExpenseInput.objects.filter(expense_key=root.expense_key), "expense_key"),
                   "expense_input_id", pk=input_id, assignment_code=ExpenseInput.Assignment.SHARED)
     _check_origin_alias(root)
-    if _origin(root) != _origin(record):
+    if expense_origin(root) != expense_origin(record):
         _check_origin_alias(record)
     return record
 
@@ -154,7 +156,7 @@ def record_expense_allocation(*, expense_input_id, request_key, basis, shares,
             raise ValidationError({"request_key": "同一次分摊请求已经登记，内容不同。"})
         return existing
     source = _source(expense_input_id, root)
-    origin = _digest(_origin(root))
+    origin = _digest(expense_origin(root))
     if ExpenseAllocation.objects.filter(origin_digest=origin).exclude(expense_root=root).exists():
         raise ValidationError({"expense_input_id": "同一原始财务来源已有其他费用分摊。"})
     chain = ExpenseAllocation.objects.filter(expense_root=root)
@@ -260,6 +262,13 @@ def verify_current_expense_consumption(project_id, month, lines):
     """在费用首版锁内核对跨品牌当前月结采用额，替换本项目月的旧结果。"""
     used = {row["expense_input_id"]: row["used_amount"] for row in lines if row.get("expense_input_id") is not None}
     sources = ExpenseInput.objects.in_bulk(used)
+    finance_ids = {row["monthly_finance_input_id"] for row in lines if row.get("monthly_finance_input_id") is not None}
+    monthly = list(MonthlyFinanceInput.objects.filter(pk__in=finance_ids))
+    if used and any(
+        source.source_line_key.casefold() == "root" and (source.base_cost or source.sales_expense)
+        for source in monthly
+    ):
+        raise ExpenseBalanceConflict({"finance_input_id": "月度费用合计未逐行匹配原单时，不能与当前项目月的费用明细同时确认。"})
     newer = MonthResult.objects.filter(
         project_id=OuterRef("result__project_id"), period_month=OuterRef("result__period_month"),
         status_code=CONFIRMED, revision_no__gt=OuterRef("result__revision_no"),
@@ -267,9 +276,16 @@ def verify_current_expense_consumption(project_id, month, lines):
     other_results = MonthResultSource.objects.filter(result__status_code=CONFIRMED).exclude(
         result__project_id=project_id, result__period_month=month,
     ).filter(~Exists(newer))
+    for source in monthly:
+        if other_results.filter(
+            expense_origin_filter(source, "monthly_finance_input__") | expense_origin_filter(source, "expense_input__")
+        ).exists():
+            raise ExpenseBalanceConflict({"finance_input_id": "同一原始费用行已有其他当前月结采用，请先核对费用归属。"})
     for identifier, current_amount in used.items():
         source = sources[identifier]
         _check_origin_alias(source)
+        if other_results.filter(expense_origin_filter(source, "monthly_finance_input__")).exists():
+            raise ExpenseBalanceConflict({"expense_sources": "同一原始费用行已有其他当前月结采用月度财务来源。"})
         historical = list(other_results.filter(expense_input__expense_key=source.expense_key).values_list("used_amount", flat=True))
         amounts = [current_amount, *historical]
         if (

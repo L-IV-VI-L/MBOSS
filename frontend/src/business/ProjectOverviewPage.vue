@@ -1,20 +1,27 @@
 <script setup lang="ts">
 /** 经营看板展示月度项目结果及按实播业务日核对的主播、直播间数据。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
 import ProjectComparisonPanel from './ProjectComparisonPanel.vue'
+import ProjectGmvChart from './ProjectGmvChart.vue'
+import ProjectGmvSource, { type GmvSelection } from './ProjectGmvSource.vue'
+import { gmvStatus, type GmvValue } from './project-gmv'
 import { sourceReviewAffects, sourceReviewMessages, sourceReviewStatus, type MonthResultSourceReview, type ReviewField } from './month-result-source-review'
 import './records.css'
 
 const ProjectTargetGsvPanel = defineAsyncComponent(() => import('./ProjectTargetGsvPanel.vue'))
 const AllocationBalancesPanel = defineAsyncComponent(() => import('./AllocationBalancesPanel.vue'))
+const ProjectGmvTrend = defineAsyncComponent(() => import('./ProjectGmvTrend.vue'))
+const ProjectMonthResultSeries = defineAsyncComponent(() => import('./ProjectMonthResultSeries.vue'))
+const AgencyMonthResults = defineAsyncComponent(() => import('./AgencyMonthResults.vue'))
 
-interface OverviewRow extends MonthResultSourceReview {
+interface OverviewRow extends MonthResultSourceReview, GmvValue {
   id: number; project_name: string; project_code: string; department_name: string; health_code: string | null
   gsv: string | null; gsv_target: string | null; gsv_progress: string | null; metric_revision: number | null
   target_revision: number | null; result_revision: number | null; income: string | null; total_cost: string | null; profit: string | null
 }
-type OverviewMetricCode = 'gsv' | 'gsv_target' | 'income' | 'total_cost' | 'profit'
+type OverviewMetricCode = 'gmv' | 'gsv' | 'gsv_target' | 'income' | 'total_cost' | 'profit'
 interface OverviewMetric {
   total: string | null; confirmed_subtotal: string | null
   confirmed_count: number; missing_count: number; stale_count: number; zero_count: number
@@ -63,10 +70,12 @@ const data = ref<Overview>()
 const overviewDepartments = ref<Overview['departments']>([])
 const appliedOverviewQuery = ref('')
 const reviewRecord = ref<OverviewRow>()
+const gmvSelection = ref<GmvSelection>()
+const showGmvChart = ref(false)
 const error = ref('')
 const loading = ref(false)
 let queryVersion = 0
-const view = ref<'MONTH' | 'LIVE' | 'COMPARE' | 'TARGET' | 'BALANCES'>('MONTH')
+const view = ref<'MONTH' | 'LIVE' | 'COMPARE' | 'TARGET' | 'BALANCES' | 'GMV_TREND' | 'RESULT_SERIES' | 'AGENCY'>('MONTH')
 const analysisProject = ref<number>()
 const analysisStart = ref('')
 const analysisEnd = ref('')
@@ -105,6 +114,7 @@ const health: Record<string, { label: string; color: string }> = {
 }
 const columns = [
   { key: 'project', title: '品牌项目', width: 200 }, { key: 'health', title: '健康度', width: 100 },
+  { key: 'gmv', dataIndex: 'gmv', title: 'GMV（元）', width: 150, align: 'right' as const },
   { key: 'gsv', dataIndex: 'gsv', title: 'GSV（元）', width: 140, align: 'right' as const },
   { key: 'gsv_target', dataIndex: 'gsv_target', title: 'GSV 目标（元）', width: 140, align: 'right' as const },
   { key: 'progress', title: 'GSV 目标完成率', width: 128, align: 'right' as const },
@@ -116,7 +126,7 @@ const overviewReviewFields: Record<string, ReviewField | undefined> = {
   income: 'selected_income_amount', total_cost: 'total_cost', profit: 'profit_amount',
 }
 const overviewMetricLabels: Record<OverviewMetricCode, string> = {
-  gsv: 'GSV', gsv_target: 'GSV 目标', income: '确认收入', total_cost: '总成本', profit: '经营利润',
+  gmv: 'GMV', gsv: 'GSV', gsv_target: 'GSV 目标', income: '确认收入', total_cost: '总成本', profit: '经营利润',
 }
 const completionStatusLabels: Record<Exclude<CompletionStatus, 'COMPLETE'>, string> = {
   NO_ROWS: '所选范围暂无项目', CAPPED: '结果超过展示上限', TARGET_MISSING: '有品牌缺少确认目标',
@@ -131,6 +141,7 @@ const overviewQuery = computed(() => {
   return query.toString()
 })
 const activeOverview = computed(() => appliedOverviewQuery.value === overviewQuery.value ? data.value : undefined)
+const chartRows = computed(() => activeOverview.value?.items.map(row => ({ ...row, key: row.id, label: row.project_name })) ?? [])
 const overviewSummary = computed(() => activeOverview.value?.summary)
 const overviewCards = computed(() => {
   const summary = overviewSummary.value
@@ -149,6 +160,10 @@ const completionStatus = computed(() => completion.value && completion.value.sta
 function overviewNeedsReview(record: MonthResultSourceReview, column: string) {
   const field = overviewReviewFields[column]
   return !!field && sourceReviewAffects(record, field)
+}
+function openGmvSource(row: OverviewRow) {
+  if (!row.gmv_source) return
+  gmvSelection.value = { ...row, projectId: row.id, label: `${row.project_name} · ${month.value}` }
 }
 const analysisColumns = computed(() => [
   ...(order.value === 'HOURLY' ? [{ key: 'rank', dataIndex: 'rank', title: '位次', width: 76 }] : []),
@@ -174,9 +189,6 @@ const roomIssueLabels: Record<string, string> = {
 const sessionStatusLabels: Record<string, string> = {
   DRAFT: '待确认', INCOMPLETE: '待补齐', CONFIRMED: '已确认', VOID: '已作废',
 }
-const displayTime = new Intl.DateTimeFormat('zh-CN', {
-  dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai',
-})
 const visibleActivities = computed(() => detail.value?.activities.slice(
   (activityPage.value - 1) * detailPageSize, activityPage.value * detailPageSize,
 ))
@@ -195,7 +207,7 @@ function roomIssues(row: AnalysisRow): string[] {
 }
 
 function blockerTime(value: string | null): string {
-  return value ? displayTime.format(new Date(value)) : '待补齐'
+  return value ? formatDateTime(value) : '待补齐'
 }
 const visibleSources = computed(() => detail.value?.sources.slice(
   (sourcePage.value - 1) * detailPageSize, sourcePage.value * detailPageSize,
@@ -322,10 +334,13 @@ function closeDetail() {
   <div class="page-heading"><h1>经营看板</h1></div>
   <a-radio-group v-model:value="view" class="overview-views" aria-label="经营看板视图" button-style="solid">
     <a-radio-button value="MONTH">项目月度</a-radio-button>
+    <a-radio-button value="AGENCY">代运营汇总</a-radio-button>
+    <a-radio-button value="GMV_TREND">GMV 趋势</a-radio-button>
     <a-radio-button value="LIVE">实播分析</a-radio-button>
     <a-radio-button value="COMPARE">跨品牌对比</a-radio-button>
     <a-radio-button value="TARGET">分解目标核对</a-radio-button>
     <a-radio-button value="BALANCES">分摊余额核对</a-radio-button>
+    <a-radio-button value="RESULT_SERIES">收入与经营利润</a-radio-button>
   </a-radio-group>
   <template v-if="view === 'MONTH'">
   <a-alert v-if="error" class="business-alert" type="error" show-icon role="alert" :message="error" />
@@ -371,9 +386,12 @@ function closeDetail() {
     </div>
   </section>
   <section class="business-panel business-table" aria-label="已确认的项目经营数据">
+    <div v-if="activeOverview?.items.length" class="business-actions">
+      <a-button :aria-expanded="showGmvChart" @click="showGmvChart = !showGmvChart">{{ showGmvChart ? '收起品牌 GMV 图' : '查看品牌 GMV 图' }}</a-button>
+    </div>
     <p v-if="activeOverview && !activeOverview.items.length && !loading" class="muted">所选月份、部门和品牌暂无有效项目。</p>
     <a-table v-else-if="activeOverview || loading" row-key="id" :data-source="activeOverview?.items ?? []" :columns="columns" :loading="loading" :pagination="false"
-      :scroll="{ x: 1140 }" :locale="{ emptyText: '此月份和部门暂无项目' }">
+      :scroll="{ x: 1290 }" :locale="{ emptyText: '此月份和部门暂无项目' }">
       <template #bodyCell="{ column, record, text }">
         <template v-if="column.key === 'project'">
           <strong>{{ record.project_name }}</strong><br><span class="muted">{{ record.project_code }} · {{ record.department_name }}</span>
@@ -385,6 +403,10 @@ function closeDetail() {
           <a-tag v-if="health[record.health_code]" :color="health[record.health_code]?.color">{{ health[record.health_code]?.label }}</a-tag>
           <span v-else class="muted">未标记</span>
         </template>
+        <template v-else-if="column.key === 'gmv'">
+          <span :class="{ muted: record.gmv === null }">{{ record.gmv ?? gmvStatus[record.gmv_status as GmvValue['gmv_status']] }}</span>
+          <div v-if="record.gmv_source"><a-button type="link" size="small" @click="openGmvSource(record)">查看 GMV 来源</a-button></div>
+        </template>
         <span v-else-if="column.key === 'progress'">{{ record.gsv_progress === null ? '待确认' : record.gsv_progress + '%' }}</span>
         <span v-else-if="overviewNeedsReview(record, column.key)" class="muted">待复核</span>
         <template v-else>
@@ -394,6 +416,8 @@ function closeDetail() {
       </template>
     </a-table>
   </section>
+  <ProjectGmvChart v-if="showGmvChart && chartRows.length && !loading" title="本月各品牌 GMV" :items="chartRows" />
+  <ProjectGmvSource :selection="gmvSelection" @close="gmvSelection = undefined" />
   <a-modal v-if="reviewRecord" :open="true" title="月结采用来源待复核" :footer="null" :width="560"
     wrap-class-name="business-dialog" @cancel="reviewRecord = undefined">
     <p><strong>{{ reviewRecord.project_name }}</strong> · 月结 V{{ reviewRecord.result_revision }}</p>
@@ -405,11 +429,17 @@ function closeDetail() {
 
   <ProjectComparisonPanel v-else-if="view === 'COMPARE'" :default-month="month" :projects="projects ?? []"
     :projects-loading="projectsLoading" :projects-error="projectsError" @retry-projects="loadProjects" />
+  <ProjectGmvTrend v-else-if="view === 'GMV_TREND'" :default-month="month" :default-project="overviewProject"
+    :projects="overviewProjectOptions" />
 
   <ProjectTargetGsvPanel v-else-if="view === 'TARGET'" :default-month="month" :projects="projects ?? []"
     :projects-loading="projectsLoading" :projects-error="projectsError" @retry-projects="loadProjects" />
 
   <AllocationBalancesPanel v-else-if="view === 'BALANCES'" :default-month="month" />
+  <AgencyMonthResults v-else-if="view === 'AGENCY'" :default-month="month" :projects="overviewProjectOptions" :projects-loading="projectsLoading" />
+
+  <ProjectMonthResultSeries v-else-if="view === 'RESULT_SERIES'" :default-month="month" :projects="overviewProjectOptions"
+    :projects-loading="projectsLoading" :projects-error="projectsError" @retry-projects="loadProjects" />
 
   <template v-else>
     <a-alert v-if="projectsError || analysisError" class="business-alert" type="error" show-icon role="alert"
@@ -535,7 +565,7 @@ function closeDetail() {
           <ul v-else class="business-list analysis-evidence">
             <li v-for="item in visibleActivities" :key="item.participant_id ?? item.session_id">
               <strong>{{ item.business_date }} · {{ item.room_name }}</strong>
-              <div>{{ displayTime.format(new Date(item.start_at)) }} 至 {{ displayTime.format(new Date(item.end_at)) }}</div>
+              <div>{{ formatDateTime(item.start_at) }} 至 {{ formatDateTime(item.end_at) }}</div>
               <div class="muted">实播 #{{ item.session_id }} · {{ item.session_key }}<template v-if="item.participant_id"> · 参与 #{{ item.participant_id }}</template></div>
             </li>
           </ul>
@@ -548,7 +578,7 @@ function closeDetail() {
           <ul v-else class="business-list analysis-evidence">
             <li v-for="source in visibleSources" :key="source.attribution_id ?? source.metric_id">
               <strong>{{ sourceStatus[source.status] }}</strong><span v-if="source.amount !== null"> · {{ metric }} {{ source.amount }} 元</span>
-              <div>{{ displayTime.format(new Date(source.start_at)) }} 至 {{ displayTime.format(new Date(source.end_at)) }}</div>
+              <div>{{ formatDateTime(source.start_at) }} 至 {{ formatDateTime(source.end_at) }}</div>
               <div class="muted">实播 #{{ source.session_id }} · 经营区间 #{{ source.metric_id }} V{{ source.metric_revision }}<template v-if="source.attribution_id"> · 归因 #{{ source.attribution_id }} V{{ source.attribution_revision }}</template></div>
               <div class="muted" v-if="source.baseline_capture">基线读数 {{ sourceReference(source.baseline_capture) }}</div>
               <div class="muted">结束读数 {{ sourceReference(source.end_capture) }}</div>

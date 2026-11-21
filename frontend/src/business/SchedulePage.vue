@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 排班工作区统一处理计划、审核、发布快照和通知事实。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
 import ScheduleStaffingIssues, { type StaffingIssue, type StaffingParticipant } from './ScheduleStaffingIssues.vue'
@@ -157,14 +158,11 @@ const receiptAttempt = computed(() => {
   if (!notificationTarget.value || !notificationDraft.status) return undefined
   return notificationTarget.value.attempt_count + (notificationDraft.status === 'SUPERSEDED' ? 0 : 1)
 })
-const displayedTimes = (text: string) => text.slice(0, 16).replace('T', ' ')
 const shiftLabel = (item: Shift) => `${item.business_date} · ${item.shift_code} 班 · ${item.room_name}`
-const localClock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai' })
-const releaseTime = (text: string) => localClock.format(new Date(text))
 const popupContainer = (trigger: HTMLElement) => trigger.closest<HTMLElement>('.ant-modal-content') ?? document.body
 const releaseOptions = computed(() => schedule.value?.release_history.map(item => ({
   value: item.id,
-  label: `V${item.revision_no} · ${item.is_current ? '当前' : '历史'} · ${item.date_from} 至 ${item.date_to} · ${releaseTime(item.published_at)}`,
+  label: `V${item.revision_no} · ${item.is_current ? '当前' : '历史'} · ${item.date_from} 至 ${item.date_to} · ${formatDateTime(item.published_at)}`,
 })))
 
 watch(() => JSON.stringify([shift.roomId, shift.templateId, shift.code, shift.businessDate, shift.start, shift.end, shift.people]), () => {
@@ -507,7 +505,7 @@ async function submit() {
       <a-table row-key="id" :columns="columns" :data-source="schedule?.items ?? []" :loading="loading" :pagination="false" :scroll="{ x: 960 }" :locale="{ emptyText: '当前日期范围没有班次' }">
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'date'">{{ record.business_date }} · {{ record.shift_code }} 班</template>
-          <template v-else-if="column.key === 'times'">{{ displayedTimes(record.start) }}<br>{{ displayedTimes(record.end) }}</template>
+          <template v-else-if="column.key === 'times'">{{ formatDateTime(record.start) }}<br>{{ formatDateTime(record.end) }}</template>
           <template v-else-if="column.key === 'people'">
             {{ record.participants.map((item: ShiftPerson) => `${item.employee_name} · ${item.role_name}`).join('、') }}
             <div v-if="record.staffing_review?.issues.length" class="staffing-row">
@@ -554,11 +552,11 @@ async function submit() {
             <li v-for="row in releaseDetails.published_shifts" :key="row.id">
               <strong>{{ row.business_date }} · {{ row.shift_code }} 班 · {{ row.room_name }}</strong>
               <a-tag class="snapshot-tag">{{ statuses[row.status_code] }} · 班次 V{{ row.revision_no }}</a-tag>
-              <div>{{ releaseTime(row.start_at) }} 至 {{ releaseTime(row.end_at) }}</div>
+              <div>{{ formatDateTime(row.start_at) }} 至 {{ formatDateTime(row.end_at) }}</div>
               <div class="muted">{{ row.people.map(person => `${person.name} · ${person.role_name}`).join('、') }}</div>
               <details v-if="row.staffing_review" class="staffing-snapshot">
                 <summary>{{ row.staffing_review.mode === 'RECONFIRMED' ? '发布时人员复核' : '发布时人员来源' }}</summary>
-                <div class="muted">{{ releaseTime(row.staffing_review.reviewed_at) }}</div>
+                <div class="muted">{{ formatDateTime(row.staffing_review.reviewed_at) }}</div>
                 <p v-if="row.staffing_review.reason" class="staffing-reason">{{ row.staffing_review.reason }}</p>
                 <ScheduleStaffingIssues :participants="row.staffing_review.participants" />
               </details>
@@ -573,7 +571,7 @@ async function submit() {
               <strong>{{ triggers.find(item => item.value === record.trigger_code)?.label }}</strong><br>
               <span>{{ record.recipient_key }}</span><br><span class="muted">{{ record.channel_code }}</span>
             </template>
-            <span v-else-if="column.key === 'planned'">{{ releaseTime(record.scheduled_at) }}</span>
+            <span v-else-if="column.key === 'planned'">{{ formatDateTime(record.scheduled_at) }}</span>
             <template v-else-if="column.key === 'status'">
               <a-tag :color="notificationStatuses[record.status_code as NotificationStatus].color">
                 {{ notificationStatuses[record.status_code as NotificationStatus].label }}
@@ -581,7 +579,7 @@ async function submit() {
               <span class="muted">已尝试 {{ record.attempt_count }} 次</span>
             </template>
             <template v-else-if="column.key === 'evidence'">
-              <div v-if="record.sent_at">发送于 {{ releaseTime(record.sent_at) }}</div>
+              <div v-if="record.sent_at">发送于 {{ formatDateTime(record.sent_at) }}</div>
               <div v-if="record.external_message_key" class="muted">回执 {{ record.external_message_key }}</div>
               <span v-if="record.last_error" class="muted">最近失败 {{ record.last_error }}</span>
               <span v-if="!record.sent_at && !record.last_error" class="muted">—</span>
@@ -723,7 +721,7 @@ async function submit() {
                 <a-tag v-else-if="needsStaffingReview(item)" color="warning">人员变动待复核</a-tag>
                 <a-tag v-else-if="reviewedShiftIds.includes(item.id)" color="success">人员复核已保存</a-tag>
               </div>
-              <p class="muted staffing-time">{{ displayedTimes(item.start) }} 至 {{ displayedTimes(item.end) }} · {{ statuses[item.status_code] }} V{{ item.revision_no }}</p>
+              <p class="muted staffing-time">{{ formatDateTime(item.start) }} 至 {{ formatDateTime(item.end) }} · {{ statuses[item.status_code] }} V{{ item.revision_no }}</p>
               <ScheduleStaffingIssues :issues="item.staffing_review?.issues" />
               <p v-if="staffingBlocks(item)" class="staffing-time">请从班次列表编辑或取消此班次。</p>
               <div v-if="needsStaffingReview(item) && releaseShiftIds.includes(item.id) && releaseStaffing[item.id]" class="staffing-source">

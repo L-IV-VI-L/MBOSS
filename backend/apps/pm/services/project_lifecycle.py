@@ -12,12 +12,13 @@ from django.utils import timezone
 from apps.hr.models import Employee
 from apps.org.models import Department
 from apps.pm.models import (
-    ConfirmationStatus, HealthCode, LiveRoom, LiveSession, MonthlyTarget, Project, ProjectMember, ProjectRoom,
+    ConfirmationStatus, HealthCode, LiveSession, MonthlyTarget, Project, ProjectMember, ProjectRoom,
     ProjectTerms, Shift,
 )
 from apps.pm.project_lifecycle_models import TargetBreakdown
+from apps.pm.services.business_days import active_live_sessions
 from apps.pm.services.operations import _get, _mark_confirmed, _project_lock, _required_text, _validate_times
-from apps.pm.services.projects import _fingerprint, _ids, _number
+from apps.pm.services.projects import _fingerprint, _ids, _number, lock_available_project_rooms
 
 
 CONFIRMED = ConfirmationStatus.CONFIRMED
@@ -78,7 +79,7 @@ def _current_version(project, expected_revision_no):
 def _append_version(project, current, effective_at, reason, actor_id, changes):
     if effective_at <= current.effective_from_at:
         raise ValidationError("新版本的生效时刻须晚于当前版本开始时刻。")
-    if LiveSession.objects.filter(project_version=current, actual_start_at__gte=effective_at).exclude(status_code=VOID).exists():
+    if active_live_sessions(LiveSession.objects.filter(project_version=current, actual_start_at__gte=effective_at)).exists():
         raise ValidationError("已有实播采用当前项目归属，请先核对变更生效时刻。")
     if Shift.objects.filter(project_version=current, planned_start_at__gte=effective_at).exclude(status_code=Shift.Status.CANCELLED).exists():
         raise ValidationError("已有排班采用当前项目归属，请先核对相关排班和变更时刻。")
@@ -151,7 +152,7 @@ def _cut_relation(row, cutoff, reason, actor_id, *, reason_field=None):
 
 
 def _crosses_cutoff(query, cutoff):
-    return query.exclude(status_code=VOID).filter(Q(actual_end_at__isnull=True) | Q(actual_end_at__gt=cutoff)).exists()
+    return active_live_sessions(query).filter(Q(actual_end_at__isnull=True) | Q(actual_end_at__gt=cutoff)).exists()
 
 
 def _cut_room(room, cutoff, reason, actor_id):
@@ -181,8 +182,10 @@ def replace_project_rooms(*, project_id, effective_on, room_ids, change_reason, 
     selected = set(_ids(room_ids, "直播间", 20))
     active = {row.room_id: row for row in _active(project.room_links, effective_on)}
     added = selected - active.keys()
-    if LiveRoom.objects.filter(pk__in=added, is_active=True).count() != len(added):
-        raise ValidationError("新增的直播间中有不可用记录。")
+    if added:
+        lock_available_project_rooms(
+            added, starts_on=effective_on, ends_before=_exclusive_end(project), project_id=project.pk,
+        )
     if added and project.room_links.filter(room_id__in=added, valid_from=effective_on).exists():
         raise ValidationError("同日已记录过该房间关联，请另选适用日期并核对原记录。")
     if project.room_links.filter(status_code=CONFIRMED, valid_from__gt=effective_on).exists():

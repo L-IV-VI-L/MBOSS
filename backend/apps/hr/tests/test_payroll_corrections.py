@@ -142,6 +142,27 @@ class PayrollCorrectionTests(TestCase):
         self.assertEqual(payroll_amounts(self.original)["gross_amount"], "6001.00")
         self.assertEqual(payroll_amounts(self.original)["net_amount"], "6001.00")
 
+    def test_empty_successor_keeps_frozen_supplement_adopted(self):
+        self._performance("500")
+        adjustment = confirm_payroll_adjustment(self._record().pk)
+        supplement = self._batch("DELTA-SUPPLEMENT", kind="SUPPLEMENT")
+        row = prepare_payroll(batch_id=supplement.pk, employment_id=self.job.pk, adjustment_ids=[adjustment.pk])
+        gross = confirm_payroll_gross(row.pk)
+        tax = record_tax_feedback(payroll_id=gross.pk, gross_fingerprint=gross.gross_fingerprint, tax_amount="0",
+                                  source=FeedbackSource("FINANCE", "unclosed-supplement-tax", "1"))
+        confirm_payroll_net(gross.pk, tax_input_id=tax.pk, social_input_id=self.social.pk,
+                            personal_social_amount="0", social_allocation_note="本次无社保扣款")
+        self._batch(supplement.batch_code, kind="SUPPLEMENT", supersedes_id=supplement.pk, change_reason="后继草稿")
+        self._performance("600")
+        review = review_performance_correction(self.line.pk)
+        self.assertTrue(review.waiting_for_payroll)
+        self.assertIsNone(review.pending)
+        with self.assertRaisesMessage(ValidationError, "完成该批次实发及封账"):
+            self._record()
+        other = self._batch("DELTA-REPEATED", kind="SUPPLEMENT")
+        with self.assertRaisesMessage(ValidationError, "调整事项已计入有效工资批次"):
+            prepare_payroll(batch_id=other.pk, employment_id=self.job.pk, adjustment_ids=[adjustment.pk])
+
     def test_latest_can_replace_unadopted_delta_and_zero_never_creates_one(self):
         self._performance("500")
         pending = self._record()

@@ -13,6 +13,7 @@ from apps.hr.payroll_models import PayrollAdjustment, PayrollLine
 from apps.hr.services.payroll import _amount, _batch, _date, _digest, _open, _seal, _text, payroll_line_amount
 from apps.hr.services.payroll_corrections import _original_lines
 from apps.hr.services.payroll_role_groups import RoleGroupError, current_frozen_role_group, frozen_role_scope
+from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.hr.services.performance_inputs import lock_performance_input_source_projects
 from kit import money
 
@@ -117,8 +118,8 @@ def _adjustments(line):
 
 def _adoptions(adjustments):
     used = PayrollLine.objects.filter(
-        adjustment__in=adjustments, payroll_record__gross_confirmed_at__isnull=False,
-    ).exclude(payroll_record__status_code=RecordStatus.VOID).exclude(payroll_record__batch__status_code=RecordStatus.VOID)
+        adjustment__in=adjustments, payroll_record_id__in=effective_payroll_records("gross"),
+    )
     indexed = {}
     for line in used.select_related("payroll_record__batch"):
         if line.adjustment_id in indexed:

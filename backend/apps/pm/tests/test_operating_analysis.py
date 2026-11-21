@@ -10,7 +10,7 @@ from django.utils import timezone
 from apps.hr.models import Employee
 from apps.org.models import Department
 from apps.pm.metrics_models import PerformanceAttribution
-from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectRoom, ProjectVersion
+from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, Project, ProjectRoom, ProjectVersion
 from apps.pm.services.metrics import (
     confirm_metric_capture, confirm_performance_attribution, confirm_session_metric,
     record_metric_capture, record_performance_attribution, record_session_metric,
@@ -134,6 +134,26 @@ class OperatingAnalysisTests(TestCase):
         by_gmv = self._report(dimension="HOST", metric_code="GMV", order_code="NAME")
         self.assertEqual(by_gmv["eligible_count"], 3)
         self.assertTrue(all(row["rank"] is None for row in by_gmv["items"]))
+
+    def test_host_analysis_excludes_replaced_participant_and_does_not_move_personal_source(self):
+        _, session, original = self._activity("P")
+        interval = self._interval(session, self._capture(session, "participation-room", gsv="75"))
+        personal = self._capture(session, "participation-personal", participant=original, gsv="40")
+        self._attribution(original, interval, personal)
+        employee = Employee.objects.create(full_name="实际主播")
+        replacement = LiveParticipant.objects.create(
+            session=session, employee=employee, role_code="HOST", participant_key=original.participant_key,
+            revision_no=2, supersedes=original, correction_reason="核对实际主播",
+            joined_at=original.joined_at, left_at=original.left_at,
+        )
+        self.assertEqual(self._report(dimension="HOST")["items"][0]["amount"], Decimal(40))
+        LiveParticipant.objects.filter(pk=replacement.pk).update(status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
+        self.assertIsNone(self._report(dimension="HOST", subject_id=original.employee_id))
+        detail = self._report(dimension="HOST", subject_id=employee.pk)
+        self.assertEqual(detail["activities"][0]["participant_id"], replacement.pk)
+        self.assertEqual(detail["sources"], [])
+        self.assertIsNone(detail["item"]["amount"])
+        self.assertEqual(self._report()["items"][0]["amount"], Decimal(75))
 
     def test_history_uses_confirmed_versions_and_shows_superseded_sources_until_recalculated(self):
         room, session, participant = self._activity("A")

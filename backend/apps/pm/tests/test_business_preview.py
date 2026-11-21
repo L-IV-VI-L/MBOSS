@@ -1,13 +1,15 @@
 """验证预览路由的隔离边界、CSRF 和请求输入。"""
 
+import re
 from datetime import date
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.conf import settings
-from django.test import Client, SimpleTestCase, override_settings
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 
-from apps.pm.tests.business_preview_urls import MAX_BODY_BYTES
+from apps.org.models import Department
+from apps.pm.tests.business_preview_urls import MAX_BODY_BYTES, MAX_ROWS
 
 
 PREVIEW_URLCONF = "apps.pm.tests.business_preview_urls"
@@ -124,3 +126,55 @@ class BusinessPreviewBoundaryTests(SimpleTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json(), {"id": 3, "department_id": 2, "code": "HOST", "name": "主播"})
         create.assert_called_once_with(department_id=2, code="HOST", name="主播")
+
+
+@override_settings(ROOT_URLCONF=PREVIEW_URLCONF, MBOSS_BUSINESS_PREVIEW=True)
+class DepartmentPreviewTests(TestCase):
+    path = "/api/preview/departments/"
+
+    def setUp(self):
+        database_name = settings.DATABASES["default"]["NAME"]
+        self.enterContext(patch(f"{PREVIEW_URLCONF}.PREVIEW_DATABASE", re.compile(re.escape(database_name))))
+        self.client = Client(enforce_csrf_checks=True)
+        self.token = self.client.get("/api/core/auth/csrf/").json()["csrf_token"]
+
+    def _post(self, data):
+        return self.client.post(self.path, data, content_type="application/json", HTTP_X_CSRFTOKEN=self.token)
+
+    def test_records_department_hierarchy_and_lists_inactive_entries(self):
+        parent = self._post({"code": "HQ", "name": " 总部 "})
+        self.assertEqual(parent.status_code, 201)
+        self.assertEqual(parent.json(), {
+            "id": parent.json()["id"], "code": "HQ", "name": "总部", "parent_id": None,
+            "is_active": True, "sort_order": 0,
+        })
+        child = self._post({
+            "code": "OPS", "name": "运营部", "parent_id": parent.json()["id"],
+            "sort_order": 2147483647, "is_active": False,
+        })
+        self.assertEqual(child.status_code, 201)
+        self.assertEqual(child.json(), {
+            "id": child.json()["id"], "code": "OPS", "name": "运营部", "parent_id": parent.json()["id"],
+            "is_active": False, "sort_order": 2147483647,
+        })
+        self.assertEqual(self.client.get(self.path).json(), {"departments": [parent.json(), child.json()]})
+        choices = self.client.get("/api/preview/options/").json()["departments"]
+        self.assertEqual(choices, [{"id": parent.json()["id"], "code": "HQ", "name": "总部"}])
+
+    def test_department_list_does_not_omit_entries_after_option_limit(self):
+        Department.objects.bulk_create([
+            Department(code=f"D{number}", name="部门") for number in range(MAX_ROWS + 1)
+        ])
+        departments = self.client.get(self.path).json()["departments"]
+        self.assertEqual(len(departments), MAX_ROWS + 1)
+
+    def test_rejects_invalid_parent_sort_order_and_inactive_flag(self):
+        for fields in (
+            {"parent_id": 0}, {"parent_id": 1}, {"parent_id": "1"}, {"parent_id": True},
+            {"sort_order": -1}, {"sort_order": True}, {"sort_order": "0"}, {"sort_order": 2147483648},
+            {"is_active": 0}, {"is_active": "false"},
+        ):
+            with self.subTest(fields=fields):
+                response = self._post({"code": "INVALID", "name": "无效部门", **fields})
+                self.assertEqual(response.status_code, 400)
+        self.assertFalse(Department.objects.exists())

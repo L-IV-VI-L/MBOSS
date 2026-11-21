@@ -11,8 +11,10 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef, Q
 
-from apps.hr.employee_cost_models import EmployeeMonthCost
+from apps.hr.employee_cost_models import EmployeeMonthCost, EmployeeMonthCostLine
 from apps.hr.models import Employee
+from apps.hr.payroll_input_models import SocialInput
+from apps.hr.payroll_models import PayrollRecord
 from apps.hr.services.employee_costs import get_employee_month_cost_handoff
 from apps.hr.services.payroll_crypto import open_payroll_payload, seal_payroll_payload
 from apps.org.models import Department
@@ -72,9 +74,8 @@ def _latest_cost(cost, month, department_id):
         raise ValidationError("成本归属月或币种与分摊批次不一致。")
     if department_id is not None and cost.department_id != department_id:
         raise ValidationError("部门分摊须采用该部门已确认的人员成本归属。")
-    if EmployeeMonthCost.objects.filter(employee_id=cost.employee_id, period_month=month,
-                                        status_code=CONFIRMED, revision_no__gt=cost.revision_no).exists():
-        raise ValidationError("人员成本已有新的确认版本，请刷新分摊来源。")
+    if EmployeeMonthCost.objects.filter(pk=cost.pk).filter(_employee_cost_needs_review()).exists():
+        raise ValidationError("人员成本已有新的确认版本，或采用的工资、社保来源已更正，请刷新分摊来源。")
     return _number(summary.cost_amount, "人员成本", 18, 2)
 
 
@@ -166,11 +167,13 @@ def _member_facts(cost, basis, start, end):
 
 
 def _live_facts(cost, basis, start, end):
-    rows = _bounded_facts(LiveParticipant.objects.filter(
+    from apps.pm.services.live_fact_versions import with_current_live_participants
+
+    rows = _bounded_facts(with_current_live_participants(LiveParticipant.objects.filter(
         employee_id=cost.employee_id, status_code=CONFIRMED, role_code="HOST", left_at__isnull=False,
         session__status_code=CONFIRMED, session__business_date__range=(start, end),
         session__project_room__project_id__in=basis["project_ids"],
-    ).select_related("session__project_room").order_by("session__project_room__project_id", "joined_at", "pk"))
+    )).select_related("session__project_room").order_by("session__project_room__project_id", "joined_at", "pk"))
     windows = []
     weights = {}
     for project_id, group in groupby(rows, key=lambda row: row.session.project_room.project_id):
@@ -503,14 +506,29 @@ def labor_batch_needs_review(relation=""):
     return ~Q(**{f"{relation}status_code": CONFIRMED}) | Exists(newer)
 
 
-def labor_cost_needs_review(relation=""):
-    """核对实际采用的人员成本版本，按员工和成本月识别确认更正。"""
-    cost = f"{relation}employee_month_cost"
+def _employee_cost_needs_review(relation=""):
+    """同时核对员工成本版本及其冻结的工资、社保来源。"""
+    from apps.hr.services.payroll_versions import effective_payroll_records
+
     newer = EmployeeMonthCost.objects.filter(
-        employee_id=OuterRef(f"{cost}__employee_id"), period_month=OuterRef(f"{cost}__period_month"),
-        status_code=CONFIRMED, revision_no__gt=OuterRef(f"{cost}__revision_no"),
+        employee_id=OuterRef(f"{relation}employee_id"), period_month=OuterRef(f"{relation}period_month"),
+        status_code=CONFIRMED, revision_no__gt=OuterRef(f"{relation}revision_no"),
     )
-    return ~Q(**{f"{cost}__status_code": CONFIRMED}) | Exists(newer)
+    gross = effective_payroll_records("gross", PayrollRecord.objects.filter(pk=OuterRef("payroll_record_id")))
+    newer_social = SocialInput.objects.filter(
+        employee_id=OuterRef("social_input__employee_id"), period_month=OuterRef("social_input__period_month"),
+        revision_no__gt=OuterRef("social_input__revision_no"), status_code=CONFIRMED,
+    )
+    invalid_lines = EmployeeMonthCostLine.objects.filter(employee_month_cost_id=OuterRef(f"{relation}pk")).filter(
+        (Q(payroll_record_id__isnull=False) & ~Exists(gross))
+        | (Q(social_input_id__isnull=False) & (~Q(social_input__status_code=CONFIRMED) | Exists(newer_social))),
+    )
+    return ~Q(**{f"{relation}status_code": CONFIRMED}) | Exists(newer) | Exists(invalid_lines)
+
+
+def labor_cost_needs_review(relation=""):
+    """核对分摊采用的人员成本及工资、社保血缘。"""
+    return _employee_cost_needs_review(f"{relation}employee_month_cost__")
 
 
 def _project_allocation_lines(project_id):
@@ -533,5 +551,5 @@ def get_confirmed_project_allocations(*, batch_id, project_id, period_month):
     shares = _project_allocation_lines(project_id).filter(source__batch=batch)
     # 同批其他品牌的成本来源与本项目采用额无关，确认整批时仍核对所有来源。
     if shares.filter(labor_cost_needs_review("source__")).exists():
-        raise ValidationError("该分摊所用人员成本已有更新确认版本。")
+        raise ValidationError("该分摊所用人员成本已有更新确认版本，或采用的工资、社保来源已更正。")
     return tuple(shares.order_by("source_id", "line_no"))

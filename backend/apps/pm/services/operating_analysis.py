@@ -11,6 +11,7 @@ from django.db.models import Exists, OuterRef, Q
 from apps.pm.metrics_models import MetricCapture, PerformanceAttribution, SessionMetric
 from apps.pm.models import ConfirmationStatus, LiveParticipant, LiveSession, Project
 from apps.pm.services.business_days import scoped_live_sessions
+from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
 from kit.money import div, sum_money
 
 
@@ -151,9 +152,9 @@ def _room_activities(project, first, last, subject_id):
 
 def _host_activities(sessions, subject_id):
     groups = {}
-    participants = LiveParticipant.objects.filter(
-        session__in=sessions, status_code=CONFIRMED, role_code="HOST", left_at__isnull=False,
-    )
+    participants = with_current_live_participants(LiveParticipant.objects.filter(
+        session__in=sessions, role_code="HOST", left_at__isnull=False,
+    ))
     if subject_id is not None:
         participants = participants.filter(employee_id=subject_id)
     rows = _bounded(participants.select_related("employee", "session__project_room__room").order_by("pk"))
@@ -289,10 +290,10 @@ def get_operating_analysis(*, project_id, start_on, end_on, dimension, metric_co
     if dimension == "ROOM":
         groups = _room_activities(project, start_on, end_on, subject_id)
     else:
-        sessions = LiveSession.objects.filter(
-            project_room__project=project, status_code=CONFIRMED, actual_end_at__isnull=False,
+        sessions = with_current_live_sessions(LiveSession.objects.filter(
+            project_room__project=project, actual_end_at__isnull=False,
             business_date__range=(start_on, end_on),
-        )
+        ))
         groups = _host_activities(sessions, subject_id)
     if subject_id is not None and subject_id not in groups:
         return None

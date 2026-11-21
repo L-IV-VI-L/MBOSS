@@ -78,21 +78,26 @@ def _version_label(row, fields):
 
 def _source_options(metrics, targets, *, needs_monthly_rollup):
     choices = []
-    requires_review = False
+    no_live_review = live_fact_review = False
     for row in metrics[:MAX_ROWS]:
         values = [("GSV", row.final_gsv)]
-        if row.no_live_invalidated_at is None:
+        no_live_invalid = row.no_live_invalidated_at is not None
+        live_fact_invalid = row.live_fact_invalidated_at is not None
+        invalidated = no_live_invalid or live_fact_invalid
+        if not invalidated:
             values.extend((("GMV", row.total_gmv), ("消耗", row.total_ad_spend)))
         elif needs_monthly_rollup:
-            requires_review = True
+            no_live_review |= no_live_invalid
+            live_fact_review |= live_fact_invalid
             continue
         label = _version_label(row, values)
-        if row.no_live_invalidated_at is not None:
+        if invalidated:
             label += " · GMV、消耗待复核"
         choices.append({"id": row.pk, "label": label})
     return {
         "monthly_metrics": choices,
-        "monthly_metric_requires_no_live_review": requires_review,
+        "monthly_metric_requires_no_live_review": no_live_review,
+        "monthly_metric_requires_live_fact_review": live_fact_review,
         "targets": [{"id": row.pk, "label": _version_label(row, (
             ("GSV", row.target_gsv), ("结款", row.target_settlement), ("ROI", row.target_roi),
         ))} for row in targets[:MAX_ROWS]],
@@ -119,7 +124,8 @@ def options(request):
     employees = Employee.objects.order_by("full_name", "id")[:MAX_ROWS]
     context = {"employees": [{"id": row.pk, "label": row.full_name} for row in employees], "employments": [],
                "bindings": [], "members": [], "attributions": [], "managed_projects": [], "monthly_metrics": [], "targets": [],
-               "settlement_feedbacks": [], "monthly_metric_requires_no_live_review": False}
+               "settlement_feedbacks": [], "monthly_metric_requires_no_live_review": False,
+               "monthly_metric_requires_live_fact_review": False}
     if employee_id is None:
         return JsonResponse(context)
 
@@ -228,6 +234,7 @@ def _selected_sources(record):
     attribution_ids = set(record.request_snapshot.get("attribution_ids", ()))
     metric_ids, target_ids = {record.monthly_metric_id}, {record.target_id}
     rollup_metric_ids, settlement_ids = set(), {record.request_snapshot.get("settlement_feedback_id")}
+    personal_ad_spend = False
     for line in record.sources.all():
         attribution_ids.add(line.attribution_id)
         metric_ids.add(line.monthly_metric_id)
@@ -235,6 +242,12 @@ def _selected_sources(record):
         settlement_ids.add(line.settlement_feedback_id)
         if line.source_kind_code == PerformanceInputSource.Kind.PROJECT_METRIC and line.metric_code in NO_LIVE_DEPENDENT_METRICS:
             rollup_metric_ids.add(line.monthly_metric_id)
+        if line.source_kind_code == PerformanceInputSource.Kind.ATTRIBUTION and line.metric_code == "personal_ad_spend":
+            personal_ad_spend = True
+    direct_metrics = set(record.extra_source_manifest or {}) & set(NO_LIVE_DEPENDENT_METRICS)
+    if record.monthly_metric_id is not None and (direct_metrics or (record.ad_spend_amount is not None and not personal_ad_spend)):
+        rollup_metric_ids.add(record.monthly_metric_id)
+    adopted_rollup_ids = rollup_metric_ids.copy()
     if record.member_plan_id:
         managed = record.member_plan.scope_code == MemberPlan.Scope.MANAGED_PROJECTS
         definitions = {item["code"]: (None, item["unit_code"]) for item in record.member_plan.plan_version.input_schema}
@@ -257,15 +270,22 @@ def _selected_sources(record):
                 rollup_metric_ids.update((record.monthly_metric_id, request.get("monthly_metric_id")))
             if uses_target:
                 target_ids.add(request.get("target_id"))
-    return tuple(ids - {None} for ids in (attribution_ids, metric_ids, target_ids, rollup_metric_ids, settlement_ids))
+    return tuple(ids - {None} for ids in (attribution_ids, metric_ids, target_ids, rollup_metric_ids, adopted_rollup_ids, settlement_ids))
 
 
 def _stale_sources(selected):
-    attributions, metrics, targets, rollup_metrics, settlements = selected
-    invalidated = MonthlyMetric.objects.filter(pk__in=rollup_metrics, no_live_invalidated_at__isnull=False)
+    attributions, metrics, targets, rollup_metrics, adopted_rollups, settlements = selected
+    invalidated = MonthlyMetric.objects.filter(pk__in=rollup_metrics).filter(
+        Q(no_live_invalidated_at__isnull=False) | Q(live_fact_invalidated_at__isnull=False),
+    ).values_list("pk", "no_live_invalidated_at", "live_fact_invalidated_at")
+    no_live, live_fact = set(), set()
+    for metric_id, no_live_at, live_fact_at in invalidated:
+        if no_live_at is not None:
+            no_live.add(metric_id)
+        if live_fact_at is not None and metric_id in adopted_rollups:
+            live_fact.add(metric_id)
     return (_stale_selected_attributions(attributions), stale_month_source_ids(MonthlyMetric, metrics),
-            stale_month_source_ids(MonthlyTarget, targets), set(invalidated.values_list("pk", flat=True)),
-            stale_settlement_feedback_ids(settlements))
+            stale_month_source_ids(MonthlyTarget, targets), no_live, live_fact, stale_settlement_feedback_ids(settlements))
 
 
 def _payload(record, *, selected=None, stale=None):
@@ -273,7 +293,7 @@ def _payload(record, *, selected=None, stale=None):
     selected = _selected_sources(record) if selected is None else selected
     if stale is None:
         stale = _stale_sources(selected)
-    stale_attributions, stale_metrics, stale_targets, invalidated, stale_settlements = (
+    stale_attributions, stale_metrics, stale_targets, no_live, live_fact, stale_settlements = (
         known & past for known, past in zip(selected, stale, strict=True)
     )
     sources = [_source_payload(line) for line in record.sources.all()]
@@ -297,8 +317,9 @@ def _payload(record, *, selected=None, stale=None):
         "settlement_amount": _decimal_text(record.settlement_amount), "stale_settlement_feedback_ids": sorted(stale_settlements),
         "attribution_ids": request.get("attribution_ids", []), "managed_projects": request.get("managed_projects", []),
         "stale_attribution_ids": sorted(stale_attributions),
-        "stale_monthly_metric_ids": sorted(stale_metrics | invalidated), "stale_target_ids": sorted(stale_targets),
-        "no_live_invalidated_monthly_metric_ids": sorted(invalidated),
+        "stale_monthly_metric_ids": sorted(stale_metrics | no_live | live_fact), "stale_target_ids": sorted(stale_targets),
+        "no_live_invalidated_monthly_metric_ids": sorted(no_live),
+        "live_fact_invalidated_monthly_metric_ids": sorted(live_fact),
         "personal_gmv": _decimal_text(record.personal_gmv), "personal_gsv": _decimal_text(record.personal_gsv),
         "ad_spend_amount": _decimal_text(record.ad_spend_amount), "target_amount": _decimal_text(record.target_amount),
         "extra_values": record.extra_values, "sources": sources,
@@ -341,7 +362,7 @@ def inputs(request):
             "managed_project_member__project", "attribution", "monthly_metric", "target", "settlement_feedback__project",
         )
         rows = list(rows.prefetch_related(Prefetch("sources", queryset=source_rows)).order_by("-id")[:MAX_ROWS])
-        all_selected = [set(), set(), set(), set(), set()]
+        all_selected = [set(), set(), set(), set(), set(), set()]
         selected_by_id = {}
         for row in rows:
             selected = _selected_sources(row)

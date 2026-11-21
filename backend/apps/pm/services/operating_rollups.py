@@ -7,12 +7,14 @@ from decimal import localcontext
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.pm.metrics_models import SessionMetric
-from apps.pm.models import ConfirmationStatus
+from apps.pm.models import ConfirmationStatus, LiveSession, MonthlyMetric
 from apps.pm.services.business_days import (
     business_day_review_snapshot, latest_business_day_reviews, scoped_live_sessions, unassigned_sessions_by_day,
 )
+from apps.pm.services.live_fact_versions import with_current_live_sessions
 from apps.pm.services.metrics import _digest, with_current_session_metric
 from apps.pm.services.operating_analysis import _intervals
 from apps.pm.services.operations import (
@@ -180,6 +182,33 @@ def _gsv_options(rows):
     ).order_by("-revision_no")
 
 
+def _adopted_session_ids(row):
+    return {session["session_id"] for day in row.input_manifest.get("rollup", {}).get("days", [])
+            for session in day.get("sessions", [])}
+
+
+def stale_rollup_session_ids(rows):
+    """定位月报实际采用的失效场次版本，保留历史清单及独立确认的 GSV。"""
+    adopted_by_monthly_metric = {row.pk: _adopted_session_ids(row) for row in rows if row.source_system_code == SOURCE_SYSTEM}
+    adopted_ids = set().union(*adopted_by_monthly_metric.values())
+    current_ids = set(with_current_live_sessions(LiveSession.objects.filter(pk__in=adopted_ids)).values_list("pk", flat=True))
+    return {metric_id: sorted(adopted - current_ids) for metric_id, adopted in adopted_by_monthly_metric.items()}
+
+
+def invalidate_rollups_for_live_session(session):
+    """在更正确认的项目锁内，标记实际采用原场次版本的汇总。"""
+    if session.business_date is None:
+        return
+    rows = MonthlyMetric.objects.filter(
+        project_id=session.project_room.project_id, period_month=session.business_date.replace(day=1),
+        source_system_code=SOURCE_SYSTEM, live_fact_invalidated_at__isnull=True,
+    )
+    affected = [row.pk for row in rows.only("pk", "input_manifest").iterator(chunk_size=200)
+                if session.pk in _adopted_session_ids(row)]
+    if affected:
+        rows.filter(pk__in=affected).update(live_fact_invalidated_at=timezone.now())
+
+
 def _gsv_reference(row):
     return {
         "id": row.pk, "revision_no": row.revision_no, "final_gsv": format(row.final_gsv, ".6f"),
@@ -227,9 +256,12 @@ def get_monthly_operating_rollup(*, project_id, period_month):
     rows = project.monthly_metrics.filter(period_month=period_month)
     current = _current_metric(rows)
     options = [_gsv_reference(row) for row in _gsv_options(rows) if row.gsv_confirmation_note.strip()]
+    stale_session_ids = stale_rollup_session_ids([current]).get(current.pk, []) if current else []
     return {
         **rollup, "rollup_token": _rollup_token(rollup, current), "gsv_options": options,
         "current_monthly_metric_id": current.pk if current else None,
+        "current_rollup_requires_live_review": bool(current and (current.live_fact_invalidated_at or stale_session_ids)),
+        "stale_live_session_ids": stale_session_ids,
         "current_gsv_requires_review": bool(current and current.final_gsv is not None
                                            and not (current.gsv_confirmation_note or "").strip()),
     }
@@ -273,6 +305,8 @@ def verify_monthly_operating_rollup(project, metric, current):
     """在确认项目锁内验证草稿的来源、采用数值及版本仍然一致。"""
     if metric.no_live_invalidated_at is not None:
         raise ValidationError({"metric_id": "采用的无实播结论已经失效，请重新查询并登记汇总。"})
+    if metric.live_fact_invalidated_at is not None or stale_rollup_session_ids([metric]).get(metric.pk):
+        raise ValidationError({"metric_id": "采用的实播场次已有确认更正，请重新查询并登记汇总。"})
     manifest = metric.input_manifest
     arguments = manifest.get("request")
     if manifest.get("origin") != SOURCE_SYSTEM or not isinstance(arguments, dict):

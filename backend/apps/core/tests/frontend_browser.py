@@ -9,6 +9,7 @@ import secrets
 import socket
 import subprocess
 import time
+from datetime import date
 from urllib.request import urlopen
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,6 +19,7 @@ from django.test import LiveServerTestCase, override_settings
 
 from apps.core.models import User
 from apps.org.models import Department
+from apps.pm.models import Client as BrandClient, Project
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations, set_delegation
 from apps.rbac.services.catalog import set_module_enabled, synchronize_catalog
 from apps.rbac.services.registry import get_catalog
@@ -38,11 +40,28 @@ class FrontendBrowserTests(LiveServerTestCase):
         node = root / '.tools/node-v24.22.2-win-x64/node.exe'
         self.assertTrue(node.is_file())
         catalog = get_catalog()
-        synchronize_catalog(catalog)
         root_password, user_password, new_password = [secrets.token_urlsafe(24) + 'Aa1!' for _ in range(3)]
         admin = User.objects.create_superuser('browser_admin', root_password, display_name='联验管理员', must_change_password=False)
+        # 真实工作台目录发布后，系统维护角色给超级账号授予已上线业务。
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        hr_reader_password = secrets.token_urlsafe(24) + 'Aa1!'
+        User.objects.create_user('browser_hr_reader', hr_reader_password, display_name='人力只读联验', must_change_password=False)
+        reader_role = create_role(actor=admin, catalog=catalog, code='browser_hr_reader', name='部门只读联验')
+        replace_authorizations(actor=admin, catalog=catalog, role_id=reader_role.pk, menus=('hr.department.menu.manage',),
+                               grants=(GrantRule('hr.department.action.view', 'ALL', fields=(
+                                   FieldRule('hr.department.field.code', 'PLAIN'), FieldRule('hr.department.field.name', 'PLAIN'),
+                               )),))
+        mixed_role = create_role(actor=admin, catalog=catalog, code='browser_mixed_read', name='项目财务联合查询')
+        replace_authorizations(actor=admin, catalog=catalog, role_id=mixed_role.pk,
+                               menus=('pm.project.menu.manage', 'finance.receivable.menu.list'), grants=())
         User.objects.create_user('browser_member', user_password, display_name='联验成员', must_change_password=True)
         department = Department.objects.create(code='browser_team', name='联验部门')
+        month = date(2026, 6, 1)
+        brand = BrandClient.objects.create(client_code='EDGE-C', code_month=month, sequence_no=1, name='联验品牌',
+                                          create_request_key='edge-client', create_request_fingerprint='a' * 64)
+        Project.objects.create(client=brand, department=department, project_code='EDGE-P', code_month=month,
+                               sequence_no=1, name='联验应收项目', starts_on=month, create_request_key='edge-project',
+                               create_request_fingerprint='b' * 64)
         set_module_enabled('rbac', True, actor=admin, catalog=catalog)
         # 超级身份不绕过 infra 资源授权；演示账号也必须显式分配受保护能力。
         set_module_enabled('infra', True, actor=admin, catalog=catalog)
@@ -88,6 +107,7 @@ class FrontendBrowserTests(LiveServerTestCase):
             'PATH': str(node.parent) + os.pathsep + environment.get('PATH', ''),
             'MBOSS_API_TARGET': self.live_server_url,
             'MBOSS_E2E_ADMIN_PASSWORD': root_password,
+            'MBOSS_E2E_HR_READER_PASSWORD': hr_reader_password,
             'MBOSS_E2E_MEMBER_PASSWORD': user_password,
             'MBOSS_E2E_NEW_PASSWORD': new_password,
             'MBOSS_E2E_DELEGATE_PASSWORD': delegate_password,

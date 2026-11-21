@@ -1,0 +1,201 @@
+"""正式人事台账动作，复用用工区间、岗位主档及工资版本服务。"""
+from datetime import date
+
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError
+from django.db.models import F, Q
+from django.utils import timezone
+
+from apps.org.models import Department
+from apps.rbac.api.business import positive_id, related
+from apps.rbac.api.row_commands import RowCommand
+from apps.rbac.services.declarations import Ownership
+from .models import Assignment, Position, RecordStatus
+from .payroll_models import PayrollRecord
+from .services.employee_profiles import update_employee_profile
+from .services.employment import AssignmentDetails, leave_employment, regularize_employment, rehire_employee, transfer_assignment
+from .services.payroll import FeedbackSource, record_payroll_adjustment
+from .services.payroll_versions import effective_payroll_records
+from .workbench_specs import CATALOG_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
+
+
+def business_date(value):
+    """表单使用 YYYY-MM-DD；拒绝时间串或隐式月份补全。"""
+    try:
+        result = date.fromisoformat(value)
+    except (ValueError, TypeError) as exc:
+        raise ValidationError("请选择有效的业务日期。") from exc
+    if result.isoformat() != value:
+        raise ValidationError("请选择有效的业务日期。")
+    return result
+
+
+def referenced(row):
+    """包括隐式反向关系，避免外键 SET_NULL 或 CASCADE 破坏主档历史。"""
+    if isinstance(row, Position) and row.last_employee_sequence:
+        return True
+    return any(
+        rel.related_model._base_manager.filter(**{rel.field.attname: row.pk}).exists()
+        for rel in row._meta.get_fields(include_hidden=True)
+        if rel.auto_created and not rel.concrete and (rel.one_to_many or rel.one_to_one)
+    )
+
+
+def catalog_available(context, resource, row, action):
+    # 部门树和启停会改变其他账号的数据范围，继续遵守组织控制面的超管限制。
+    if isinstance(row, Department) and action != "edit" and not context.current_user().is_superuser:
+        return False
+    if action in {"enable", "disable"}:
+        states = context.read_fields(resource, "view", row)
+        return states.get("is_active") == "PLAIN" and row.is_active == (action == "disable")
+    return True
+
+
+class CatalogCommand(RowCommand):
+    specs = CATALOG_ACTIONS
+    model = Position
+
+    def get_queryset(self):
+        return self.model.objects.all()
+
+    def allowed(self, context, row, action):
+        return catalog_available(context, self.resource_code, row, action)
+
+    def apply(self, context, row, data):
+        if self.action == "delete":
+            if referenced(row):
+                raise ValidationError("主档已有引用，请使用停用。")
+            try:
+                row.delete()
+            except IntegrityError as error:
+                raise ValidationError("主档已被引用。") from error
+            return row
+        if self.action == "edit":
+            if not isinstance(data["name"], str) or not data["name"].strip():
+                raise ValidationError("请填写名称。")
+            row.name = data["name"].strip()
+        elif self.action == "reparent":
+            context.require_write_fields(self.resource_code, self.action, row, ("parent_id",))
+            parent_id = data.get("parent_id")
+            row.parent = related(context, self.resource_code, Department.objects.filter(is_active=True),
+                                 pk=positive_id(parent_id)) if parent_id is not None else None
+        else:
+            row.is_active = self.action == "enable"
+        if isinstance(row, Position):
+            row.updated_by_id = context.current_user().pk
+        row.full_clean()
+        row.save()
+        return row
+
+
+class DepartmentCommand(CatalogCommand):
+    specs = DEPARTMENT_ACTIONS
+    model = Department
+
+
+def roster_rows(state):
+    """每次任用按当日有效任职或其实际离职日的最后一段归属授权。"""
+    day = timezone.localdate()
+    rows = Assignment.objects.select_related("employment__employee").filter(
+        status_code=RecordStatus.CONFIRMED, employment__status_code=RecordStatus.CONFIRMED,
+    )
+    if state == "current":
+        return rows.filter(valid_from__lte=day, employment__hired_on__lte=day).filter(
+            Q(valid_to__isnull=True) | Q(valid_to__gt=day)
+        ).filter(Q(employment__left_on__isnull=True) | Q(employment__left_on__gte=day))
+    if state == "left":
+        return rows.filter(employment__left_on__lt=day, valid_from__lte=F("employment__left_on")).filter(
+            Q(valid_to__isnull=True) | Q(valid_to__gt=F("employment__left_on")))
+    raise ValidationError("请选择在职或离职。")
+
+
+def employee_available(context, resource, row, action):
+    job = row.employment
+    if job.employee.latest_employment_id != job.pk:
+        return False
+    # 当状态字段向此账号隐藏时，按钮本身不能泄露离职日期或试用状态。
+    states = context.read_fields(resource, "view", row)
+    if action == "edit":
+        return True
+    if states.get("left_on") != "PLAIN":
+        return False
+    if action == "rehire":
+        return job.left_on is not None and job.left_on < timezone.localdate()
+    if job.left_on is not None:
+        return False
+    return action != "regularize" or (states.get("employment_type_code") == "PLAIN" and
+                                     row.employment_type_code == Assignment.EmploymentType.PROBATION)
+
+
+class EmployeeCommand(RowCommand):
+    specs = EMPLOYEE_ACTIONS
+
+    def get_queryset(self):
+        # 行的 id 是任职段，客户端不能用员工 id 绕过该行的归属和有效性。
+        if self.action == "edit":
+            return roster_rows("current") | roster_rows("left")
+        return roster_rows("left" if self.action == "rehire" else "current")
+
+    def allowed(self, context, row, action):
+        return employee_available(context, self.resource_code, row, action)
+
+    def apply(self, context, row, data):
+        job = row.employment
+        actor = context.current_user().pk
+        reason = data.get("change_reason")
+        if reason is not None and (not isinstance(reason, str) or len(reason) > 4000):
+            raise ValidationError("请填写有效的变更原因。")
+        if self.action == "edit":
+            if not isinstance(data["full_name"], str) or not data["full_name"].strip():
+                raise ValidationError("请填写姓名。")
+            update_employee_profile(employee_id=job.employee_id, full_name=data["full_name"], actor_id=actor)
+            return row
+        if self.action == "rehire":
+            day = business_date(data["hired_on"])
+        else:
+            day = business_date(data["left_on"] if self.action == "leave" else data["effective_on"])
+            if day < row.valid_from or (row.valid_to is not None and day >= row.valid_to):
+                raise ValidationError("生效日期不属于所选任职段，请刷新花名册。")
+        if self.action == "leave":
+            leave_employment(employment_id=job.pk, left_on=day, leave_reason=reason, actor_id=actor)
+        elif self.action == "regularize":
+            regularize_employment(employment_id=job.pk, effective_on=day, change_reason=reason, actor_id=actor)
+        else:
+            dept = related(context, "hr.department", Department.objects.filter(is_active=True),
+                           pk=positive_id(data["department_id"]))
+            position = related(context, "hr.position", Position.objects.filter(is_active=True, department=dept),
+                               pk=positive_id(data["position_id"]))
+            destination = Ownership(department_id=dept.pk)
+            context.require_object(self.resource_code, self.action, destination)
+            context.require_write_fields(self.resource_code, self.action, destination, data.keys())
+            if self.action == "rehire":
+                details = AssignmentDetails(dept.pk, position_id=position.pk, employment_type_code=data["employment_type_code"])
+                rehire_employee(employee_id=job.employee_id, hired_on=day, assignment=details, actor_id=actor)
+            else:
+                details = AssignmentDetails(dept.pk, position_id=position.pk, employment_type_code=row.employment_type_code,
+                                            grade_code=row.grade_code, job_title=row.job_title, manager_employee_id=row.manager_employee_id)
+                transfer_assignment(employment_id=job.pk, effective_on=day, assignment=details, change_reason=reason, actor_id=actor)
+        return row
+
+
+def net_rows():
+    """正式工资查询与补差都使用同一有效实发版本。"""
+    rows = PayrollRecord.objects.select_related("batch").filter(
+        employment__employee_id=F("employee_id"), assignment__employment_id=F("employment_id"),
+        assignment__department_id=F("department_id"),
+    ).defer("amount_ciphertext", "key_version", "net_ciphertext")
+    return effective_payroll_records("net", rows)
+
+
+class SupplementCommand(RowCommand):
+    specs = PAYROLL_ACTIONS
+
+    def get_queryset(self):
+        return net_rows()
+
+    def apply(self, context, row, data):
+        record_payroll_adjustment(employment_id=row.employment_id, period_month=business_date(data["supplement_month"]),
+                                  category_code="CORRECTION", original_payroll_id=row.pk, amount=data["adjustment_amount"],
+                                  reason=data["reason"], source=FeedbackSource("MBOSS_HR", data["source_record_key"], "1"),
+                                  actor_id=context.current_user().pk)
+        return row

@@ -1,0 +1,34 @@
+/** 岗位和组织使用稳定编码；员工业务变更沿用生效日期，已确认工资通过补差追溯。 */
+import type { ActionCatalog } from './rowActions'
+
+const catalog = {
+  edit: { label:'编辑', fields:['name'], prefill:true },
+  disable: { label:'停用', confirm:'确认停用本记录？已有的任用及业务历史将保留。' },
+  enable: { label:'启用', confirm:'确认启用本记录？' },
+  delete: { label:'删除', danger:true, confirm:'确认删除这条误建记录？系统将核查引用，已使用的记录请停用。' },
+}
+const hrActions:ActionCatalog = {
+  'hr.department.menu.manage': { ...catalog, reparent:{
+    label:'调整上级', fields:['parent_id'], optional:['parent_id'], prefill:true, labels:{parent_id:'上级部门（留空为顶级部门）'},
+  }},
+  'hr.position.menu.manage': catalog,
+  'hr.employee.menu.manage': {
+    edit:{ label:'编辑档案', fields:['full_name'], prefill:true },
+    transfer:{ label:'调岗', fields:['department_id','position_id','effective_on','change_reason'],
+      optional:['change_reason'], labels:{department_id:'调入部门',position_id:'调入岗位',change_reason:'调岗说明'} },
+    regularize:{ label:'转正', fields:['effective_on','change_reason'], optional:['change_reason'], labels:{change_reason:'转正说明'} },
+    leave:{ label:'办理离职', fields:['left_on','change_reason'], optional:['change_reason'], labels:{left_on:'最后在职日',change_reason:'离职原因'} },
+    rehire:{ label:'再入职', fields:['department_id','position_id','hired_on','employment_type_code'] },
+  },
+  'hr.payroll.menu.manage': {
+    detail:{ label:'明细与来源', detail:true, labels:{
+      business_period_start:'计薪开始日',business_period_end:'计薪结束日（不含）',batch_kind_code:'批次类型',
+      payroll_lines:'工资明细及来源',supplements:'已登记补差',line_no:'行号',category_code:'工资项目',amount:'金额（元）',
+      wage_standard_id:'工资标准来源',performance_item_id:'绩效结果来源',adjustment_id:'调整记录来源',
+      supplement_month:'补差入账月份',adjustment_amount:'补差金额（元）',reason:'补差依据',source_record_key:'补差原单号',
+    }},
+    supplement:{ label:'登记补差草稿', fields:['supplement_month','adjustment_amount','source_record_key','reason'],
+      labels:{supplement_month:'补差入账月份',adjustment_amount:'补差金额（元，可为负）',source_record_key:'补差原单号',reason:'补差依据'} },
+  },
+}
+export default hrActions

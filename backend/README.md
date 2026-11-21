@@ -1,6 +1,6 @@
 # MBOSS 后端
 
-当前通用认证、范围/字段策略、受限委派、受控批量和最小组织后端已通过虚构资源准入，公共 API 规范及受保护管理接口已接入最小前端。本机开发库和初始账号状态见[本地开发说明](../docs/local-development.md)。三个业务系统尚未实施。
+当前通用认证、范围/字段策略、受限委派、受控批量和最小组织后端已通过虚构资源准入。人力资源、项目和财务已接入正式工作台，隔离业务预览继续用于验收。本机开发库和初始账号状态见[本地开发说明](../docs/local-development.md)。
 
 响应、错误、分页和路由见[API 规范](../docs/api-conventions.md)；最新字典/审计验收见[BASE-09 实施记录](../docs/plans/dictionary-audit-implementation.md)。BASE-02/03 已完成，BASE-08 超级和普通委派页面已交付，完整业务导航随模块继续接入。
 
@@ -34,6 +34,7 @@ python manage.py runserver 127.0.0.1:8000
 - [apps/org/](apps/org/README.md)：最小部门模型、超级控制面 API 和改树服务，不维护员工任职历史。
 - apps/rbac/：声明/同步、范围/字段/委派、受控批量及资源 API 基类和本人当前菜单。
 - [apps/infra/](apps/infra/README.md) 提供公共 API 错误处理与分页、安全审计、字典、受控私有文件、健康检查和数据库检查。归档清理与后台任务按后续需求接入。
+- [apps/finance/](apps/finance/README.md) 维护正式应收、截至日账龄及核销流水，财务预览使用已有到账和退款反馈。
 - kit/：独立通用工具，目前为已交付的金额工具。
 
 平台层不引用 HR 或项目模块。已启用 core.User、自定义身份后端、auth/contenttypes 及数据库 Session；不启用 Django Admin 或默认超级业务权限。core 应用顺序先于框架 auth，保证覆盖默认凭证命令。迁移测试使用独立临时 MySQL 库。

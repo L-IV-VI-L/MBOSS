@@ -12,7 +12,7 @@ from apps.pm.models import ConfirmationStatus, MonthlyMetric, ProjectVersion
 from apps.pm.services.business_days import (
     LiveActivityConflict, get_business_day_reviews, record_business_day_review, stale_no_live_dates,
 )
-from apps.pm.services.operating_rollups import SOURCE_SYSTEM, get_monthly_operating_rollup, record_operating_rollup
+from apps.pm.services.operating_rollups import SOURCE_SYSTEM, get_monthly_operating_rollup, record_operating_rollup, stale_rollup_session_ids
 from apps.pm.services.operations import _decimal, confirm_monthly_metric, record_monthly_metric
 from apps.pm.tests.business_preview_urls import (
     MAX_ROWS, PreviewRequestError, _body, _date, _decimal_text, _id, _query, _text, preview_endpoint,
@@ -26,8 +26,10 @@ def _month(value):
     return month
 
 
-def _record(row, current_id=None, stale_dates=()):
-    requires_review = row.no_live_invalidated_at is not None or bool(stale_dates)
+def _record(row, current_id=None, stale_dates=(), stale_sessions=()):
+    no_live_review = row.no_live_invalidated_at is not None or bool(stale_dates)
+    live_review = row.live_fact_invalidated_at is not None or bool(stale_sessions)
+    requires_review = no_live_review or live_review
     return {
         "id": row.pk,
         "revision_no": row.revision_no,
@@ -46,7 +48,8 @@ def _record(row, current_id=None, stale_dates=()):
         "source_reference": row.source_reference,
         "gsv_confirmation_note": row.gsv_confirmation_note,
         "confirmed_at": timezone.localtime(row.confirmed_at).isoformat() if row.confirmed_at else None,
-        "requires_no_live_review": requires_review, "stale_no_live_dates": list(stale_dates),
+        "requires_no_live_review": no_live_review, "stale_no_live_dates": list(stale_dates),
+        "requires_live_review": live_review, "stale_live_session_ids": list(stale_sessions),
     }
 
 
@@ -73,11 +76,12 @@ def monthly_metrics(request):
         current_id = _current_id(rows)
         displayed = list(rows[:MAX_ROWS])
         stale = stale_no_live_dates([row for row in displayed if row.source_system_code == SOURCE_SYSTEM])
+        revised_live = stale_rollup_session_ids(displayed)
         return JsonResponse({
             "project_versions": [{"id": row.pk, "revision_no": row.revision_no,
                                   "effective_from_on": timezone.localtime(row.effective_from_at, zone).date(),
                                   "department_name": row.department_name_snapshot} for row in versions[:MAX_ROWS]],
-            "items": [_record(row, current_id, stale.get(row.pk, ())) for row in displayed],
+            "items": [_record(row, current_id, stale.get(row.pk, ()), revised_live.get(row.pk, ())) for row in displayed],
         })
 
     _query(request, set())
@@ -117,7 +121,8 @@ def confirm(request, metric_id):
     row = confirm_monthly_metric(_id(metric_id))
     revisions = MonthlyMetric.objects.filter(project_id=row.project_id, period_month=row.period_month)
     stale = stale_no_live_dates([row]).get(row.pk, ()) if row.source_system_code == SOURCE_SYSTEM else ()
-    return JsonResponse(_record(row, _current_id(revisions), stale))
+    revised_live = stale_rollup_session_ids([row]).get(row.pk, ())
+    return JsonResponse(_record(row, _current_id(revisions), stale, revised_live))
 
 
 @preview_endpoint("GET", "POST")

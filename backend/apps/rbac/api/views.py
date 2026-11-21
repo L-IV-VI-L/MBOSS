@@ -6,7 +6,7 @@ from apps.core.api.serializers import IdentityOutput, StrictSerializer
 from apps.infra.api.pagination import APIPagination, paginated_response
 from apps.rbac.api.base import AuthorizationAPIView, ControlAPIView, ManagementAPIView
 from apps.rbac.api.serializers import (
-    AuthorizationsInput, DelegationInput, DelegationOutput, ModuleInput, ModuleOutput,
+    AccountRolesInput, AuthorizationsInput, DelegationInput, DelegationOutput, ModuleInput, ModuleOutput,
     PermissionOutput, ProtectionInput, RoleCreateInput, RoleOutput, RoleUpdateInput,
 )
 from apps.rbac.services import authorization, delegated, management
@@ -129,6 +129,17 @@ class MembersView(ControlAPIView):
 
     def get(self, request, role_id):
         return paginated_response(management.members(actor=request.user, role_id=role_id), request, IdentityOutput)
+
+
+class AccountRolesView(ControlAPIView):
+    """账号角色的原子替换限定在超级控制面，业务数据另行授权。"""
+    def get(self, request, user_id):
+        return Response(management.account_roles(actor=request.user, user_id=user_id))
+
+    def put(self, request, user_id):
+        values = validated(AccountRolesInput, request).validated_data
+        authorization.replace_account_roles(actor=request.user, catalog=get_catalog(), user_id=user_id, **values)
+        return Response(status=204)
 
 
 class MemberView(ManagementAPIView):

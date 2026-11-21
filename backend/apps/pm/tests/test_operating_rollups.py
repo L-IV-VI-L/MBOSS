@@ -6,14 +6,18 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
 from apps.org.models import Department
-from apps.pm.models import Client, ConfirmationStatus, LiveRoom, MonthlyMetric, Project, ProjectRoom, ProjectVersion
+from apps.pm.models import Client, ConfirmationStatus, LiveRoom, LiveSession, MonthlyMetric, Project, ProjectRoom, ProjectVersion
 from apps.pm.services.metrics import _digest, confirm_metric_capture, confirm_session_metric, record_metric_capture, record_session_metric, revise_metric_capture
-from apps.pm.services.operating_rollups import LEGACY_ROLLUP_METHOD, SOURCE_SYSTEM, get_monthly_operating_rollup, record_operating_rollup
-from apps.pm.services.operations import confirm_live_session, confirm_monthly_metric, record_live_session, record_monthly_metric
+from apps.pm.services.operating_rollups import (
+    LEGACY_ROLLUP_METHOD, SOURCE_SYSTEM, get_monthly_operating_rollup, invalidate_rollups_for_live_session,
+    record_operating_rollup, stale_rollup_session_ids,
+)
+from apps.pm.services.operations import _project_lock, confirm_live_session, confirm_monthly_metric, record_live_session, record_monthly_metric
 from apps.pm.tests.monthly_metrics_preview_urls import confirm, operating_rollup, rollup_evidence
 
 
@@ -127,6 +131,61 @@ class OperatingRollupTests(TestCase):
         self.assertEqual(context["total_gmv"], "100.000000")
         self.assertIsNone(context["total_ad_spend"])
         self.assertIn("AD_SPEND_MISSING_OR_INVALID", context["issues"])
+
+    def test_shifted_business_day_rechecks_only_frozen_months_that_adopted_original_session(self):
+        manual = self.manual_metric()
+        original = self.session(self.room1)
+        self.interval(original, self.capture("old-day-rollup", original, "80", "0"))
+        before = self.context()
+        frozen = confirm_monthly_metric(record_operating_rollup(**self.payload(before)).pk)
+        draft = record_operating_rollup(**self.payload(self.context(), "pending-month-recheck"))
+        replacement = LiveSession.objects.create(
+            project_room=self.room1, project_version=self.version, session_key=original.session_key,
+            revision_no=2, supersedes=original, correction_reason="实播实际归入次月业务日",
+            business_date=date(2026, 12, 1), actual_start_at=self.start, actual_end_at=self.end, duration_seconds=18000,
+        )
+        self.assertFalse(self.context()["current_rollup_requires_live_review"])
+        self.assertEqual(self.context()["total_gmv"], "80.000000")
+        self.assertEqual(self.context()["issues"], [])
+
+        LiveSession.objects.filter(pk=replacement.pk).update(status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
+        next_context = self.context()
+        self.assertTrue(next_context["current_rollup_requires_live_review"])
+        self.assertEqual(next_context["stale_live_session_ids"], [original.pk])
+        self.assertEqual(next_context["issues"], ["NO_CONFIRMED_SESSIONS"])
+        december = self.context(date(2026, 12, 1))
+        self.assertEqual(december["days"][0]["sessions"][0]["session_id"], replacement.pk)
+        self.assertIsNone(december["total_gmv"])
+        self.assertEqual(stale_rollup_session_ids([manual, frozen]), {frozen.pk: [original.pk]})
+        with self.assertRaisesMessage(ValidationError, "采用的实播场次已有确认更正"):
+            confirm_monthly_metric(draft.pk)
+        unrelated = MonthlyMetric.objects.create(
+            project=self.project, project_version=self.version, period_month=self.month, revision_no=10,
+            source_system_code=SOURCE_SYSTEM, source_record_key="different-frozen-session", source_version_key="1",
+            source_line_key="ROOT", live_duration_seconds=0,
+            input_manifest={"rollup": {"days": [{"sessions": [{"session_id": replacement.pk}]}]}},
+        )
+        with transaction.atomic():
+            _project_lock(self.project.pk)
+            invalidate_rollups_for_live_session(original)
+        frozen.refresh_from_db()
+        draft.refresh_from_db()
+        manual.refresh_from_db()
+        unrelated.refresh_from_db()
+        invalidated_at = frozen.live_fact_invalidated_at
+        self.assertIsNotNone(invalidated_at)
+        self.assertEqual(draft.live_fact_invalidated_at, invalidated_at)
+        self.assertIsNone(manual.live_fact_invalidated_at)
+        self.assertIsNone(unrelated.live_fact_invalidated_at)
+        with transaction.atomic():
+            _project_lock(self.project.pk)
+            invalidate_rollups_for_live_session(original)
+        frozen.refresh_from_db()
+        self.assertEqual(frozen.live_fact_invalidated_at, invalidated_at)
+        self.assertEqual(frozen.total_gmv, Decimal(80))
+        self.assertEqual(frozen.final_gsv, manual.final_gsv)
+        self.assertEqual(frozen.input_manifest["rollup"]["days"][0]["sessions"][0]["session_id"], original.pk)
+        self.assertIsNone(frozen.no_live_invalidated_at)
 
     def test_confirm_rechecks_confirmed_interval_sources_even_without_gsv(self):
         session = self.session(self.room1)

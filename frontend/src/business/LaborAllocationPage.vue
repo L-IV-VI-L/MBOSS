@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 按成本月登记人工分摊，核对确认事实、批次合计和未分配余额。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
 import './records.css'
@@ -65,7 +66,6 @@ const columns = [
   { key: 'status', title: '状态', width: 100 }, { key: 'actions', title: '操作', width: 145 },
 ]
 const popupContainer = (trigger: HTMLElement) => trigger.closest<HTMLElement>('.ant-modal-content') ?? document.body
-const clock = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai' })
 
 function newDestination(): Destination { return { key: ++rowKey, kind: 'PROJECT', amount: '', ratio: '', note: '' } }
 function addSource() {
@@ -306,7 +306,7 @@ onMounted(async () => {
           </div>
           <div v-if="source.basis.result" class="allocation-suggestion-result" aria-live="polite">
             <a-alert v-if="source.basis.result.overlap" type="warning" show-icon message="确认时段跨项目重叠，采用后整笔留为未分配。"
-              :description="`${source.basis.result.overlap.project_ids.map(projectLabel).join(' / ')} · ${clock.format(new Date(source.basis.result.overlap.starts_at))} 至 ${clock.format(new Date(source.basis.result.overlap.ends_at))}`" />
+              :description="`${source.basis.result.overlap.project_ids.map(projectLabel).join(' / ')} · ${formatDateTime(source.basis.result.overlap.starts_at)} 至 ${formatDateTime(source.basis.result.overlap.ends_at)}`" />
             <a-alert v-else-if="source.basis.result.status === 'MISSING'" type="warning" show-icon
               :message="`缺少确认依据，采用后整笔留为未分配。待核对项目：${source.basis.result.missing_project_ids.map(projectLabel).join('、')}`" />
             <template v-else>

@@ -8,10 +8,13 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from apps.hr.models import Employee
+from apps.pm.allocation_models import LaborAllocationSource
 from apps.pm.models import ConfirmationStatus, ExpenseAllocation, ExpenseInput, MonthlyFinanceInput, MonthlyMetric, ProjectVersion, SettlementFeedback
 from apps.pm.month_result_models import MonthResult, MonthResultSource
 from apps.pm.services.expense_allocation import (
-    expense_source_review_details, get_confirmed_project_expense_shares, lock_expense_roots, verify_current_expense_consumption,
+    expense_origin, expense_origin_filter, expense_source_review_details, get_confirmed_project_expense_shares,
+    lock_expense_roots, verify_current_expense_consumption,
 )
 from apps.pm.services.finance_inputs import _month, _optional_text
 from apps.pm.services.operations import _get, _mark_confirmed, _project_lock
@@ -162,10 +165,6 @@ def _source_basis(record):
     }
 
 
-def _cost_origin(record, component):
-    return (record.source_system_code.casefold(), record.source_record_key.casefold(), record.source_line_key.casefold(), component)
-
-
 def _expense_rows(project_id, month, sources):
     ids = [entry["expense_input_id"] for entry in sources]
     return _rows_by_ids(
@@ -180,14 +179,21 @@ def _lock_month_expenses(inputs, replacing_result_id):
     allocated = ExpenseAllocation.objects.filter(
         pk__in=[item["expense_allocation_id"] for item in inputs.get("shared_expense_sources", ())],
     )
-    expense_keys = set(direct.values_list("expense_key", flat=True)) | set(allocated.values_list("expense_root__expense_key", flat=True))
+    expense_rows = direct | ExpenseInput.objects.filter(pk__in=allocated.values("expense_input_id"))
+    finance_ids = {inputs["finance_input_id"]} if inputs["finance_input_id"] else set()
     if replacing_result_id is not None:
-        # 连同此次撤掉的旧份额一并上锁，确保其他品牌不会同时按旧占用或遗漏计算。
-        expense_keys.update(MonthResultSource.objects.filter(
-            result_id=replacing_result_id, expense_input__isnull=False,
-        ).values_list("expense_input__expense_key", flat=True))
-    if expense_keys:
-        lock_expense_roots(expense_keys)
+        # 连同本项目撤掉的旧来源一并上锁，使跨项目的净占用检查串行。
+        previous = MonthResultSource.objects.filter(result_id=replacing_result_id)
+        expense_rows |= ExpenseInput.objects.filter(pk__in=previous.values("expense_input_id"))
+        finance_ids.update(previous.exclude(monthly_finance_input_id=None).values_list("monthly_finance_input_id", flat=True))
+    finance_rows = MonthlyFinanceInput.objects.filter(pk__in=finance_ids)
+    origins = {expense_origin(row): row for row in (*expense_rows, *finance_rows)}
+    if not origins:
+        return
+    matching = Q(*[expense_origin_filter(row) for row in origins.values()], _connector=Q.OR)
+    # 两种录入入口对同一原单使用同一锁集合，费用首版锁总在月度输入锁之前。
+    lock_expense_roots(set(ExpenseInput.objects.filter(matching).values_list("expense_key", flat=True)))
+    list(MonthlyFinanceInput.objects.select_for_update().filter(matching).order_by("pk").values_list("pk", flat=True))
 
 
 def _labor_rows(batch_id, project_id, month):
@@ -217,18 +223,17 @@ def _sources(project_id, month, inputs):
         ))
 
     finance_input_id = inputs["finance_input_id"]
-    cost_origins = set()
     original_cost_rows = set()
     if finance_input_id is not None:
         record = _get(
             _latest_confirmed(MonthlyFinanceInput, ("project_id", "period_month")),
             "finance_input_id", pk=finance_input_id, project_id=project_id, period_month=month,
         )
+        if record.base_cost is not None or record.sales_expense is not None:
+            original_cost_rows.add(expense_origin(record))
         for component, field in ((COMPONENT.BUSINESS_COST, "base_cost"), (COMPONENT.SALES_COST, "sales_expense")):
             value = getattr(record, field)
             if value is not None:
-                cost_origins.add(_cost_origin(record, component))
-                original_cost_rows.add(_cost_origin(record, component)[:-1])
                 rows.append(_line(
                     KIND.MONTHLY_FINANCE, component, "monthly_finance_input_id", record.id, value,
                     {**_source_basis(record), "adopted_field": field},
@@ -236,11 +241,10 @@ def _sources(project_id, month, inputs):
     selected_expenses = inputs["expense_sources"]
     for record, selection in zip(_expense_rows(project_id, month, selected_expenses), selected_expenses):
         component = selection["component_code"]
-        origin = _cost_origin(record, component)
-        if origin in cost_origins:
-            raise ValidationError({"expense_sources": "同一原始费用行不得重复计入同一类别。"})
-        cost_origins.add(origin)
-        original_cost_rows.add(origin[:-1])
+        origin = expense_origin(record)
+        if origin in original_cost_rows:
+            raise ValidationError({"expense_sources": "同一原始费用行不得通过多个入口或科目重复采用。"})
+        original_cost_rows.add(origin)
         rows.append(_line(
             KIND.EXPENSE, component, "expense_input_id", record.id, record.amount,
             {**_source_basis(record), "expense_key": record.expense_key, "expense_category_code": record.expense_category_code},
@@ -254,7 +258,7 @@ def _sources(project_id, month, inputs):
             allocation, share = allocations[item["expense_allocation_id"]]
             record = allocation.expense_input
             component = item["component_code"]
-            origin = _cost_origin(record, component)[:-1]
+            origin = expense_origin(record)
             if origin in original_cost_rows:
                 raise ValidationError({"shared_expense_sources": "同一原始费用行不得通过多项成本来源或用途重复采用。"})
             original_cost_rows.add(origin)
@@ -328,6 +332,12 @@ def _calculate(project_id, month, inputs, replacing_result_id=None):
         raise ValidationError({"previous_month_metric_id": "该期间没有可用上月。"})
     previous_month = (month - timedelta(days=1)).replace(day=1) if month != date.min else None
     previous = _metric(project_id, previous_month, inputs["previous_month_metric_id"], "previous_month_metric_id")
+    if inputs["allocation_batch_id"] is not None:
+        # 同一员工锁串行工资、社保更正和采用其成本的月结确认。
+        employees = LaborAllocationSource.objects.filter(
+            batch_id=inputs["allocation_batch_id"], allocations__project_id=project_id,
+        ).order_by().values("employee_month_cost__employee_id")
+        list(Employee.objects.select_for_update().filter(pk__in=employees).order_by("pk").values_list("pk", flat=True))
     _lock_month_expenses(inputs, replacing_result_id)
     lines = _sources(project_id, month, inputs)
     values = _summarize(lines, inputs)

@@ -245,7 +245,7 @@ def _planned_employee_ids(rows):
     return {row["employee_id"] for row in rows}
 
 
-def get_shift_staffing_reviews(shifts):
+def get_shift_staffing_reviews(shifts, *, include_baseline=False):
     """查询当前班次的人事覆盖和待复核事项，写入时会重新验证摘要。"""
     shifts = list(shifts)
     active = [shift for shift in shifts if shift.status_code != Shift.Status.CANCELLED]
@@ -268,6 +268,10 @@ def get_shift_staffing_reviews(shifts):
     sources = load_staffing_sources(scopes)
     result = {scope.shift_id: check_staffing(scope, baselines.get(scope.shift_id), _planned_employee_ids(scope.rows), sources)
               for scope in scopes}
+    if include_baseline:
+        for scope in scopes:
+            accepted = baselines.get(scope.shift_id) or {}
+            result[scope.shift_id]["baseline_participants"] = accepted.get("participants", [])
     for shift in shifts:
         if shift.status_code == Shift.Status.CANCELLED:
             result[shift.pk] = {"status_code": "CLEAR", "fingerprint": None, "issues": [], "participants": []}

@@ -9,8 +9,9 @@ from django.utils import timezone
 
 from apps.hr.models import AttendanceMonth, Employment, RecordStatus
 from apps.hr.services.attendance import (
-    AttendanceEvidenceInput, AttendanceSource, confirm_attendance_month, get_attendance_evidence_version,
-    list_attendance_live_evidence, record_attendance_month,
+    AttendanceEvidenceInput, AttendanceLiveEvidenceError, AttendanceSource, stale_attendance_ids,
+    confirm_attendance_month, get_attendance_evidence_version, list_attendance_live_evidence, record_attendance_month,
+    stale_attendance_live_participant_ids,
 )
 from apps.hr.services.attendance_import import (
     ATTENDANCE_IMPORT_COLUMNS, commit_attendance_import, inspect_attendance_import_columns, preflight_attendance_import,
@@ -58,6 +59,7 @@ def _payload(record):
         "source_line_key": record.source_line_key,
         "source_reference": record.source_reference,
         "evidence_ids": [item.live_participant_id for item in record.evidence.all() if item.live_participant_id],
+        "live_evidence_needs_review": getattr(record, "live_evidence_needs_review", False),
     }
 
 
@@ -71,7 +73,12 @@ def attendance(request):
         employments = employments.select_related("employee").order_by("employee__full_name", "id")[:MAX_ROWS]
         records = AttendanceMonth.objects.filter(period_month=month).select_related("employee", "employment")
         records = records.annotate(has_successor=Exists(AttendanceMonth.objects.filter(supersedes_id=OuterRef("pk"))))
-        records = records.prefetch_related("evidence").order_by("employee__full_name", "-revision_no", "-id")[:MAX_ROWS]
+        records = list(records.prefetch_related("evidence").order_by("employee__full_name", "-revision_no", "-id")[:MAX_ROWS])
+        needs_review = stale_attendance_ids([
+            row.pk for row in records if any(line.live_participant_id is not None for line in row.evidence.all())
+        ])
+        for row in records:
+            row.live_evidence_needs_review = row.pk in needs_review
         return JsonResponse({
             "items": [_payload(row) for row in records],
             "employments": [{
@@ -95,34 +102,46 @@ def attendance(request):
     evidence = [AttendanceEvidenceInput(
         business_date=participants[value].session.business_date,
         live_participant_id=value,
-        source=AttendanceSource("PM", str(value), "1"),
+        source=AttendanceSource("PM", str(value), str(participants[value].revision_no)),
     ) for value in ids]
     units = {field: _text(payload[field], 32) for field in ("required_units", "credited_units", "rest_units") if field in payload}
-    record = record_attendance_month(
-        employee_id=_id(payload["employee_id"]), employment_id=_id(payload["employment_id"]), period_month=month,
-        unit_code=_text(payload["unit_code"], 32), evidence=evidence,
-        source=AttendanceSource("MANUAL", _text(payload["source_record_key"], 128), _text(payload["source_version_key"], 64),
-                                reference=_text(payload["source_reference"], 255) if "source_reference" in payload else None),
-        supersedes_id=_id(payload["supersedes_id"]) if "supersedes_id" in payload else None,
-        adjustment_reason=_text(payload["adjustment_reason"], 2000) if "adjustment_reason" in payload else None,
-        **units,
-    )
+    try:
+        record = record_attendance_month(
+            employee_id=_id(payload["employee_id"]), employment_id=_id(payload["employment_id"]), period_month=month,
+            unit_code=_text(payload["unit_code"], 32), evidence=evidence,
+            source=AttendanceSource("MANUAL", _text(payload["source_record_key"], 128), _text(payload["source_version_key"], 64),
+                                    reference=_text(payload["source_reference"], 255) if "source_reference" in payload else None),
+            supersedes_id=_id(payload["supersedes_id"]) if "supersedes_id" in payload else None,
+            adjustment_reason=_text(payload["adjustment_reason"], 2000) if "adjustment_reason" in payload else None,
+            **units,
+        )
+    except AttendanceLiveEvidenceError as error:
+        return JsonResponse({
+            "attendance_validation": error.code,
+            "stale_live_participant_ids": [error.participant_id] if error.participant_id is not None else [],
+        })
+    record.live_evidence_needs_review = bool(stale_attendance_live_participant_ids(record.pk))
     return JsonResponse(_payload(record), status=201)
 
 
 @preview_endpoint("POST")
 def confirm(request, record_id):
     _body(request, set())
-    record = confirm_attendance_month(_id(record_id))
+    try:
+        record = confirm_attendance_month(_id(record_id))
+    except AttendanceLiveEvidenceError as error:
+        return JsonResponse({"attendance_validation": error.code})
+    record.live_evidence_needs_review = bool(stale_attendance_live_participant_ids(record.pk))
     return JsonResponse(_payload(record))
 
 
 def _live_context(participant):
     if participant is None:
-        return dict.fromkeys(("session_id", "session_key", "project_name", "room_name", "role_code", "role_name"))
+        return dict.fromkeys(("session_id", "session_key", "session_revision", "participant_revision", "project_name", "room_name", "role_code", "role_name"))
     session, member, role_code = participant.session, participant.member, participant.role_code
     return {
         "session_id": session.pk, "session_key": session.session_key,
+        "session_revision": session.revision_no, "participant_revision": participant.revision_no,
         "project_name": session.project_version.project_name_snapshot, "room_name": session.project_room.room.name,
         "role_code": role_code,
         "role_name": member.role_name_snapshot if member is not None else ROOM_ROLE_NAMES.get(role_code, role_code),
@@ -167,6 +186,7 @@ def attendance_evidence(request, record_id):
     record = get_attendance_evidence_version(_id(record_id))
     if record is None:
         raise PreviewRequestError(404)
+    stale_ids = set(stale_attendance_live_participant_ids(record.pk))
     return JsonResponse({
         "id": record.pk, "employee_id": record.employee_id, "employment_id": record.employment_id,
         "period_month": record.period_month, "revision_no": record.revision_no, "status_code": record.status_code,
@@ -174,6 +194,7 @@ def attendance_evidence(request, record_id):
         "credited_units": _decimal_text(record.credited_units), "rest_units": _decimal_text(record.rest_units),
         "items": [{
             "id": line.pk, "line_no": line.line_no, "live_participant_id": line.live_participant_id,
+            "live_evidence_needs_review": line.live_participant_id in stale_ids,
             **_live_context(line.live_participant), "business_date": line.business_date,
             "started_at": _local_timestamp(line.started_at), "ended_at": _local_timestamp(line.ended_at),
             "duration_seconds": line.duration_seconds, "credited_units": _decimal_text(line.credited_units),

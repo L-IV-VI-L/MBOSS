@@ -1,0 +1,16 @@
+"""正式财务接口，同源 Session 与每个动作的资源策略同时生效。"""
+from django.urls import path
+from .workbench import FinanceCommand, Receipts, Receivables, Reimbursements
+from .invoice_workbench import InvoiceCommand, InvoiceRows, Original, SPECS
+
+urlpatterns = [
+    path("invoices/", InvoiceRows.as_view()),
+    path("invoices/<int:pk>/", InvoiceRows.as_view(action_map={"get":"view"})),
+    path("invoices/<int:pk>/original/", Original.as_view()),
+    *(path("invoices/<int:pk>/"+action+"/", InvoiceCommand.as_view(action_map={"post":action})) for action in SPECS),
+]
+for prefix, view in (("receivables", Receivables), ("receipts", Receipts), ("reimbursements", Reimbursements)):
+    urlpatterns.extend((path(prefix + "/", view.as_view()), path(prefix + "/<int:pk>/", view.as_view(action_map={"get": "view"}))))
+    for action in view.commands:
+        urlpatterns.append(path(prefix + "/<int:pk>/" + action + "/", FinanceCommand.as_view(
+            resource_code=view.resource_code, command=action, action_map={"post": action})))

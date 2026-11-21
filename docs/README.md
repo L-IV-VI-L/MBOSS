@@ -22,6 +22,11 @@
 
 - [开发计划与阶段证据](plans/README.md)收录基座计划、实施记录与验收证据。
 - [项目管理与 HR 实施归档](plans/pm-hr-implementation.md)记录业务模块阶段交付及联验。
+- [数据字典与数据库设计复评](plans/data-dictionary-design-review.md)记录原始需求覆盖、物理字典差异、工资及成本反例和修复验收建议。
+- [三系统线路图与实现修订建议](plans/three-system-flow-alignment.md)记录线路图与网页版、字段字典、第 33、34 阶段复验和财务一期的修订建议。
+- [三系统原图需求与 5184 工作台实现差距核对](plans/three-system-functional-gap-review.md)按 20 个模块列出原图与现行工作台的 76 项差异、业务口径和验收方法。
+- [统一工作台和权限接入计划](plans/unified-platform-onboarding.md)记录待执行的统一登录、三系统正式入口和超管业务权限。
+- [财务数据库表与字段设计](system-planning/16-财务数据库表与字段设计.md)维护财务实表、候选业务单据、字段、版本和跨模块归集。
 - [平台基座验收清单](plans/platform-acceptance.md)区分已有证据、复验步骤和未完成项。
 
 ## 历史与原始资料

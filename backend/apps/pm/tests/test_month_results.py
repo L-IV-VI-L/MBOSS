@@ -11,8 +11,10 @@ from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 
-from apps.hr.employee_cost_models import EmployeeMonthCost
-from apps.hr.models import Employee
+from apps.hr.employee_cost_models import EmployeeMonthCost, EmployeeMonthCostLine
+from apps.hr.models import Employee, Employment
+from apps.hr.payroll_models import PayrollBatch, PayrollRecord
+from apps.hr.services.payroll_inputs import confirm_social_input, record_social_input
 from apps.hr.services.payroll_crypto import seal_payroll_payload
 from apps.org.models import Department
 from apps.pm.models import Client, ConfirmationStatus, Project, ProjectVersion
@@ -291,6 +293,138 @@ class MonthResultTests(TestCase):
         self.assertEqual([row["code"] for row in reviews[result.pk]], ["MONTHLY_FINANCE_REVISED"])
         self.assertEqual(month_result_review_payload(result, reviews[result.pk])["source_review_fields"], ["sales_expense"])
         self.assertEqual(result.sales_expense, Decimal("12.00"))
+
+    def test_rejects_one_origin_from_monthly_input_and_expense_under_different_components(self):
+        fields = {"source_system_code": "FINANCE", "source_record_key": "shared-origin", "source_line_key": "line-10"}
+        finance = confirm_monthly_finance_input(record_monthly_finance_input(
+            project_id=self.project.pk, period_month=self.month, source_version_key="1", base_cost="31", **fields,
+        ).pk)
+        expense = self._expense(source_version_key="2", **fields)
+        with self.assertRaisesMessage(ValidationError, "多个入口或科目"):
+            self._result(
+                finance_input_id=finance.pk,
+                expense_sources=[{"expense_input_id": expense.pk, "component_code": "MANAGEMENT_COST"}],
+            )
+
+    def _cost_share(self, cost, project=None, code="upstream-cost-check"):
+        project = self.project if project is None else project
+        return record_labor_allocation_batch(
+            batch_code=code, period_month=self.month, rule_version="REVIEWED", coverage_code="COMPANY",
+            sources=[{
+                "employee_month_cost_id": cost.pk, "personnel_group_code": "HOST", "basis_note": "明确人工去向",
+                "destinations": [{"project_id": project.pk, "allocated_amount": "30.00"}],
+            }],
+        )
+
+    def _using_labor(self, allocation, **overrides):
+        return self._result(**{
+            "allocation_batch_id": allocation.pk, "settlement_feedback_ids": [self._settlement().pk],
+            "complete_cost_components": ["BUSINESS_COST", "MANAGEMENT_COST"], "include_sales_expense": False, **overrides,
+        })
+
+    @override_settings(
+        MBOSS_PAYROLL_ACTIVE_KEY="test-v1",
+        MBOSS_PAYROLL_KEYS={"test-v1": base64.b64encode(b"k" * 32).decode("ascii")},
+    )
+    def test_original_expense_across_projects_and_unmapped_aggregate_cannot_confirm(self):
+        origin = {"source_system_code": "FINANCE", "source_record_key": "aggregate-origin"}
+        finance = confirm_monthly_finance_input(record_monthly_finance_input(
+            project_id=self.project.pk, period_month=self.month, source_version_key="1", base_cost="32", **origin,
+        ).pk)
+        first_cost = self._employee_cost(Employee.objects.create(full_name="甲人工"), "100.00")
+        second_cost = self._employee_cost(Employee.objects.create(full_name="乙人工"), "100.00")
+        first = confirm_labor_allocation_batch(self._cost_share(first_cost).pk)
+        second = confirm_labor_allocation_batch(self._cost_share(second_cost, self.other, "other-labor").pk)
+        unrelated = self._expense()
+        mixed = self._using_labor(
+            first, finance_input_id=finance.pk,
+            expense_sources=[{"expense_input_id": unrelated.pk, "component_code": "MANAGEMENT_COST"}],
+        )
+        with self.assertRaisesMessage(ValidationError, "未逐行匹配原单"):
+            confirm_month_result(mixed.pk)
+        original = confirm_month_result(self._using_labor(
+            first, finance_input_id=finance.pk, supersedes_id=mixed.pk, correction_reason="仅采用合计",
+        ).pk)
+        self.assertEqual(original.business_cost, Decimal("32"))
+
+        same_origin = self._expense(expense_key="same-origin-other-brand", project_id=self.other.pk, source_version_key="2", **origin)
+        income = self._settlement(
+            project_id=self.other.pk, feedback_key="other-income", financial_record_key="other-document",
+            source_record_key="other-income-source",
+        )
+        with self.assertRaisesMessage(ValidationError, "已有其他当前月结采用"):
+            confirm_month_result(self._using_labor(
+                second, project_id=self.other.pk, project_version_id=self.other_version.pk, settlement_feedback_ids=[income.pk],
+                expense_sources=[{"expense_input_id": same_origin.pk, "component_code": "MANAGEMENT_COST"}],
+            ).pk)
+
+    def _upstream_cost_version_case(self, *, upstream):
+        employee = Employee.objects.create(full_name="成本来源样例")
+        employment = Employment.objects.create(employee=employee, episode_no=1, employee_no="COST-TEST-01", hired_on=self.month)
+        cost = self._employee_cost(employee, "100.00")
+        if upstream == "social":
+            base = {
+                "employee_id": employee.pk, "period_month": self.month, "source_system_code": "FINANCE",
+                "source_record_key": "cost-social",
+            }
+            current = confirm_social_input(record_social_input(**base, source_version_key="1", employer_amount="100").pk)
+            corrected = record_social_input(
+                **base, source_version_key="2", employer_amount="150", supersedes_id=current.pk, change_reason="社保补录",
+            )
+            source = {"social_input": current, "cost_component_code": "EMPLOYER_SOCIAL"}
+            confirm = lambda: confirm_social_input(corrected.pk)
+        else:
+            base_batch = {
+                "batch_code": "upstream-wage", "batch_kind_code": PayrollBatch.Kind.REGULAR, "period_month": self.month,
+                "business_period_start": self.month, "business_period_end": self.next_month, "calculation_version": "TEST",
+            }
+            old_batch = PayrollBatch.objects.create(**base_batch)
+            new_batch = PayrollBatch.objects.create(**base_batch, revision_no=2, supersedes=old_batch)
+            base_pay = {
+                "employee": employee, "employment": employment, "employee_no_snapshot": employment.employee_no,
+                "employee_name_snapshot": employee.full_name, "gross_fingerprint": "a" * 64, "amount_ciphertext": b"wage-test",
+            }
+            current = PayrollRecord.objects.create(**base_pay, batch=old_batch, gross_confirmed_at=timezone.now())
+            corrected = PayrollRecord.objects.create(**base_pay, batch=new_batch)
+            source = {"payroll_record": current, "cost_component_code": "GROSS_WAGE"}
+
+            def confirm():
+                PayrollRecord.objects.filter(pk=corrected.pk).update(gross_confirmed_at=timezone.now())
+
+        cipher, key = seal_payroll_payload(
+            {"cost_amount": "100.00"}, purpose="employee-month-cost-line",
+            identity=[employee.pk, self.month.isoformat(), 1, "upstream-test"],
+        )
+        EmployeeMonthCostLine.objects.create(
+            employee_month_cost=cost, employment=employment, line_no=1, business_period_month=self.month,
+            consumption_key="upstream-test", amount_ciphertext=cipher, key_version=key, **source,
+        )
+        allocation = confirm_labor_allocation_batch(self._cost_share(cost).pk)
+        original = confirm_month_result(self._using_labor(allocation).pk)
+        self.assertFalse(month_result_source_reviews([original.pk]))
+
+        confirm()
+        self.assertEqual([item["code"] for item in month_result_source_reviews([original.pk])[original.pk]], ["LABOR_COST_REVISED"])
+        with self.assertRaisesMessage(ValidationError, "工资、社保来源已更正"):
+            self._cost_share(cost, code="after-upstream")
+        with self.assertRaisesMessage(ValidationError, "工资、社保来源已更正"):
+            self._using_labor(allocation, supersedes_id=original.pk, correction_reason="旧分摊重算")
+        original.refresh_from_db()
+        self.assertEqual(original.labor_cost, Decimal("30.00"))
+
+    @override_settings(
+        MBOSS_PAYROLL_ACTIVE_KEY="test-v1",
+        MBOSS_PAYROLL_KEYS={"test-v1": base64.b64encode(b"k" * 32).decode("ascii")},
+    )
+    def test_confirmed_social_revision_invalidates_adopted_labor_cost(self):
+        self._upstream_cost_version_case(upstream="social")
+
+    @override_settings(
+        MBOSS_PAYROLL_ACTIVE_KEY="test-v1",
+        MBOSS_PAYROLL_KEYS={"test-v1": base64.b64encode(b"k" * 32).decode("ascii")},
+    )
+    def test_frozen_gross_revision_invalidates_cost_but_draft_successor_does_not(self):
+        self._upstream_cost_version_case(upstream="wage")
 
     @override_settings(
         MBOSS_PAYROLL_ACTIVE_KEY="test-v1",

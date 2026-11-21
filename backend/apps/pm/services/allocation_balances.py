@@ -2,7 +2,7 @@
 
 from decimal import localcontext
 
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Sum
 from django.db.models.functions import Lower
 
 from apps.org.models import Department
@@ -133,3 +133,19 @@ def get_allocation_balances(*, period_month, row_limit, department_id=None):
             "unassigned_count": sum(row["status_code"] == UNASSIGNED for row in expense_rows),
         },
     }
+
+
+def get_month_unassigned_balances(month):
+    """返回全月尚无品牌去向的金额，独立于代运营项目筛选。"""
+    labor = _labor_batches(month).filter(costs_need_review=False).aggregate(amount=Sum("unallocated_total"))
+    expenses = list(_expense_sources(month).select_related("department"))
+    rows = _expense_rows(expenses, month)
+    unassigned = [row["source_amount"] for row in rows if row["status_code"] == UNASSIGNED]
+    with localcontext() as calculation:
+        calculation.prec = 48
+        return {
+            "scope_code": "MONTH_WITHOUT_PROJECT",
+            "labor_unallocated_amount": labor["amount"],
+            "shared_expense_unallocated_amount": _confirmed_subtotal(rows, "unallocated_amount"),
+            "expense_without_project_amount": sum_money(unassigned) if unassigned else None,
+        }

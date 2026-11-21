@@ -1,0 +1,188 @@
+"""正式开票台账入口。列表、签认、原件访问分别使用本次请求的单据及字段授权。"""
+from hashlib import sha256
+from urllib.parse import unquote
+from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef, Subquery
+from django.http import HttpResponse
+from django.utils.http import content_disposition_header
+from rest_framework.response import Response
+from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.files import FileSessionAuthentication
+from apps.infra.services.authorization_audit import record_change, record_read
+from apps.infra.services.private_files import filename, validate_content
+from apps.pm.models import Project
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.row_commands import command_projection
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.policy import PolicyDenied, for_user
+from .invoice_declaration import HEAD, EDIT, AMEND, TITLES
+from .invoice_models import Invoice, InvoiceOriginal
+from .services import invoices
+
+RESOURCE = "finance.invoice"
+SPECS = {"update":((),EDIT),"confirm":((),()),"void":((),()),"revise":(("correction_reason",),tuple(k for k in AMEND if k!="correction_reason"))}
+
+
+def scoped(context):
+    source=InvoiceOriginal.objects.filter(invoice_id=OuterRef("pk"))
+    return context.scope(RESOURCE,"view").filter(Invoice.objects.select_related("project")).annotate(
+        has_original=Exists(source),original_name=Subquery(source.values("filename")[:1]))
+
+
+def row_output(context,row):
+    values={k:getattr(row,k) for k in TITLES if k!="original_file"}
+    values.update(id=row.pk,original_file="已归档" if row.has_original else "待归档")
+    data=context.project(RESOURCE,"view",row,values)
+    specs={**SPECS,"update":((),AMEND if row.supersedes_id else EDIT)}
+    allowed=lambda cmd: (row.status_code=="CONFIRMED" and invoices.current_confirmed(row)) if cmd=="revise" else row.status_code=="DRAFT"
+    if data.get("status_code") in ("CONFIRMED","DRAFT","VOID"):
+        data.update(command_projection(context,RESOURCE,row,specs,available=allowed))
+    else:
+        data.update(actions=[],action_fields={})
+    if data.get("status_code")=="CONFIRMED" and data.get("original_file") in ("已归档","待归档"):
+        try:
+            if row.has_original:
+                context.require_object(RESOURCE,"download",row)
+                if context.read_fields(RESOURCE,"download",row).get("original_file")=="PLAIN":
+                    data["actions"].append("print_original")
+            else:
+                context.require_write_fields(RESOURCE,"attach_original",row,["original_file"])
+                data["actions"].append("attach_original")
+        except PolicyDenied:
+            pass
+    if any(action in SPECS for action in data["actions"]):
+        data["action_version"]=row.action_version
+    return data
+
+
+class InvoiceRows(ResourceAPIView):
+    resource_code=RESOURCE
+    action_map={"get":"view","post":"create"}
+
+    def get(self,request,pk=None):
+        rows=scoped(self.policy).order_by("-pk")
+        if pk is not None:
+            validate_query(request)
+            row=rows.filter(pk=pk).first()
+            if row is None:
+                raise PolicyDenied()
+            return Response(row_output(self.policy,row))
+        pager=APIPagination()
+        selected=pager.paginate_queryset(rows,request)
+        response=pager.get_paginated_response([row_output(self.policy,r) for r in selected])
+        response.data["capabilities"]=self.policy.create_capabilities(RESOURCE,HEAD)
+        return response
+
+    def post(self,request):
+        validate_query(request)
+        if not isinstance(request.data,dict):
+            raise ValidationError("开票字段有误。")
+        values=dict(request.data)
+        key=values.pop("request_key",None)
+        if type(values.get("project_id")) is not int:
+            raise ValidationError("需要选择项目。")
+        with control_transaction():
+            context=for_user(request.user)
+            project=Project.objects.select_for_update().select_related("client").filter(pk=values["project_id"]).first()
+            if project is None:
+                raise PolicyDenied()
+            owner=context.require_create(RESOURCE,{"department_id":project.department_id})
+            context.require_write_fields(RESOURCE,"create",owner,values.keys())
+            row=invoices.draft(project,values,context.current_user(),key)
+            record_change(actor=request.user,action="policy.write",target=row,resource=RESOURCE+".action.create")
+        return Response(status=204)
+
+
+class InvoiceCommand(ResourceAPIView):
+    resource_code=RESOURCE
+
+    def post(self,request,pk):
+        validate_query(request)
+        if not isinstance(request.data,dict):
+            raise ValidationError("操作无效。")
+        values=dict(request.data)
+        key,version=values.pop("request_key",None),values.pop("action_version",None)
+        required,optional=SPECS[self.action]
+        if values.keys()-set((*required,*optional)) or set(required)-values.keys():
+            raise ValidationError("操作字段有误。")
+        with control_transaction():
+            context=for_user(request.user)
+            row=context.scope(RESOURCE,"view").filter(Invoice.objects.select_for_update()).filter(pk=pk).first()
+            if row is None:
+                raise PolicyDenied()
+            context.require_object(RESOURCE,self.action,row)
+            if values:
+                context.require_write_fields(RESOURCE,self.action,row,values.keys())
+            Project.objects.select_for_update().get(pk=row.project_id)
+            invoices.apply_command(row,self.action,values,context.current_user(),key,version)
+            record_change(actor=request.user,action="policy.write",target=row,resource=RESOURCE+".action."+self.action)
+        return Response(status=204)
+
+
+class Original(ResourceAPIView):
+    """按单据版本取原件。禁止用任意文件编号获取内容，下载审计提交后才输出。"""
+    resource_code=RESOURCE
+    authentication_classes=[FileSessionAuthentication]
+    action_map={"get":"download","post":"attach_original"}
+
+    def invoice(self,context,pk):
+        query=context.scope(RESOURCE,"view").filter(Invoice.objects.select_for_update())
+        row=query.filter(pk=pk,status_code="CONFIRMED").first()
+        if row is None:
+            raise PolicyDenied()
+        context.require_object(RESOURCE,self.action,row)
+        if context.read_fields(RESOURCE,"view",row).get("original_file")!="PLAIN":
+            raise PolicyDenied()
+        return row
+
+    def post(self,request,pk):
+        validate_query(request)
+        try:
+            length=int(request.META.get("CONTENT_LENGTH",""))
+        except (TypeError,ValueError) as exc:
+            raise ValidationError("缺少文件长度。") from exc
+        if not 0 < length <= settings.MBOSS_FILE_MAX_BYTES:
+            return Response(status=413)
+        name=filename(unquote(request.headers.get("X-File-Name","")))
+        if name.rsplit(".",1)[-1].lower() not in {"pdf","png","jpeg","jpg"}:
+            raise ValidationError("只支持 PDF 或图片原件。")
+        content=request._request.read(length+1)
+        if len(content)!=length:
+            raise ValidationError("原件长度不一致。")
+        media=validate_content(name,content)
+        digest=sha256(content).hexdigest()
+        with control_transaction():
+            ctx=for_user(request.user)
+            row=self.invoice(ctx,pk)
+            ctx.require_write_fields(RESOURCE,self.action,row,["original_file"])
+            archived=InvoiceOriginal.objects.filter(invoice=row).values("sha256").first()
+            if archived and archived["sha256"]!=digest:
+                raise ValidationError("该版本已有原件。")
+            if not archived:
+                InvoiceOriginal.objects.create(invoice=row,filename=name,media_type=media,sha256=digest,
+                                               content=content,uploaded_by=request.user)
+                record_change(actor=request.user,action="policy.write",target=row,resource=RESOURCE+".action.attach_original")
+        return Response(status=204)
+
+    def get(self,request,pk):
+        validate_query(request)
+        with control_transaction():
+            ctx=for_user(request.user)
+            row=self.invoice(ctx,pk)
+            fields=ctx.read_fields(RESOURCE,"download",row)
+            if fields.get("original_file")!="PLAIN":
+                raise PolicyDenied()
+            original=InvoiceOriginal.objects.filter(invoice=row).first()
+            if original is None:
+                raise PolicyDenied()
+            content=bytes(original.content)
+            if sha256(content).hexdigest()!=original.sha256:
+                raise ValidationError("原件校验失败。")
+            record_read(actor=request.user,resource=RESOURCE,action="download",target=row.pk)
+            name=original.filename if fields.get("original_name")=="PLAIN" else "invoice."+original.filename.rsplit(".",1)[-1]
+            response=HttpResponse(content,content_type=original.media_type)
+            response["Content-Disposition"]=content_disposition_header(True,name)
+            response["Cache-Control"]="private, no-store"
+            response["X-Content-Type-Options"]="nosniff"
+            return response

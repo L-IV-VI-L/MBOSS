@@ -34,7 +34,7 @@ $env:MBOSS_API_TARGET = 'http://127.0.0.1:8000'
 & ..\.tools\node-v24.22.2-win-x64\node.exe node_modules/vite/bin/vite.js --host 127.0.0.1 --port 5174 --strictPort
 ```
 
-这两条命令直接使用锁定工具，不依赖 PowerShell 脚本执行策略。浏览器访问上述 5174 地址；关闭页面不会删除账号或数据。超级身份不自动授予公共资源权限，模块启用与角色授权仍需按[使用指南](platform-user-guide.md)配置。
+这两条命令直接使用锁定工具，不依赖 PowerShell 脚本执行策略。浏览器访问上述 5174 地址；关闭页面不会删除账号或数据。工作台目录可在仓库根目录执行 `backend\.venv\Scripts\python.exe backend/manage.py publish_workbench --settings config.settings.dev` 校验，加上 `--apply --enable` 发布并启用三个业务模块及审计。已有超级账号自动获得已发布业务菜单、动作和字段，账号口令继续有效。普通账号在平台设置里分配角色，具体步骤见[使用指南](platform-user-guide.md)。
 
 验证生产配置时使用[本机部署流程](local-deployment.md)：先构建独立清单包，再执行 --deployment --release 模式。它使用回环 HTTPS、真实 Waitress、随机库/临时文件和新库恢复，不复用开发账号或初始化开发库，也不把开发 runserver 当成生产服务。
 

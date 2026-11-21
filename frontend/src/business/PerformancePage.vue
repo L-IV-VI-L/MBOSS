@@ -14,11 +14,13 @@ interface Binding extends Choice {
 interface ManagedProject extends Choice {
   covered_from: string; covered_to: string; monthly_metrics: Choice[]; targets: Choice[]
   monthly_metric_requires_no_live_review?: boolean
+  monthly_metric_requires_live_fact_review?: boolean
 }
 interface InputOptions {
   employees: Choice[]; employments: Choice[]; bindings: Binding[]; members: Choice[]; attributions: Choice[]
   monthly_metrics: Choice[]; targets: Choice[]; managed_projects: ManagedProject[]
   monthly_metric_requires_no_live_review?: boolean
+  monthly_metric_requires_live_fact_review?: boolean
   settlement_feedbacks?: Choice[]
 }
 interface Source {
@@ -36,6 +38,7 @@ interface InputRecord {
   requested_monthly_metric_id: number | null; requested_target_id: number | null
   attribution_ids: number[]; stale_attribution_ids: number[]; managed_projects: [number, string, string, number | null, number | null][]
   stale_monthly_metric_ids: number[]; stale_target_ids: number[]
+  live_fact_invalidated_monthly_metric_ids?: number[]
   settlement_feedback_id?: number | null; requested_settlement_feedback_id?: number | null
   settlement_coverage_note?: string | null; stale_settlement_feedback_ids?: number[]
   personal_gmv: string | null; personal_gsv: string | null; ad_spend_amount: string | null; target_amount: string | null
@@ -84,6 +87,7 @@ const correctionWarning = computed(() => {
   if (!record) return ''
   if (record.stale_member_plan) return '原适用方案绑定已有确认更正，请选择当前方案并重新核对来源。'
   if (record.stale_settlement_feedback_ids?.length) return '原结款来源已有确认更正，请选择当前确认结款来源，并重新填写覆盖说明。'
+  if (record.live_fact_invalidated_monthly_metric_ids?.length) return '月报采用的实播已有确认更正，请重新核对月度 GMV 和投放消耗。'
   const monthly = record.stale_monthly_metric_ids.length || record.stale_target_ids.length
   if (monthly && record.stale_attribution_ids.length) return '原项目来源已有确认更正，请选择当前归因、经营或目标版本。'
   if (monthly) return '原项目月度来源已有确认更正，请选择当前经营或目标版本。'
@@ -448,8 +452,8 @@ const detailValues = computed(() => {
           <h3>{{ project.label }}</h3><p class="muted">{{ dateLabel(project.covered_from, project.covered_to) }}（不含截止日）</p>
           <div v-if="needsMonthlyMetric || needsTarget" class="business-grid">
             <a-form-item v-if="needsMonthlyMetric" label="月度经营版本" :html-for="`managed-metric-${project.id}`"
-              :validate-status="project.monthly_metric_requires_no_live_review ? 'warning' : undefined"
-              :help="project.monthly_metric_requires_no_live_review ? monthlyRollupReviewMessage : undefined">
+              :validate-status="project.monthly_metric_requires_no_live_review || project.monthly_metric_requires_live_fact_review ? 'warning' : undefined"
+              :help="project.monthly_metric_requires_no_live_review || project.monthly_metric_requires_live_fact_review ? monthlyRollupReviewMessage : undefined">
               <a-select :id="`managed-metric-${project.id}`" :aria-label="`${project.label}月度经营版本`" allow-clear
                 :value="draft.managed[project.id]?.monthlyMetricId" :options="choices(project.monthly_metrics)" :disabled="optionsLoading" :get-popup-container="popup"
                 placeholder="选择当前确认经营数据" @change="setManagedSource(project.id, 'monthlyMetricId', $event)" />
@@ -495,8 +499,8 @@ const detailValues = computed(() => {
         </section>
         <div v-if="needsMonthlyMetric || needsTarget" class="business-grid">
           <a-form-item v-if="needsMonthlyMetric" label="品牌月度经营版本" html-for="performance-metric"
-            :validate-status="options?.monthly_metric_requires_no_live_review ? 'warning' : undefined"
-            :help="options?.monthly_metric_requires_no_live_review ? monthlyRollupReviewMessage : undefined">
+            :validate-status="options?.monthly_metric_requires_no_live_review || options?.monthly_metric_requires_live_fact_review ? 'warning' : undefined"
+            :help="options?.monthly_metric_requires_no_live_review || options?.monthly_metric_requires_live_fact_review ? monthlyRollupReviewMessage : undefined">
             <a-select id="performance-metric" v-model:value="draft.monthlyMetricId" aria-label="品牌月度经营版本" allow-clear
               :options="choices(options?.monthly_metrics)" :disabled="optionsLoading" :get-popup-container="popup" placeholder="选择当前确认经营数据" />
           </a-form-item>

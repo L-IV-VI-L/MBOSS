@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /** 维护项目归属、关系和收费依据，并登记月度预算和分解。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
+import ProjectHealthHistory from './ProjectHealthHistory.vue'
 import TargetObjectWeights, { objectWeightLabels, weightCandidateOptions, weightIdentity, type ObjectWeightDraft, type ObjectWeightResult,
   type ObjectWeightScope, type ObjectWeightSuggestion, type WeightCandidate } from './TargetObjectWeights.vue'
 import './records.css'
@@ -490,9 +492,12 @@ onMounted(async () => {
         <ul class="business-list">
           <li v-for="row in current.versions" :key="row.id"><strong>{{ row.name }} · 第 {{ row.revision_no }} 版</strong>
             <div>{{ row.department_name }} · {{ status[row.status_code] }}<span v-if="row.health_code"> · {{ health.find(item => item.value === row.health_code)?.label }}</span></div>
-            <span class="muted">{{ row.effective_from_at.slice(0, 16).replace('T', ' ') }} 起<span v-if="row.effective_to_at">，至 {{ row.effective_to_at.slice(0, 16).replace('T', ' ') }}</span><span v-if="row.change_reason"> · {{ row.change_reason }}</span></span>
+            <span class="muted">{{ formatDateTime(row.effective_from_at) }} 起<span v-if="row.effective_to_at">，至 {{ formatDateTime(row.effective_to_at) }}</span><span v-if="row.change_reason"> · {{ row.change_reason }}</span></span>
           </li>
         </ul>
+      </a-tab-pane>
+      <a-tab-pane key="health-history" tab="健康度历史">
+        <ProjectHealthHistory :project-id="current.project.id" :revision-no="current.project.current_revision_no" />
       </a-tab-pane>
       <a-tab-pane key="relations" tab="房间与人员">
         <div class="business-actions"><a-button type="primary" :disabled="!ongoing" @click="open('rooms')">调整直播间</a-button>

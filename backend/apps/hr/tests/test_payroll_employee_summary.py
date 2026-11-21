@@ -2,10 +2,12 @@
 
 import re
 from base64 import b64encode
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -13,10 +15,13 @@ from apps.hr.models import Assignment, Employee, Employment, PayrollBatch, Payro
 from apps.hr.services.attendance import AttendanceSource, confirm_attendance_month, record_attendance_month
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee
 from apps.hr.services.payroll import (
-    FeedbackSource, confirm_payroll_adjustment, confirm_payroll_gross, confirm_payroll_net, create_payroll_batch,
+    FeedbackSource, _social_allocation_context, confirm_payroll_adjustment, confirm_payroll_gross, confirm_payroll_net, create_payroll_batch,
     open_pending_payroll, prepare_payroll, record_payment_feedback, record_payroll_adjustment, record_tax_feedback,
 )
-from apps.hr.services.payroll_employee_summary import get_employee_month_payroll_summary, list_employee_month_payroll_options
+from apps.hr.services.payroll_employee_summary import (
+    get_employee_month_payroll_summary, get_month_payment_overview, list_employee_month_payroll_options,
+)
+from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
 from apps.org.models import Department
 
@@ -142,6 +147,82 @@ class EmployeeMonthPayrollTests(TestCase):
         self.assertEqual(rows[current.pk]["version_state_code"], "CURRENT")
         self.assertIsNone(rows[revised_new.pk]["gross_amount"])
         self.assertEqual(rows[prior_new.pk]["gross_amount"], "200.02")
+
+    def test_social_usage_keeps_each_effective_net_row_through_partial_revisions(self):
+        attendance_a = self._attendance(self.old, "100.01")
+        attendance_b = self._attendance(self.new, "200.02")
+        social = confirm_social_input(record_social_input(
+            employee_id=self.old.employee_id, period_month=MONTH, source_system_code="FINANCE",
+            source_record_key="employee-social", source_version_key="1", personal_amount="10.00", employer_amount="0",
+        ).pk)
+        original_a = self._confirm_net(confirm_payroll_gross(self._draft(self.old, attendance_a).pk), "0", social)
+        original_b = self._confirm_net(confirm_payroll_gross(self._draft(self.new, attendance_b).pk), "0", social)
+        v2 = self._batch(self.batch.batch_code, previous=self.batch)
+        revised_a = confirm_payroll_gross(self._draft(self.old, attendance_a, v2).pk)
+        self.assertSetEqual(set(effective_payroll_records("net").values_list("pk", flat=True)), {original_a.pk, original_b.pk})
+        self.assertSetEqual(set(effective_payroll_records("gross").values_list("pk", flat=True)), {revised_a.pk, original_b.pk})
+        self.assertEqual(_social_allocation_context(revised_a, social)[2], Decimal("5.00"))
+        self._confirm_net(revised_a, "0", social)
+
+        v3 = self._batch(self.batch.batch_code, previous=v2)
+        revised_b = confirm_payroll_gross(self._draft(self.new, attendance_b, v3).pk)
+        self.assertEqual(_social_allocation_context(revised_b, social)[2], Decimal("5.00"))
+        self._confirm_net(revised_b, "0", social)
+        self.assertSetEqual(set(effective_payroll_records("net").values_list("pk", flat=True)), {revised_a.pk, revised_b.pk})
+
+        adjustment = confirm_payroll_adjustment(record_payroll_adjustment(
+            employment_id=self.old.pk, period_month=MONTH, category_code="CORRECTION", amount="10", reason="独立补差",
+            original_payroll_id=revised_a.pk, source=FeedbackSource("MANUAL", "test-social-supplement", "1"),
+        ).pk)
+        supplement = self._batch("EMPLOYEE-SOCIAL-SUPPLEMENT", kind=PayrollBatch.Kind.SUPPLEMENT)
+        draft = prepare_payroll(batch_id=supplement.pk, employment_id=self.old.pk, adjustment_ids=[adjustment.pk])
+        gross = confirm_payroll_gross(draft.pk)
+        tax = record_tax_feedback(payroll_id=gross.pk, gross_fingerprint=gross.gross_fingerprint, tax_amount="0",
+                                  source=FeedbackSource("FINANCE", "test-social-supplement-tax", "1"))
+        amounts = dict(social_input_id=social.pk, tax_input_id=tax.pk, social_allocation_note="本次为差额补发")
+        with self.assertRaisesMessage(ValidationError, "任用分配合计超过"):
+            confirm_payroll_net(gross.pk, personal_social_amount="1", **amounts)
+        net = confirm_payroll_net(gross.pk, personal_social_amount="0", **amounts)
+        self.assertEqual(net.status_code, RecordStatus.CONFIRMED)
+
+    def test_payment_overview_counts_departed_and_deduplicates_rehire_until_all_paid(self):
+        departed = hire_employee(full_name="当月离职待核算", employee_no="DEPARTED01", hired_on=MONTH,
+                                 assignment=AssignmentDetails(self.original_department.pk, "运营", Assignment.EmploymentType.REGULAR))
+        leave_employment(employment_id=departed.pk, left_on=date(2026, 11, 5))
+        old = confirm_payroll_gross(self._draft(self.old, self._attendance(self.old, "100.00")).pk)
+        new = confirm_payroll_gross(self._draft(self.new, self._attendance(self.new, "200.00")).pk)
+        social = confirm_social_input(record_social_input(
+            employee_id=self.old.employee_id, period_month=MONTH, source_system_code="FINANCE", source_record_key="employee-social",
+            source_version_key="1", personal_amount="10", employer_amount="0",
+        ).pk)
+        self._confirm_net(old, "0", social)
+        self._confirm_net(new, "0", social)
+        self._batch(self.batch.batch_code, previous=self.batch)
+        occurred = timezone.make_aware(datetime(2026, 12, 5, 12))
+        record_payment_feedback(payroll_id=old.pk, payment_status_code="PAID", occurred_at=occurred, payment_amount="95",
+                                source=FeedbackSource("FINANCE", "employee-old-pay", "1"))
+        summary = get_month_payment_overview(period_month=MONTH)
+        by_person = {item["employee_id"]: item for item in summary["items"]}
+        person = by_person[self.old.employee_id]
+        self.assertEqual((summary["owed_count"], summary["paid_count"]), (2, 0))
+        self.assertFalse(person["is_paid"])
+        self.assertEqual(person["employment_ids"], [self.old.pk, self.new.pk])
+        self.assertEqual(person["payment_status_code"], "PARTIALLY_PAID")
+        self.assertTrue(by_person[departed.employee_id]["pending_calculation"])
+        record_payment_feedback(payroll_id=new.pk, payment_status_code="PAID", occurred_at=occurred, payment_amount="195",
+                                source=FeedbackSource("FINANCE", "employee-new-pay", "1"))
+        summary = get_month_payment_overview(period_month=MONTH)
+        person = next(item for item in summary["items"] if item["employee_id"] == self.old.employee_id)
+        self.assertEqual((summary["owed_count"], summary["paid_count"], person["paid_on"]), (2, 1, "2026-12-05"))
+        self.assertTrue(person["is_paid"])
+        test_database = settings.DATABASES["default"]["NAME"]
+        with override_settings(ROOT_URLCONF="apps.pm.tests.payroll_preview_urls", MBOSS_BUSINESS_PREVIEW=True), patch(
+            "apps.pm.tests.business_preview_urls.PREVIEW_DATABASE", re.compile(re.escape(test_database)),
+        ):
+            response = self.client.get("/api/preview/payroll/month-payment/", {"period_month": "2026-11-01"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), summary)
+            self.assertIn("no-store", response.headers["Cache-Control"])
 
     def test_employee_search_is_bounded_and_can_match_old_and_new_work_numbers(self):
         Employee.objects.bulk_create([Employee(full_name=f"其他样例 {index:02}") for index in range(35)])

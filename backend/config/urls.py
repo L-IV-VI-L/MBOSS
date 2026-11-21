@@ -1,8 +1,11 @@
-"""只挂载已验收的平台入口；测试资源和未接入业务不注册正式路由。"""
+"""统一登录后访问平台及已声明授权的业务接口。"""
 
 from django.urls import include, path
 
 urlpatterns = [
+    path("api/hr/", include("apps.hr.urls")),
+    path("api/pm/", include("apps.pm.urls")),
+    path("api/finance/", include("apps.finance.urls")),
     path("api/infra/", include("apps.infra.api.urls")),
     path("api/core/", include("apps.core.api.urls")),
     path("api/rbac/", include("apps.rbac.api.urls")),

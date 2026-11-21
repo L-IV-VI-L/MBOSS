@@ -18,6 +18,7 @@ from apps.pm.services.project_overview import compare_project_month_gsv
 
 
 OVERVIEW_URL = "/api/preview/project-overview/"
+TREND_URL = "/api/preview/project-overview/gmv-trend/"
 
 
 class ProjectComparisonTests(TestCase):
@@ -92,6 +93,102 @@ class ProjectComparisonTests(TestCase):
             response = self.client.get(OVERVIEW_URL, {"period_month": self.month.isoformat(), **scope})
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    def _gmv_revision(self, project, month, value, *, confirmed=True):
+        revisions = MonthlyMetric.objects.filter(project=project, period_month=month).order_by("-revision_no")
+        latest = revisions.first()
+        previous = revisions.filter(status_code=ConfirmationStatus.CONFIRMED).first()
+        revision = (latest.revision_no + 1) if latest else 1
+        return MonthlyMetric.objects.create(
+            project=project, period_month=month, project_version=project.versions.order_by("-revision_no").first(),
+            revision_no=revision, supersedes=previous, total_gmv=value, final_gsv=previous.final_gsv if previous else None,
+            source_system_code="MANUAL", source_record_key=f"gmv-{project.pk}-{month}",
+            source_version_key=str(revision), source_line_key="ROOT", input_manifest_digest="a" * 64, input_manifest={},
+            live_duration_seconds=0, status_code=ConfirmationStatus.CONFIRMED if confirmed else ConfirmationStatus.DRAFT,
+            confirmed_at=timezone.now() if confirmed else None,
+        )
+
+    @override_settings(ROOT_URLCONF="apps.pm.tests.project_overview_preview_urls", MBOSS_BUSINESS_PREVIEW=True)
+    def test_gmv_summary_uses_confirmed_month_report_sources_and_matches_exact_scope(self):
+        initial = self._gmv_revision(self.first, self.month, "145.987654")
+        zero = self._gmv_revision(self.second, self.month, "0")
+        draft = self._gmv_revision(self.first, self.month, "200", confirmed=False)
+        full = self._overview(department_id=self.first.department_id)
+        self.assertEqual([row["gmv"] for row in full["items"]], ["145.987654", "0.000000"])
+        self.assertEqual([row["gmv_source"]["id"] for row in full["items"]], [initial.pk, zero.pk])
+        self.assertEqual(full["summary"]["metrics"]["gmv"], {
+            "total": "145.987654", "confirmed_subtotal": "145.987654", "confirmed_count": 2,
+            "missing_count": 0, "stale_count": 0, "zero_count": 1,
+        })
+        with patch("apps.pm.tests.project_overview_preview_urls.MAX_ROWS", 1):
+            capped = self._overview()
+        self.assertIsNone(capped["summary"]["metrics"]["gmv"]["total"])
+        self.assertEqual(capped["summary"]["metrics"]["gmv"]["confirmed_subtotal"], "145.987654")
+
+        for field, reason in (("no_live_invalidated_at", "no_live_invalidated"), ("live_fact_invalidated_at", "live_fact_invalidated")):
+            with self.subTest(field=field):
+                MonthlyMetric.objects.filter(pk=initial.pk).update(**{field: timezone.now()})
+                report = self._overview()
+                affected = report["items"][0]
+                self.assertEqual((affected["gmv"], affected["gmv_status"], affected["gmv_source"]["id"]),
+                                 (None, "NEEDS_REVIEW", initial.pk))
+                self.assertTrue(affected["gmv_source"][reason])
+                self.assertEqual(report["summary"]["metrics"]["gmv"], {
+                    "total": None, "confirmed_subtotal": "0.000000", "confirmed_count": 1,
+                    "missing_count": 0, "stale_count": 1, "zero_count": 1,
+                })
+                self.assertEqual(affected["gsv"], full["items"][0]["gsv"])
+                self.assertEqual(report["summary"]["metrics"]["gsv"], full["summary"]["metrics"]["gsv"])
+                MonthlyMetric.objects.filter(pk=initial.pk).update(**{field: None})
+
+        MonthlyMetric.objects.filter(pk=draft.pk).update(status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
+        narrow = self._overview(project_id=self.first.pk, department_id=self.first.department_id)
+        self.assertEqual(narrow["summary"]["metrics"]["gmv"]["total"], "200.000000")
+        self.assertEqual(narrow["items"][0]["gmv_source"]["source_version_key"], str(draft.revision_no))
+
+    @override_settings(ROOT_URLCONF="apps.pm.tests.project_overview_preview_urls", MBOSS_BUSINESS_PREVIEW=True)
+    def test_gmv_trend_returns_one_point_per_month_with_frozen_source_and_historical_department(self):
+        october, november, december, january, february, march = (
+            date(2026, 10, 1), self.month, date(2026, 12, 1), date(2027, 1, 1), date(2027, 2, 1), date(2027, 3, 1),
+        )
+        nov = self._gmv_revision(self.first, november, "123.456789")
+        self._gmv_revision(self.first, november, "500", confirmed=False)
+        changed_on = datetime(2026, 12, 15, 0, tzinfo=ZoneInfo("Asia/Shanghai"))
+        self.first.versions.update(effective_to_at=changed_on)
+        department = Department.objects.create(code="trend-reassigned", name="转入部门")
+        ProjectVersion.objects.create(
+            project=self.first, revision_no=2, effective_from_at=changed_on, recorded_at=timezone.now(),
+            project_name_snapshot="品牌改名", department=department, department_name_snapshot=department.name,
+            project_status_code=Project.Status.ONGOING,
+        )
+        dec = self._gmv_revision(self.first, december, "0")
+        stale = self._gmv_revision(self.first, january, "90")
+        MonthlyMetric.objects.filter(pk=stale.pk).update(live_fact_invalidated_at=timezone.now())
+        missing_value = self._gmv_revision(self.first, february, None)
+        Project.objects.filter(pk=self.first.pk).update(ends_on=date(2027, 3, 31))
+        test_database = settings.DATABASES["default"]["NAME"]
+        query = {"project_id": self.first.pk, "start_month": october, "end_month": date(2027, 4, 1)}
+        with patch("apps.pm.tests.business_preview_urls.PREVIEW_DATABASE", re.compile(re.escape(test_database))):
+            response = self.client.get(TREND_URL, query)
+            self.assertEqual(response.status_code, 200)
+            for params in ({"start_month": "2026-10-02"}, {"end_month": "2026-09-01"}, {"end_month": "2027-10-01"},
+                           {"project_id": ""}, {"project_id": "invalid"}):
+                with self.subTest(params=params):
+                    self.assertEqual(self.client.get(TREND_URL, query | params).status_code, 400)
+            self.assertEqual(self.client.get(TREND_URL, query | {"project_id": 2**63 - 1}).status_code, 404)
+        rows = response.json()["items"]
+        self.assertEqual([row["period_month"] for row in rows], [month.isoformat() for month in (
+            october, november, december, january, february, march, date(2027, 4, 1),
+        )])
+        self.assertEqual([row["gmv_status"] for row in rows], [
+            "OUTSIDE_PERIOD", "CONFIRMED", "CONFIRMED", "NEEDS_REVIEW", "MISSING", "MISSING", "OUTSIDE_PERIOD",
+        ])
+        self.assertEqual([row["gmv"] for row in rows], [None, "123.456789", "0.000000", None, None, None, None])
+        self.assertEqual([row["gmv_source"]["id"] if row["gmv_source"] else None for row in rows],
+                         [None, nov.pk, dec.pk, stale.pk, missing_value.pk, None, None])
+        self.assertEqual(rows[1]["department_id"], self.first.department_id)
+        self.assertEqual((rows[2]["department_id"], rows[2]["department_name"], rows[2]["project_name"]),
+                         (department.pk, department.name, "品牌改名"))
 
     def _month_result(self, project, income, cost):
         return MonthResult.objects.create(

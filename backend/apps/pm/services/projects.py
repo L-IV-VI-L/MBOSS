@@ -9,6 +9,7 @@ import json
 from django.core.exceptions import ValidationError
 from django.core.validators import DecimalValidator
 from django.db import IntegrityError, connection, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.hr.models import Employee
@@ -152,6 +153,25 @@ def create_client(*, request_key, name, short_name="", actor_id=None):
         raise
 
 
+def lock_available_project_rooms(room_ids, *, starts_on, ends_before, project_id=None):
+    """在建档或换房事务内，按房间主键锁定并核对左闭右开有效期。"""
+    rooms = list(LiveRoom.objects.select_for_update().filter(pk__in=room_ids, is_active=True).order_by("pk"))
+    if len(rooms) != len(room_ids):
+        raise ValidationError("所选直播间中有不可用记录。")
+    overlaps = ProjectRoom.objects.filter(
+        room_id__in=room_ids, status_code=ConfirmationStatus.CONFIRMED,
+    ).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=starts_on))
+    if ends_before is not None:
+        overlaps = overlaps.filter(valid_from__lt=ends_before)
+    if project_id is not None:
+        overlaps = overlaps.exclude(project_id=project_id)
+    # MySQL 在可重复读取事务中也必须使用当前读，看到刚释放房间锁的绑定。
+    occupied = set(overlaps.select_for_update().order_by("pk").values_list("room_id", flat=True))
+    if occupied:
+        codes = "、".join(room.room_code for room in rooms if room.pk in occupied)
+        raise ValidationError({"room_ids": f"直播间 {codes} 在所选期间已由其他项目使用。"})
+
+
 def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
     """一次提交品牌项目、历史快照、直播间、项目人员、条款和本月目标。"""
     key = _text(request_key, "请求标识", 64, required=True)
@@ -249,8 +269,10 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
             department = Department.objects.filter(pk=opening.department_id, is_active=True).first()
             if department is None:
                 raise ValidationError("所选部门不可用。")
-            if LiveRoom.objects.filter(pk__in=room_ids, is_active=True).count() != len(room_ids):
-                raise ValidationError("所选直播间中有不可用记录。")
+            lock_available_project_rooms(
+                room_ids, starts_on=opening.starts_on,
+                ends_before=opening.ends_on + timedelta(days=1) if opening.ends_on else None,
+            )
             employee_ids = set(host_ids) | {opening.leader_id}
             available_employees = Employee.objects.filter(
                 pk__in=employee_ids, record_state_code=Employee.State.ACTIVE,

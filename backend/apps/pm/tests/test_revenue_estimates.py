@@ -12,12 +12,16 @@ from django.utils import timezone
 from apps.org.models import Department
 from apps.pm.finance_input_models import MonthlyFinanceInput, ProjectRevenueEstimate, SettlementFeedback
 from apps.pm.models import Client, ConfirmationStatus, MonthlyMetric, MonthResult, Project, ProjectTerms, ProjectVersion
+from apps.pm.services.finance_inputs import confirm_monthly_finance_input, record_monthly_finance_input
 from apps.pm.services.project_lifecycle import revise_project_terms
 from apps.pm.services.revenue_estimates import (
-    calculate_project_revenue_estimate, confirm_project_revenue_estimate, get_revenue_estimate_context,
-    record_project_revenue_estimate,
+    calculate_project_revenue_estimate, confirm_project_revenue_estimate, get_project_penalty_estimate_review,
+    get_revenue_estimate_context, record_project_revenue_estimate,
 )
-from apps.pm.tests.finance_preview_urls import estimate_confirm, estimate_detail, estimate_trial, revenue_estimates
+from apps.pm.tests.business_preview_urls import PreviewRequestError
+from apps.pm.tests.finance_preview_urls import (
+    estimate_confirm, estimate_detail, estimate_penalty_review, estimate_trial, revenue_estimates,
+)
 
 
 class ProjectRevenueEstimateTests(TestCase):
@@ -187,3 +191,113 @@ class ProjectRevenueEstimateTests(TestCase):
         self.assertEqual(verified["status_code"], "CONFIRMED")
         saved = json.loads(estimate_detail.__wrapped__(factory.get("/preview", {"project_id": self.project.pk}), created["id"]).content)
         self.assertEqual(saved["snapshot"], preview)
+
+    def confirm_estimate(self, estimate):
+        return confirm_project_revenue_estimate(project_id=self.project.pk, estimate_id=estimate.pk)
+
+    def penalty(self, value, *, previous=None, confirm=True, period=None, project=None):
+        row = record_monthly_finance_input(
+            project_id=(project or self.project).pk, period_month=period or self.month,
+            source_record_key=f"penalty-{(project or self.project).pk}-{period or self.month}",
+            source_version_key=str(previous.revision_no + 1 if previous else 1),
+            project_penalty=value, base_cost="20.00", source_reference="人工核对确认单",
+            supersedes_id=previous.pk if previous else None, correction_reason="更正确认金额" if previous else None,
+        )
+        return confirm_monthly_finance_input(row.pk) if confirm else row
+
+    def review_penalty(self, estimate):
+        return get_project_penalty_estimate_review(project_id=self.project.pk, estimate_id=estimate.pk)
+
+    def test_penalty_uses_current_same_brand_month_confirmation_with_no_fallback(self):
+        original = self.confirm_estimate(record_project_revenue_estimate(**self.kwargs(), request_key="penalty-estimate"))
+        original_snapshot = original.calculation_snapshot
+        self.penalty("40", period=date(2026, 10, 1))
+        another_brand = Project.objects.create(
+            client=self.project.client, project_code="P2026110002", code_month=self.month, sequence_no=2,
+            create_request_key="other-penalty-project", create_request_fingerprint="d" * 64, name="其他品牌",
+            department=self.project.department, starts_on=self.start,
+        )
+        self.penalty("60", project=another_brand)
+        report = self.review_penalty(original)
+        self.assertEqual(report["review_status"], "PENALTY_SOURCE_MISSING")
+        self.assertIsNone(report["adjusted_estimated_amount"])
+        self.assertIsNone(report["penalty_source"])
+
+        first = self.penalty("100", confirm=False)
+        report = self.review_penalty(original)
+        self.assertEqual(report["review_status"], "PENALTY_SOURCE_MISSING")
+        self.assertEqual(report["pending_penalty_source"]["id"], first.pk)
+        confirm_monthly_finance_input(first.pk)
+        pending = self.penalty("200", previous=first, confirm=False)
+        report = self.review_penalty(original)
+        self.assertEqual(report["review_status"], "READY")
+        self.assertEqual(report["penalty_source"]["id"], first.pk)
+        self.assertEqual(report["penalty_source"]["source_reference"], "人工核对确认单")
+        self.assertEqual(report["pending_penalty_source"]["id"], pending.pk)
+        self.assertEqual(report["adjusted_estimated_amount"], "505.00")
+        confirm_monthly_finance_input(pending.pk)
+        report = self.review_penalty(original)
+        self.assertIsNone(report["pending_penalty_source"])
+        self.assertEqual(report["penalty_source"]["id"], pending.pk)
+        self.assertEqual(report["adjusted_estimated_amount"], "405.00")
+
+        missing = self.penalty(None, previous=pending)
+        report = self.review_penalty(original)
+        self.assertEqual(report["review_status"], "PENALTY_UNRECORDED")
+        self.assertEqual(report["penalty_source"]["id"], missing.pk)
+        self.assertIsNone(report["adjusted_estimated_amount"])
+        negative = self.penalty("-50", previous=missing)
+        report = self.review_penalty(original)
+        self.assertEqual(report["review_status"], "PENALTY_NEGATIVE")
+        self.assertEqual(report["penalty_source"]["project_penalty"], "-50.00")
+        self.assertIsNone(report["adjusted_estimated_amount"])
+        zero = self.penalty("0", previous=negative)
+        report = self.review_penalty(original)
+        self.assertEqual(report["penalty_source"]["project_penalty"], "0.00")
+        self.assertEqual(report["adjusted_estimated_amount"], "605.00")
+        self.penalty("700", previous=zero)
+        self.assertEqual(self.review_penalty(original)["adjusted_estimated_amount"], "-95.00")
+        original.refresh_from_db()
+        self.assertEqual(original.calculation_snapshot, original_snapshot)
+        self.assertEqual(original.estimated_amount, Decimal("605.00"))
+        self.assertFalse(SettlementFeedback.objects.exists())
+        self.assertFalse(MonthResult.objects.exists())
+
+        factory = RequestFactory()
+        path = f"/api/preview/finance-sources/revenue-estimates/{original.pk}/penalty-review/"
+        request = factory.get(path, {"project_id": self.project.pk})
+        report = json.loads(estimate_penalty_review.__wrapped__(request, original.pk).content)
+        self.assertEqual(report["period_month"], self.month.isoformat())
+        self.assertEqual(report["adjusted_estimated_amount"], "-95.00")
+        with self.assertRaises(PreviewRequestError) as caught:
+            estimate_penalty_review.__wrapped__(factory.get(path, {"project_id": another_brand.pk}), original.pk)
+        self.assertEqual(caught.exception.status, 404)
+
+    def test_new_estimate_draft_does_not_replace_confirmation_and_history_does_not_recalculate(self):
+        self.penalty("100")
+        original = self.confirm_estimate(record_project_revenue_estimate(**self.kwargs(), request_key="penalty-estimate-original"))
+        updated = self.kwargs()
+        updated["inputs"][0]["service_fee_amount"] = "400"
+        draft = record_project_revenue_estimate(
+            **updated, request_key="penalty-estimate-draft", supersedes_id=original.pk, correction_reason="服务费折算更正",
+        )
+        report = self.review_penalty(original)
+        self.assertEqual(report["pending_estimate"]["id"], draft.pk)
+        self.assertEqual(report["adjusted_estimated_amount"], "505.00")
+        self.assertEqual(self.review_penalty(draft)["review_status"], "ESTIMATE_UNCONFIRMED")
+        self.confirm_estimate(draft)
+        report = self.review_penalty(original)
+        self.assertEqual(report["review_status"], "ESTIMATE_SUPERSEDED")
+        self.assertEqual(report["estimate"]["estimated_amount"], "605.00")
+        self.assertIsNone(report["adjusted_estimated_amount"])
+        self.assertEqual(report["current_confirmed_estimate"]["id"], draft.pk)
+        self.assertEqual(self.review_penalty(draft)["adjusted_estimated_amount"], "605.00")
+
+        revise_project_terms(
+            project_id=self.project.pk, effective_on=self.month.replace(day=20), terms_reference="合同 C",
+            commission_kind_code="AMOUNT", commission_amount="85.00",
+        )
+        report = self.review_penalty(draft)
+        self.assertEqual(report["review_status"], "ESTIMATE_NEEDS_REVIEW")
+        self.assertEqual(report["estimate"]["estimated_amount"], "705.00")
+        self.assertIsNone(report["adjusted_estimated_amount"])

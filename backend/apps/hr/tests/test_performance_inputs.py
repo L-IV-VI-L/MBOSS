@@ -467,10 +467,15 @@ class PerformanceInputTests(TestCase):
         target = confirm_monthly_target(record_monthly_target(
             project_id=self.projects[0].pk, period_month=MONTH, request_key="target-settlement", target_settlement="120.00",
         ).pk)
+        monthly_metric = self.metrics[0]
+        MonthlyMetric.objects.filter(pk=monthly_metric.pk).update(live_fact_invalidated_at=timezone.now())
+        # 仅结款方案可以登记该月报候选，但不会采用它。
         options = {"settlement_feedback_id": actual.pk, "target_id": target.pk,
+                   "monthly_metric_id": monthly_metric.pk,
                    "settlement_coverage_note": "对账单覆盖该品牌整个十一月。", "confirm": True}
         source = self._settlement_input(binding, **options)
         self.assertEqual(self._settlement_input(binding, **options).pk, source.pk)
+        self.assertIsNone(source.monthly_metric_id)
         self.assertEqual(source.settlement_amount, Decimal("60.00"))
         self.assertEqual(source.target_id, target.pk)
         line = source.sources.get()
@@ -583,6 +588,16 @@ class PerformanceInputTests(TestCase):
         MBOSS_PAYROLL_ACTIVE_KEY="test-v1", MBOSS_PAYROLL_KEYS={"test-v1": b64encode(b"k" * 32).decode()},
     )
     def test_latest_invalidated_month_does_not_offer_older_rollup_or_invalidate_independent_gsv(self):
+        self._check_latest_invalidated_month("no_live", "无实播依据已失效")
+
+    @override_settings(
+        ROOT_URLCONF="apps.pm.tests.performance_preview_urls", MBOSS_BUSINESS_PREVIEW=True,
+        MBOSS_PAYROLL_ACTIVE_KEY="test-v1", MBOSS_PAYROLL_KEYS={"test-v1": b64encode(b"k" * 32).decode()},
+    )
+    def test_live_fact_correction_blocks_brand_spend_but_keeps_gsv_and_personal_spend(self):
+        self._check_latest_invalidated_month("live_fact", "实播依据已有确认更正")
+
+    def _check_latest_invalidated_month(self, invalidation, message):
         month_metric = confirm_monthly_metric(self._month_metric_revision(self.metrics[0], "120").pk)
         MonthlyMetric.objects.filter(pk=month_metric.pk).update(total_gmv="500", total_ad_spend="40")
         spend_binding = self._binding("project_ad_spend", scope=MemberPlan.Scope.PROJECT,
@@ -607,14 +622,14 @@ class PerformanceInputTests(TestCase):
         self.assertEqual(gsv_input.ad_spend_amount, Decimal("24"))
 
         # 精确标记由项目管理服务产生，此处验证绩效消费方的处理。
-        MonthlyMetric.objects.filter(pk=month_metric.pk).update(no_live_invalidated_at=timezone.now())
-        with self.assertRaisesMessage(ValidationError, "无实播依据已失效"):
+        MonthlyMetric.objects.filter(pk=month_metric.pk).update(**{f"{invalidation}_invalidated_at": timezone.now()})
+        with self.assertRaisesMessage(ValidationError, message):
             confirm_performance_result(result.pk)
         self.assertEqual(confirm_performance_input(spend_input.pk).pk, spend_input.pk)
         assert_performance_input_sources_current(gsv_input.pk)
         self.assertEqual(get_performance_item_amounts(calculate_performance_result(performance_input_id=gsv_input.pk)).net_amount,
                          Decimal("144.00"))
-        with self.assertRaisesMessage(ValidationError, "无实播依据已失效"):
+        with self.assertRaisesMessage(ValidationError, message):
             self._record(spend_binding, input_key="new-spend", source_record_key="new-spend", monthly_metric_id=month_metric.pk,
                          **manager)
         with self.assertRaisesMessage(ValidationError, "采用当前确认版本"):
@@ -632,10 +647,13 @@ class PerformanceInputTests(TestCase):
             }).json()
         by_id = {row["id"]: row for row in rows}
         self.assertEqual(by_id[spend_input.pk]["stale_monthly_metric_ids"], [month_metric.pk])
+        self.assertEqual(by_id[spend_input.pk][f"{invalidation}_invalidated_monthly_metric_ids"], [month_metric.pk])
         self.assertEqual(by_id[gsv_input.pk]["stale_monthly_metric_ids"], [])
+        self.assertEqual(Decimal(by_id[spend_input.pk]["ad_spend_amount"]), Decimal("40"))
         self.assertEqual(spend_options["monthly_metrics"], [])
-        self.assertTrue(spend_options["monthly_metric_requires_no_live_review"])
-        self.assertFalse(gsv_options["monthly_metric_requires_no_live_review"])
+        self.assertEqual(spend_options["monthly_metric_requires_no_live_review"], invalidation == "no_live")
+        self.assertEqual(spend_options["monthly_metric_requires_live_fact_review"], invalidation == "live_fact")
+        self.assertFalse(gsv_options[f"monthly_metric_requires_{invalidation}_review"])
         self.assertEqual([choice["id"] for choice in gsv_options["monthly_metrics"]], [month_metric.pk])
         self.assertIn("GMV、消耗待复核", gsv_options["monthly_metrics"][0]["label"])
         self.assertNotIn("消耗 40", gsv_options["monthly_metrics"][0]["label"])
@@ -645,6 +663,16 @@ class PerformanceInputTests(TestCase):
         MBOSS_PAYROLL_ACTIVE_KEY="test-v1", MBOSS_PAYROLL_KEYS={"test-v1": b64encode(b"k" * 32).decode()},
     )
     def test_managed_input_invalidates_only_adopted_gmv_line_and_keeps_confirmed_result(self):
+        self._check_managed_input_invalidated_gmv("no_live", "无实播依据已失效")
+
+    @override_settings(
+        ROOT_URLCONF="apps.pm.tests.performance_preview_urls", MBOSS_BUSINESS_PREVIEW=True,
+        MBOSS_PAYROLL_ACTIVE_KEY="test-v1", MBOSS_PAYROLL_KEYS={"test-v1": b64encode(b"k" * 32).decode()},
+    )
+    def test_managed_live_fact_correction_marks_only_adopted_brand_and_keeps_confirmed_result(self):
+        self._check_managed_input_invalidated_gmv("live_fact", "实播依据已有确认更正")
+
+    def _check_managed_input_invalidated_gmv(self, invalidation, message):
         MonthlyMetric.objects.filter(pk__in=[metric.pk for metric in self.metrics]).update(total_gmv="200")
         binding = self._binding("project_gmv", scope=MemberPlan.Scope.MANAGED_PROJECTS,
                                 scope_id=self.manager.employee_id, role="MANAGER")
@@ -655,12 +683,12 @@ class PerformanceInputTests(TestCase):
         result = confirm_performance_result(calculate_performance_result(performance_input_id=original.pk).pk)
 
         first, second = self.metrics
-        MonthlyMetric.objects.filter(pk=first.pk).update(no_live_invalidated_at=timezone.now())
-        with self.assertRaisesMessage(ValidationError, "无实播依据已失效"):
+        MonthlyMetric.objects.filter(pk=first.pk).update(**{f"{invalidation}_invalidated_at": timezone.now()})
+        with self.assertRaisesMessage(ValidationError, message):
             assert_performance_input_sources_current(original.pk)
         self.assertEqual(confirm_performance_result(result.pk).pk, result.pk)
         self.assertEqual(get_performance_item_amounts(result).net_amount, Decimal("400.00"))
-        with self.assertRaisesMessage(ValidationError, "无实播依据已失效"):
+        with self.assertRaisesMessage(ValidationError, message):
             self._record(binding, managed_projects=scopes, input_key="new-gmv", source_record_key="new-gmv", **manager)
         with patch.dict(settings.DATABASES["default"], NAME="mboss_model_test_0123456789ab"):
             rows = self.client.get("/api/preview/performance-inputs/", {"period_month": MONTH}).json()["items"]
@@ -668,12 +696,12 @@ class PerformanceInputTests(TestCase):
                 "business_period_start": MONTH, "business_period_end": NEXT_MONTH,
                 "member_plan_id": binding.pk, "employee_id": self.manager.employee_id,
             }).json()["managed_projects"]
-        self.assertEqual(rows[0]["no_live_invalidated_monthly_metric_ids"], [first.pk])
+        self.assertEqual(rows[0][f"{invalidation}_invalidated_monthly_metric_ids"], [first.pk])
         by_member = {row["id"]: row for row in options}
         affected, unaffected = (by_member[member.pk] for member in self.managed_members)
-        self.assertTrue(affected["monthly_metric_requires_no_live_review"])
+        self.assertTrue(affected[f"monthly_metric_requires_{invalidation}_review"])
         self.assertEqual(affected["monthly_metrics"], [])
-        self.assertFalse(unaffected["monthly_metric_requires_no_live_review"])
+        self.assertFalse(unaffected[f"monthly_metric_requires_{invalidation}_review"])
         self.assertEqual([choice["id"] for choice in unaffected["monthly_metrics"]], [second.pk])
 
     @override_settings(ROOT_URLCONF="apps.pm.tests.performance_preview_urls", MBOSS_BUSINESS_PREVIEW=True)

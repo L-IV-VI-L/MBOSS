@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 按月和任用登记明确的计薪出勤及可追溯来源。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
 import AttendanceImportDialog from './AttendanceImportDialog.vue'
@@ -13,7 +14,7 @@ interface Attendance {
   required_units: string | null; credited_units: string | null; rest_units: string | null;
   unit_code: string; revision_no: number; status_code: string; is_latest: boolean;
   source_record_key: string; source_system_code: string; source_version_key: string;
-  source_line_key: string; source_reference: string | null; evidence_ids: number[]
+  source_line_key: string; source_reference: string | null; evidence_ids: number[]; live_evidence_needs_review: boolean
 }
 interface MonthContext {
   items: Attendance[]; employments: EmploymentOption[]
@@ -22,12 +23,14 @@ interface LiveEvidenceFact {
   session_id: number | null; session_key: string | null; project_name: string | null; room_name: string | null;
   role_code: string | null; role_name: string | null; business_date: string | null; started_at: string | null;
   ended_at: string | null; duration_seconds: number | null
+  session_revision: number | null; participant_revision: number | null
 }
 interface LiveEvidenceOption extends LiveEvidenceFact { id: number }
 interface FrozenEvidenceLine extends LiveEvidenceFact {
   id: number; line_no: number; live_participant_id: number | null; source_system_code: string;
   source_record_key: string; source_version_key: string; source_line_key: string;
   source_reference: string | null; credited_units: string | null; conversion_rule_snapshot: string | null
+  live_evidence_needs_review: boolean
 }
 interface AttendanceEvidence {
   revision_no: number; period_month: string; status_code: string; unit_code: string;
@@ -66,6 +69,7 @@ const statuses: Record<string, string> = { CONFIRMED: '已确认', INCOMPLETE: '
 const units = [{ value: 'UNRESOLVED', label: '待确认' }, { value: 'DAY', label: '天' },
   { value: 'HOUR', label: '小时' }, { value: 'SESSION', label: '场' }]
 const maxEvidencePerVersion = 50
+const evidenceReviewMessage = '出勤采用的实播场次或参与段已更正，请重新选择当前确认的实播证据。'
 const columns = [{ title: '员工及任用工号', key: 'person', width: 180 }, { title: '单位', key: 'unit', width: 80 },
   { title: '应出勤', dataIndex: 'required_units', key: 'required', width: 95 },
   { title: '计薪出勤', dataIndex: 'credited_units', key: 'credited', width: 95 },
@@ -83,14 +87,17 @@ function evidenceLabel(id: number, fact?: LiveEvidenceFact) {
 
 const liveById = computed(() => new Map(liveEvidence.value.map(row => [row.id, row])))
 const previousById = computed(() => new Map(previousEvidence.value.map(row => [row.live_participant_id, row])))
+const staleDraftEvidence = ref(new Set<number>())
 const selectedEvidence = computed(() => draft.evidence.map(id => {
   const current = liveById.value.get(id)
-  const fact = current ?? previousById.value.get(id)
-  return { value: id, label: evidenceLabel(id, fact), fact, previous: !current }
+  const prior = previousById.value.get(id)
+  const fact = current ?? prior
+  return { value: id, label: evidenceLabel(id, fact), fact, previous: !current,
+    stale: !!prior?.live_evidence_needs_review || staleDraftEvidence.value.has(id) }
 }))
 const evidenceOptions = computed(() => [
   ...liveEvidence.value.map(fact => ({ value: fact.id, label: evidenceLabel(fact.id, fact), fact, previous: false })),
-  ...selectedEvidence.value.filter(row => row.previous),
+  ...selectedEvidence.value.filter(row => row.previous && !row.stale),
 ])
 const evidencePlaceholder = computed(() => {
   if (!employment.value) return '先选择员工及计薪任用'
@@ -101,12 +108,12 @@ const showMoreEvidence = computed(() => !!employment.value && (evidenceCursor.va
 const evidenceDetailUrl = (id: number) => `/api/preview/attendance/${id}/evidence/`
 const unitLabel = (code: string) => units.find(item => item.value === code)?.label ?? code
 // 接口按北京时间返回带偏移的时刻，界面只调整分隔符并保留偏移。
-const evidenceTime = (value: string | null | undefined) => value?.replace('T', ' ') ?? '—'
 
 function changeEmployment(value: unknown) {
   const id = typeof value === 'number' ? value : undefined
   if (id === draft.employmentId) return
   draft.evidence = []
+  staleDraftEvidence.value = new Set()
   draft.employmentId = id
 }
 
@@ -150,7 +157,10 @@ watch([editor, () => draft.employmentId, appliedMonth, scopeMatches], () => {
   if (record && draft.evidence.length) {
     // 更正时先用原版本的冻结值补齐已选标签，候选仍按当前任用分页读取。
     void request<AttendanceEvidence>(evidenceDetailUrl(record.id)).then(detail => {
-      if (generation === evidenceRead && editor.value && previous.value?.id === record.id) previousEvidence.value = detail.items
+      if (generation === evidenceRead && editor.value && previous.value?.id === record.id) {
+        previousEvidence.value = detail.items
+        if (detail.items.some(item => item.live_evidence_needs_review)) formError.value = evidenceReviewMessage
+      }
     }).catch(() => {
       // 仍保留原参与段编号，已加载候选可随时补齐其名称。
     })
@@ -205,10 +215,11 @@ onMounted(async () => {
 function open(record?: Attendance) {
   if (!scopeMatches.value) return
   previous.value = record
+  staleDraftEvidence.value = new Set()
   Object.assign(draft, { employmentId: record?.employment_id ?? undefined, unit: record?.unit_code ?? 'UNRESOLVED',
     required: record?.required_units ?? '', credited: record?.credited_units ?? '', rest: record?.rest_units ?? '',
     reference: record?.source_reference ?? '', reason: '', evidence: [...(record?.evidence_ids ?? [])] })
-  formError.value = ''
+  formError.value = record?.live_evidence_needs_review ? evidenceReviewMessage : ''
   notice.value = ''
   writeKey = crypto.randomUUID()
   evidenceOpen.value = false
@@ -225,16 +236,31 @@ async function save() {
     formError.value = `每版出勤最多采用 ${maxEvidencePerVersion} 条实播证据，请移除多余选项。`
     return
   }
+  if (selectedEvidence.value.some(item => item.stale)) {
+    formError.value = evidenceReviewMessage
+    return
+  }
   formError.value = ''
   saving.value = true
   try {
-    await request('/api/preview/attendance/', 'POST', {
+    const result = await request<{ attendance_validation?: string; stale_live_participant_ids?: number[] }>('/api/preview/attendance/', 'POST', {
       employee_id: employment.value.employee_id, employment_id: employment.value.id, period_month: `${appliedMonth.value}-01`,
       unit_code: draft.unit, required_units: draft.required.trim() || undefined, credited_units: draft.credited.trim() || undefined,
       rest_units: draft.rest.trim() || undefined, source_reference: draft.reference.trim() || undefined,
       source_record_key: previous.value?.source_record_key ?? writeKey, source_version_key: writeKey,
       supersedes_id: previous.value?.id, adjustment_reason: draft.reason.trim() || undefined, evidence_ids: draft.evidence,
     })
+    if (result.attendance_validation) {
+      formError.value = evidenceReviewMessage
+      staleDraftEvidence.value = new Set(result.stale_live_participant_ids ?? [])
+      evidenceRead += 1
+      liveEvidence.value = []
+      evidenceCursor.value = null
+      evidenceLoaded.value = false
+      evidenceLoading.value = false
+      void loadEvidenceOptions()
+      return
+    }
     editor.value = false
     notice.value = '出勤版本已保存。'
     await reload()
@@ -248,7 +274,13 @@ async function confirm(record: Attendance) {
   notice.value = ''
   error.value = ''
   try {
-    await request(`/api/preview/attendance/${record.id}/confirm/`, 'POST', {})
+    const result = await request<{ attendance_validation?: string }>(`/api/preview/attendance/${record.id}/confirm/`, 'POST', {})
+    if (result.attendance_validation) {
+      error.value = evidenceReviewMessage
+      await reload()
+      error.value = evidenceReviewMessage
+      return
+    }
     notice.value = '出勤已确认，保留采用的任用和来源版本。'
     await reload()
   } catch (failure) { error.value = errorMessage(failure) }
@@ -294,12 +326,15 @@ async function imported() {
           </template>
           <template v-else>{{ record.source_reference ?? '手工登记' }}<br><span class="muted">{{ record.evidence_ids.length }} 条实播证据</span></template>
         </template>
-        <a-tag v-else-if="column.key === 'status'" :color="record.status_code === 'CONFIRMED' ? 'success' : 'default'">{{ statuses[record.status_code] }} · V{{ record.revision_no }}</a-tag>
+        <template v-else-if="column.key === 'status'">
+          <a-tag :color="record.status_code === 'CONFIRMED' ? 'success' : 'default'">{{ statuses[record.status_code] }} · V{{ record.revision_no }}</a-tag>
+          <div v-if="record.live_evidence_needs_review" class="muted">实播依据待复核</div>
+        </template>
         <div v-else-if="column.key === 'actions'" class="business-actions">
           <a-button size="small" type="link" @click="viewEvidence(record)">查看出勤依据</a-button>
           <a-button v-if="record.is_latest" size="small" type="link" :disabled="!scopeMatches" @click="open(record)">更正</a-button>
           <a-popconfirm v-if="record.is_latest && record.status_code === 'DRAFT'" title="确认此出勤版本？" ok-text="确认" cancel-text="返回" @confirm="confirm(record)">
-            <a-button size="small" type="link" :disabled="!scopeMatches" :loading="confirming === record.id">确认出勤</a-button>
+            <a-button size="small" type="link" :disabled="!scopeMatches || record.live_evidence_needs_review" :loading="confirming === record.id">确认出勤</a-button>
           </a-popconfirm>
         </div>
       </template>
@@ -333,8 +368,8 @@ async function imported() {
               <div v-if="fact" class="muted">
                 {{ fact.project_name ?? '品牌待补齐' }}<template v-if="fact.duration_seconds !== null"> · {{ fact.duration_seconds }} 秒</template>
               </div>
-              <div v-if="fact?.started_at" class="muted">开始（北京时间）{{ evidenceTime(fact.started_at) }}</div>
-              <div v-if="fact?.ended_at" class="muted">结束（北京时间）{{ evidenceTime(fact.ended_at) }}</div>
+              <div v-if="fact?.started_at" class="muted">开始（北京时间）{{ formatDateTime(fact.started_at) }}</div>
+              <div v-if="fact?.ended_at" class="muted">结束（北京时间）{{ formatDateTime(fact.ended_at) }}</div>
               <div v-if="fromPrevious" class="muted">原出勤版本已选</div>
             </div>
           </template>
@@ -351,7 +386,8 @@ async function imported() {
         <ul class="business-list">
           <li v-for="selected in selectedEvidence" :key="selected.value">
             <div class="attendance-selected-evidence">
-              <div><strong>{{ selected.label }}</strong><span v-if="selected.previous" class="muted"> · 原出勤版本已选</span></div>
+              <div><strong>{{ selected.label }}</strong><span v-if="selected.stale" class="muted"> · 实播已更正，请移除</span>
+                <span v-else-if="selected.previous" class="muted"> · 原出勤版本已选</span></div>
               <a-button size="small" type="link" :aria-label="`移除 ${selected.label}`"
                 @click="draft.evidence = draft.evidence.filter(id => id !== selected.value)">移除</a-button>
             </div>
@@ -360,8 +396,8 @@ async function imported() {
               <template v-if="selected.fact.duration_seconds !== null"> · 实际参与 {{ selected.fact.duration_seconds }} 秒</template>
             </div>
             <dl v-if="selected.fact?.started_at || selected.fact?.ended_at" class="attendance-evidence-values">
-              <div><dt>实际参与开始（北京时间）</dt><dd>{{ evidenceTime(selected.fact?.started_at) }}</dd></div>
-              <div><dt>实际参与结束（北京时间）</dt><dd>{{ evidenceTime(selected.fact?.ended_at) }}</dd></div>
+              <div><dt>实际参与开始（北京时间）</dt><dd>{{ formatDateTime(selected.fact?.started_at) }}</dd></div>
+              <div><dt>实际参与结束（北京时间）</dt><dd>{{ formatDateTime(selected.fact?.ended_at) }}</dd></div>
             </dl>
           </li>
         </ul>
@@ -399,13 +435,15 @@ async function imported() {
           <li v-for="line in detailEvidence.items" :key="line.id">
             <strong v-if="line.live_participant_id">{{ evidenceLabel(line.live_participant_id, line) }}</strong>
             <strong v-else>来源依据第 {{ line.line_no }} 行</strong>
+            <div v-if="line.live_evidence_needs_review" class="muted">实播已更正 · 原采用依据</div>
             <div v-if="line.project_name || line.session_key" class="muted">
               {{ line.project_name }}<template v-if="line.session_key">{{ line.project_name ? ' · ' : '' }}场次 {{ line.session_key }}</template>
+              <template v-if="line.session_revision"> · 场次 V{{ line.session_revision }} · 参与段 V{{ line.participant_revision }}</template>
             </div>
             <dl class="attendance-evidence-values">
               <div v-if="!line.live_participant_id && line.business_date"><dt>业务归属日</dt><dd>{{ line.business_date }}</dd></div>
-              <div v-if="line.started_at"><dt>实际参与开始（北京时间）</dt><dd>{{ evidenceTime(line.started_at) }}</dd></div>
-              <div v-if="line.ended_at"><dt>实际参与结束（北京时间）</dt><dd>{{ evidenceTime(line.ended_at) }}</dd></div>
+              <div v-if="line.started_at"><dt>实际参与开始（北京时间）</dt><dd>{{ formatDateTime(line.started_at) }}</dd></div>
+              <div v-if="line.ended_at"><dt>实际参与结束（北京时间）</dt><dd>{{ formatDateTime(line.ended_at) }}</dd></div>
               <div v-if="line.duration_seconds !== null"><dt>实际参与时长</dt><dd>{{ line.duration_seconds }} 秒</dd></div>
               <div v-if="line.credited_units !== null"><dt>本行核定出勤</dt><dd>{{ line.credited_units }}</dd></div>
               <div v-if="line.conversion_rule_snapshot"><dt>已登记换算依据</dt><dd>{{ line.conversion_rule_snapshot }}</dd></div>

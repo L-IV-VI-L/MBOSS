@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 登记由业务核对的项目月度经营事实，并查看确认版本。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Modal } from 'ant-design-vue'
 import { ApiError, errorMessage, request } from '../platform/api'
@@ -15,6 +16,7 @@ interface MonthlyMetric {
   source_record_key: string; source_version_key: string; source_reference: string | null
   gsv_confirmation_note: string | null; confirmed_at: string | null
   requires_no_live_review?: boolean; stale_no_live_dates?: string[]
+  requires_live_review?: boolean; stale_live_session_ids?: number[]
 }
 interface MonthContext { items: MonthlyMetric[]; project_versions: ProjectVersion[] }
 interface RollupEvidence {
@@ -127,7 +129,7 @@ async function save() {
 }
 
 async function confirm(record: MonthlyMetric) {
-  if (record.requires_no_live_review) return
+  if (record.requires_no_live_review || record.requires_live_review) return
   confirming.value = record.id
   const requestedScope = scope.value
   try {
@@ -204,7 +206,7 @@ onMounted(async () => {
           第 {{ record.revision_no }} 版
           <div v-if="record.is_rollup" class="muted">实播汇总</div>
         </template>
-        <template v-else-if="record.is_current && record.requires_no_live_review && rollupValueKeys.includes(column.key)">
+        <template v-else-if="record.is_current && (record.requires_no_live_review || record.requires_live_review) && rollupValueKeys.includes(column.key)">
           <span class="muted">待复核</span>
         </template>
         <template v-else-if="amountKeys.includes(column.key)">{{ text ?? '—' }}</template>
@@ -213,11 +215,15 @@ onMounted(async () => {
           <div v-if="record.requires_no_live_review" class="metric-review-state">
             <a-tag color="warning">无实播来源待复核</a-tag>
           </div>
+          <div v-if="record.requires_live_review" class="metric-review-state">
+            <a-tag color="warning">实播更正待复核</a-tag>
+          </div>
         </template>
         <template v-else-if="column.key === 'action'">
           <a-button type="link" size="small" @click="openDetail(record)">查看</a-button>
           <a-popconfirm v-if="record.status_code === 'DRAFT'" title="确认此月度经营版本？" ok-text="确认" cancel-text="返回" @confirm="confirm(record)">
-            <a-button type="link" size="small" :disabled="record.requires_no_live_review" :loading="confirming === record.id">确认</a-button>
+            <a-button type="link" size="small" :disabled="record.requires_no_live_review || record.requires_live_review"
+              :loading="confirming === record.id">确认</a-button>
           </a-popconfirm>
         </template>
       </template>
@@ -255,6 +261,12 @@ onMounted(async () => {
   </a-modal>
 
   <a-modal wrap-class-name="business-dialog" :open="!!detail" title="月度经营版本详情" :footer="null" @cancel="detail = undefined">
+    <a-alert v-if="detail?.requires_live_review" type="warning" class="business-alert" show-icon message="实播更正待复核">
+      <template #description>
+        <div v-if="detail.stale_live_session_ids?.length">原场次编号 {{ detail.stale_live_session_ids.join('、') }}</div>
+        <div>原时长、GMV 和投放消耗保留在历史中。确认的独立 GSV 仍可使用。</div>
+      </template>
+    </a-alert>
     <a-alert v-if="detail?.requires_no_live_review" type="warning" class="business-alert" show-icon message="无实播来源待复核">
       <template #description>
         <div v-if="detail.stale_no_live_dates?.length">待复核业务日 {{ detail.stale_no_live_dates.join('、') }}</div>
@@ -274,7 +286,7 @@ onMounted(async () => {
       <dt>GSV 确认来源</dt><dd>{{ detail.gsv_confirmation_note ?? '未录入' }}</dd>
       <dt>凭证或来源说明</dt><dd>{{ detail.source_reference ?? '未录入' }}</dd>
       <dt>来源编号</dt><dd>{{ detail.source_record_key }} · {{ detail.source_version_key }}</dd>
-      <dt>确认时间（北京时间）</dt><dd>{{ detail.confirmed_at?.slice(0, 19).replace('T', ' ') ?? '待确认' }}</dd>
+      <dt>确认时间（北京时间）</dt><dd>{{ detail.confirmed_at ? formatDateTime(detail.confirmed_at) : '待确认' }}</dd>
       <template v-if="detailEvidence?.gsv_basis">
         <dt>采用 GSV 版本</dt><dd>第 {{ detailEvidence.gsv_basis.revision_no }} 版 · #{{ detailEvidence.gsv_basis.id }}</dd>
       </template>

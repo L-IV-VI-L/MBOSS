@@ -10,6 +10,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import DecimalValidator
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.utils import timezone
 
 from apps.hr.models import Employee
@@ -24,6 +25,7 @@ from apps.pm.models import (
     ProjectVersion,
     Shift,
 )
+from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
 
 
 ROOM_ROLE_NAMES = {
@@ -193,6 +195,54 @@ def _elapsed_seconds(start, end):
     return elapsed.days * 86400 + elapsed.seconds
 
 
+def _project_version_at(project_id, moment):
+    """实播以实际开始时刻定位项目归属版本。"""
+    versions = ProjectVersion.objects.filter(project_id=project_id, effective_from_at__lte=moment).filter(
+        Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=moment),
+    )
+    matches = list(versions[:2])
+    if len(matches) != 1:
+        raise ValidationError({"actual_start_at": "实播开始时刻须对应一版有效项目归属。"})
+    return matches[0]
+
+
+def _current_session(session):
+    return with_current_live_sessions(LiveSession.objects.filter(pk=session.pk)).exists()
+
+
+def _discard_unconfirmed_revision(record):
+    """删除未采用的更正草稿，允许经办人按原确认版本重填。"""
+    if not record.supersedes_id or record.status_code != ConfirmationStatus.DRAFT:
+        raise ValidationError("只可撤销未确认的实播更正草稿。")
+    if record.__class__.objects.filter(supersedes=record).exists():
+        raise ValidationError("该草稿已被后续更正引用。")
+    try:
+        record.delete()
+    except ProtectedError as exc:
+        raise ValidationError("该草稿存在关联记录，须先复核关联来源。") from exc
+
+
+@transaction.atomic
+def discard_live_session_revision(session_id):
+    _discard_unconfirmed_revision(_locked_session(session_id))
+
+
+@transaction.atomic
+def discard_live_participant_revision(participant_id):
+    reference = _get(LiveParticipant.objects.only("session_id"), "participant_id", pk=participant_id)
+    session = _locked_session(reference.session_id)
+    _discard_unconfirmed_revision(_get(session.participants, "participant_id", pk=participant_id))
+
+
+def _current_participants_and_open_facts(session):
+    """重叠校验含初版待处理事实，更正草稿在确认前不占用新时段。"""
+    confirmed = with_current_live_participants(session.participants.all())
+    open_facts = session.participants.filter(
+        revision_no=1, status_code__in=(ConfirmationStatus.DRAFT, ConfirmationStatus.INCOMPLETE),
+    )
+    return confirmed | open_facts
+
+
 @transaction.atomic
 def record_live_session(
     *, project_room_id, session_key, actual_start_at, actual_end_at=None,
@@ -208,7 +258,7 @@ def record_live_session(
     _session_bounds(room, actual_start_at, actual_end_at)
     if planned_shift_id is not None:
         _get(Shift.objects, "planned_shift_id", pk=planned_shift_id, project_room=room)
-    existing = LiveSession.objects.filter(session_key=key).first()
+    existing = LiveSession.objects.filter(session_key=key, revision_no=1).first()
     if existing is not None:
         if (
             existing.project_room_id == room.id
@@ -220,16 +270,12 @@ def record_live_session(
         ):
             return existing
         raise ValidationError({"session_key": "该实播标识已对应其他内容。"})
-    versions = ProjectVersion.objects.filter(project_id=room.project_id, effective_from_at__lte=actual_start_at)
-    versions = versions.filter(Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=actual_start_at))
-    matches = list(versions[:2])
-    if len(matches) != 1:
-        raise ValidationError({"actual_start_at": "实播开始时刻须对应一版有效项目归属。"})
+    project_version = _project_version_at(room.project_id, actual_start_at)
     try:
         with transaction.atomic():
             session = LiveSession.objects.create(
                 project_room=room,
-                project_version=matches[0],
+                project_version=project_version,
                 planned_shift_id=planned_shift_id,
                 session_key=key,
                 business_date=business_date,
@@ -249,9 +295,39 @@ def record_live_session(
 
 
 @transaction.atomic
+def revise_live_session(session_id, *, actual_start_at, actual_end_at, business_date, correction_reason, actor_id=None):
+    """登记同一品牌直播间的新版本，原事实和下游的物理编号继续保留。"""
+    previous = _locked_session(session_id)
+    reason = _required_text(correction_reason, "correction_reason", 2000)
+    if type(business_date) is not date or actual_end_at is None:
+        raise ValidationError({"business_date": "更正实播须提供业务日及完整实际时段。"})
+    _session_bounds(previous.project_room, actual_start_at, actual_end_at)
+    values = {
+        "actual_start_at": actual_start_at, "actual_end_at": actual_end_at,
+        "business_date": business_date, "correction_reason": reason,
+    }
+    candidate = LiveSession.objects.filter(supersedes=previous).first()
+    if candidate:
+        if all(getattr(candidate, field) == value for field, value in values.items()):
+            return candidate
+        raise ValidationError({"session_id": "此版本已有更正，请先核对该更正记录。"})
+    if not _current_session(previous):
+        raise ValidationError({"session_id": "请选择当前已确认的实播版本。"})
+    if all(getattr(previous, field) == value for field, value in values.items() if field != "correction_reason"):
+        raise ValidationError({"correction_reason": "请更正业务日或实播时段。"})
+    return LiveSession.objects.create(
+        **values, project_room=previous.project_room, planned_shift_id=previous.planned_shift_id,
+        project_version=_project_version_at(previous.project_room.project_id, actual_start_at),
+        session_key=previous.session_key, revision_no=previous.revision_no + 1, supersedes=previous,
+        execution_note=previous.execution_note, created_by_id=actor_id, updated_by_id=actor_id,
+    )
+
+
+@transaction.atomic
 def confirm_live_session(session_id, *, actual_end_at=None, business_date=None, actor_id=None):
     """确认直播事实并保存实际秒数，参与人另行确认其归属。"""
     from apps.pm.services.business_days import invalidate_no_live_reviews
+    from apps.pm.services.operating_rollups import invalidate_rollups_for_live_session
 
     session = _locked_session(session_id)
     end = actual_end_at if actual_end_at is not None else session.actual_end_at
@@ -265,6 +341,11 @@ def confirm_live_session(session_id, *, actual_end_at=None, business_date=None, 
     if end is None or type(day) is not date:
         raise ValidationError({"business_date": "确认实播须提供结束时刻及业务日。"})
     _session_bounds(session.project_room, session.actual_start_at, end)
+    if session.supersedes_id:
+        if not _current_session(session.supersedes) or (end, day) != (session.actual_end_at, session.business_date):
+            raise ValidationError({"session_id": "请核对当前实播及已登记的更正草稿。"})
+        if _project_version_at(session.project_room.project_id, session.actual_start_at).pk != session.project_version_id:
+            raise ValidationError({"actual_start_at": "草稿采用的项目归属已变化，请重新核对。"})
     if session.participants.exclude(status_code=ConfirmationStatus.VOID).filter(
         Q(joined_at__gte=end) | Q(left_at__gt=end)
     ).exists():
@@ -273,6 +354,8 @@ def confirm_live_session(session_id, *, actual_end_at=None, business_date=None, 
     session.business_date = day
     session.duration_seconds = _elapsed_seconds(session.actual_start_at, end)
     _mark_confirmed(session, actor_id, ("actual_end_at", "business_date", "duration_seconds"))
+    if session.supersedes_id:
+        invalidate_rollups_for_live_session(session.supersedes)
     invalidate_no_live_reviews(session)
     return session
 
@@ -284,8 +367,8 @@ def _participant_bounds(session, employee_id, role_code, start, end, exclude_id=
         and (start >= session.actual_end_at or (end is not None and end > session.actual_end_at))
     ):
         raise ValidationError({"joined_at": "参与时段须位于实际直播时段内。"})
-    others = session.participants.filter(employee_id=employee_id, role_code=role_code)
-    others = others.exclude(status_code=ConfirmationStatus.VOID).exclude(pk=exclude_id)
+    others = _current_participants_and_open_facts(session).filter(employee_id=employee_id, role_code=role_code)
+    others = others.exclude(pk=exclude_id)
     others = others.filter(Q(left_at__isnull=True) | Q(left_at__gt=start))
     if end is not None:
         others = others.filter(joined_at__lt=end)
@@ -330,17 +413,25 @@ def record_live_participant(
     _get(Employee.objects, "employee_id", pk=employee_id)
     share = _share_value(performance_share)
     _validate_times(joined_at, left_at, "left_at")
-    existing = session.participants.filter(
+    exact = session.participants.filter(
         employee_id=employee_id, role_code=role_code, joined_at=joined_at,
-    ).first()
-    if existing is not None:
-        if (
-            (member_id is None or existing.member_id == member_id)
-            and (left_at is None or existing.left_at == left_at)
-            and (share is None or existing.performance_share == share)
-        ):
-            return existing
+    )
+    current = _current_participants_and_open_facts(session).filter(pk__in=exact.values("pk")).first()
+    matching = exact.filter(revision_no=1) | exact.filter(pk=getattr(current, "pk", None))
+    if member_id is not None:
+        matching = matching.filter(member_id=member_id)
+    if left_at is not None:
+        matching = matching.filter(left_at=left_at)
+    if share is not None:
+        matching = matching.filter(performance_share=share)
+    replay = matching.order_by("revision_no", "pk").first()
+    if replay is not None:
+        return replay
+    if current is not None:
         raise ValidationError({"joined_at": "相同参与记录的内容发生冲突。"})
+    confirmed = session.status_code == ConfirmationStatus.CONFIRMED
+    if (confirmed and not _current_session(session)) or (session.supersedes_id and not confirmed):
+        raise ValidationError({"session_id": "请在当前确认的实播版本登记参与段。"})
     _participant_bounds(session, employee_id, role_code, joined_at, left_at)
     if member_id is not None:
         _participant_membership(session, member_id, employee_id, role_code, joined_at, left_at)
@@ -359,18 +450,17 @@ def record_live_participant(
     )
 
 
-def _check_host_shares(session, participant, end, share):
+def _check_host_shares(session, participant, end, share, *, exclude_id=None):
     """按实际重叠时段核对已确认主播份额，不给剩余份额自动分配。"""
     if participant.role_code != "HOST" or share is None:
         return
     start = participant.joined_at
-    others = session.participants.filter(
+    others = with_current_live_participants(session.participants.all()).filter(
         role_code="HOST",
-        status_code=ConfirmationStatus.CONFIRMED,
         joined_at__lt=end,
         left_at__gt=start,
         performance_share__isnull=False,
-    ).exclude(pk=participant.pk)
+    ).exclude(pk=exclude_id or participant.pk)
     shares = list(others.values_list("joined_at", "left_at", "performance_share"))
     checkpoints = {start, *(other_start for other_start, _, _ in shares if other_start > start)}
     if any(
@@ -379,6 +469,41 @@ def _check_host_shares(session, participant, end, share):
         for point in checkpoints
     ):
         raise ValidationError({"performance_share": "同一实播重叠期间的主播份额超过 100%。"})
+
+
+@transaction.atomic
+def revise_live_participant(participant_id, *, member_id, joined_at, left_at, performance_share=None,
+                            correction_reason, actor_id=None):
+    """登记同场次的角色关系、人员或实际时段更正。"""
+    reference = _get(LiveParticipant.objects.only("session_id"), "participant_id", pk=participant_id)
+    session = _locked_session(reference.session_id)
+    previous = _get(session.participants, "participant_id", pk=participant_id)
+    reason = _required_text(correction_reason, "correction_reason", 2000)
+    if left_at is None:
+        raise ValidationError({"left_at": "更正参与段须提供完整时段。"})
+    _validate_times(joined_at, left_at, "left_at")
+    member = _get(ProjectMember.objects, "member_id", pk=member_id)
+    values = {
+        "employee_id": member.employee_id, "role_code": member.role_code, "member_id": member.pk,
+        "joined_at": joined_at, "left_at": left_at, "performance_share": _share_value(performance_share),
+        "correction_reason": reason,
+    }
+    candidate = session.participants.filter(supersedes=previous).first()
+    if candidate:
+        if all(getattr(candidate, field) == value for field, value in values.items()):
+            return candidate
+        raise ValidationError({"participant_id": "此参与段已有更正，请先核对该更正记录。"})
+    if not with_current_live_participants(session.participants.filter(pk=previous.pk)).exists():
+        raise ValidationError({"participant_id": "请选择当前已确认的参与段。"})
+    if all(getattr(previous, field) == value for field, value in values.items() if field != "correction_reason"):
+        raise ValidationError({"correction_reason": "请更正参与人、角色、时段或份额。"})
+    _participant_membership(session, member.pk, member.employee_id, member.role_code, joined_at, left_at)
+    _participant_bounds(session, member.employee_id, member.role_code, joined_at, left_at, exclude_id=previous.pk)
+    return LiveParticipant.objects.create(
+        **values, session=session, participant_key=previous.participant_key,
+        revision_no=previous.revision_no + 1, supersedes=previous, replacement_reason=previous.replacement_reason,
+        created_by_id=actor_id, updated_by_id=actor_id,
+    )
 
 
 @transaction.atomic
@@ -394,18 +519,27 @@ def confirm_live_participant(participant_id, *, member_id=None, left_at=None, pe
         if (selected_member, end, share) == (participant.member_id, participant.left_at, participant.performance_share):
             return participant
         raise ValidationError({"participant_id": "已确认参与事实需经更正流程调整。"})
-    if participant.status_code == ConfirmationStatus.VOID or session.status_code != ConfirmationStatus.CONFIRMED:
+    if participant.status_code == ConfirmationStatus.VOID or not _current_session(session):
         raise ValidationError({"participant_id": "确认参与人须引用已确认实播和有效的参与记录。"})
     if selected_member is None or end is None:
         raise ValidationError({"member_id": "确认参与人须提供房间角色关系和实际结束时刻。"})
+    if participant.supersedes_id:
+        previous = with_current_live_participants(session.participants.filter(pk=participant.supersedes_id))
+        if not previous.exists() or (selected_member, end, share) != (
+            participant.member_id, participant.left_at, participant.performance_share,
+        ):
+            raise ValidationError({"participant_id": "请核对当前参与段及已登记的更正草稿。"})
+        # 与 HR 出勤、计薪的来源校验按同一顺序串行化。
+        employee_ids = {participant.employee_id, participant.supersedes.employee_id}
+        list(Employee.objects.select_for_update().filter(pk__in=employee_ids).order_by("pk").values_list("pk", flat=True))
     _participant_bounds(
         session, participant.employee_id, participant.role_code, participant.joined_at, end,
-        exclude_id=participant.pk,
+        exclude_id=participant.supersedes_id or participant.pk,
     )
     _participant_membership(
         session, selected_member, participant.employee_id, participant.role_code, participant.joined_at, end,
     )
-    _check_host_shares(session, participant, end, share)
+    _check_host_shares(session, participant, end, share, exclude_id=participant.supersedes_id)
     participant.member_id = selected_member
     participant.left_at = end
     participant.performance_share = share

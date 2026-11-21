@@ -1,5 +1,7 @@
 """项目管理的基础资料、历史归属与首批经营事实模型。"""
 
+import uuid
+
 from django.conf import settings
 from django.db import models
 
@@ -361,15 +363,42 @@ class MonthlyTarget(ConfirmableRecord):
         ]
 
 
-class LiveSession(ConfirmableRecord):
-    """保存一次实播时段及当时项目归属。"""
+class LiveFactVersion(ConfirmableRecord):
+    """每行固定一版实播事实，原确认状态留在历史行。"""
+
+    revision_no = models.PositiveIntegerField(default=1)
+    supersedes = models.OneToOneField(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="successor",
+    )
+    correction_reason = models.TextField(null=True, blank=True)
+
+    class Meta:
+        abstract = True
+
+
+def live_fact_version_constraint(name):
+    """原版无前版和更正原因，修订版须保留前版及更正依据。"""
+    return models.CheckConstraint(
+        condition=(
+            models.Q(revision_no=1, supersedes__isnull=True, correction_reason__isnull=True)
+            | (
+                models.Q(revision_no__gt=1, supersedes__isnull=False, correction_reason__isnull=False)
+                & ~models.Q(correction_reason="")
+            )
+        ),
+        name=name,
+    )
+
+
+class LiveSession(LiveFactVersion):
+    """按稳定场次标识保存实播时段及当时项目归属的版本。"""
 
     project_room = models.ForeignKey(ProjectRoom, on_delete=models.PROTECT, related_name="live_sessions")
     project_version = models.ForeignKey(ProjectVersion, on_delete=models.PROTECT, related_name="+")
     planned_shift = models.ForeignKey(
         "pm.Shift", on_delete=models.PROTECT, null=True, blank=True, related_name="live_sessions",
     )
-    session_key = models.CharField(max_length=64, unique=True)
+    session_key = models.CharField(max_length=64)
     business_date = models.DateField(null=True, blank=True)
     actual_start_at = models.DateTimeField()
     actual_end_at = models.DateTimeField(null=True, blank=True)
@@ -382,6 +411,8 @@ class LiveSession(ConfirmableRecord):
             models.Index(fields=["project_room", "business_date", "actual_start_at"], name="pm_session_room_date_start"),
         ]
         constraints = [
+            models.UniqueConstraint(fields=["session_key", "revision_no"], name="pm_lsession_identity_rev"),
+            live_fact_version_constraint("pm_lsession_revision_shape"),
             models.CheckConstraint(
                 condition=models.Q(actual_end_at__isnull=True) | models.Q(actual_end_at__gt=models.F("actual_start_at")),
                 name="pm_session_actual_times",
@@ -394,9 +425,10 @@ class LiveSession(ConfirmableRecord):
         ]
 
 
-class LiveParticipant(ConfirmableRecord):
-    """记录员工按业务角色参与一次实播的连续时段。"""
+class LiveParticipant(LiveFactVersion):
+    """按稳定参与段身份保存员工、业务角色与实际时段的版本。"""
 
+    participant_key = models.UUIDField(default=uuid.uuid4, editable=False)
     session = models.ForeignKey(LiveSession, on_delete=models.PROTECT, related_name="participants")
     employee = models.ForeignKey("hr.Employee", on_delete=models.PROTECT, related_name="+")
     member = models.ForeignKey(ProjectMember, on_delete=models.PROTECT, null=True, blank=True, related_name="+")
@@ -409,12 +441,13 @@ class LiveParticipant(ConfirmableRecord):
 
     class Meta:
         db_table = "pm_live_participant"
-        indexes = [models.Index(fields=["employee", "joined_at"], name="pm_participant_emp_joined")]
+        indexes = [
+            models.Index(fields=["employee", "joined_at"], name="pm_participant_emp_joined"),
+            models.Index(fields=["session", "employee", "role_code", "joined_at"], name="pm_participant_fact_lookup"),
+        ]
         constraints = [
-            models.UniqueConstraint(
-                fields=["session", "employee", "role_code", "joined_at"],
-                name="pm_participant_role_joined",
-            ),
+            models.UniqueConstraint(fields=["participant_key", "revision_no"], name="pm_lpart_identity_rev"),
+            live_fact_version_constraint("pm_lpart_revision_shape"),
             models.CheckConstraint(
                 condition=models.Q(left_at__isnull=True) | models.Q(left_at__gt=models.F("joined_at")),
                 name="pm_participant_actual_times",
@@ -452,6 +485,7 @@ class MonthlyMetric(ConfirmableRecord):
     input_manifest = models.JSONField()
     gsv_confirmation_note = models.TextField(null=True, blank=True)
     no_live_invalidated_at = models.DateTimeField(null=True, blank=True)
+    live_fact_invalidated_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "pm_monthly_metric"

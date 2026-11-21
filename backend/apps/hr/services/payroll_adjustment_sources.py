@@ -3,13 +3,16 @@
 from datetime import datetime, time, timedelta
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, OuterRef, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from apps.hr.models import Employment, RecordStatus
 from apps.hr.payroll_models import PayrollAdjustment
 from apps.hr.performance_result_models import PerformanceItem
+from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.hr.special_event_models import SpecialEvent
+from apps.pm.models import ConfirmationStatus, LiveParticipant, LiveSession
+from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
 from apps.pm.violations_models import Violation, ViolationParty
 from kit.money import fmt
 
@@ -25,6 +28,19 @@ def violation_label(party):
     violation = party.violation
     return (f"{violation.project.name} · {violation.source_record_key} · 违规 V{violation.revision_no} · "
             f"责任 V{party.revision_no}")
+
+
+def _with_available_violation_live_evidence(parties):
+    # 与违规确认服务保持相同口径：已确认参与段还要求其父场次是当前确认版。
+    session = LiveSession.objects.filter(pk=OuterRef("violation__session_id"))
+    original_unfinished = session.filter(revision_no=1, status_code__in=(ConfirmationStatus.DRAFT, ConfirmationStatus.INCOMPLETE))
+    return parties.filter(
+        Q(live_participant_id__isnull=False) | Q(violation__session_id__isnull=True)
+        | Exists(with_current_live_sessions(session)) | Exists(original_unfinished),
+        Q(live_participant_id__isnull=True) | Exists(with_current_live_participants(
+            LiveParticipant.objects.filter(pk=OuterRef("live_participant_id")),
+        )),
+    )
 
 
 def linked_adjustment_needs_review():
@@ -43,7 +59,9 @@ def linked_adjustment_needs_review():
         status_code=CONFIRMED, violation_id=OuterRef("violation_party__violation_id"),
         employee_id=OuterRef("violation_party__employee_id"), revision_no__gt=OuterRef("violation_party__revision_no"),
     )
-    return Exists(newer_special) | Exists(adopted_special) | Exists(newer_violation) | Exists(newer_party)
+    has_party = Q(violation_party_id__isnull=False)
+    evidence_current = Exists(_with_available_violation_live_evidence(ViolationParty.objects.filter(pk=OuterRef("violation_party_id"))))
+    return Exists(newer_special) | Exists(adopted_special) | Exists(newer_violation) | Exists(newer_party) | (has_party & ~evidence_current)
 
 
 def list_payroll_adjustment_sources(*, employment_id, period_month, limit):
@@ -52,7 +70,7 @@ def list_payroll_adjustment_sources(*, employment_id, period_month, limit):
     if job is None:
         raise ValidationError("请选择已确认的员工任用。")
     adjustments = PayrollAdjustment.objects.filter(employment=job)
-    consumed = adjustments.filter(payroll_lines__payroll_record__gross_confirmed_at__isnull=False)
+    consumed = adjustments.filter(payroll_lines__payroll_record_id__in=effective_payroll_records("gross"))
     special_lookup = {"special_event__event_key": OuterRef("event_key")}
     events = SpecialEvent.objects.filter(status_code=CONFIRMED, beneficiary_employment=job, period_month=period_month).filter(
         ~Exists(SpecialEvent.objects.filter(status_code=CONFIRMED, event_key=OuterRef("event_key"), revision_no__gt=OuterRef("revision_no"))),
@@ -82,6 +100,7 @@ def list_payroll_adjustment_sources(*, employment_id, period_month, limit):
     ).select_related("violation__project").annotate(
         previous_id=Subquery(adjustments.filter(**violation_lookup).order_by("-revision_no").values("pk")[:1]),
     )
+    parties = _with_available_violation_live_evidence(parties)
     return {
         "special": [{"id": item.pk, "label": special_label(item), "date": item.occurred_on,
                      "suggested_amount": fmt(item.manual_amount) if item.manual_amount is not None else None,

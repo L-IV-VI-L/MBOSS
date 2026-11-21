@@ -7,6 +7,7 @@ from apps.rbac.api import views
 
 urlpatterns = [
     path("menus/", views.MenusView.as_view()),
+    path("accounts/<int:user_id>/roles/", views.AccountRolesView.as_view()),
     path("delegated-roles/", views.DelegatedRolesView.as_view()),
     path("delegated-roles/<int:role_id>/", views.DelegatedRoleView.as_view()),
     path("delegated-roles/<int:role_id>/members/", views.DelegatedMembersView.as_view()),

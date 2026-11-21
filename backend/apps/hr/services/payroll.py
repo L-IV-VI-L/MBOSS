@@ -9,12 +9,15 @@ import json
 from django.core.exceptions import ValidationError
 from django.core.validators import DecimalValidator
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 
 from apps.hr.models import Assignment, AttendanceMonth, Employee, Employment, MemberPlan, RecordStatus
 from apps.hr.payroll_models import PaymentFeedback, PayrollAdjustment, PayrollBatch, PayrollLine, PayrollRecord, TaxInput
+from apps.hr.services.attendance import assert_attendance_live_evidence_current, attendance_live_project_ids
+from apps.hr.special_event_models import SpecialEvent
 from apps.hr.services.payroll_crypto import open_payroll_payload, seal_payroll_payload
+from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.hr.services.payroll_role_groups import (
     RoleGroupError, assert_manual_role_adoption_allowed, normalize_role_groups, resolve_role_groups, role_group_project_ids,
     role_group_preview_token, verify_role_group_preview,
@@ -158,6 +161,16 @@ def _open(row, *, net=False):
 def payroll_amounts(record):
     """读取获准展示的核算数据，调用方负责执行访问边界。"""
     return {**_open(record), **_open(record, net=True)}
+
+
+def confirmed_net_amount(record):
+    """供已取得字段明文授权的报表读取冻结实发，仅打开实发信封。"""
+    if record.status_code != CONFIRMED or not record.gross_confirmed_at or not record.confirmed_at:
+        raise ValidationError("请选择已确认的工资结果。")
+    payload = _open(record, net=True)
+    if payload.get("net_amount") is None:
+        raise ValidationError("冻结实发金额缺失。")
+    return _amount(payload["net_amount"])
 
 
 def payroll_line_amount(line):
@@ -344,6 +357,8 @@ def record_payroll_adjustment(*, employment_id, period_month, category_code, amo
         ):
             return repeated
         raise ValidationError("同一调整来源版本已有不同内容。")
+    if violation_party_id:
+        _require_current_violation_live_evidence(party)
     if (prior.pk if prior else None) != supersedes_id:
         raise ValidationError("调整事项已存在，请从当前版本更正。")
     if prior and prior.payroll_lines.filter(payroll_record__gross_confirmed_at__isnull=False).exists():
@@ -376,8 +391,6 @@ def confirm_payroll_adjustment(adjustment_id, *, actor_id=None):
 
 def _lock_special_adjustment_source(event_id, **scope):
     """与专项更正确认共用事件首版锁，锁住后检查当前采用版本。"""
-    from apps.hr.special_event_models import SpecialEvent
-
     event_key = SpecialEvent.objects.filter(pk=event_id).values_list("event_key", flat=True).first()
     if event_key is None:
         raise ValidationError("请选择存在且适用的专项事实。")
@@ -385,7 +398,14 @@ def _lock_special_adjustment_source(event_id, **scope):
     return _confirmed(SpecialEvent.objects.all(), event_id, **scope)
 
 
-def _validate_adjustment_sources(row):
+def _require_current_violation_live_evidence(party):
+    from apps.pm.services.violations import violation_live_evidence_is_current
+
+    if not violation_live_evidence_is_current(party):
+        raise ValidationError("违规责任采用的实播场次或参与段已更正，请先复核项目违规责任。")
+
+
+def _validate_adjustment_sources(row, *, lock_special_source=True):
     from apps.hr.performance_result_models import PerformanceItem
     from apps.hr.services.payroll_attendance_corrections import ATTENDANCE_DELTA_SOURCE, validate_attendance_correction
     from apps.hr.services.payroll_corrections import validate_performance_correction
@@ -399,9 +419,13 @@ def _validate_adjustment_sources(row):
     if row.source_system_code == ATTENDANCE_DELTA_SOURCE:
         validate_attendance_correction(row)
     if row.violation_party_id:
-        _confirmed(ViolationParty.objects.select_related("violation"), row.violation_party_id)
+        party = _confirmed(ViolationParty.objects.select_related("violation"), row.violation_party_id)
+        _require_current_violation_live_evidence(party)
     if row.special_event_id:
-        event = _lock_special_adjustment_source(row.special_event_id)
+        if lock_special_source:
+            event = _lock_special_adjustment_source(row.special_event_id)
+        else:
+            event = _confirmed(SpecialEvent.objects.all(), row.special_event_id)
         if PerformanceItem.objects.filter(
             special_event__event_key=event.event_key, employment_id=row.employment_id, status_code=CONFIRMED,
         ).exists():
@@ -455,7 +479,40 @@ def _wage_amounts(segment):
 def _attendance_for(batch, job, attendance_id):
     start, end = _payable_dates(batch, job)
     attendance = _confirmed(AttendanceMonth.objects.all(), attendance_id, employment=job, period_month=start.replace(day=1))
+    assert_attendance_live_evidence_current(attendance)
     return start, end, attendance
+
+
+def _assert_full_payroll_period_available(batch, job, start, end):
+    """出勤改版或另起批次均不能重复确认同一任用的整薪期间。"""
+    candidates = PayrollRecord.objects.filter(
+        employment=job, attendance_month_id__isnull=False,
+        batch__batch_kind_code__in=(PayrollBatch.Kind.REGULAR, PayrollBatch.Kind.ADHOC),
+        batch__business_period_start__lt=end, batch__business_period_end__gt=start,
+    ).exclude(batch__batch_code=batch.batch_code)
+    attendance_lines = PayrollLine.objects.filter(line_code="ATTENDANCE").only("payroll_record_id", "source_snapshot")
+    for previous in effective_payroll_records("gross", candidates).select_related("batch").prefetch_related(
+        Prefetch("lines", queryset=attendance_lines, to_attr="frozen_attendance_lines"),
+    ):
+        try:
+            intervals = [(date.fromisoformat(line.source_snapshot["from"]), date.fromisoformat(line.source_snapshot["to"]))
+                         for line in previous.frozen_attendance_lines]
+            if not intervals or any(left >= right for left, right in intervals):
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            # 早期冻结行若缺日期，以原批次区间保守校验，不改写历史数据。
+            intervals = [(previous.batch.business_period_start, previous.batch.business_period_end)]
+        if any(left < end and start < right for left, right in intervals):
+            raise ValidationError("该任用的计薪期间已进入其他工资批次，请按原批次更正或登记独立补差。")
+
+
+def _payroll_start_assignment(job, start):
+    assignment = Assignment.objects.filter(employment=job, status_code=CONFIRMED, valid_from__lte=start).filter(
+        Q(valid_to__isnull=True) | Q(valid_to__gt=start),
+    ).order_by("-valid_from").first()
+    if assignment is None:
+        raise ValidationError("业务起日缺少可采用的任职归属。")
+    return assignment
 
 
 def get_payroll_wage_segments(*, batch_id, employment_id, attendance_id):
@@ -549,7 +606,7 @@ def _wage_lines(job, start, end, attendance, attendance_splits, allocations):
     return lines
 
 
-def _selected_payroll_lines(job, batch, performance_ids, adjustment_ids, merge_basis):
+def _selected_payroll_lines(job, batch, performance_ids, adjustment_ids, merge_basis, *, lock_special_source=True):
     from apps.hr.performance_result_models import PerformanceItem
     from apps.hr.services.payroll_attendance_corrections import ATTENDANCE_DELTA_SOURCE
     from apps.hr.services.performance_inputs import assert_performance_input_sources_current
@@ -561,10 +618,8 @@ def _selected_payroll_lines(job, batch, performance_ids, adjustment_ids, merge_b
     if len(performance_ids) > 1:
         merge_basis = _text(merge_basis, "绩效汇总依据", 2000)
     # 同一任用的同一结果或事项在已冻结的有效批次中只计一次。
-    used = PayrollLine.objects.filter(payroll_record__employment=job,
-        payroll_record__gross_confirmed_at__isnull=False,
-        payroll_record__batch__successor__isnull=True,
-    ).exclude(payroll_record__batch__batch_code=batch.batch_code)
+    candidates = PayrollRecord.objects.filter(employment=job).exclude(batch__batch_code=batch.batch_code)
+    used = PayrollLine.objects.filter(payroll_record_id__in=effective_payroll_records("gross", candidates))
     lines = []
     management = {}
     for pk in sorted(performance_ids):
@@ -598,7 +653,7 @@ def _selected_payroll_lines(job, batch, performance_ids, adjustment_ids, merge_b
             raise ValidationError("互斥角色组差额须采用独立补差批次。")
         if item.source_system_code == ATTENDANCE_DELTA_SOURCE and batch.batch_kind_code != PayrollBatch.Kind.SUPPLEMENT:
             raise ValidationError("出勤差额须采用独立补差批次。")
-        _validate_adjustment_sources(item)
+        _validate_adjustment_sources(item, lock_special_source=lock_special_source)
         provenance = {"adjustment_revision": item.revision_no}
         if original := item.original_payroll_record:
             provenance.update(original_payroll_record_id=original.pk, original_gross_fingerprint=original.gross_fingerprint,
@@ -643,11 +698,12 @@ def _supplement_assignment(batch, job, lines, attendance_id, performance_ids, at
     return assignment_id, department_id, department_name
 
 
-def _lock_payroll_source_projects(performance_ids=(), adjustment_ids=(), *, violation_party_id=None, role_groups=()):
+def _lock_payroll_source_projects(performance_ids=(), adjustment_ids=(), *, violation_party_id=None, role_groups=(), attendance_id=None):
     """项目归因和违规使用同一项目锁顺序，之后才锁员工。"""
-    if not (performance_ids or adjustment_ids or violation_party_id or role_groups):
+    if not (performance_ids or adjustment_ids or violation_party_id or role_groups or attendance_id):
         return
     from apps.hr.performance_result_models import PerformanceItem
+    from apps.hr.services.payroll_attendance_corrections import attendance_adjustment_project_ids
     from apps.hr.services.payroll_role_group_corrections import role_group_adjustment_project_ids
     from apps.hr.services.performance_inputs import lock_performance_input_source_projects
     from apps.pm.violations_models import ViolationParty
@@ -661,6 +717,10 @@ def _lock_payroll_source_projects(performance_ids=(), adjustment_ids=(), *, viol
     projects = set(ViolationParty.objects.filter(pk__in=party_ids).values_list("violation__project_id", flat=True))
     projects.update(role_group_project_ids(role_groups))
     projects.update(role_group_adjustment_project_ids(adjustments))
+    if attendance_id:
+        projects.update(attendance_live_project_ids([attendance_id]))
+    if adjustment_ids:
+        projects.update(attendance_adjustment_project_ids(adjustments))
     lock_performance_input_source_projects(inputs.values_list("performance_input_id", flat=True), additional_project_ids=projects)
 
 
@@ -693,7 +753,7 @@ def prepare_payroll(*, batch_id, employment_id, attendance_id=None, performance_
     batch = _batch(batch_id)
     job = _record(Employment.objects.select_related("employee"), pk=employment_id, status_code=CONFIRMED)
     groups = normalize_role_groups(performance_role_groups)
-    _lock_payroll_source_projects(performance_ids, adjustment_ids, role_groups=groups)
+    _lock_payroll_source_projects(performance_ids, adjustment_ids, role_groups=groups, attendance_id=attendance_id)
     Employee.objects.select_for_update().get(pk=job.employee_id)
     allocations = _allocation_facts(segment_allocations)
     if allocations and attendance_splits:
@@ -734,11 +794,8 @@ def prepare_payroll(*, batch_id, employment_id, attendance_id=None, performance_
             )
         else:
             start, end, attendance = _attendance_for(batch, job, attendance_id)
-            assignment = Assignment.objects.filter(employment=job, status_code=CONFIRMED, valid_from__lte=start).filter(
-                Q(valid_to__isnull=True) | Q(valid_to__gt=start),
-            ).order_by("-valid_from").first()
-            if not assignment:
-                raise ValidationError("业务起日缺少可采用的任职归属。")
+            _assert_full_payroll_period_available(batch, job, start, end)
+            assignment = _payroll_start_assignment(job, start)
             assignment_id, department_id, department_name = assignment.pk, assignment.department_id, assignment.department_name_snapshot
             lines = _wage_lines(job, start, end, attendance, attendance_splits, allocations) + lines
         totals = {code: money.sum_money(value for key, value, *_ in lines if key == code)
@@ -782,6 +839,23 @@ def _gross_fingerprint(row, batch, lines):
                     row.currency_code, row.key_version, sha256(bytes(row.amount_ciphertext)).hexdigest(), frozen_lines])
 
 
+def _validate_payroll_gross_sources(batch, row, payload, groups, *, lock_special_source=True):
+    """复验已试算工资的实际来源。正式确认调用方仍须持有原有锁。"""
+    if row.attendance_month_id:
+        start, end, _ = _attendance_for(batch, row.employment, row.attendance_month_id)
+        _assert_full_payroll_period_available(batch, row.employment, start, end)
+        current = [_segment_identity(segment) for segment in _effective_wages(row.employment, start, end)]
+        adopted = [(line.wage_standard_id, line.source_snapshot.get("from"), line.source_snapshot.get("to"))
+                   for line in row.lines.filter(line_code="ATTENDANCE")]
+        if current != adopted:
+            raise WageCalculationError("wage_segments_changed")
+    _selected_payroll_lines(
+        row.employment, batch, *payload["request"][1:3], payload["performance_merge_basis"],
+        lock_special_source=lock_special_source,
+    )
+    _revalidate_role_groups(row.employment, batch, groups, payload)
+
+
 @transaction.atomic
 def confirm_payroll_gross(payroll_id, *, actor_id=None):
     """固定应发、任用及计算明细，生成后续交接所需的应发指纹。"""
@@ -792,20 +866,9 @@ def confirm_payroll_gross(payroll_id, *, actor_id=None):
         raise ValidationError("请先补齐资料并完成本版工资试算。")
     payload = _open(row)
     groups = normalize_role_groups(payload.get("performance_role_group_requests", []))
-    _lock_payroll_source_projects(*payload["request"][1:3], role_groups=groups)
+    _lock_payroll_source_projects(*payload["request"][1:3], role_groups=groups, attendance_id=row.attendance_month_id)
     Employee.objects.select_for_update().get(pk=row.employee_id)
-    if row.attendance_month_id and PayrollRecord.objects.filter(employment_id=row.employment_id, attendance_month_id=row.attendance_month_id,
-        gross_confirmed_at__isnull=False).exclude(batch__batch_code=batch.batch_code).exists():
-        raise ValidationError("该确认出勤已进入其他工资批次，请按原批次更正或登记独立补差。")
-    if row.attendance_month_id:
-        start, end, _ = _attendance_for(batch, row.employment, row.attendance_month_id)
-        current = [_segment_identity(segment) for segment in _effective_wages(row.employment, start, end)]
-        adopted = [(line.wage_standard_id, line.source_snapshot.get("from"), line.source_snapshot.get("to"))
-                   for line in row.lines.filter(line_code="ATTENDANCE")]
-        if current != adopted:
-            raise WageCalculationError("wage_segments_changed")
-    _selected_payroll_lines(row.employment, batch, *payload["request"][1:3], payload["performance_merge_basis"])
-    _revalidate_role_groups(row.employment, batch, groups, payload)
+    _validate_payroll_gross_sources(batch, row, payload, groups)
     # 指纹绑定身份和原应发密文，实发回填只写独立密文，不会变更本指纹。
     row.gross_fingerprint = _gross_fingerprint(row, batch, row.lines.all())
     row.gross_confirmed_at = timezone.now()
@@ -885,19 +948,25 @@ def record_tax_feedback(*, payroll_id, gross_fingerprint, tax_amount, source, su
     return _save_feedback(row, payload, replayed)
 
 
-def _personal_share(row, social, reported, proposed, note):
-    """社保按员工月确认，多任用扣项使用明确分额并核对上限。"""
+def _social_allocation_context(row, social):
+    """复用多任用和历史已使用额的核对，返回是否须明确分配。"""
     month = social.period_month
     next_month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     multiple = Employment.objects.filter(employee_id=row.employee_id, status_code=CONFIRMED, hired_on__lt=next_month).filter(
         Q(left_on__isnull=True) | Q(left_on__gte=month),
     ).count() > 1
-    others = PayrollRecord.objects.filter(employee_id=row.employee_id, social_input__period_month=month,
-        status_code=CONFIRMED).exclude(batch__batch_code=row.batch.batch_code).exclude(batch__successor__status_code=CONFIRMED)
-    same_batch = row.batch.records.filter(employee_id=row.employee_id, social_input__period_month=month, status_code=CONFIRMED)
-    used = money.sum_money(_open(item, net=True)["personal_social_amount"] for item in (others | same_batch))
+    candidates = PayrollRecord.objects.filter(employee_id=row.employee_id, social_input__period_month=month).exclude(
+        batch__batch_code=row.batch.batch_code, employment_id=row.employment_id,
+    )
+    used = money.sum_money(_open(item, net=True)["personal_social_amount"] for item in effective_payroll_records("net", candidates))
     supplement = row.batch.batch_kind_code == PayrollBatch.Kind.SUPPLEMENT
-    if not supplement and not multiple and not used:
+    return supplement, bool(supplement or multiple or used), used
+
+
+def _personal_share(row, social, reported, proposed, note):
+    """社保按员工月确认，多任用扣项使用明确分额并核对上限。"""
+    supplement, requires_allocation, used = _social_allocation_context(row, social)
+    if not requires_allocation:
         if proposed is not None and money.d(_amount(proposed)) != reported:
             raise ValidationError("本员工只有一个任用，个人社保应与确认输入一致。")
         return reported, ""
@@ -906,6 +975,13 @@ def _personal_share(row, social, reported, proposed, note):
     if money.add(share, used) > reported:
         raise ValidationError("任用分配合计超过确认的个人社保金额。")
     return share, allocation_note
+
+
+def _payroll_net_amount(row, personal, tax_amount):
+    net = money.sub(money.sub(_open(row)["gross_amount"], personal), tax_amount)
+    if net < 0:
+        raise ValidationError("实发为负数，须复核后另行处理。")
+    return net
 
 
 @transaction.atomic
@@ -934,13 +1010,16 @@ def confirm_payroll_net(payroll_id, *, social_input_id, tax_input_id, personal_s
         raise ValidationError("个人社保金额尚未确认。")
     personal, basis = _personal_share(row, social, reported, personal_social_amount, social_allocation_note)
     tax_amount = _open(tax)["tax_amount"]
-    net = money.sub(money.sub(_open(row)["gross_amount"], personal), tax_amount)
-    if net < 0:
-        raise ValidationError("实发为负数，须复核后另行处理。")
+    net = _payroll_net_amount(row, personal, tax_amount)
     _seal(row, {"net_amount": _amount(net), "personal_social_amount": _amount(personal),
                 "social_allocation_note": basis, "tax_amount": tax_amount}, net=True)
     row.social_input, row.adopted_tax = social, tax
     return _confirm(row, actor_id, "social_input", "adopted_tax", "net_ciphertext", "net_key_version")
+
+
+def payroll_close_manifest_digest(records):
+    """按工资结果主键顺序固定封账时实际采用的应发和扣款版本。"""
+    return _digest([[item.pk, item.gross_fingerprint, item.adopted_tax_id, item.social_input_id] for item in records])
 
 
 @transaction.atomic
@@ -952,7 +1031,7 @@ def close_payroll_batch(batch_id, *, actor_id=None):
     records = list(batch.records.order_by("pk"))
     if not records or hasattr(batch, "successor") or any(item.status_code != CONFIRMED for item in records):
         raise ValidationError("批次须包含工资结果且全部实发已确认后才能封账。")
-    batch.input_manifest_digest = _digest([[item.pk, item.gross_fingerprint, item.adopted_tax_id, item.social_input_id] for item in records])
+    batch.input_manifest_digest = payroll_close_manifest_digest(records)
     batch.closed_at, batch.closed_by_id = timezone.now(), actor_id
     return _confirm(batch, actor_id, "input_manifest_digest", "closed_at", "closed_by")
 

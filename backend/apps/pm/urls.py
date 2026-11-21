@@ -1,0 +1,268 @@
+"""项目工作区正式接口。使用服务端归属确认候选，调用已有的建档和排班事务。"""
+
+from datetime import date, datetime
+from hashlib import sha256
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.urls import path
+from django.utils import timezone
+from rest_framework.response import Response
+
+from apps.hr.urls import active_assignments, department
+from apps.infra.api.pagination import validate_query
+from apps.infra.services.authorization_audit import record_change
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import check_target, positive_id, related
+from apps.rbac.models import GrantField
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.policy import PolicyDenied, for_user
+from .declaration import (CLIENT_WRITE, MEMBER_WRITE, METRIC_FIELDS, PROJECT_WRITE, READING_FIELDS, READING_MONEY,
+                          READING_WRITE, RESULT_FIELDS, ROOM_WRITE, SHIFT_WRITE)
+from .models import (Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project,
+                     ProjectMember, ProjectRoom, Shift)
+from .services.catalog import create_live_room
+from .services.metrics import confirm_metric_capture, record_metric_capture
+from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
+from .services.operating_rollups import stale_rollup_session_ids
+from .services.operations import record_project_member
+from .services.projects import ProjectOpening, create_client, create_project
+from .services.scheduling import create_shift
+from .workbench_commands import PMList, annotated, command_routes
+
+
+def day(value):
+    try:
+        return date.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("日期格式无效。") from exc
+
+
+def instant(value):
+    try:
+        stamp = datetime.fromisoformat(value)
+        if timezone.is_naive(stamp):
+            raise ValueError
+        return stamp
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("时间应包含时区。") from exc
+
+
+def request_key(request, resource):
+    """应用原有业务幂等键；账号与操作一并入键，阻止跨账号碰撞探测。"""
+    value = request.headers.get("Idempotency-Key")
+    if not value or not value.isascii() or not 1 <= len(value) <= 128:
+        raise ValidationError("缺少有效的提交标识。")
+    return sha256(f"{resource}:{request.user.pk}:{value}".encode()).hexdigest()
+
+
+def employee(context, value):
+    row = related(context, "hr.employee", active_assignments(), employment__employee_id=positive_id(value))
+    if context.read_fields("hr.employee", "view", row)["employee_id"] != GrantField.ReadState.PLAIN:
+        raise PolicyDenied("field")
+    return row.employment.employee_id
+
+
+def room_link(context, value):
+    selectable = ProjectRoom.objects.select_related("project").filter(status_code=ConfirmationStatus.CONFIRMED)
+    room = related(context, "pm.project_room", selectable, pk=positive_id(value))
+    context.require_object("pm.project", "view", room.project)
+    return room
+
+
+class Clients(PMList):
+    resource_code = "pm.client"
+    writable_fields = CLIENT_WRITE
+    required_fields = ("name",)
+    read_fields = {key: key for key in ("id", "client_code", "name", "short_name", "status_code")}
+
+    def queryset(self):
+        return Client.objects.all()
+
+    def create(self, context, data):
+        check_target(context, self.resource_code, None, data)
+        return create_client(**data, request_key=request_key(self.request, self.resource_code),
+                             actor_id=context.current_user().pk)
+
+
+class Rooms(PMList):
+    resource_code = "pm.room"
+    writable_fields = required_fields = ROOM_WRITE
+    read_fields = {key: key for key in ("id", "room_code", "name", "is_active")}
+
+    def queryset(self):
+        return LiveRoom.objects.all()
+
+    def create(self, context, data):
+        check_target(context, self.resource_code, None, data)
+        return create_live_room(**data, actor_id=context.current_user().pk)
+
+
+class Projects(PMList):
+    resource_code = "pm.project"
+    writable_fields = required_fields = PROJECT_WRITE
+    read_fields = {key: key for key in ("id", "project_code", "name", "client_id", "department_id", "starts_on", "status_code")}
+    read_fields["expected_revision_no"] = "current_revision_no"
+
+    def queryset(self):
+        return Project.objects.all()
+
+    def create(self, context, data):
+        dept = department(context, data["department_id"])
+        check_target(context, self.resource_code, dept.pk, data)
+        related(context, "pm.client", Client.objects.all(), pk=positive_id(data["client_id"]))
+        for field, limit in (("room_ids", 20), ("host_ids", 5)):
+            if not isinstance(data[field], list) or not 1 <= len(data[field]) <= limit:
+                raise ValidationError("项目人员或直播间数量无效。")
+        for rid in data["room_ids"]:
+            related(context, "pm.room", LiveRoom.objects.all(), pk=positive_id(rid))
+        for eid in [data["leader_id"], *data["host_ids"]]:
+            employee(context, eid)
+        data["starts_on"] = day(data["starts_on"])
+        data["target_month"] = day(data["target_month"])
+        return create_project(request_key=request_key(self.request, self.resource_code),
+                              opening=ProjectOpening(**data), actor_id=context.current_user().pk)
+
+
+class ProjectRooms(PMList):
+    resource_code = "pm.project_room"
+    action_map = {"get": "view"}
+    read_fields = {key: key for key in ("id", "project_id", "room_id", "valid_from", "valid_to", "status_code")}
+
+    def queryset(self):
+        return ProjectRoom.objects.select_related("project").filter(status_code=ConfirmationStatus.CONFIRMED)
+
+
+class Members(PMList):
+    resource_code = "pm.member"
+    writable_fields = MEMBER_WRITE
+    required_fields = tuple(k for k in MEMBER_WRITE if k != "valid_to")
+    read_fields = {key: key for key in ("id", "status_code", *MEMBER_WRITE)}
+
+    def queryset(self):
+        return ProjectMember.objects.select_related("project").filter(project_room__isnull=False)
+
+    def create(self, context, data):
+        link = room_link(context, data["project_room_id"])
+        check_target(context, self.resource_code, link.project.department_id, data)
+        employee(context, data["employee_id"])
+        data["valid_from"] = day(data["valid_from"])
+        if data.get("valid_to") is not None:
+            data["valid_to"] = day(data["valid_to"])
+        return record_project_member(project_id=link.project_id, **data, actor_id=context.current_user().pk)
+
+
+class Shifts(PMList):
+    resource_code = "pm.shift"
+    writable_fields = required_fields = SHIFT_WRITE
+    read_fields = {key: key for key in ("id", "project_room_id", "shift_code", "business_date",
+                                        "planned_start_at", "planned_end_at", "status_code", "pending_change_id")}
+    read_fields["base_revision_no"] = "current_revision_no"
+
+    def queryset(self):
+        return annotated(Shift.objects.select_related("project_room__project"), "shift")
+
+    def create(self, context, data):
+        link = room_link(context, data["project_room_id"])
+        check_target(context, self.resource_code, link.project.department_id, data)
+        employee_id = employee(context, data.pop("host_id"))
+        related(context, "pm.member", ProjectMember.objects.select_related("project"),
+                project_room=link, employee_id=employee_id, role_code="HOST", status_code=ConfirmationStatus.CONFIRMED)
+        return create_shift(
+            project_room_id=link.pk, shift_key=request_key(self.request, self.resource_code),
+            shift_code=data["shift_code"], business_date=day(data["business_date"]),
+            planned_start_at=instant(data["planned_start_at"]), planned_end_at=instant(data["planned_end_at"]),
+            participants=[{"employee_id": employee_id, "role_code": "HOST"}], actor_id=context.current_user().pk,
+        )
+
+
+def room_readings():
+    return MetricCapture.objects.select_related("project").filter(
+        scope_code=MetricCapture.Scope.ROOM_DAY, reading_kind_code=MetricCapture.ReadingKind.SNAPSHOT,
+    )
+
+
+class Readings(PMList):
+    resource_code = "pm.reading"
+    writable_fields = READING_WRITE
+    required_fields = ("project_room_id", "business_date", "captured_at")
+    read_fields = {key: key for key in (*READING_FIELDS, "revision_no")}
+
+    def queryset(self):
+        return annotated(room_readings(), "reading")
+
+    def create(self, context, data):
+        room = room_link(context, data["project_room_id"])
+        check_target(context, self.resource_code, room.project.department_id, data)
+        if not any(data.get(key) is not None for key in READING_MONEY):
+            raise ValidationError("请至少填写一项经营读数。")
+        return record_metric_capture(
+            project_id=room.project_id, project_room_id=room.pk, business_date=day(data["business_date"]),
+            scope_code=MetricCapture.Scope.ROOM_DAY, reading_kind_code=MetricCapture.ReadingKind.SNAPSHOT,
+            captured_at=instant(data["captured_at"]), source_system_code="MBOSS_WORKBENCH",
+            source_record_key=request_key(self.request, self.resource_code), source_version_key="1",
+            actor_id=context.current_user().pk, **{key: data.get(key) for key in READING_MONEY},
+        )
+
+class ConfirmReading(ResourceAPIView):
+    resource_code = "pm.reading"
+    action_map = {"post": "confirm"}
+
+    def post(self, request, pk):
+        validate_query(request)
+        if request.data != {}:
+            raise ValidationError("读数确认不能同时改写字段。")
+        with transaction.atomic(durable=True), control_transaction():
+            context = for_user(request.user)
+            row = related(context, self.resource_code, room_readings(), pk=pk)
+            context.require_object(self.resource_code, "confirm", row)
+            record = confirm_metric_capture(row.pk, actor_id=context.current_user().pk)
+            record_change(actor=context.current_user(), resource=f"{self.resource_code}.action.confirm",
+                          action="policy.write", target=record)
+        return Response(status=204)
+
+
+class MonthlyMetrics(PMList):
+    resource_code = "pm.month_metric"
+    action_map = {"get": "view"}
+    read_fields = {key: key for key in METRIC_FIELDS}
+
+    def queryset(self):
+        return _latest_confirmed(MonthlyMetric, ("project_id", "period_month")).select_related("project_version")
+
+    def prepare_page(self, rows):
+        stale = stale_rollup_session_ids(rows)
+        for row in rows:
+            row.requires_source_review = bool(row.no_live_invalidated_at or row.live_fact_invalidated_at or stale.get(row.pk))
+            if row.requires_source_review:
+                # 发布失效的直播汇总时保留独立确认的 GSV，依赖实播的数据等待重算。
+                row.total_gmv = row.total_ad_spend = row.live_duration_seconds = row.implied_refund_rate = None
+
+
+class MonthResults(PMList):
+    resource_code = "pm.month_result"
+    action_map = {"get": "view"}
+    read_fields = {key: key for key in RESULT_FIELDS}
+
+    def queryset(self):
+        return _latest_confirmed(MonthResult, ("project_id", "period_month")).select_related("project_version")
+
+    def prepare_page(self, rows):
+        reviews = month_result_source_reviews([row.pk for row in rows])
+        for row in rows:
+            review = month_result_review_payload(row, reviews.get(row.pk, []))
+            row.requires_source_review = review["requires_source_review"]
+            for key in review["source_review_fields"]:
+                setattr(row, key, None)
+
+
+urlpatterns = [
+    path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
+    path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
+    path("readings/", Readings.as_view()), path("readings/<int:pk>/confirm/", ConfirmReading.as_view()),
+    path("monthly-metrics/", MonthlyMetrics.as_view()), path("month-results/", MonthResults.as_view()),
+]
+
+urlpatterns += command_routes((("clients", Clients), ("rooms", Rooms), ("projects", Projects),
+                               ("project-rooms", ProjectRooms), ("members", Members), ("shifts", Shifts),
+                               ("readings", Readings), ("monthly-metrics", MonthlyMetrics), ("month-results", MonthResults)))

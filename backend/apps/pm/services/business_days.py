@@ -5,14 +5,16 @@ from datetime import date, datetime, time, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.pm.models import BusinessDayReview, ConfirmationStatus, LiveSession, MonthlyMetric
+from apps.pm.services.live_fact_versions import with_current_live_sessions
 from apps.pm.services.operations import _project_lock, _required_text
 
 
 DECISION = BusinessDayReview.Decision
+INITIAL_PENDING = Q(revision_no=1, status_code__in=(ConfirmationStatus.DRAFT, ConfirmationStatus.INCOMPLETE))
 
 
 class LiveActivityConflict(ValidationError):
@@ -35,11 +37,15 @@ def _session_scope(first, last):
     )
 
 
+def active_live_sessions(queryset):
+    """保留当前确认头和初次登记待核的场次，排除更正草稿及历史确认版。"""
+    confirmed = with_current_live_sessions(LiveSession.objects.filter(pk=OuterRef("pk")))
+    return queryset.filter(INITIAL_PENDING | Exists(confirmed))
+
+
 def scoped_live_sessions(project, first, last):
-    """查询品牌所选业务日内已登记或可能归属的非作废场次。"""
-    return LiveSession.objects.filter(_session_scope(first, last), project_room__project=project).exclude(
-        status_code=ConfirmationStatus.VOID,
-    )
+    """查询品牌所选业务日内的当前实播事实，待归日按实际时段纳入。"""
+    return active_live_sessions(LiveSession.objects.filter(_session_scope(first, last), project_room__project=project))
 
 
 def _unassigned_day_range(session):

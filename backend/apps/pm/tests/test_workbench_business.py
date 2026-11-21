@@ -1,0 +1,166 @@
+"""在正式 Session、生产路由和统一授权路径下验证人事到排班的完整写入链路。"""
+
+import json
+
+from django.test import Client as HttpClient, TestCase, override_settings
+from django.utils import timezone
+
+from apps.core.models import User
+from apps.core.tests.test_authentication import PASSWORD, sign_in
+from apps.org.models import Department
+from apps.pm.models import MonthlyMetric, MonthResult, Project, ProjectVersion, Shift
+from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+from apps.rbac.services.catalog import set_module_enabled, synchronize_catalog
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
+class WorkbenchBusinessTests(TestCase):
+    def setUp(self):
+        self.catalog = get_catalog()
+        synchronize_catalog(self.catalog)
+        self.admin = User.objects.create_superuser("workbench_admin", PASSWORD, must_change_password=False)
+        for module in ("hr", "pm", "finance", "rbac"):
+            set_module_enabled(module, True, actor=self.admin, catalog=self.catalog)
+        self.dept = Department.objects.create(code="operations", name="运营部门")
+        self.other = Department.objects.create(code="other", name="其他部门")
+        self.user = User.objects.create_user("workbench_staff", PASSWORD, department=self.dept, must_change_password=False)
+        self.role = create_role(actor=self.admin, catalog=self.catalog, code="business_staff", name="业务操作")
+        assign_role(actor=self.admin, catalog=self.catalog, role_id=self.role.pk, user_id=self.user.pk)
+        self.client = HttpClient(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(self.client, username=self.user.username).status_code, 200)
+
+    def rules(self, grants=(), menus=()):
+        replace_authorizations(actor=self.admin, catalog=self.catalog, role_id=self.role.pk, grants=tuple(grants), menus=tuple(menus))
+
+    def post(self, path, data, key="workbench-submission"):
+        token = self.client.get("/api/core/auth/csrf/").json()["csrf_token"]
+        return self.client.post(path, json.dumps(data), content_type="application/json",
+                                HTTP_X_CSRFTOKEN=token, HTTP_IDEMPOTENCY_KEY=key)
+
+    def test_menu_only_scope_field_and_revoke_in_one_session(self):
+        menu = "hr.department.menu.manage"
+        endpoint = "/api/hr/departments/"
+        self.rules(menus=(menu,))
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+        view = GrantRule("hr.department.action.view", "DEPT")
+        create = GrantRule("hr.department.action.create", "DEPT", fields=tuple(
+            FieldRule(f"hr.department.field.{f}", "HIDDEN", True) for f in ("name", "parent_id")
+        ))
+        self.rules((view, create), (menu,))
+        response = self.client.get(endpoint)
+        self.assertEqual(response.json()["count"], 1)
+        self.assertEqual(response.json()["results"], [{"id": self.dept.pk}])
+        self.assertEqual(self.client.get(endpoint + "?name=hidden").status_code, 400)
+        for parent in (self.dept.pk, self.other.pk):
+            response = self.post(endpoint, {"name":"越权", "code":"blocked", "parent_id":parent})
+            self.assertEqual(response.status_code, 403)
+        self.assertFalse(Department.objects.filter(code="blocked").exists())
+        self.rules()
+        self.assertEqual(self.client.get(endpoint).status_code, 403)
+
+    def test_hire_create_project_assign_room_role_and_schedule(self):
+        # 普通账号持有显式授权，用同一登录会话跨系统操作。
+        grants = []
+        resources = ("hr.department", "hr.position", "hr.employee", "pm.client", "pm.project", "pm.room",
+                     "pm.project_room", "pm.member", "pm.shift", "pm.reading", "pm.month_metric", "pm.month_result",
+                     "finance.receivable", "finance.receipt")
+        for code in resources:
+            spec = self.catalog.resources[code]
+            for action in spec.actions:
+                fields = tuple(FieldRule(f"{code}.field.{f.key}", "PLAIN", action.allows_write and f.writable)
+                               for f in spec.fields if f.needs_permission)
+                grants.append(GrantRule(f"{code}.action.{action.key}", "ALL", fields=fields))
+        self.rules(grants)
+        month = timezone.localdate().replace(day=1)
+        current = timezone.localdate().isoformat()
+
+        def create(url, data):
+            response = self.post("/api/" + url + "/", data, key=url.replace("/", "-"))
+            self.assertEqual(response.status_code, 204, response.content)
+
+        def first(url):
+            response = self.client.get("/api/" + url + "/")
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()["results"][0]
+
+        create("hr/departments", {"code":"one", "name":"运营一部", "parent_id":self.dept.pk})
+        dept = Department.objects.get(code="one").pk
+        create("hr/positions", {"code":"anchor", "name":"主播", "department_id":dept})
+        position = first("hr/positions")["id"]
+        create("hr/employees", {"full_name":"测试主播", "department_id":dept, "position_id":position,
+                                "employment_type_code":"REGULAR", "hired_on":month.isoformat()})
+        employee = first("hr/employees")["employee_id"]
+        create("pm/clients", {"name":"测试客户"})
+        create("pm/rooms", {"room_code":"1", "name":"一号直播间"})
+        project = {"name":"测试品牌", "department_id":dept, "client_id":first("pm/clients")["id"],
+                   "room_ids":[first("pm/rooms")["id"]], "leader_id":employee, "host_ids":[employee],
+                   "starts_on":month.isoformat(), "target_month":month.isoformat(), "target_gsv":"10000",
+                   "target_settlement":"1000", "target_roi":"2", "base_service_fee":"50", "commission_rate":"0.1"}
+        create("pm/projects", project)
+        create("pm/projects", project)
+        self.assertEqual(Project.objects.count(), 1)
+        room = first("pm/project-rooms")["id"]
+        create("pm/members", {"project_room_id":room, "employee_id":employee, "valid_from":current, "role_code":"HOST"})
+        shift = {"project_room_id":room, "shift_code":"A", "business_date":current, "host_id":employee,
+                 "planned_start_at":current+"T10:00:00+08:00", "planned_end_at":current+"T12:00:00+08:00"}
+        create("pm/shifts", shift)
+        self.assertEqual(first("pm/shifts")["project_room_id"], room)
+        self.assertEqual(Shift.objects.get().created_by_id, self.user.pk)
+
+        reading = {"project_room_id":room, "business_date":current, "captured_at":current+"T12:00:00+08:00", "gmv":"1234.56"}
+        create("pm/readings", reading)
+        create("pm/readings", reading)
+        recorded = first("pm/readings")
+        self.assertEqual(recorded["gmv"], "1234.560000")
+        self.assertCountEqual(recorded["actions"], ["confirm", "edit", "void"])
+        confirm = f"/api/pm/readings/{recorded['id']}/confirm/"
+        self.assertEqual(self.post(confirm, {"gmv":"0"}).status_code, 400)
+        self.assertEqual(self.post(confirm, {}).status_code, 204)
+        self.assertEqual(first("pm/readings")["actions"], ["revise"])
+        self.assertEqual(first("pm/readings")["status_code"], "CONFIRMED")
+
+        project = Project.objects.get()
+        create("finance/receivables", {"request_key":"ar-brand", "project_id":project.pk, "receivable_no":"AR-001",
+                                       "source_record_key":"CONTRACT-001", "amount":"1000.00", "recognized_on":current,
+                                       "due_on":current})
+        ar_id = first("finance/receivables")["id"]
+        create(f"finance/receivables/{ar_id}/confirm", {})
+        create("finance/receipts", {"request_key":"cash-brand", "project_id":project.pk, "financial_record_key":"CASH-001",
+                                    "collection_amount":"300.00", "business_period_month":month.isoformat(),
+                                    "settlement_period_month":month.isoformat(), "occurred_at":current+"T09:00"})
+        receipt_id = first("finance/receipts")["id"]
+        create(f"finance/receipts/{receipt_id}/confirm", {})
+        create(f"finance/receivables/{ar_id}/allocate", {"request_key":"alloc-brand", "amount":"300.00",
+                                                          "effective_on":current, "receipt_id":receipt_id})
+        self.assertEqual(first("finance/receivables")["balance"], "700.00")
+
+        version = ProjectVersion.objects.get(project=project)
+        base = dict(project=project, project_version=version, period_month=month)
+        confirmed = dict(status_code="CONFIRMED", confirmed_at=timezone.now())
+        metric = dict(**base, total_gmv="99.01", final_gsv="85", live_duration_seconds=100, input_manifest={})
+        metric1 = MonthlyMetric.objects.create(**metric, **confirmed)
+        MonthlyMetric.objects.create(**metric, revision_no=2, supersedes=metric1, status_code="DRAFT")
+        closing = dict(**base, result_basis_code="CONFIRMED", selected_income_amount="99", total_cost="10",
+                       profit_amount="89", calculation_snapshot={"inputs":{}})
+        result1 = MonthResult.objects.create(**closing, **confirmed)
+        result2 = MonthResult.objects.create(**closing, **confirmed, revision_no=2, supersedes=result1)
+        MonthResult.objects.create(**closing, revision_no=3, supersedes=result2, status_code="DRAFT")
+
+        # 月结归属采用实际项目版本。部门调动之后，原部门仍可查其历史月结。
+        Project.objects.filter(pk=project.pk).update(department=self.other)
+        self.assertEqual(first("pm/month-results")["id"], result2.pk)
+        rules = []
+        for code, field, state in (("month_metric", "total_gmv", "PLAIN"), ("month_result", "profit_amount", "MASKED")):
+            rules.append(GrantRule(f"pm.{code}.action.view", "DEPT_AND_CHILD",
+                                   fields=(FieldRule(f"pm.{code}.field.{field}", state, False),)))
+        rules.append(GrantRule("pm.reading.action.view", "DEPT_AND_CHILD"))
+        self.rules(rules)
+        self.assertEqual(first("pm/monthly-metrics"), {"id":metric1.pk, "total_gmv":"99.010000"})
+        self.assertEqual(first("pm/month-results"), {"id":result2.pk, "profit_amount":"***"})
+        MonthlyMetric.objects.filter(pk=metric1.pk).update(live_fact_invalidated_at=timezone.now())
+        self.assertEqual(first("pm/monthly-metrics"), {"id":metric1.pk, "total_gmv":None})
+        self.assertEqual(self.client.get("/api/pm/readings/").json()["count"], 0)
+        self.assertEqual(self.post(confirm, {}).status_code, 403)
+        self.rules((GrantRule("pm.month_result.action.view", "DEPT"),))
+        self.assertEqual(self.client.get("/api/pm/month-results/").json()["count"], 0)

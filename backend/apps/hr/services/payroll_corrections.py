@@ -14,6 +14,7 @@ from apps.hr.services.payroll import (
     _amount, _batch, _date, _digest, _lock_payroll_source_projects, _open, _record, _seal, _text, payroll_line_amount,
 )
 from apps.hr.services.payroll_role_groups import assert_single_item_correction_allowed
+from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.hr.services.performance_inputs import assert_performance_input_sources_current, performance_sources_need_review
 from apps.hr.services.performance_results import get_performance_item_amounts
 from kit import money
@@ -47,10 +48,8 @@ def _original_lines():
         line_code="PERFORMANCE",
         performance_item__category_code=PerformanceItem.Category.PROJECT_ROLE,
         performance_item__status_code=CONFIRMED,
-        payroll_record__status_code=CONFIRMED,
-        payroll_record__gross_confirmed_at__isnull=False,
-        payroll_record__batch__successor__isnull=True,
-    ).exclude(payroll_record__batch__status_code=RecordStatus.VOID).select_related(
+        payroll_record_id__in=effective_payroll_records("net"),
+    ).select_related(
         "payroll_record__batch", "performance_item__performance_input",
     )
 
@@ -85,7 +84,7 @@ def _current_result(line):
 
 
 def review_performance_correction(original_line_id):
-    """重算建议差额，只扣除已进入当前封账工资批次的结构化补差。"""
+    """重算建议差额，保留冻结补差占用并以已封账记录递进基线。"""
     from apps.hr.services.payroll_attendance_corrections import ATTENDANCE_DELTA_SOURCE
     from apps.hr.services.payroll_role_group_corrections import ROLE_GROUP_DELTA_SOURCE
 
@@ -100,10 +99,7 @@ def review_performance_correction(original_line_id):
     adjustments = line.performance_corrections.exclude(status_code=RecordStatus.VOID).filter(
         successor__isnull=True,
     ).select_related("revised_performance_item").order_by("revised_performance_item__revision_no")
-    frozen = PayrollLine.objects.filter(
-        adjustment__in=adjustments, payroll_record__batch__successor__isnull=True,
-        payroll_record__gross_confirmed_at__isnull=False,
-    ).exclude(payroll_record__status_code=RecordStatus.VOID).exclude(payroll_record__batch__status_code=RecordStatus.VOID)
+    frozen = PayrollLine.objects.filter(adjustment__in=adjustments, payroll_record_id__in=effective_payroll_records("gross"))
     adopted = {}
     for used in frozen.select_related("payroll_record__batch"):
         if used.adjustment_id in adopted:

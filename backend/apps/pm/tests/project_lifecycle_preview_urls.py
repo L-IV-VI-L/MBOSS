@@ -12,6 +12,7 @@ from apps.infra.api.protocol import error_payload
 from apps.org.models import Department
 from apps.pm.models import ConfirmationStatus, LiveRoom, Project, ProjectTerms
 from apps.pm.project_lifecycle_models import TargetBreakdown
+from apps.pm.services.project_health import get_project_health_history
 from apps.pm.services.project_lifecycle import (
     StaleBudgetSuggestion, confirm_monthly_target, end_project, get_scope_weight_candidates, record_monthly_target,
     replace_project_rooms, replace_project_roster, revise_project, revise_project_terms, suggest_day_weight_targets,
@@ -98,6 +99,21 @@ def _scope_weight_adoptions(payload):
     if any(not isinstance(item, dict) or item.keys() != {"basis", "digest"} for item in payload):
         raise PreviewRequestError(400)
     return [{"basis": _scope_weight_basis(item["basis"]), "digest": _text(item["digest"], 64)} for item in payload]
+
+
+@preview_endpoint("GET")
+def health_history(request):
+    query = _query(request, {"project_id", "as_of", "page"})
+    ids = (query.get("project_id", ""), query.get("page", "1"))
+    if any(not raw.isascii() or not raw.isdecimal() or len(raw) > 19 for raw in ids):
+        raise PreviewRequestError(400)
+    project_id, page = (_id(int(raw)) for raw in ids)
+    report = get_project_health_history(
+        project_id=project_id, as_of=_local_datetime(query["as_of"]) if "as_of" in query else None, page=page,
+    )
+    if report is None:
+        raise PreviewRequestError(404)
+    return JsonResponse(report)
 
 
 @preview_endpoint("GET")
@@ -290,6 +306,7 @@ def confirm_target(request, target_id):
 
 
 urlpatterns = [
+    path("api/preview/project-lifecycle/health-history/", health_history),
     path("api/preview/project-lifecycle/", context),
     path("api/preview/project-lifecycle/profile/", profile),
     path("api/preview/project-lifecycle/rooms/", rooms),

@@ -2,7 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from threading import Barrier
 from unittest.mock import patch
@@ -15,6 +15,7 @@ from django.utils import timezone
 from apps.hr.models import Employee
 from apps.org.models import Department
 from apps.pm.models import CodeSequence, LiveRoom, MonthlyTarget, Project, ProjectMember
+from apps.pm.services.project_lifecycle import replace_project_rooms
 from apps.pm.services.projects import ProjectOpening, create_client, create_project
 
 
@@ -84,6 +85,23 @@ class ProjectOpeningTests(TestCase):
             create_project(request_key="open-project", opening=replace(self.opening, name="其他品牌"))
         self.assertEqual(Project.objects.count(), 1)
 
+    def test_room_conflict_prefers_existing_project_and_allows_end_boundary(self):
+        room, other_room = self.opening.room_ids
+        start = self.opening.starts_on
+        create_project(
+            request_key="use-room", opening=replace(self.opening, room_ids=(room,), ends_on=start),
+        )
+        with self.assertRaisesMessage(ValidationError, "在所选期间已由其他项目使用"):
+            create_project(request_key="same-room", opening=replace(self.opening, room_ids=(room,)))
+        second = create_project(request_key="second-room", opening=replace(self.opening, room_ids=(other_room,)))
+        with self.assertRaisesMessage(ValidationError, "在所选期间已由其他项目使用"):
+            replace_project_rooms(project_id=second.pk, effective_on=start, room_ids=(room,), change_reason="碰撞")
+        available = create_project(
+            request_key="adjacent-room",
+            opening=replace(self.opening, room_ids=(room,), starts_on=start + timedelta(days=1)),
+        )
+        self.assertEqual(available.room_links.get().valid_from, start + timedelta(days=1))
+
 
 class ConcurrentClientOpeningTests(TransactionTestCase):
     @skipUnlessDBFeature("has_select_for_update")
@@ -102,3 +120,33 @@ class ConcurrentClientOpeningTests(TransactionTestCase):
         self.assertEqual(results[0], results[1])
         self.assertNotEqual(results[1], results[2])
         self.assertEqual(CodeSequence.objects.get(code_kind=CodeSequence.Kind.CLIENT).last_value, 2)
+
+
+class ConcurrentRoomClaimTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_parallel_new_project_and_transfer_accept_only_one_room_binding(self):
+        ProjectOpeningTests.setUp(self)
+        room, other_room = self.opening.room_ids
+        existing = create_project(request_key="existing", opening=replace(self.opening, room_ids=(other_room,)))
+        barrier = Barrier(2)
+
+        def attempt(transfer):
+            try:
+                barrier.wait(timeout=10)
+                if transfer:
+                    replace_project_rooms(
+                        project_id=existing.pk, effective_on=self.opening.starts_on, room_ids=(room,), change_reason="竞争换房",
+                    )
+                else:
+                    create_project(request_key="new-project", opening=replace(self.opening, room_ids=(room,)))
+                return True
+            except ValidationError as exc:
+                if "在所选期间已由其他项目使用" not in str(exc):
+                    raise
+                return False
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(pool.map(attempt, (True, False)), [True, False])
+        self.assertEqual(LiveRoom.objects.get(pk=room).project_links.count(), 1)

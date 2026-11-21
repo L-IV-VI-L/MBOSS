@@ -27,12 +27,13 @@ function apiPath(path: string): string {
 }
 
 /** JSON 与文件共用身份失效、CSRF 和固定错误处理，不缓存授权结果。 */
-async function send(path: string, method: string, body?: BodyInit, binary = false): Promise<Response> {
+async function send(path: string, method: string, body?: BodyInit, binary = false, idempotencyKey?: string): Promise<Response> {
   const headers: Record<string, string> = { Accept: binary ? '*/*' : 'application/json' }
   if (!['GET', 'HEAD'].includes(method)) {
     // 每次写入重新获取 token，覆盖登录轮换及多标签页切换，不重放失败写请求。
     const csrf = await request<{ csrf_token: string }>('/api/core/auth/csrf/')
     headers['X-CSRFToken'] = csrf.csrf_token
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
     headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json'
   }
   if (body instanceof File) headers['X-File-Name'] = encodeURIComponent(body.name)
@@ -56,8 +57,8 @@ async function send(path: string, method: string, body?: BodyInit, binary = fals
   return response
 }
 
-export async function request<T>(path: string, method = 'GET', data?: unknown): Promise<T> {
-  const response = await send(path, method, data === undefined ? undefined : JSON.stringify(data))
+export async function request<T>(path: string, method = 'GET', data?: unknown, idempotencyKey?: string): Promise<T> {
+  const response = await send(path, method, data === undefined ? undefined : JSON.stringify(data), false, idempotencyKey)
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
@@ -65,6 +66,10 @@ export async function request<T>(path: string, method = 'GET', data?: unknown): 
 /** 原始 File 由浏览器设置 Content-Length，不编码为 base64 或 multipart。 */
 export async function uploadFile(file: File): Promise<void> {
   await send('/api/infra/files/', 'POST', file, true)
+}
+
+export function invoiceFile(path:string, file?:File):Promise<Response> {
+  return send(path,file ? 'POST' : 'GET',file,true)
 }
 
 /** 下载名称取自 download 动作的响应，不能用 view 返回的文件名补全。 */
@@ -91,10 +96,10 @@ export async function downloadAttachment(path: string, fallbackName: string, exp
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-/** 只用于超级控制面选择项，逐页拉取；服务仍对写入目标重新检查。 */
-export async function allPages<T>(path: string): Promise<T[]> {
-  let next: string | null = path + '?page_size=100'
-  const rows: T[] = []
+/** 合并当前账号获准读取的分页。调用方已读取首页能力时，沿该响应继续，避免重复读取首页。 */
+export async function allPages<T>(path: string, first?: Page<T>): Promise<T[]> {
+  let next: string | null = first ? first.next : path + '?page_size=100'
+  const rows: T[] = first ? [...first.results] : []
   const seen = new Set<string>()
   while (next) {
     if (seen.has(next) || seen.size >= 100) throw new Error('选择项过多，请缩小管理范围。')

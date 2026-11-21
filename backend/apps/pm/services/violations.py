@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from apps.hr.models import Employee
 from apps.pm.models import ConfirmationStatus, LiveParticipant, LiveSession, ProjectMember
+from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
 from apps.pm.services.metrics import CONFIRMED, DRAFT, INCOMPLETE, _digest, _next_revision, _optional_text, _require_latest, _time
 from apps.pm.services.operations import MANAGEMENT_ROLE_NAMES, _decimal, _get, _mark_confirmed, _project_lock, _required_text, _validate_times
 from apps.pm.violations_models import Violation, ViolationParty
@@ -18,6 +19,10 @@ def _violation_scope(project, session_id, occurred_at):
     if session_id is None:
         return None
     session = _get(LiveSession.objects, "session_id", pk=session_id, project_room__project=project)
+    if (session.status_code == CONFIRMED and not _session_is_current(session.pk)) or (
+        session.revision_no > 1 and session.status_code != CONFIRMED
+    ):
+        raise ValidationError("所引实播已有确认更正，请核对当前实播。")
     if (
         session.status_code == ConfirmationStatus.VOID or occurred_at < session.actual_start_at
         or (session.actual_end_at is not None and occurred_at >= session.actual_end_at)
@@ -45,7 +50,6 @@ def record_violation(*, project_id, occurred_at, level_code, source_record_key, 
         raise ValidationError("停播时长须为非负整分钟数。")
 
     project = _project_lock(project_id)
-    _violation_scope(project, session_id, occurred_at)
     identity = {
         "source_system_code": _required_text(source_system_code, "source_system_code", 32).upper(),
         "source_record_key": _required_text(source_record_key, "source_record_key", 128),
@@ -70,6 +74,7 @@ def record_violation(*, project_id, occurred_at, level_code, source_record_key, 
         if existing.source_fingerprint != fingerprint:
             raise ValidationError("同一来源版本已登记，内容变化请提交修订。")
         return existing
+    _violation_scope(project, session_id, occurred_at)
     previous, revision_no = _next_revision(Violation.objects.filter(violation_key=key), supersedes_id, correction_reason)
     if previous and previous.project_id != project.pk:
         raise ValidationError("同一事实版本链须保留原品牌项目归属。")
@@ -88,6 +93,26 @@ def _locked_violation(violation_id):
     reference = _get(Violation.objects.only("project_id"), "violation_id", pk=violation_id)
     project = _project_lock(reference.project_id)
     return project, _get(Violation.objects.select_for_update(), "violation_id", pk=violation_id)
+
+
+def _session_is_current(session_id):
+    return with_current_live_sessions(LiveSession.objects.filter(pk=session_id)).exists()
+
+
+def _participant_is_current(participant_id):
+    return with_current_live_participants(LiveParticipant.objects.filter(pk=participant_id)).exists()
+
+
+def violation_live_evidence_is_current(party):
+    """旧违规与责任可按编号回看，新采用须核对其实际实播依据。"""
+    if party.live_participant_id:
+        return _participant_is_current(party.live_participant_id)
+    session_id = party.violation.session_id
+    if not session_id:
+        return True
+    # 兼容早期在初版实播待确认时登记的违规事实。
+    initial_pending = LiveSession.objects.filter(pk=session_id, revision_no=1, status_code__in=(DRAFT, INCOMPLETE))
+    return _session_is_current(session_id) or initial_pending.exists()
 
 
 @transaction.atomic
@@ -169,6 +194,10 @@ def record_violation_party(*, violation_id, employee_id, responsibility_code, re
     existing = query.filter(**details).order_by("-revision_no").first()
     if existing and (supersedes_id is None or existing.supersedes_id == supersedes_id):
         return existing
+    if violation.session_id and violation.session.status_code == CONFIRMED and not _session_is_current(violation.session_id):
+        raise ValidationError("所引实播已有确认更正，请核对当前实播。")
+    if live_participant_id and not _participant_is_current(live_participant_id):
+        raise ValidationError("所引参与段已有确认更正，请核对当前参与段。")
     previous, revision_no = _next_revision(query, supersedes_id, correction_reason)
     pending = not member or not note or responsibility_code == ViolationParty.Responsibility.UNRESOLVED
     return ViolationParty.objects.create(
@@ -190,6 +219,8 @@ def confirm_violation_party(party_id, *, actor_id=None):
     if party.status_code != DRAFT:
         raise ValidationError("责任待补齐有效归属及确认依据。")
     _current_confirmed_violation(violation)
+    if not violation_live_evidence_is_current(party):
+        raise ValidationError("违规责任采用的实播依据已有确认更正，请重新核对。")
     _require_latest(ViolationParty.objects.filter(violation=violation, employee_id=party.employee_id), party)
     if not _responsibility_evidence(violation, party.employee_id, party.member_id, party.live_participant_id):
         raise ValidationError("缺少可复核的责任人员业务关系。")

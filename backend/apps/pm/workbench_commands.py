@@ -1,0 +1,263 @@
+"""工作台项目行命令。路由只绑定服务器声明的资源与动作。"""
+from django.core.exceptions import ValidationError
+from django.db.models import OuterRef, Subquery
+from django.urls import path
+from rest_framework.response import Response
+
+from apps.infra.api.pagination import validate_query
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import BusinessListView, positive_id, related
+from apps.rbac.api.row_commands import RowCommand, command_projection
+from apps.rbac.models import GrantField
+from apps.rbac.services.policy import PolicyDenied
+from .models import Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, Project, Shift, ShiftChange
+from .services.metrics import revise_metric_capture
+from .services.operations import _project_lock, _required_text
+from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
+from .services.scheduling import review_shift_change, revise_shift
+from .services.workbench_changes import catalog_change, member_change, room_change
+from .services.workbench_months import adopted_source_rows, confirm_new_month, month_sources
+from .workbench_specs import specs
+
+
+def annotated(query, kind):
+    if kind == "shift":
+        pending = ShiftChange.objects.filter(shift_id=OuterRef("pk"), review_status_code=ShiftChange.Review.PENDING)
+        return query.annotate(pending_change_id=Subquery(pending.order_by("-revision_no").values("pk")[:1]))
+    if kind == "reading":
+        revisions = MetricCapture.objects.filter(capture_key=OuterRef("capture_key")).order_by("-revision_no")
+        confirmed = revisions.filter(status_code=ConfirmationStatus.CONFIRMED)
+        return query.annotate(latest_pk=Subquery(revisions.values("pk")[:1]),
+                              latest_status=Subquery(revisions.values("status_code")[:1]),
+                              confirmed_pk=Subquery(confirmed.values("pk")[:1]))
+    return query
+
+
+def available(row, kind, action):
+    if kind in ("client", "room") and action in ("enable", "disable"):
+        active = row.status_code == Client.Status.ACTIVE if kind == "client" else row.is_active
+        return active == (action == "disable")
+    if kind == "project":
+        return row.status_code == Project.Status.ONGOING
+    if kind in ("member", "project_room"):
+        return row.status_code == ConfirmationStatus.CONFIRMED and row.project.status_code == Project.Status.ONGOING
+    if kind == "shift":
+        if action in ("approve", "reject"):
+            return row.pending_change_id is not None
+        return row.pending_change_id is None and row.status_code != Shift.Status.CANCELLED
+    if kind == "reading":
+        if action == "revise":
+            return row.pk == row.confirmed_pk and (row.pk == row.latest_pk or row.latest_status == ConfirmationStatus.VOID)
+        return row.pk == row.latest_pk and row.status_code == ConfirmationStatus.DRAFT
+    return True
+
+
+def visible_predicate(context, resource, row, kind, states):
+    """行按钮只使用查看权限允许读取的判定依据；写接口独立核验操作授权。"""
+    plain = {key for key, state in states.items() if state == GrantField.ReadState.PLAIN}
+    if kind in ("member", "project_room"):
+        if "status_code" not in plain:
+            return lambda action: False
+        try:
+            project_states = context.read_fields("pm.project", "view", row.project)
+        except PolicyDenied:
+            return lambda action: False
+        if project_states["status_code"] != GrantField.ReadState.PLAIN:
+            return lambda action: False
+
+    def permitted(action):
+        if kind in ("client", "room") and action in ("enable", "disable"):
+            if ("status_code" if kind == "client" else "is_active") not in plain:
+                return False
+        if kind == "project" and "status_code" not in plain:
+            return False
+        if kind == "shift" and ("pending_change_id" not in plain or (
+            action in ("edit", "cancel") and "status_code" not in plain
+        )):
+            return False
+        if kind == "reading" and not {"status_code", "revision_no"}.issubset(plain):
+            return False
+        return available(row, kind, action)
+
+    return permitted
+
+
+class PMList(BusinessListView):
+    def present(self, row):
+        result = super().present(row)
+        kind = self.resource_code.split(".")[1]
+        fields = specs(kind)
+        if kind == "reading":
+            fields["confirm"] = ((), ())
+        states = self.policy.read_fields(self.resource_code, "view", row)
+        actions = command_projection(self.policy, self.resource_code, row, fields,
+                                     available=visible_predicate(self.policy, self.resource_code, row, kind, states))
+        if kind in ("month_metric", "month_result", "shift") and "id" in result:
+            extra = ("pending_change_id", "change_reason") if kind == "shift" else ("source_summary","source_version","revision_no","review_summary")
+            if any(states[field] == GrantField.ReadState.PLAIN for field in extra):
+                actions["actions"].insert(0, "detail")
+        return {**result, **actions} if actions["actions"] or kind == "reading" else result
+
+
+def number(value):
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    return positive_id(value)
+
+
+def change_project(row, action, data, context, actor):
+    from .urls import day, employee, instant
+    reason = _required_text(data["change_reason"], "change_reason", 4000)
+    common = dict(project_id=row.pk, actor_id=actor)
+    if action == "edit":
+        return revise_project(**common, change_reason=reason, expected_revision_no=number(data["expected_revision_no"]),
+                              effective_at=instant(data["effective_at"]), name=data["name"])
+    if action == "end":
+        return end_project(**common, change_reason=reason, expected_revision_no=number(data["expected_revision_no"]),
+                           ends_on=day(data["ends_on"]))
+    when = day(data["effective_on"])
+    if action == "roster":
+        hosts = data["host_ids"]
+        if not isinstance(hosts, list) or not 1 <= len(hosts) <= 5:
+            raise ValidationError("请选择一至五名主播。")
+        return replace_project_roster(**common, effective_on=when, leader_id=employee(context, data["leader_id"]),
+                                      host_ids=[employee(context, pk) for pk in hosts], change_reason=reason)
+    current = _active(row.terms_versions, when).first()
+    return revise_project_terms(**common, effective_on=when, terms_reference=reason,
+                                cooperation_mode_code=current.cooperation_mode_code if current else "UNRESOLVED",
+                                invoice_tax_rate=current.invoice_tax_rate if current else None,
+                                settlement_rate=current.settlement_rate if current else None, commission_kind_code="RATE",
+                                commission_rate=data["commission_rate"], base_service_fee=data["base_service_fee"])
+
+
+def change_shift(row, action, data, actor):
+    from .urls import instant
+    if action in ("approve", "reject"):
+        identifier = number(data["pending_change_id"])
+        if identifier != row.pending_change_id:
+            raise ValidationError("待审版本已经变化。")
+        return review_shift_change(change_id=identifier, approve=action == "approve",
+                                   review_note=_required_text(data["review_note"], "review_note", 4000), actor_id=actor)
+    times = {key:instant(data[key]) for key in ("planned_start_at","planned_end_at") if key in data}
+    return revise_shift(shift_id=row.pk, base_revision_no=number(data["base_revision_no"]), cancel=action == "cancel",
+                        reason=_required_text(data["change_reason"], "change_reason", 4000), actor_id=actor, **times)
+
+
+def change_reading(row, action, data, key, actor):
+    if action == "void":
+        _project_lock(row.project_id)
+        if MetricCapture.objects.filter(capture_key=row.capture_key, revision_no__gt=row.revision_no).exists():
+            raise ValidationError("已有后继版本。")
+        row.status_code = ConfirmationStatus.VOID
+        row.void_reason = _required_text(data["change_reason"], "change_reason", 4000)
+        row.updated_by_id = actor
+        row.save(update_fields=["status_code", "void_reason", "updated_by", "updated_at"])
+        return
+    money = ("gmv", "ad_spend", "gsv")
+    if not set(data).intersection(money):
+        raise ValidationError("请填写需更正的读数。")
+    values = {field:data.get(field,getattr(row,field)) for field in money}
+    if not any(value is not None for value in values.values()):
+        raise ValidationError("请至少保留一项经营读数。")
+    return revise_metric_capture(capture_id=row.pk, project_id=row.project_id, captured_at=row.captured_at,
+                                 reading_kind_code=row.reading_kind_code, correction_reason=data["correction_reason"],
+                                 source_version_key=key, actor_id=actor, series_key=row.series_key,
+                                 coverage_start_at=row.coverage_start_at, coverage_end_at=row.coverage_end_at,
+                                 continue_after_void=True, **values)
+
+
+class PMCommand(RowCommand):
+    list_view = None
+
+    def get_queryset(self):
+        return self.list_view().queryset()
+
+    def allowed(self, context, row, action):
+        return available(row, self.resource_code.split(".")[1], action)
+
+    def apply(self, context, row, data):
+        from .urls import day, employee, request_key
+        kind = self.resource_code.split(".")[1]
+        actor = context.current_user().pk
+        if kind in ("client", "room"):
+            return catalog_change(row,self.action,data,actor)
+        if kind == "project":
+            return change_project(row,self.action,data,context,actor)
+        if kind in ("project_room", "member"):
+            when = day(data["effective_on"])
+            reason = _required_text(data["change_reason"], "change_reason", 4000)
+            if kind == "project_room":
+                replacement = related(context,"pm.room",LiveRoom.objects.filter(is_active=True),
+                                      pk=positive_id(data["replacement_room_id"])).pk if self.action == "replace" else None
+                return room_change(row,when,reason,replacement,actor)
+            replacement = employee(context,data["employee_id"]) if self.action == "replace" else None
+            return member_change(row,when,reason,replacement,data.get("role_code"),actor)
+        if kind == "shift":
+            return change_shift(row,self.action,data,actor)
+        key = request_key(self.request, f"{self.resource_code}.{self.action}.{row.pk}")
+        if kind == "reading":
+            return change_reading(row,self.action,data,key,actor)
+        gsv_source = number(data["gsv_source_id"]) if data.get("gsv_source_id") is not None else None
+        if gsv_source is not None:
+            related(context, "pm.month_metric", MonthlyMetric.objects.filter(project_id=row.project_id,
+                    period_month=row.period_month,status_code=ConfirmationStatus.CONFIRMED), pk=gsv_source)
+        return confirm_new_month(row,_required_text(data["change_reason"],"change_reason",4000),gsv_source,key,actor)
+
+
+class PMDetail(ResourceAPIView):
+    action_map = {"get":"view"}
+    list_view = None
+
+    def get(self, request, pk):
+        validate_query(request)
+        view = self.list_view()
+        view.policy = self.policy
+        row = related(self.policy, self.resource_code, view.queryset(), pk=pk)
+        view.prepare_page([row])
+        result = BusinessListView.present(view,row)
+        if isinstance(row, Shift):
+            pending = row.changes.filter(pk=row.pending_change_id).first() if result.get("pending_change_id") else None
+            if pending:
+                section = {"base_revision_no":pending.base_revision_no, "change_reason":pending.reason,
+                           **{k:pending.after_snapshot.get(k) for k in ("planned_start_at","planned_end_at","status_code")}}
+                projected = self.policy.project(self.resource_code,"view",row,section)
+                if projected:
+                    result["sections"] = [{"title":"待审变更内容", "rows":[projected]}]
+        else:
+            states = self.policy.read_fields(self.resource_code,"view",row)
+            if any(states[key] == GrantField.ReadState.PLAIN for key in ("source_summary","source_version","review_summary")):
+                result.update(self.policy.project(self.resource_code,"view",row,month_sources(row)))
+            sections = []
+            if "source_summary" in result or "source_version" in result:
+                evidence = [self.policy.project(self.resource_code, "view", row, values) for values in adopted_source_rows(row)]
+                if evidence:
+                    sections.append({"title":"本版采用的来源记录", "rows":evidence})
+            if "revision_no" in result:
+                versions = type(row).objects.filter(project_id=row.project_id, period_month=row.period_month,
+                                                    status_code=ConfirmationStatus.CONFIRMED)
+                history = self.policy.scope(self.resource_code,"view").filter(versions).order_by("-revision_no")
+                rows = []
+                for version in history:
+                    fields = self.policy.project(self.resource_code, "view", version, {
+                        "id":version.pk, "revision_no":version.revision_no,
+                        "source_version":getattr(version,"source_version_key",getattr(version,"calculation_version","")),
+                    })
+                    if "revision_no" in fields:
+                        rows.append(fields)
+                sections.append({"title":"历次确认版本", "rows":rows})
+            if sections:
+                result["sections"] = sections
+        return Response(result)
+
+
+def command_routes(routes):
+    result = []
+    for slug, view in routes:
+        kind = view.resource_code.split(".")[1]
+        if kind in ("month_metric","month_result","shift"):
+            result.append(path(f"{slug}/<int:pk>/", PMDetail.as_view(resource_code=view.resource_code,list_view=view)))
+        commands = specs(kind)
+        for action in commands:
+            result.append(path(f"{slug}/<int:pk>/{action}/", PMCommand.as_view(
+                resource_code=view.resource_code,action_map={"post":action},list_view=view,specs=commands)))
+    return result

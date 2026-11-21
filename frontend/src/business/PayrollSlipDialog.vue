@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 核对所选工资结果的冻结金额，并打开可打印的单份文档。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
 
@@ -24,7 +25,6 @@ const lineLabels: Record<string, string> = {
 }
 const paymentLabels: Record<string, string> = { RECEIVED: '已接收', SUBMITTED: '已提交', FAILED: '付款失败', PAID: '已付款' }
 const payment = computed(() => slip.value?.payment_status_code ? paymentLabels[slip.value.payment_status_code] : '暂无回执')
-const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Shanghai' })
 
 async function load() {
   const id = props.payrollId
@@ -106,7 +106,7 @@ function openPrintPreview() {
         <div><dt>核算期间</dt><dd>{{ slip.business_period_start }} 至 {{ slip.business_period_end }} 前</dd></div>
         <div><dt>工资批次版本</dt><dd>{{ slip.batch_code }} · V{{ slip.batch_revision }} · {{ kindLabels[slip.batch_kind_code] ?? slip.batch_kind_code }}</dd></div>
         <div><dt>批次及付款回执</dt><dd>{{ slip.current ? '当前版本' : '历史版本' }} · {{ slip.closed_at ? '已封账' : '待封账' }} · {{ payment ?? '待核对' }}</dd></div>
-        <div><dt>实发确认时间（北京时间）</dt><dd>{{ time.format(new Date(slip.confirmed_at)) }}</dd></div>
+        <div><dt>实发确认时间（北京时间）</dt><dd>{{ formatDateTime(slip.confirmed_at) }}</dd></div>
         <div><dt>工资结果编号</dt><dd>#{{ slip.payroll_id }}</dd></div>
       </dl>
       <h3>应发构成</h3>

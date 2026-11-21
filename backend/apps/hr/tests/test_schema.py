@@ -90,8 +90,12 @@ class HrMigrationSchemaTests(TestCase):
 
 
 class HrRouteBoundaryTests(SimpleTestCase):
-    """权限统一接入前，正式 URL 配置不提供人事数据入口。"""
+    """确认正式业务列表通过统一授权接口公开。"""
 
-    def test_hr_business_routes_are_not_exposed(self):
-        response = self.client.get("/api/hr/employees/")
-        self.assertEqual(response.status_code, 404)
+    def test_resource_bound_to_formal_route(self):
+        from django.urls import resolve
+        from apps.rbac.api.base import ResourceAPIView
+
+        view = resolve("/api/hr/employees/").func.view_class
+        self.assertTrue(issubclass(view, ResourceAPIView))
+        self.assertEqual(view.resource_code, "hr.employee")

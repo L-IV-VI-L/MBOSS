@@ -2,6 +2,7 @@
 /** 固定本次采用的财务事实、费用范围及人工分摊版本。 */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
+import MonthResultSnapshot from './MonthResultSnapshot.vue'
 import { sourceReviewAffects, sourceReviewMessages, sourceReviewStatus, type MonthResultSourceReview, type ReviewField } from './month-result-source-review'
 import './records.css'
 
@@ -63,13 +64,6 @@ function currentAmount(record: Result, field: Exclude<ReviewField, 'selected_inc
   const current = record.is_current_confirmed || record.id === visibleResults.value[0]?.id
   return current && sourceReviewAffects(record, field) ? '待复核' : record[field] ?? '—'
 }
-const detailShared = computed(() => {
-  if (!detail.value) return []
-  if (detail.value.shared_expense_evidence?.length) return detail.value.shared_expense_evidence
-  return (detail.value.inputs.shared_expense_sources ?? []).map(item => ({
-    ...item, expense_key: undefined, revision_no: undefined, amount: undefined,
-  }))
-})
 
 function newExpense() {
   return { id: undefined as number | undefined, component: 'BUSINESS_COST' }
@@ -102,10 +96,6 @@ function sharedOptions(line: ReturnType<typeof newSharedExpense>) {
 function sharedAmount(id?: number) {
   const source = data.value?.shared_expenses?.find(item => item.id === id)
   return source ? `该品牌确认份额 ${source.amount} 元` : undefined
-}
-
-function componentLabel(code: string) {
-  return components.find(item => item.value === code)?.label ?? code
 }
 
 async function load() {
@@ -407,36 +397,7 @@ onMounted(initialize)
     </template>
   </a-modal>
 
-  <a-modal :open="!!detail" title="月度经营结果快照" :footer="null" :width="650" wrap-class-name="business-dialog"
-    @cancel="detail = undefined">
-    <template v-if="detail">
-      <a-alert v-if="sourceReviewStatus(detail)" class="business-alert" type="warning" show-icon :message="sourceReviewStatus(detail)">
-        <template #description>
-          <p>金额与所用依据按保存时的版本显示。</p>
-          <ul class="business-list">
-            <li v-for="reason in sourceReviewMessages(detail)" :key="reason">{{ reason }}</li>
-          </ul>
-        </template>
-      </a-alert>
-      <a-descriptions :column="1" size="small">
-        <a-descriptions-item label="保存版本">V{{ detail.revision_no }} · {{ statuses[detail.status_code] ?? detail.status_code }}</a-descriptions-item>
-        <a-descriptions-item label="确认收入">{{ detail.recognized_income_amount ?? '—' }} 元</a-descriptions-item>
-        <a-descriptions-item label="主营成本">{{ detail.business_cost ?? '—' }} 元</a-descriptions-item>
-        <a-descriptions-item label="管理费用">{{ detail.management_cost ?? '—' }} 元</a-descriptions-item>
-        <a-descriptions-item label="总成本">{{ detail.total_cost ?? '—' }} 元</a-descriptions-item>
-        <a-descriptions-item label="利润">{{ detail.profit_amount ?? '—' }} 元</a-descriptions-item>
-      </a-descriptions>
-      <section v-if="detailShared.length" class="month-result-shared" aria-label="月度结果采用的共享费用">
-        <h2 class="month-result-snapshot-title">采用的共享费用</h2>
-        <ul class="business-list">
-          <li v-for="source in detailShared" :key="source.expense_allocation_id">
-            <strong>{{ source.expense_key ?? '共享费用分摊' }}<template v-if="source.revision_no"> · V{{ source.revision_no }}</template></strong>
-            <div class="muted">分摊 #{{ source.expense_allocation_id }} · {{ componentLabel(source.component_code) }}<template v-if="source.amount != null"> · {{ source.amount }} 元</template></div>
-          </li>
-        </ul>
-      </section>
-    </template>
-  </a-modal>
+  <MonthResultSnapshot :open="!!detail" :snapshot="detail" @close="detail = undefined" />
 </template>
 
 <style scoped>
@@ -445,7 +406,5 @@ onMounted(initialize)
 .month-result-expenses { min-width: 0; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .month-result-expenses legend { float: none; width: auto; padding: 0 5px; font-size: 14px; }
 .month-result-reason { margin-top: 14px; }
-.month-result-shared { margin-top: 12px; overflow-wrap: anywhere; }
 .month-result-add-shared { margin-inline-start: 8px; }
-.month-result-snapshot-title { margin: 0; font-size: 15px; font-weight: 600; }
 </style>

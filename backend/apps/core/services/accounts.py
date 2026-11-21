@@ -13,6 +13,7 @@ from apps.infra.services.identity_audit import record_identity, record_identity_
 from apps.org.models import Department
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import CatalogError
+from apps.rbac.services.workbench import sync_user_membership
 
 
 @sensitive_variables("password")
@@ -116,6 +117,7 @@ def update_account(*, actor, target_id, changes):
             user.auth_version += 1
         user.full_clean()
         user.save()
+        sync_user_membership(user)
         record_identity("account.update", actor=current, target=user)
         return user
 
@@ -134,6 +136,7 @@ def set_superuser(*, actor, target_id, enabled):
             user.auth_version += 1
             user.full_clean()
             user.save()
+        sync_user_membership(user)
         record_identity("account.superuser", actor=current, target=user)
         return user
 
@@ -181,6 +184,7 @@ def initialize_admin(*, username, password, recover=False):
             user.must_change_password = True
             user.full_clean()
             user.save()
+            sync_user_membership(user)
             record_identity(action, target=user, maintenance=True)
             return user
     except (ValidationError, DatabaseError, CatalogError) as error:

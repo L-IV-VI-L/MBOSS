@@ -3,6 +3,7 @@
 import { onMounted, onUnmounted } from 'vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import { mbossTheme } from './shared/theme'
+import { systemLinks } from './platform/resourceMenus'
 import { router } from './platform/router'
 import { clearSession, refreshSession, session } from './platform/session'
 
@@ -17,6 +18,7 @@ async function revalidate() {
     await refreshSession()
     if (!session.user) await router.replace('/login')
     else if (session.user.must_change_password) await router.replace('/password')
+    else if (typeof router.currentRoute.value.meta.system === 'string' && !systemLinks(router.currentRoute.value.meta.system).length) await router.replace('/')
     else if (router.currentRoute.value.meta.control && !session.platformControl) await router.replace('/')
     else if (router.currentRoute.value.meta.menu && !session.menus.some(menu => menu.code === router.currentRoute.value.meta.menu)) await router.replace('/')
   } catch { await router.replace('/unavailable') }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 核对各业务日实播及无实播确认后登记月度经营汇总草稿。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, nextTick, ref } from 'vue'
 import { Modal } from 'ant-design-vue'
 import { ApiError, errorMessage, request } from '../platform/api'
@@ -26,6 +27,7 @@ interface Rollup {
   live_duration_seconds: number | null; total_gmv: string | null; total_ad_spend: string | null
   unassigned_business_day_session_ids: number[]; is_ready: boolean; rollup_token: string
   gsv_options: GsvSource[]; current_monthly_metric_id: number | null; current_gsv_requires_review: boolean
+  current_rollup_requires_live_review?: boolean; stale_live_session_ids?: number[]
   confirmed_no_live_days?: number
 }
 interface VersionChoice { value: number; label: string }
@@ -315,6 +317,9 @@ async function save() {
     <a-alert v-if="failure" class="business-alert" type="error" show-icon role="alert" :message="failure" />
     <a-spin :spinning="loading">
       <template v-if="rollup">
+        <a-alert v-if="rollup.current_rollup_requires_live_review" class="business-alert" type="warning" show-icon
+          message="当前确认月报采用的实播已更正，请核对新版场次与区间后重新汇总。"
+          :description="rollup.stale_live_session_ids?.length ? '原场次 ' + rollup.stale_live_session_ids.map(id => '#' + id).join('、') : undefined" />
         <p v-if="rollup.window" class="muted">
           业务日 {{ rollup.window.starts_on }} 至 {{ rollup.window.ends_on }}。并行直播间分别计入时长。
           无记录 {{ unrecordedDays }} 天，已确认无实播 {{ rollup.confirmed_no_live_days ?? 0 }} 天。
@@ -410,10 +415,10 @@ async function save() {
                   {{ reviewStatuses[record.status_code] }}
                 </a-tag>
                 <div>{{ record.basis }}</div>
-                <div class="muted">{{ record.reviewed_at?.slice(0, 19).replace('T', ' ') }}</div>
+                <div v-if="record.reviewed_at" class="muted">{{ formatDateTime(record.reviewed_at) }}</div>
                 <div v-if="record.invalidated_by_session_id" class="muted">
                   后续实播 #{{ record.invalidated_by_session_id }} 使该确认失效。
-                  <template v-if="record.invalidated_at"> · {{ record.invalidated_at.slice(0, 19).replace('T', ' ') }}</template>
+                  <template v-if="record.invalidated_at"> · {{ formatDateTime(record.invalidated_at) }}</template>
                 </div>
               </li>
             </ul>

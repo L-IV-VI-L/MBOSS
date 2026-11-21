@@ -1,7 +1,8 @@
 """花名册与员工任用的内部业务服务。"""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
+from enum import Enum
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -10,6 +11,12 @@ from django.utils import timezone
 
 from apps.hr.models import Assignment, Employee, Employment, Position, RecordStatus
 from apps.org.models import Department
+
+
+class _GradeInput(Enum):
+    """区分未提供岗级与明确清空岗级。"""
+
+    OMITTED = "OMITTED"
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,7 +28,7 @@ class AssignmentDetails:
     employment_type_code: str = ""
     job_title: str | None = None
     grade_code: str | None = None
-    position_grade_level: int | None = None
+    position_grade_level: int | None | _GradeInput = _GradeInput.OMITTED
     manager_employee_id: int | None = None
     position_id: int | None = None
 
@@ -41,6 +48,15 @@ def _required_text(value: str, field: str) -> str:
 def _record_id(value: int, field: str) -> int:
     if type(value) is not int or value <= 0:
         raise ValidationError({field: "记录标识不合法。"})
+    return value
+
+
+def _position_grade_level(value: int | None | _GradeInput) -> int | None:
+    """允许空值或字段可容纳的整数，避免隐式转换小数、文本和布尔值。"""
+    if value is _GradeInput.OMITTED:
+        return None
+    if value is not None and (type(value) is not int or not -(2**31) <= value <= 2**31 - 1):
+        raise ValidationError({"position_grade_level": "岗级须填写整数或留空。"})
     return value
 
 
@@ -158,7 +174,7 @@ def _new_assignment(
         position_name=position.name if position is not None else details.position_name,
         job_title=details.job_title,
         grade_code=details.grade_code,
-        position_grade_level=details.position_grade_level,
+        position_grade_level=_position_grade_level(details.position_grade_level),
         employment_type_code=details.employment_type_code,
         manager_employee_id=details.manager_employee_id,
         change_type_code=change_type_code,
@@ -341,6 +357,9 @@ def transfer_assignment(
         raise ValidationError({"employment_type_code": "试用转为正式请使用转正登记。"})
     if current.valid_from == effective_on:
         raise ValidationError({"effective_on": "该日已有任职起点，请核对任职记录。"})
+    if assignment.position_grade_level is _GradeInput.OMITTED:
+        # 依据实际生效日的已确认任职快照，而不是浏览时看到的任职。
+        assignment = replace(assignment, position_grade_level=current.position_grade_level)
     department, position = _assignment_position(assignment)
     previous_end = current.valid_to
     if employment.left_on is not None and employment.left_on < date.max:

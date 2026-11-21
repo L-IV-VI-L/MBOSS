@@ -223,7 +223,7 @@ class ManagementAPITests(TestCase):
     def test_catalog_and_member_outputs_do_not_expand_internal_fields(self):
         self.enable_manager()
         modules = self.client.get("/api/rbac/modules/").json()["results"]
-        self.assertEqual([row["code"] for row in modules], ["infra", "rbac"])
+        self.assertEqual([row["code"] for row in modules], ["finance", "hr", "infra", "pm", "rbac"])
         permissions = self.client.get("/api/rbac/permissions/").json()["results"]
         self.assertTrue(permissions)
         self.assertNotIn("definition", str(permissions))

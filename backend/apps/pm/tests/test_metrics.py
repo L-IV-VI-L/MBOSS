@@ -10,16 +10,20 @@ from django.utils import timezone
 
 from apps.hr.models import Employee
 from apps.org.models import Department
-from apps.pm.metrics_models import MetricCapture
-from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectRoom, ProjectVersion
+from apps.pm.metrics_models import MetricCapture, PerformanceAttribution, SessionMetric
+from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, LiveSession, Project, ProjectRoom, ProjectVersion
 from apps.pm.services.metrics import (
     confirm_metric_capture,
     confirm_performance_attribution,
     confirm_session_metric,
     create_metric_definition,
+    list_operating_reviews,
     record_metric_capture,
     record_performance_attribution,
     record_session_metric,
+    with_current_metric_capture,
+    with_current_performance_attribution,
+    with_current_session_metric,
 )
 from apps.pm.services.operations import (
     confirm_live_participant, confirm_live_session, record_live_participant, record_live_session, record_project_member,
@@ -80,6 +84,144 @@ class MetricServicesTests(TestCase):
         return record_session_metric(**{
             "session_id": self.session.pk, "interval_start_at": self.start, "interval_end_at": self.end,
             "end_capture_id": capture.pk, **options,
+        })
+
+    def _revision(self, original, **fields):
+        shared = {
+            "supersedes": original, "revision_no": original.revision_no + 1, "correction_reason": "复核原实播记录",
+            "status_code": ConfirmationStatus.DRAFT,
+        }
+        if isinstance(original, LiveSession):
+            return LiveSession.objects.create(**(shared | {
+                "project_room_id": original.project_room_id, "project_version_id": original.project_version_id,
+                "session_key": original.session_key, "business_date": original.business_date,
+                "actual_start_at": original.actual_start_at, "actual_end_at": original.actual_end_at,
+                "duration_seconds": original.duration_seconds,
+            } | fields))
+        return LiveParticipant.objects.create(**(shared | {
+            "participant_key": original.participant_key, "session_id": original.session_id,
+            "employee_id": original.employee_id, "member_id": original.member_id, "role_code": original.role_code,
+            "joined_at": original.joined_at, "left_at": original.left_at, "duration_seconds": original.duration_seconds,
+            "performance_share": original.performance_share,
+        } | fields))
+
+    @staticmethod
+    def _confirm_fact(row):
+        # 本组只验证指标边界，用真实版本行模拟实播确认写入。
+        type(row).objects.filter(pk=row.pk).update(status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
+
+    def _room_day_capture(self):
+        return confirm_metric_capture(self._capture(
+            "room-day-values", scope_code="ROOM_DAY", session_id=None, project_room_id=self.room.pk,
+            business_date=self.business_day, gmv="100", gsv="90",
+        ).pk)
+
+    def _adopted_chain(self):
+        capture = confirm_metric_capture(self._capture("room-values", gmv="100", gsv="90").pk)
+        personal = confirm_metric_capture(self._capture(
+            "person-values", scope_code="PARTICIPANT", live_participant_id=self.participant.pk, gsv="30",
+        ).pk)
+        metric = confirm_session_metric(self._metric(capture).pk)
+        attribution_fields = {"live_participant_id": self.participant.pk, "session_metric_id": metric.pk,
+                              "attribution_method_code": "HOST_SHARE", "gsv_source_capture_id": personal.pk}
+        attribution = confirm_performance_attribution(record_performance_attribution(**attribution_fields).pk)
+        return capture, personal, metric, attribution, attribution_fields
+
+    def test_session_correction_blocks_new_adoption_but_preserves_replays_and_frees_same_interval(self):
+        capture, personal, metric, attribution, attribution_fields = self._adopted_chain()
+        room_day = self._room_day_capture()
+        draft_capture = self._capture("unconfirmed-capture", gmv="15")
+        draft_metric = self._metric(capture, reported_roi="2", roi_source_reference="录入区间 ROI",
+                                    supersedes_id=metric.pk, correction_reason="待复核区间")
+        draft_attribution = record_performance_attribution(
+            **attribution_fields, attributed_ad_spend="0", attribution_note="待复核归因",
+            supersedes_id=attribution.pk, correction_reason="待复核归因",
+        )
+        corrected_session = self._revision(self.session)
+        self.assertTrue(with_current_performance_attribution(PerformanceAttribution.objects.filter(pk=attribution.pk)).exists())
+        self.assertEqual(list_operating_reviews(project_id=self.project.pk, limit=30), [])
+
+        self._confirm_fact(corrected_session)
+        self.assertEqual(list(with_current_metric_capture(MetricCapture.objects.all())), [room_day])
+        self.assertFalse(with_current_session_metric(SessionMetric.objects.all()).exists())
+        self.assertFalse(with_current_performance_attribution(PerformanceAttribution.objects.all()).exists())
+        for operation, record in (
+            (confirm_metric_capture, draft_capture), (confirm_session_metric, draft_metric),
+            (confirm_performance_attribution, draft_attribution),
+        ):
+            with self.assertRaisesMessage(ValidationError, "当前已确认的实播场次"):
+                operation(record.pk)
+        with self.assertRaisesMessage(ValidationError, "当前已确认的实播场次"):
+            self._capture("new-old-scope", gmv="25")
+        with self.assertRaisesMessage(ValidationError, "当前已确认的实播场次"):
+            self._metric(capture, reported_roi="3", roi_source_reference="录入新来源")
+        with self.assertRaisesMessage(ValidationError, "当前已确认的实播场次"):
+            record_performance_attribution(**attribution_fields, attribution_note="新登记")
+
+        self.assertEqual(self._capture("room-values", gmv="100", gsv="90").pk, capture.pk)
+        self.assertEqual(self._metric(capture).pk, metric.pk)
+        self.assertEqual(record_performance_attribution(**attribution_fields).pk, attribution.pk)
+        for operation, row in ((confirm_metric_capture, personal), (confirm_session_metric, metric),
+                               (confirm_performance_attribution, attribution)):
+            self.assertEqual(operation(row.pk).pk, row.pk)
+        self.assertEqual(set(list_operating_reviews(project_id=self.project.pk, limit=30)), {
+            ("captures", capture.pk, None, "LIVE_FACT_SUPERSEDED"),
+            ("captures", personal.pk, None, "LIVE_FACT_SUPERSEDED"),
+            ("captures", draft_capture.pk, None, "LIVE_FACT_SUPERSEDED"),
+            ("metrics", draft_metric.pk, None, "LIVE_FACT_SUPERSEDED"),
+            ("attributions", draft_attribution.pk, None, "LIVE_FACT_SUPERSEDED"),
+        })
+        with self.assertRaisesMessage(ValidationError, "区间读数须属于本实播"):
+            self._metric(capture, session_id=corrected_session.pk)
+        replacement = confirm_session_metric(self._metric(room_day, session_id=corrected_session.pk).pk)
+        self.assertEqual(replacement.session_id, corrected_session.pk)
+        self.assertEqual(replacement.end_capture_id, room_day.pk)
+        self.assertEqual(SessionMetric.objects.get(pk=metric.pk).session_id, self.session.pk)
+        self.assertEqual(PerformanceAttribution.objects.get(pk=attribution.pk).live_participant_id, self.participant.pk)
+
+    def test_participant_correction_keeps_public_interval_and_excludes_old_share_from_new_total(self):
+        capture, personal, metric, attribution, attribution_fields = self._adopted_chain()
+        room_day = self._room_day_capture()
+        controller = Employee.objects.create(full_name="独立场控")
+        member = record_project_member(
+            project_id=self.project.pk, project_room_id=self.room.pk, employee_id=controller.pk,
+            role_code="CONTROL", valid_from=self.month,
+        )
+        unrelated_participant = confirm_live_participant(record_live_participant(
+            session_id=self.session.pk, employee_id=controller.pk, role_code="CONTROL", member_id=member.pk,
+            joined_at=self.start, left_at=self.end,
+        ).pk)
+        other_reading = confirm_metric_capture(self._capture(
+            "control-values", scope_code="PARTICIPANT", live_participant_id=unrelated_participant.pk, gsv="5",
+        ).pk)
+        other_attribution = confirm_performance_attribution(record_performance_attribution(
+            live_participant_id=unrelated_participant.pk, session_metric_id=metric.pk, attribution_method_code="MANUAL",
+            gsv_source_capture_id=other_reading.pk,
+        ).pk)
+        draft = self._revision(self.participant, performance_share="0.8")
+        self.assertTrue(with_current_metric_capture(MetricCapture.objects.filter(pk=personal.pk)).exists())
+        self._confirm_fact(draft)
+
+        self.assertCountEqual(list(with_current_metric_capture(MetricCapture.objects.all())), [capture, room_day, other_reading])
+        self.assertEqual(list(with_current_session_metric(SessionMetric.objects.all())), [metric])
+        self.assertEqual(list(with_current_performance_attribution(PerformanceAttribution.objects.all())), [other_attribution])
+        with self.assertRaisesMessage(ValidationError, "当前已确认的实际参与段"):
+            self._capture("new-source-old-person", scope_code="PARTICIPANT", live_participant_id=self.participant.pk, gsv="42")
+        with self.assertRaisesMessage(ValidationError, "当前已确认的实际参与段"):
+            record_performance_attribution(**attribution_fields, attribution_note="新登记")
+        self.assertEqual(record_performance_attribution(**attribution_fields).pk, attribution.pk)
+        new_personal = confirm_metric_capture(self._capture(
+            "new-person-values", scope_code="PARTICIPANT", live_participant_id=draft.pk, gsv="42",
+        ).pk)
+        new_attribution = confirm_performance_attribution(record_performance_attribution(**(attribution_fields | {
+            "live_participant_id": draft.pk, "gsv_source_capture_id": new_personal.pk,
+        })).pk)
+        self.assertEqual((new_attribution.attributed_gmv, new_attribution.attributed_gsv), (Decimal(80), Decimal(42)))
+        self.assertCountEqual(list(with_current_performance_attribution(PerformanceAttribution.objects.all())),
+                              [new_attribution, other_attribution])
+        self.assertEqual(set(list_operating_reviews(project_id=self.project.pk, limit=30)), {
+            ("captures", personal.pk, None, "LIVE_FACT_SUPERSEDED"),
+            ("attributions", attribution.pk, None, "LIVE_FACT_SUPERSEDED"),
         })
 
     def test_capture_replay_preserves_typed_values_and_conflicts_require_revision(self):

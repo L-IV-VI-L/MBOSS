@@ -11,6 +11,7 @@ from django.db.models import Exists, OuterRef, Q, Subquery, Sum
 
 from apps.pm.models import ConfirmationStatus, LiveParticipant, LiveSession, Project, ProjectRoom
 from apps.pm.metrics_models import MetricCapture, MetricCaptureValue, MetricDefinition, PerformanceAttribution, SessionMetric
+from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
 from apps.pm.services.operations import (
     _decimal, _elapsed_seconds, _get, _locked_session, _mark_confirmed, _project_lock, _required_text, _validate_times,
     _validate_time_scope,
@@ -24,6 +25,8 @@ CONFIRMED = ConfirmationStatus.CONFIRMED
 INCOMPLETE = ConfirmationStatus.INCOMPLETE
 DRAFT = ConfirmationStatus.DRAFT
 CAPTURE_FIELDS = ("project_id", "project_room_id", "session_id", "live_participant_id", "scope_code")
+FUNNEL_SOURCE_SYSTEM = "MANUAL_FUNNEL"
+FIXED_READING_CODES = {"gmv", "gsv", "ad_spend"}
 READING_SCALE = Decimal("0.000001")
 
 
@@ -73,9 +76,7 @@ def _require_latest(query, record):
 
 
 def _capture_current(capture):
-    if capture.status_code != CONFIRMED or MetricCapture.objects.filter(
-        capture_key=capture.capture_key, revision_no__gt=capture.revision_no, status_code=CONFIRMED,
-    ).exists():
+    if not with_current_metric_capture(MetricCapture.objects.filter(pk=capture.pk)).exists():
         raise ValidationError("新核算须采用已确认且尚未被更正的来源版本。")
 
 
@@ -87,9 +88,27 @@ def _newer_confirmed(model, key_fields, relation=""):
     ))
 
 
+def _current_session_reference(field="session_id"):
+    return Exists(with_current_live_sessions(LiveSession.objects.filter(pk=OuterRef(field))))
+
+
+def _current_participant_reference(field="live_participant_id"):
+    return Exists(with_current_live_participants(LiveParticipant.objects.filter(pk=OuterRef(field))))
+
+
+def with_current_metric_capture_facts(queryset):
+    """仅筛选当前确认的实播归属，独立房间日等读数不受实播版本影响。"""
+    return queryset.filter(
+        (Q(live_participant_id__isnull=True) & (Q(session_id__isnull=True) | Q(_current_session_reference())))
+        | Q(_current_participant_reference()),
+    )
+
+
 def with_current_metric_capture(queryset):
     """筛选每个来源身份当前的已确认读数。"""
-    return queryset.filter(status_code=CONFIRMED).filter(~_newer_confirmed(MetricCapture, ("capture_key",)))
+    return with_current_metric_capture_facts(queryset).filter(
+        status_code=CONFIRMED,
+    ).filter(~_newer_confirmed(MetricCapture, ("capture_key",)))
 
 
 def _current_interval_sources(queryset, relation=""):
@@ -106,7 +125,7 @@ def _current_interval_sources(queryset, relation=""):
 def with_current_session_metric(queryset):
     """筛选当前已确认区间及其仍为当前确认的读数链。"""
     return _current_interval_sources(queryset.filter(status_code=CONFIRMED)).filter(
-        ~_newer_confirmed(SessionMetric, ("metric_key",)),
+        _current_session_reference(), ~_newer_confirmed(SessionMetric, ("metric_key",)),
     )
 
 
@@ -116,6 +135,7 @@ def with_current_performance_attribution(queryset):
         Q(gsv_source_capture__isnull=True) | Q(gsv_source_capture__status_code=CONFIRMED),
         status_code=CONFIRMED, session_metric__status_code=CONFIRMED,
     ).filter(
+        _current_participant_reference(),
         ~_newer_confirmed(PerformanceAttribution, ("live_participant_id", "metric_key")),
         ~_newer_confirmed(SessionMetric, ("metric_key",), "session_metric__"),
         ~_newer_confirmed(MetricCapture, ("capture_key",), "gsv_source_capture__"),
@@ -140,26 +160,43 @@ def _pending_reviews(rows, model, keys):
 
 def list_operating_reviews(*, project_id, limit):
     """按项目派生待补齐及已确认依赖被替代的记录，返回需操作的最新版本。"""
-    captures = MetricCapture.objects.filter(project_id=project_id, scope_code__in=(SCOPE.SESSION, SCOPE.ROOM_DAY, SCOPE.PARTICIPANT))
+    captures = MetricCapture.objects.filter(project_id=project_id, scope_code__in=(
+        SCOPE.SESSION, SCOPE.ROOM_DAY, SCOPE.PARTICIPANT,
+    )).exclude(source_system_code=FUNNEL_SOURCE_SYSTEM)
     metrics = SessionMetric.objects.filter(session__project_room__project_id=project_id)
     attributions = PerformanceAttribution.objects.filter(live_participant__session__project_room__project_id=project_id)
     capture_keys, metric_keys, attribution_keys = ("capture_key",), ("metric_key",), ("live_participant_id", "metric_key")
+    replaced_session = _newer_confirmed(LiveSession, ("session_key",), "session__")
+    replaced_participant = _newer_confirmed(LiveParticipant, ("participant_key",), "live_participant__")
+    replaced_participant_session = _newer_confirmed(LiveSession, ("session_key",), "live_participant__session__")
+    obsolete_captures = Q(replaced_session) | Q(replaced_participant)
+    obsolete_attributions = Q(replaced_participant_session) | Q(replaced_participant)
     reviews = []
-    for row in _pending_reviews(captures, MetricCapture, capture_keys).order_by("-id")[:limit]:
+    for row in _pending_reviews(captures, MetricCapture, capture_keys).exclude(obsolete_captures).order_by("-id")[:limit]:
         reason = "UNRESOLVED_READING" if row.reading_kind_code == READING.UNRESOLVED else "MISSING_SOURCE_VALUES"
         reviews.append(("captures", row.pk, row.pk, reason))
-    for row in _pending_reviews(metrics, SessionMetric, metric_keys).order_by("-id")[:limit]:
+    for row in _pending_reviews(metrics, SessionMetric, metric_keys).exclude(replaced_session).order_by("-id")[:limit]:
         reviews.append(("metrics", row.pk, row.pk, row.calculation_snapshot.get("reason") or "MISSING_SOURCE_VALUES"))
-    for row in _pending_reviews(attributions, PerformanceAttribution, attribution_keys).order_by("-id")[:limit]:
+    for row in _pending_reviews(attributions, PerformanceAttribution, attribution_keys).exclude(obsolete_attributions).order_by("-id")[:limit]:
         reviews.append(("attributions", row.pk, row.pk, "UNRESOLVED_ATTRIBUTION"))
 
     stale_metrics = metrics.filter(status_code=CONFIRMED).filter(~_newer_confirmed(SessionMetric, metric_keys))
     stale_metrics = stale_metrics.exclude(pk__in=with_current_session_metric(metrics).values("pk"))
     stale_attributions = attributions.filter(status_code=CONFIRMED).filter(~_newer_confirmed(PerformanceAttribution, attribution_keys))
     stale_attributions = stale_attributions.exclude(pk__in=with_current_performance_attribution(attributions).values("pk"))
+    for kind, rows, obsolete, model, keys in (
+        ("captures", captures, obsolete_captures, MetricCapture, capture_keys),
+        ("metrics", metrics, Q(replaced_session), SessionMetric, metric_keys),
+        ("attributions", attributions, obsolete_attributions, PerformanceAttribution, attribution_keys),
+    ):
+        historical = rows.filter(obsolete).exclude(status_code=ConfirmationStatus.VOID)
+        # 只提示每条已失效来源链的最后一行；草稿也不能继续确认。
+        newer = _revisions_of(model, keys).filter(revision_no__gt=OuterRef("revision_no")).exclude(status_code=ConfirmationStatus.VOID)
+        for identifier in historical.filter(~Exists(newer)).order_by("-id").values_list("pk", flat=True)[:limit]:
+            reviews.append((kind, identifier, None, "LIVE_FACT_SUPERSEDED"))
     for kind, query, model, keys in (
-        ("metrics", stale_metrics, SessionMetric, metric_keys),
-        ("attributions", stale_attributions, PerformanceAttribution, attribution_keys),
+        ("metrics", stale_metrics.exclude(replaced_session), SessionMetric, metric_keys),
+        ("attributions", stale_attributions.exclude(obsolete_attributions), PerformanceAttribution, attribution_keys),
     ):
         target = _revisions_of(model, keys).values("pk")[:1]
         for identifier, target_id in query.annotate(target_id=Subquery(target)).order_by("-id").values_list("pk", "target_id")[:limit]:
@@ -215,6 +252,22 @@ def _capture_scope(project, scope_code, project_room_id, session_id, live_partic
     return project_room_id, None, None, business_date
 
 
+def _require_capture_facts(session_id, participant_id, *, allow_initial_draft=False):
+    if session_id is None:
+        return
+    sessions = LiveSession.objects.filter(pk=session_id)
+    if not with_current_live_sessions(sessions).exists() and not (
+        allow_initial_draft and sessions.filter(revision_no=1, status_code__in=(DRAFT, INCOMPLETE)).exists()
+    ):
+        raise ValidationError({"session_id": "请重新选择当前已确认的实播场次。"})
+    if participant_id is not None:
+        participants = LiveParticipant.objects.filter(pk=participant_id)
+        if not with_current_live_participants(participants).exists() and not (
+            allow_initial_draft and participants.filter(revision_no=1, status_code__in=(DRAFT, INCOMPLETE)).exists()
+        ):
+            raise ValidationError({"live_participant_id": "请重新选择当前已确认的实际参与段。"})
+
+
 def _coverage(kind, captured_at, start, end, series_key):
     _validate_times(captured_at, None, "captured_at")
     if kind not in READING.values:
@@ -249,7 +302,7 @@ def _extensions(values, *, allow_inactive=False, inherited_ids=()):
         definitions = MetricDefinition.objects.all() if allow_inactive or identifier in inherited_ids else MetricDefinition.objects.filter(is_active=True)
         definition = _get(definitions, "metric_definition_id", pk=identifier)
         code = definition.metric_code.casefold()
-        if code in {"gmv", "gsv", "ad_spend"}:
+        if code in FIXED_READING_CODES:
             raise ValidationError("固定指标须在来源读数的专用字段中登记。")
         if code in codes:
             raise ValidationError("同一来源同一指标只能采用一个定义版本。")
@@ -330,6 +383,7 @@ def record_metric_capture(*, project_id, scope_code, captured_at, reading_kind_c
             raise ValidationError("同一来源版本已登记，内容不同须新增来源修订。")
         return existing
 
+    _require_capture_facts(session_id, live_participant_id, allow_initial_draft=True)
     previous, revision_no = _next_revision(MetricCapture.objects.filter(capture_key=capture_key), supersedes_id, reason)
     if previous and (
         any(getattr(previous, field) != scope[field] for field in CAPTURE_FIELDS)
@@ -364,12 +418,20 @@ def record_metric_capture(*, project_id, scope_code, captured_at, reading_kind_c
 @transaction.atomic
 def revise_metric_capture(*, project_id, capture_id, source_version_key, correction_reason,
                           captured_at, reading_kind_code, coverage_start_at=None, coverage_end_at=None,
-                          series_key=None, gmv=None, gsv=None, ad_spend=None, actor_id=None):
+                          series_key=None, gmv=None, gsv=None, ad_spend=None, actor_id=None, continue_after_void=False):
     """以旧行身份提交同范围更正，保留原文件、原始证据及扩展指标。"""
     _project_lock(project_id)
     previous = _get(MetricCapture.objects, "capture_id", pk=capture_id, project_id=project_id)
     if previous.status_code == ConfirmationStatus.VOID:
         raise ValidationError("已作废的来源不能从经营页面更正。")
+    predecessor = previous
+    if continue_after_void and previous.status_code == CONFIRMED:
+        versions = MetricCapture.objects.filter(capture_key=previous.capture_key)
+        latest = versions.order_by("-revision_no").first()
+        if latest.status_code == ConfirmationStatus.VOID and not versions.filter(
+            status_code=CONFIRMED, revision_no__gt=previous.revision_no
+        ).exists():
+            predecessor = latest
     old_values = previous.values.select_related("metric_definition")
     extensions = [{
         "metric_definition_id": row.metric_definition_id,
@@ -387,7 +449,7 @@ def revise_metric_capture(*, project_id, capture_id, source_version_key, correct
         coverage_end_at=coverage_end_at, series_key=series_key, gmv=gmv, gsv=gsv, ad_spend=ad_spend,
         raw_payload=previous.raw_payload, parsed_payload=previous.parsed_payload, extension_values=extensions,
         source_reference=previous.source_reference, source_file_id=previous.source_file_id,
-        parser_version=previous.parser_version, supersedes_id=previous.pk,
+        parser_version=previous.parser_version, supersedes_id=predecessor.pk,
         correction_reason=correction_reason, actor_id=actor_id,
     )
 
@@ -404,11 +466,13 @@ def confirm_metric_capture(capture_id, *, actor_id=None):
     if capture.status_code != DRAFT:
         raise ValidationError("来源读数仍缺少可确认的指标或口径。")
     _require_latest(MetricCapture.objects.filter(capture_key=capture.capture_key), capture)
+    _require_capture_facts(capture.session_id, capture.live_participant_id)
     return _mark_confirmed(capture, actor_id)
 
 
 def _room_capture(capture_id, session):
-    capture = _get(MetricCapture.objects, "capture_id", pk=capture_id, project_room_id=session.project_room_id)
+    ordinary_readings = MetricCapture.objects.exclude(source_system_code=FUNNEL_SOURCE_SYSTEM)
+    capture = _get(ordinary_readings, "capture_id", pk=capture_id, project_room_id=session.project_room_id)
     if not (
         capture.scope_code == SCOPE.SESSION and capture.session_id == session.pk
         or capture.scope_code == SCOPE.ROOM_DAY and capture.business_date == session.business_date
@@ -488,6 +552,7 @@ def record_session_metric(*, session_id, interval_start_at, interval_end_at, end
     if (same and same.calculation_snapshot.get("roi_source") == roi_source
         and (supersedes_id is None or same.supersedes_id == supersedes_id)):
         return same
+    _require_capture_facts(session.pk, None)
     previous, revision_no = _next_revision(query, supersedes_id, correction_reason)
     final = _room_capture(end_capture_id, session)
     baseline = _room_capture(baseline_capture_id, session) if baseline_capture_id is not None else None
@@ -516,13 +581,14 @@ def confirm_session_metric(metric_id, *, actor_id=None):
     if record.status_code != DRAFT or session.status_code != CONFIRMED:
         raise ValidationError("经营区间缺少确认来源或存在累计重置。")
     _require_latest(SessionMetric.objects.filter(metric_key=record.metric_key), record)
+    _require_capture_facts(session.pk, None)
     _room_capture(record.end_capture_id, session)
     if record.baseline_capture_id:
         _room_capture(record.baseline_capture_id, session)
     if SessionMetric.objects.filter(
         session__project_room_id=session.project_room_id, status_code=CONFIRMED,
         interval_start_at__lt=record.interval_end_at, interval_end_at__gt=record.interval_start_at,
-    ).exclude(metric_key=record.metric_key).exists():
+    ).filter(_current_session_reference()).exclude(metric_key=record.metric_key).exists():
         raise ValidationError("同一房间已有确认的经营区间覆盖该时段。")
     return _mark_confirmed(record, actor_id)
 
@@ -534,6 +600,7 @@ def _attribution_inputs(participant, metric):
         or metric.status_code != CONFIRMED
     ):
         raise ValidationError("归因须引用同场已确认经营区间及完整覆盖该区间的实际参与段。")
+    _require_capture_facts(participant.session_id, participant.pk)
     member = participant.member
     if (
         member.employee_id != participant.employee_id or member.role_code != participant.role_code
@@ -640,7 +707,9 @@ def confirm_performance_attribution(attribution_id, *, actor_id=None):
         )
         total = PerformanceAttribution.objects.filter(
             session_metric=record.session_metric, live_participant__role_code="HOST", status_code=CONFIRMED,
-        ).exclude(live_participant=record.live_participant).filter(~Exists(newer)).aggregate(total=Sum("attributed_gmv"))["total"]
+        ).exclude(live_participant=record.live_participant).filter(
+            _current_participant_reference(), ~Exists(newer),
+        ).aggregate(total=Sum("attributed_gmv"))["total"]
         if (total or Decimal(0)) + record.attributed_gmv > record.session_metric.gmv:
             raise ValidationError("该区间已确认的主播归因 GMV 合计不能超过区间确认值。")
     return _mark_confirmed(record, actor_id)

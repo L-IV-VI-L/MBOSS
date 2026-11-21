@@ -81,7 +81,7 @@ def _permission_values(catalog):
     return values
 
 
-def _sync_once(catalog):
+def _sync_once(catalog, *, publish_workbench, enable_workbench):
     """完整事务发布：先锁控制行，再读旧状态、核对、更新及写成功审计。
 
     输入已校验的 Catalog，返回 SyncResult。兼容性、模型或数据库异常
@@ -137,12 +137,15 @@ def _sync_once(catalog):
                         "path": values["path"], "sort_order": values["sort_order"],
                     }, counts)
                     del pending[code]
+            # 全权角色已发布后，受控目录升级同步刷新其授权，业务停用开关保持显式管理。
+            from apps.rbac.services.workbench import reconcile_workbench
+            reconcile_workbench(catalog, publish=publish_workbench, enable=enable_workbench)
             result = SyncResult(*counts)
             control_audit.record_catalog_sync(created=result.created, updated=result.updated, unchanged=result.unchanged)
             return result
 
 
-def synchronize_catalog(catalog):
+def synchronize_catalog(catalog, *, publish_workbench=False, enable_workbench=False):
     """供可信维护命令发布完整目录；不能接收业务请求构造的声明。
 
     这是独立提交入口，不允许包在外层业务事务里。数据库死锁/锁超时最多
@@ -156,7 +159,7 @@ def synchronize_catalog(catalog):
         catalog = build_catalog(tuple(catalog.modules.values()))
         for attempt in range(3):
             try:
-                return _sync_once(catalog)
+                return _sync_once(catalog, publish_workbench=publish_workbench, enable_workbench=enable_workbench)
             except OperationalError as error:
                 if not error.args or error.args[0] not in {1205, 1213} or attempt == 2:
                     raise

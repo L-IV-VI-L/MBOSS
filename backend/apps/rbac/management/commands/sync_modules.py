@@ -39,5 +39,5 @@ class Command(BaseCommand):
         except (ValidationError, DatabaseError) as error:
             raise CommandError("目录同步失败且已回滚；请核对目标数据库迁移和声明兼容性。") from error
         self.stdout.write(self.style.SUCCESS(
-            f"同步完成：新增 {result.created}、更新 {result.updated}、未变 {result.unchanged}；未分配授权或启用模块。"
+            f"同步完成：新增 {result.created}、更新 {result.updated}、未变 {result.unchanged}。已发布工作台会同步其专用角色，模块启停由控制面管理。"
         ))

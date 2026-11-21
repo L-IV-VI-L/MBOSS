@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** 按预算确认版本核对业务日、直播间和主播的分解目标与确认实播 GSV。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, reactive, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
 
@@ -96,7 +97,6 @@ const evidenceGroups = computed(() => detail.value ? [
   { label: '待核对场次', ids: detail.value.evidence.blocking_session_ids },
   { label: '待核对参与', ids: detail.value.evidence.blocking_participant_ids },
 ].filter(group => group.ids.length) : [])
-const time = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'medium', timeZone: 'Asia/Shanghai' })
 const noLive = computed(() => detail.value?.evidence.no_live_review)
 const evidenceRooms = computed(() => detail.value?.evidence.rooms ?? [])
 
@@ -246,11 +246,11 @@ async function load() {
         <a-tag :color="noLive.status_code === 'CONFIRMED' ? 'success' : noLive.status_code === 'STALE' ? 'warning' : 'default'">
           {{ noLiveLabels[noLive.status_code] }}
         </a-tag>
-        <span class="muted">{{ time.format(new Date(noLive.reviewed_at)) }}</span>
+        <span class="muted">{{ formatDateTime(noLive.reviewed_at) }}</span>
       </div>
       <p class="target-gsv-basis">{{ noLive.basis }}</p>
       <p v-if="noLive.invalidated_by_session_id" class="muted target-gsv-basis">
-        后续实播 #{{ noLive.invalidated_by_session_id }} 使该确认失效。<template v-if="noLive.invalidated_at">{{ time.format(new Date(noLive.invalidated_at)) }}</template>
+        后续实播 #{{ noLive.invalidated_by_session_id }} 使该确认失效。<template v-if="noLive.invalidated_at">{{ formatDateTime(noLive.invalidated_at) }}</template>
       </p>
     </section>
     <ul v-if="evidenceRooms.length" class="business-list target-gsv-evidence" aria-label="业务日直播间">
@@ -273,7 +273,7 @@ async function load() {
     <ul v-else class="business-list target-gsv-evidence" aria-label="确认 GSV 来源">
       <li v-for="source in visibleEvidence" :key="`${source.metric_id}-${source.attribution_id ?? 0}`">
         <div v-if="source.room_name" class="muted">{{ source.room_name }}</div>
-        <strong>{{ time.format(new Date(source.start_at)) }} 至 {{ time.format(new Date(source.end_at)) }}</strong>
+        <strong>{{ formatDateTime(source.start_at) }} 至 {{ formatDateTime(source.end_at) }}</strong>
         <div>实播 #{{ source.session_id }} · 经营区间 #{{ source.metric_id }} V{{ source.metric_revision }}</div>
         <div v-if="source.attribution_id">参与 #{{ source.live_participant_id }} · 归因 #{{ source.attribution_id }} V{{ source.attribution_revision }}</div>
         <div v-if="source.gsv_capture_id" class="muted">{{ source.live_participant_id ? '个人 GSV 读数' : '区间末端 GSV 读数' }} #{{ source.gsv_capture_id }} V{{ source.gsv_capture_revision }}</div>

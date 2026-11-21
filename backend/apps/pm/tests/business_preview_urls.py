@@ -8,7 +8,7 @@ from functools import wraps
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, connections, transaction
-from django.db.models import Prefetch, Q
+from django.db.models import Prefetch
 from django.http import Http404, HttpResponse, JsonResponse
 from django.urls import include, path
 from django.utils import timezone
@@ -18,7 +18,6 @@ from django.views.decorators.http import require_http_methods
 from apps.hr.models import Assignment, Employee, Employment, MemberPlan, PerformancePlanVersion, Position, RecordStatus
 from apps.hr.services.employment import (
     AssignmentDetails,
-    get_roster,
     hire_employee,
     leave_employment,
     rehire_employee,
@@ -26,7 +25,9 @@ from apps.hr.services.employment import (
 )
 from apps.hr.services.performance import MAX_SAMPLES, MAX_VARIABLES, SUPPORTED_ENGINE_VERSIONS, confirm_member_plan
 from apps.hr.services.positions import create_position
+from apps.hr.services.roster_search import list_roster_filter_options, search_roster
 from apps.infra.api.protocol import error_payload
+from apps.org.api.serializers import DepartmentOutput
 from apps.org.models import Department
 from apps.pm.models import Client, ConfirmationStatus, LiveRoom, MonthlyTarget, Project, ProjectRoom
 from apps.pm.services.operations import MANAGEMENT_ROLE_NAMES, ROOM_ROLE_NAMES, record_project_member
@@ -37,6 +38,7 @@ PREVIEW_DATABASE = re.compile(r"mboss_model_test_[a-f0-9]{12}")
 MAX_BODY_BYTES = 64 * 1024
 MAX_ROWS = 200
 ASSIGNMENT_FIELDS = {"department_id", "position_id", "employment_type_code"}
+ASSIGNMENT_OPTIONAL = {"position_grade_level"}
 
 
 class PreviewRequestError(Exception):
@@ -217,15 +219,27 @@ def options(request):
     })
 
 
-@preview_endpoint("POST")
+@preview_endpoint("GET", "POST")
 def departments(request):
+    """列出部门主档，或在隔离环境登记一条部门。"""
     _query(request, set())
-    data = _body(request, {"code", "name"})
-    department = Department(code=_text(data["code"], 64).strip(), name=_text(data["name"], 64).strip())
+    if request.method == "GET":
+        return JsonResponse({"departments": DepartmentOutput(Department.objects.all(), many=True).data})
+
+    data = _body(request, {"code", "name"}, {"parent_id", "sort_order", "is_active"})
+    parent_id = data.get("parent_id")
+    sort_order = data.get("sort_order", 0)
+    is_active = data.get("is_active", True)
+    if type(sort_order) is not int or not 0 <= sort_order <= 2**31 - 1 or type(is_active) is not bool:
+        raise PreviewRequestError(400)
+    department = Department(
+        code=_text(data["code"], 64).strip(), name=_text(data["name"], 64).strip(),
+        parent_id=_id(parent_id) if parent_id is not None else None, sort_order=sort_order, is_active=is_active,
+    )
     with transaction.atomic():
         department.full_clean()
         department.save()
-    return JsonResponse({"id": department.pk, "name": department.name, "code": department.code}, status=201)
+    return JsonResponse(DepartmentOutput(department).data, status=201)
 
 
 @preview_endpoint("POST")
@@ -387,16 +401,40 @@ def bindings(request):
     }, status=201)
 
 
+def _roster_integer(value, minimum, maximum):
+    """解析查询字符串内的有限整数，避免把空值或小数当作筛选值。"""
+    if not re.fullmatch(r"-?[0-9]{1,19}", value) or not minimum <= (number := int(value)) <= maximum:
+        raise PreviewRequestError(400)
+    return number
+
+
+@preview_endpoint("GET")
+def roster_filter_options(request):
+    query = _query(request, {"kind", "q"})
+    return _private_export_status(list_roster_filter_options(
+        kind=query.get("kind"), query=_text(query.get("q", ""), 128, blank=True).strip(),
+    ))
+
+
 @preview_endpoint("GET")
 def roster(request):
-    query = _query(request, {"as_of", "q"})
+    identifiers = {"department_id", "position_id", "project_id"}
+    grades = {"grade_min", "grade_max"}
+    dates = {"hired_from", "hired_to"}
+    query = _query(request, identifiers | grades | dates | {"as_of", "q", "page", "employment_state"})
     as_of = _date(query["as_of"]) if "as_of" in query else _today()
-    search = _text(query.get("q", ""), 128, blank=True).strip()
-    records = get_roster(as_of=as_of)
-    if search:
-        records = records.filter(Q(employee__full_name__icontains=search) | Q(employee_no__icontains=search))
+    employment_state = query.get("employment_state", "ACTIVE")
+    page_data = search_roster(
+        as_of=as_of,
+        employment_state=employment_state,
+        search=_text(query.get("q", ""), 128, blank=True).strip(),
+        page=_roster_integer(query.get("page", "1"), 1, 2**31 - 1),
+        **{key: _roster_integer(query[key], 1, 2**63 - 1) for key in identifiers if key in query},
+        **{key: _roster_integer(query[key], -(2**31), 2**31 - 1) for key in grades if key in query},
+        **{key: _date(query[key]) for key in dates if key in query},
+    )
     items = []
-    for employment in records[:MAX_ROWS]:
+    for employment in page_data.pop("records"):
         assignment = employment.effective_assignments[0] if len(employment.effective_assignments) == 1 else None
         items.append({
             "id": employment.pk,
@@ -409,9 +447,10 @@ def roster(request):
             "department_name": assignment.department_name_snapshot if assignment else None,
             "position_id": assignment.position_id if assignment else None,
             "position_name": assignment.position_name if assignment else None,
+            "position_grade_level": assignment.position_grade_level if assignment else None,
             "employment_type_code": assignment.employment_type_code if assignment else None,
         })
-    return JsonResponse({"as_of": as_of, "items": items})
+    return _private_export_status({"as_of": as_of, "employment_state": employment_state, "items": items, **page_data})
 
 
 def _assignment(data):
@@ -420,6 +459,7 @@ def _assignment(data):
         position_id=_id(data["position_id"]),
         position_name=None,
         employment_type_code=_text(data["employment_type_code"], 32),
+        **{key: data[key] for key in ASSIGNMENT_OPTIONAL if key in data},
     )
 
 
@@ -432,7 +472,7 @@ def _employment_result(employment, status=200):
 @preview_endpoint("POST")
 def employees(request):
     _query(request, set())
-    data = _body(request, ASSIGNMENT_FIELDS | {"full_name", "hired_on"})
+    data = _body(request, ASSIGNMENT_FIELDS | {"full_name", "hired_on"}, ASSIGNMENT_OPTIONAL)
     employment = hire_employee(
         full_name=_text(data["full_name"], 64),
         hired_on=_date(data["hired_on"]),
@@ -444,7 +484,7 @@ def employees(request):
 @preview_endpoint("POST")
 def transfer(request, employment_id):
     _query(request, set())
-    data = _body(request, ASSIGNMENT_FIELDS | {"effective_on"}, {"change_reason"})
+    data = _body(request, ASSIGNMENT_FIELDS | {"effective_on"}, ASSIGNMENT_OPTIONAL | {"change_reason"})
     reason = data.get("change_reason")
     assignment = transfer_assignment(
         employment_id=_id(employment_id),
@@ -490,7 +530,7 @@ def former_employments(request):
 @preview_endpoint("POST")
 def rehire(request, employee_id):
     _query(request, set())
-    data = _body(request, ASSIGNMENT_FIELDS | {"hired_on"})
+    data = _body(request, ASSIGNMENT_FIELDS | {"hired_on"}, ASSIGNMENT_OPTIONAL)
     employment = rehire_employee(
         employee_id=_id(employee_id),
         hired_on=_date(data["hired_on"]),
@@ -508,6 +548,7 @@ urlpatterns = [
     path("api/preview/project-management-members/", project_management_members),
     path("api/preview/bindings/", bindings),
     path("api/preview/roster/", roster),
+    path("api/preview/roster/filter-options/", roster_filter_options),
     path("api/preview/employees/", employees),
     path("api/preview/employments/<int:employment_id>/transfer/", transfer),
     path("api/preview/employments/<int:employment_id>/leave/", leave),

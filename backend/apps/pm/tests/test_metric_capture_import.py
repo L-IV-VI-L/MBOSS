@@ -18,7 +18,7 @@ from openpyxl import Workbook
 from apps.hr.models import Employee
 from apps.org.models import Department
 from apps.pm.metrics_models import MetricCapture
-from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectRoom, ProjectVersion
+from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, LiveSession, Project, ProjectRoom, ProjectVersion
 from apps.pm.services.metric_capture_import import (
     capture_import_columns, capture_import_template, commit_capture_import, preflight_capture_import,
 )
@@ -87,8 +87,8 @@ class MetricCaptureImportTests(TestCase):
             **changes,
         }
 
-    def document(self, *rows):
-        template = capture_import_template()["csv"]
+    def document(self, *rows, scope_code=None):
+        template = capture_import_template(scope_code=scope_code)["csv"]
         content = io.StringIO(newline="")
         content.write(template)
         csv.DictWriter(content, fieldnames=template.strip().split(",")).writerows(rows)
@@ -99,6 +99,153 @@ class MetricCaptureImportTests(TestCase):
 
     def commit(self, *rows):
         return commit_capture_import(project_id=self.project.pk, content=self.document(*rows))
+
+    def room_day_row(self, key, **fields):
+        row = self.row(key)
+        del row["session_id"], row["live_participant_id"]
+        return {
+            **row, "project_room_id": self.room.pk, "business_date": self.start.date().isoformat(),
+            "reading_kind_code": "CUMULATIVE", "series_key": "明确选择的累计序列", "gsv": "", "ad_spend": "0", **fields,
+        }
+
+    def test_room_day_standard_csv_checks_scope_and_links_cumulative_cross_midnight(self):
+        counter_start = self.start - timedelta(hours=2)
+        common = {"coverage_start_at": counter_start.replace(tzinfo=None).isoformat()}
+        begin = self.room_day_row("房间日基线", **common, gmv="30.123456",
+                                  captured_at=self.start.replace(tzinfo=None).isoformat(),
+                                  coverage_end_at=self.start.replace(tzinfo=None).isoformat())
+        finish = self.room_day_row("房间日末值", **common, gmv="100.123456")
+        document = self.document(begin, finish, scope_code="ROOM_DAY")
+        args = {"project_id": self.project.pk, "content": document, "scope_code": "ROOM_DAY"}
+        with CaptureQueriesContext(connection) as queries:
+            preview = preflight_capture_import(**args)
+        self.assertFalse(any(query["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")) for query in queries))
+        self.assertEqual([row["scope_code"] for row in preview["rows"]], ["ROOM_DAY", "ROOM_DAY"])
+        self.assertEqual([row["business_date"] for row in preview["rows"]], [self.start.date().isoformat()] * 2)
+        self.assertTrue(preflight_capture_import(**(args | {"scope_code": None}))["errors"])
+        self.assertNotIn("preview_token", preview)
+        saved = commit_capture_import(**args)
+        self.assertEqual(saved["new_count"], 2)
+        ids = [row["id"] for row in saved["rows"]]
+        self.assertEqual([row["id"] for row in commit_capture_import(**args)["rows"]], ids)
+        baseline, terminal = (confirm_metric_capture(identifier) for identifier in ids)
+        self.assertEqual((baseline.session_id, terminal.live_participant_id, terminal.business_date), (None, None, self.start.date()))
+        self.assertEqual((terminal.gmv, terminal.gsv, terminal.ad_spend), (Decimal("100.123456"), None, Decimal(0)))
+        interval = confirm_session_metric(record_session_metric(
+            session_id=self.session.pk, interval_start_at=self.start, interval_end_at=self.end,
+            baseline_capture_id=baseline.pk, end_capture_id=terminal.pk,
+        ).pk)
+        self.assertEqual((interval.gmv, interval.ad_spend, interval.gsv), (Decimal(70), Decimal(0), None))
+
+    def test_room_day_mapped_csv_accepts_fixed_values_and_rejects_changed_scope_or_room_period(self):
+        row = self.room_day_row("房间原表")
+        source = self.original_document((row["source_record_key"], "100.123456", "", "忽略原表备注"))
+        mapping = self.original_mapping(row | {"session_id": "unused"})
+        mapping.pop("session_id")
+        mapping.update(project_room_id={"value": str(self.room.pk)}, business_date={"value": row["business_date"]},
+                       series_key={"value": row["series_key"]})
+        args = {"project_id": self.project.pk, "scope_code": "ROOM_DAY", "content": source, "column_mapping": mapping}
+        preview = preflight_capture_import(**args)
+        self.assertEqual(preview["rows"][0]["project_room_id"], self.room.pk)
+        self.assertEqual(preview["rows"][0]["mapped_values"], {"gmv": "100.123456", "gsv": None, "ad_spend": None})
+        token = preview["preview_token"]
+        changed_mapping = mapping | {"business_date": {"value": self.end.date().isoformat()}}
+        blocked = commit_capture_import(**(args | {"column_mapping": changed_mapping}), preview_token=token)
+        self.assertIn("重新预检", blocked["errors"][0])
+        self.assertFalse(commit_capture_import(**(args | {"scope_code": "SESSION"}), preview_token=token)["committed"])
+        self.assertFalse(MetricCapture.objects.exists())
+
+        other_room = self.other_session.project_room_id
+        mixed = self.document(row, row | {"project_room_id": other_room, "source_record_key": "品牌外房间"}, scope_code="ROOM_DAY")
+        report = commit_capture_import(project_id=self.project.pk, scope_code="ROOM_DAY", content=mixed)
+        self.assertFalse(report["committed"])
+        self.assertEqual(report["rows"][1]["errors"][0]["field"], "project_room_id")
+        self.assertFalse(MetricCapture.objects.exists())
+        ProjectRoom.objects.filter(pk=self.room.pk).update(valid_to=self.start.date())
+        report = commit_capture_import(**args, preview_token=token)
+        self.assertFalse(report["committed"])
+        self.assertIn("有效期", report["rows"][0]["errors"][0]["message"])
+        self.assertFalse(MetricCapture.objects.exists())
+
+    def test_room_day_workbook_uses_each_row_room_and_explicit_excel_business_date(self):
+        other_link = ProjectRoom.objects.create(project=self.project, room=self.other_session.project_room.room,
+                                               valid_from=self.start.date(), status_code=ConfirmationStatus.CONFIRMED,
+                                               confirmed_at=timezone.now())
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.title = "房间原表"
+        worksheet.append(["月度房间读数"])
+        worksheet.append(["房间关联", "业务日期", "来源编号", "GMV", "投放消耗", "原备注"])
+        worksheet.append([self.room.pk, self.start.date(), "工作簿第一房间", 0, 1, "=1+1"])
+        worksheet.append([other_link.pk, self.end.date(), "工作簿第二房间", None, 0, "=2+2"])
+        with io.BytesIO() as stream:
+            workbook.save(stream)
+            data = b64encode(stream.getvalue()).decode("ascii")
+        workbook.close()
+        factory = RequestFactory()
+        template = factory.get("/preview", {"scope_code": "ROOM_DAY"})
+        self.assertTrue(json.loads(import_views.template.__wrapped__(template).content)["csv"].startswith("project_room_id,business_date,"))
+        payload = {
+            "project_id": self.project.pk, "scope_code": "ROOM_DAY", "workbook": {"data": data, "sheet": "房间原表", "header_row": 2},
+            "column_mapping": {
+                "project_room_id": {"column": 1}, "business_date": {"column": 2}, "source_record_key": {"column": 3},
+                "gmv": {"column": 4}, "ad_spend": {"column": 5}, "reading_kind_code": {"value": "SNAPSHOT"},
+                "source_version_key": {"value": "1"}, "captured_at": {"value": self.end.replace(tzinfo=None).isoformat()},
+            },
+        }
+
+        def request(data, *, submit=False):
+            response = import_views.workbook_import.__wrapped__(factory.post("/preview", data, content_type="application/json"), submit=submit)
+            return json.loads(response.content)
+
+        preview = request(payload)
+        self.assertEqual([(row["line"], row["project_room_id"], row["business_date"]) for row in preview["rows"]], [
+            (3, self.room.pk, self.start.date().isoformat()), (4, other_link.pk, self.end.date().isoformat()),
+        ])
+        self.assertFalse(MetricCapture.objects.exists())
+        saved = request(payload | {"preview_token": preview["preview_token"]}, submit=True)
+        self.assertTrue(saved["committed"])
+        first, second = [MetricCapture.objects.get(pk=row["id"]) for row in saved["rows"]]
+        self.assertEqual((first.gmv, second.gmv, second.ad_spend), (Decimal(0), None, Decimal(0)))
+        self.assertNotIn("原备注", first.raw_payload)
+
+    def test_new_imports_require_current_facts_but_exact_historical_rows_can_replay(self):
+        raw_room = self.row("room-existing")
+        raw_person = self.row("person-existing", live_participant_id=self.participant.pk,
+                              coverage_start_at=(self.start + timedelta(hours=1)).replace(tzinfo=None).isoformat())
+        original = self.commit(raw_room, raw_person)
+        self.assertTrue(original["committed"], original)
+        original_ids = [item["id"] for item in original["rows"]]
+        participant = LiveParticipant.objects.create(
+            session=self.session, employee_id=self.participant.employee_id, member_id=self.participant.member_id,
+            role_code=self.participant.role_code, joined_at=self.participant.joined_at, left_at=self.participant.left_at,
+            duration_seconds=self.participant.duration_seconds, participant_key=self.participant.participant_key,
+            revision_no=2, supersedes=self.participant, correction_reason="确认参与段更正", performance_share="0.9",
+            status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now(),
+        )
+        new_person = raw_person | {"source_record_key": "person-new"}
+        new_room = self.row("room-new")
+        after_person = self.preflight(new_person, new_room)
+        self.assertEqual([row["outcome"] for row in after_person["rows"]], ["ERROR", "NEW"])
+        self.assertEqual(after_person["rows"][0]["errors"][0]["field"], "live_participant_id")
+        self.assertTrue(self.commit(new_person | {"live_participant_id": participant.pk})["committed"])
+
+        session = LiveSession.objects.create(
+            project_room=self.room, project_version_id=self.session.project_version_id, session_key=self.session.session_key,
+            actual_start_at=self.session.actual_start_at, actual_end_at=self.session.actual_end_at,
+            duration_seconds=self.session.duration_seconds, business_date=self.session.business_date,
+            revision_no=2, supersedes=self.session, correction_reason="确认场次更正",
+            status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now(),
+        )
+        historical = self.commit(raw_room, raw_person)
+        self.assertTrue(historical["committed"])
+        self.assertEqual(historical["new_count"], 0)
+        self.assertEqual([item["id"] for item in historical["rows"]], original_ids)
+        blocked = self.commit(new_room, self.row("replacement-room", session_id=session.pk))
+        self.assertFalse(blocked["committed"])
+        self.assertEqual(blocked["rows"][0]["errors"][0]["field"], "session_id")
+        self.assertFalse(MetricCapture.objects.filter(source_record_key="replacement-room").exists())
+        self.assertTrue(self.commit(self.row("replacement-room", session_id=session.pk))["committed"])
 
     @staticmethod
     def original_document(*rows):

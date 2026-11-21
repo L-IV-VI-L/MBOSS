@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /** 按事实类型登记及确认项目财务来源和违规责任。 */
+import { formatBeijingDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { Modal } from 'ant-design-vue'
 import { ApiError, errorMessage, request } from '../platform/api'
 import RevenueEstimatesPanel from './RevenueEstimatesPanel.vue'
 import SharedExpenseAllocationPanel from './SharedExpenseAllocationPanel.vue'
+import CollectionReviewPanel from './CollectionReviewPanel.vue'
 import './records.css'
 
 type Section = 'settlements' | 'monthly-inputs' | 'expenses' | 'violations' | 'parties'
@@ -293,12 +295,12 @@ function sourceSummary(row: RecordRow) {
     const value = row.fields[key]
     return value != null ? [`${label} ${value} 元`] : []
   })
-  const timing = row.fields.occurred_at ?? row.fields.period_month
+  const timing = row.fields.occurred_at ? formatBeijingDateTime(row.fields.occurred_at) : row.fields.period_month
   const businessMonth = row.fields.business_period_month
   const settlementMonth = row.fields.settlement_period_month
   const periods = typeof businessMonth === 'string' && typeof settlementMonth === 'string'
     ? `业务 ${businessMonth.slice(0, 7)} · 结算 ${settlementMonth.slice(0, 7)}` : ''
-  return [periods, typeof timing === 'string' ? timing.replace('T', ' ') : '', ...amounts].filter(Boolean).join(' · ')
+  return [periods, typeof timing === 'string' ? timing : '', ...amounts].filter(Boolean).join(' · ')
 }
 
 async function save() {
@@ -331,11 +333,11 @@ async function confirm(row: RecordRow) {
   }
 }
 
-const activeTab = ref<Section | 'revenue-estimates' | 'shared-expenses'>('settlements')
+const activeTab = ref<Section | 'revenue-estimates' | 'shared-expenses' | 'collection-review'>('settlements')
 watch(activeTab, tab => {
   notice.value = ''
   failure.value = ''
-  if (tab !== 'revenue-estimates' && tab !== 'shared-expenses') active.value = tab
+  if (tab !== 'revenue-estimates' && tab !== 'shared-expenses' && tab !== 'collection-review') active.value = tab
 })
 watch(active, () => { rows.value = []; notice.value = ''; void loadRows() })
 onMounted(() => { void refresh() })
@@ -381,6 +383,9 @@ onMounted(() => { void refresh() })
       </a-tab-pane>
       <a-tab-pane key="revenue-estimates" tab="收入预估">
         <RevenueEstimatesPanel :projects="options?.projects ?? []" :default-month="options?.today.slice(0, 7) ?? ''" />
+      </a-tab-pane>
+      <a-tab-pane key="collection-review" tab="回款反馈核对">
+        <CollectionReviewPanel :projects="options?.projects ?? []" :default-month="options?.today.slice(0, 7) ?? ''" />
       </a-tab-pane>
       <a-tab-pane key="shared-expenses" tab="共享费用分摊">
         <SharedExpenseAllocationPanel :default-month="options?.today.slice(0, 7) ?? ''" />

@@ -4,6 +4,7 @@ from apps.core.models import User
 from apps.core.services.guards import current_superuser
 from apps.rbac.models import Module, Permission, Role, RoleDelegation
 from apps.rbac.services.policy import PolicyDenied
+from apps.rbac.services.workbench import ROLE_CODE
 
 
 def roles(*, actor):
@@ -40,6 +41,30 @@ def members(*, actor, role_id):
     """成员清单只对超级控制面开放，普通成员写入不隐含账号读取权。"""
     target = role(actor=actor, role_id=role_id)
     return User.objects.filter(roles=target).order_by("pk")
+
+
+def account_roles(*, actor, user_id):
+    """为超级控制面的单账号授权页列出角色及其实际覆盖模块。"""
+    current_superuser(actor)
+    target = User.objects.filter(pk=user_id).first()
+    if target is None:
+        raise PolicyDenied()
+    assigned = set(target.roles.values_list("pk", flat=True))
+    role_modules = {}
+    for relation in ("grants", "rolemenu"):
+        pairs = Role.objects.filter(**{relation + "__isnull": False}).values_list(
+            "pk", relation + "__permission__resource__module__code").distinct()
+        for role_id, module_code in pairs:
+            role_modules.setdefault(role_id, set()).add(module_code)
+    rows = []
+    manual_ids = []
+    for role in Role.objects.order_by("id").values("id", "code", "name", "is_active", "is_protected", "is_builtin"):
+        pk = role["id"]
+        managed = role["code"] == ROLE_CODE
+        if pk in assigned and not managed:
+            manual_ids.append(pk)
+        rows.append({**role, "assigned": pk in assigned, "managed": managed, "modules": sorted(role_modules.get(pk, ()))})
+    return {"roles": rows, "role_ids": manual_ids}
 
 
 def delegations(*, actor, role_id):

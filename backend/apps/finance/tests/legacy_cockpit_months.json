@@ -1,0 +1,87 @@
+{
+  "source": {
+    "file_url": "https://github.com/qiuyinan-2026/hr-dashboard/blob/db1fe01a82ce16d2e73b5beb176e6ded25e017d6/finance_v3.json",
+    "blob_sha": "3de5ac26f2693d4bbcc30b50c9f94e564c3194b3",
+    "data_period": "2026年1月 — 9月",
+    "updated_at": "2026-11-15 10:03:50",
+    "collection": "detailRows",
+    "currency": "CNY",
+    "description": "source_index 为原数组的零基下标。三个金额保留两位小数；receivable 为预计未回款。group 为空时沿用原值。"
+  },
+  "projects": [
+    {
+      "name": "阴山优麦冲饮",
+      "legacy_code": "1001"
+    },
+    {
+      "name": "抖音超市美妆",
+      "legacy_code": "1003"
+    },
+    {
+      "name": "养舒悠1",
+      "legacy_code": "1014"
+    }
+  ],
+  "rows": [
+    {
+      "source_index": 7,
+      "project": "阴山优麦冲饮",
+      "group": "A组",
+      "month": "8月",
+      "estimate": "300887.64",
+      "received": "300887.64",
+      "receivable": "0.00",
+      "period_month": "2026-08-01"
+    },
+    {
+      "source_index": 8,
+      "project": "阴山优麦冲饮",
+      "group": "A组",
+      "month": "9月",
+      "estimate": "312351.47",
+      "received": "312351.47",
+      "receivable": "0.00",
+      "period_month": "2026-09-01"
+    },
+    {
+      "source_index": 25,
+      "project": "抖音超市美妆",
+      "group": "",
+      "month": "8月",
+      "estimate": "130103.21",
+      "received": "130103.21",
+      "receivable": "0.00",
+      "period_month": "2026-08-01"
+    },
+    {
+      "source_index": 26,
+      "project": "抖音超市美妆",
+      "group": "",
+      "month": "9月",
+      "estimate": "154377.65",
+      "received": "0.00",
+      "receivable": "154377.65",
+      "period_month": "2026-09-01"
+    },
+    {
+      "source_index": 81,
+      "project": "养舒悠1",
+      "group": "",
+      "month": "8月",
+      "estimate": "165342.16",
+      "received": "0.00",
+      "receivable": "165342.16",
+      "period_month": "2026-08-01"
+    },
+    {
+      "source_index": 82,
+      "project": "养舒悠1",
+      "group": "",
+      "month": "9月",
+      "estimate": "102115.54",
+      "received": "0.00",
+      "receivable": "102115.54",
+      "period_month": "2026-09-01"
+    }
+  ]
+}

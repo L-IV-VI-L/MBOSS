@@ -118,6 +118,30 @@ class ProjectLifecycleTests(TestCase):
         self.assertEqual(target.breakdowns.count(), 2)
         self.assertEqual(new_target.breakdowns.count(), 1)
 
+    def test_project_end_does_not_count_superseded_or_draft_correction_as_live(self):
+        cutoff = date(2026, 10, 5)
+        original_start = datetime(2026, 10, 6, 9, tzinfo=self.zone)
+        corrected_start = datetime(2026, 10, 4, 9, tzinfo=self.zone)
+        original = LiveSession.objects.create(
+            project_room=self.room_link, project_version=self.original, session_key="changed-live-cutoff",
+            actual_start_at=original_start, actual_end_at=original_start + timedelta(hours=2),
+            business_date=original_start.date(), status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now(),
+        )
+        fields = {"project_room": self.room_link, "project_version": self.original, "session_key": original.session_key,
+                  "correction_reason": "核对实际实播时间"}
+        corrected = LiveSession.objects.create(
+            **fields, revision_no=2, supersedes=original, actual_start_at=corrected_start,
+            actual_end_at=corrected_start + timedelta(hours=2), business_date=corrected_start.date(),
+            status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now(),
+        )
+        LiveSession.objects.create(
+            **fields, revision_no=3, supersedes=corrected, actual_start_at=original_start,
+            actual_end_at=original_start + timedelta(hours=2), business_date=original_start.date(),
+        )
+        end_project(project_id=self.project.pk, expected_revision_no=1, ends_on=cutoff, change_reason="明确项目结束")
+        original.refresh_from_db()
+        self.assertEqual(original.business_date, original_start.date())
+
     def _weights(self):
         return [{"business_date": "2026-10-01", "weight": "1"}, {"business_date": "2026-10-02", "weight": "2"}]
 

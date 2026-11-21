@@ -6,7 +6,7 @@
 
 DelegatedRole、DelegatedMember 的业务字段可省略，表示后端未授予查看；不得用默认值回写隐藏字段。能力字段只用于交互，写入仍由后端重查。
 
-DictionaryRecord 与 AuditRecord 同样以可选字段表示裁剪；审计类型不包含原始 detail、关联身份或请求标识。时间按服务端 ISO 表达传输，页面通过 Intl.DateTimeFormat 显示设备时区。
+DictionaryRecord 与 AuditRecord 同样以可选字段表示裁剪；审计类型不包含原始 detail、关联身份或请求标识。时间按服务端 ISO 表达传输，前端共用 [dateTime.ts](dateTime.ts) 将带时区的绝对时间按北京时间显示到秒。
 
 PrivateFileRecord 仅含获准元信息和 can_download/can_revoke 提示，不含存储键、摘要、归属或文件内容；download 动作独立决定下载名及内容可读性。
 

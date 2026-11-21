@@ -1,55 +1,155 @@
 <script setup lang="ts">
-/** 导航使用当前后端入口能力，业务菜单不推导管理权限。 */
-import { ref } from 'vue'
+/** 工作台只持久化侧栏宽度偏好，入口始终从本次会话的授权清单读取。 */
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { errorMessage } from './api'
 import { logout, session } from './session'
 import UiIcon from '../shared/UiIcon.vue'
-import { resourceMenus } from './resourceMenus'
+import WorkspaceNav from './WorkspaceNav.vue'
+import { systemLinks, visibleSystems } from './resourceMenus'
 
 const route = useRoute()
 const router = useRouter()
 const leaving = ref(false)
 const error = ref('')
-const links = [{ path: '/accounts', text: '账号管理', icon: 'accounts' }, { path: '/roles', text: '角色与权限', icon: 'roles' }, { path: '/departments', text: '部门管理', icon: 'departments' }, { path: '/modules', text: '模块管理', icon: 'modules' }]
-async function leave() {
-  leaving.value = true
-  try { await logout(); await router.replace('/login') } catch (reason) { error.value = errorMessage(reason) }
-  finally { leaving.value = false }
+const activeArea = computed(() => visibleSystems().find(area =>
+  route.path === area.path || systemLinks(area.key).some(link => route.path === link.path || route.path.startsWith(link.path + '/')),
+))
+const prefKey = 'mboss.ui.sidebar.compact'
+const savedCompact = ref<boolean | null>(null)
+try {
+  const saved = localStorage.getItem(prefKey)
+  if (saved === '1' || saved === '0') savedCompact.value = saved === '1'
+} catch { /* 禁用存储时仍按当前窗口宽度布局。 */ }
+const breakpoint = window.matchMedia('(max-width: 760px)')
+const mobile = ref(breakpoint.matches)
+// 平板分屏优先把空间留给表格，用户手动切换后沿用其选择。
+const railBreakpoint = window.matchMedia('(max-width: 1100px)')
+const useRail = ref(railBreakpoint.matches)
+const compact = computed(() => savedCompact.value ?? useRail.value)
+const navDialog = ref<HTMLDialogElement>()
+const navLauncher = ref<HTMLButtonElement>()
+const drawerOpen = ref(false)
+const accountOpen = ref(false)
+const account = ref<HTMLElement>()
+const accountButton = ref<HTMLButtonElement>()
+const desktopSide = ref<HTMLElement>()
+const main = ref<HTMLElement>()
+const displayName = computed(() => session.user?.display_name || session.user?.username || '')
+
+function toggleCompact() {
+  savedCompact.value = !compact.value
+  try { localStorage.setItem(prefKey, compact.value ? '1' : '0') } catch { /* 仍然允许切换布局。 */ }
 }
+function openNavigation() {
+  accountOpen.value = false
+  navDialog.value?.showModal()
+  drawerOpen.value = true
+  navDialog.value?.querySelector<HTMLButtonElement>('[aria-label="关闭导航"]')?.focus()
+}
+function closeNavigation(toContent = false) {
+  if (navDialog.value?.open) navDialog.value.close()
+  drawerOpen.value = false
+  void nextTick(() => (toContent ? main.value : navLauncher.value)?.focus({ preventScroll: true }))
+}
+function finishNavigation() {
+  if (drawerOpen.value) closeNavigation(true)
+  else if (compact.value) void nextTick(() => main.value?.focus({ preventScroll: true }))
+}
+function breakpointChanged() {
+  const focusWasInNav = desktopSide.value?.contains(document.activeElement)
+    || document.activeElement === navLauncher.value
+  if (drawerOpen.value) closeNavigation(true)
+  accountOpen.value = false
+  mobile.value = breakpoint.matches
+  if (focusWasInNav) {
+    void nextTick(() => (mobile.value ? navLauncher.value : main.value)?.focus({ preventScroll: true }))
+  }
+}
+function railChanged() { useRail.value = railBreakpoint.matches }
+function dismissAccount(event: PointerEvent | FocusEvent) {
+  const next = event instanceof FocusEvent ? event.relatedTarget : event.target
+  if (accountOpen.value && next instanceof Node && !account.value?.contains(next)) accountOpen.value = false
+}
+function accountEscape(event: KeyboardEvent) {
+  if (!accountOpen.value) return
+  event.stopPropagation()
+  accountOpen.value = false
+  accountButton.value?.focus()
+}
+function goToPassword() {
+  // 再次打开当前页不会触发路由更新，也应正确关闭账号菜单并归还焦点。
+  accountOpen.value = false
+  if (route.path === '/password') accountButton.value?.focus()
+}
+async function leave() {
+  if (leaving.value) return
+  leaving.value = true
+  try { await logout(); await router.replace('/login') }
+  catch (reason) {
+    error.value = errorMessage(reason)
+    accountOpen.value = false
+    accountButton.value?.focus()
+  } finally { leaving.value = false }
+}
+watch(() => route.path, () => {
+  accountOpen.value = false
+  if (drawerOpen.value || (compact.value && desktopSide.value?.contains(document.activeElement))) finishNavigation()
+})
+onMounted(() => {
+  breakpoint.addEventListener('change', breakpointChanged)
+  railBreakpoint.addEventListener('change', railChanged)
+  document.addEventListener('pointerdown', dismissAccount)
+})
+onUnmounted(() => {
+  breakpoint.removeEventListener('change', breakpointChanged)
+  railBreakpoint.removeEventListener('change', railChanged)
+  document.removeEventListener('pointerdown', dismissAccount)
+})
 </script>
 
 <template>
-  <div class="app-frame">
+  <div class="app-frame" :class="{ 'compact-shell': compact && !mobile }">
     <a class="skip-link" href="#main-content">跳到主要内容</a>
-    <aside class="sidebar">
-      <router-link class="brand" to="/"><span class="brand-icon" aria-hidden="true">M</span><span translate="no">MBOSS<small>企业管理工作台</small></span></router-link>
-      <nav aria-label="主导航">
-        <div class="nav-caption">工作空间</div>
-        <router-link class="nav-link" :class="{ active: route.path === '/' }" to="/"><UiIcon name="home" />工作台</router-link>
-        <template v-if="session.platformControl && !session.user?.must_change_password">
-          <div class="nav-caption">平台管理</div>
-          <router-link v-for="link in links" :key="link.path" class="nav-link" :class="{ active: route.path === link.path }" :to="link.path"><UiIcon :name="link.icon" />{{ link.text }}</router-link>
-        </template>
-        <template v-if="resourceMenus.some(entry => session.menus.some(menu => menu.code === entry.code))">
-          <div class="nav-caption">授权功能</div>
-          <template v-for="entry in resourceMenus" :key="entry.code"><router-link v-if="session.menus.some(menu => menu.code === entry.code)" :to="entry.path" class="nav-link" :class="{ active: route.path === entry.path || route.path.startsWith(entry.path + '/') }"><UiIcon :name="entry.icon" />{{ entry.name }}</router-link></template>
-        </template>
-        <div class="nav-caption">个人设置</div>
-        <router-link to="/password" class="nav-link" :class="{ active: route.path === '/password' }"><UiIcon name="lock" />修改密码</router-link>
-      </nav>
-      <div class="sidebar-footer"><span class="sidebar-footer-mark">M</span><div>让日常管理井然有序<small>MBOSS · v0.1.0</small></div></div>
+    <aside v-if="!mobile" ref="desktopSide" class="sidebar">
+      <WorkspaceNav :compact="compact" :mobile="false" :current-system="activeArea?.key"
+        @toggle-size="toggleCompact" @navigate="finishNavigation" />
     </aside>
+    <dialog v-else id="mobile-navigation" ref="navDialog" class="mobile-navigation" aria-label="工作区导航"
+      @cancel.prevent="closeNavigation()" @click.self="closeNavigation()">
+      <WorkspaceNav :compact="false" mobile :current-system="activeArea?.key" @dismiss="closeNavigation()" @navigate="finishNavigation" />
+    </dialog>
     <div class="workspace">
       <header class="topbar">
-        <div class="breadcrumbs">工作空间 <UiIcon name="chevron" /><strong>{{ route.meta.title }}</strong></div>
-        <div class="account-bar"><span class="avatar">{{ (session.user?.display_name || session.user?.username || 'M').slice(0, 1).toUpperCase() }}</span><span>{{ session.user?.display_name || session.user?.username }}</span><a-button size="small" :loading="leaving" @click="leave">退出登录</a-button></div>
+        <div class="topbar-context">
+          <button v-if="mobile" ref="navLauncher" class="shell-icon" aria-label="打开导航"
+            aria-haspopup="dialog" aria-controls="mobile-navigation" :aria-expanded="drawerOpen" @click="openNavigation">
+            <UiIcon name="menu" />
+          </button>
+          <div class="breadcrumbs" aria-label="当前位置">
+            <template v-if="route.path !== '/'"><router-link to="/">工作台</router-link><UiIcon name="chevron" /></template>
+            <template v-if="activeArea && route.path !== activeArea.path"><router-link :to="activeArea.path">{{ activeArea.name }}</router-link><UiIcon name="chevron" /></template>
+            <strong aria-current="page">{{ route.meta.title }}</strong>
+          </div>
+        </div>
+        <div ref="account" class="account-bar" @focusout="dismissAccount" @keydown.esc="accountEscape">
+          <button ref="accountButton" type="button" class="account-trigger" aria-label="账号菜单"
+            :aria-expanded="accountOpen" :aria-controls="accountOpen ? 'account-actions' : undefined"
+            @click="accountOpen = !accountOpen">
+            <span class="avatar" aria-hidden="true">{{ displayName.slice(0, 1).toUpperCase() }}</span>
+            <span class="account-name">{{ displayName }}</span><UiIcon name="chevron" class="disclosure-chevron" />
+          </button>
+          <div v-if="accountOpen" id="account-actions" class="account-actions" role="group" aria-label="账号操作">
+            <strong class="account-identity">{{ displayName }}</strong>
+            <router-link class="action-entry" to="/password" @click="goToPassword"><UiIcon name="lock" />修改密码</router-link>
+            <button type="button" class="action-entry" :disabled="leaving" @click="leave"><UiIcon name="signOut" />退出登录</button>
+          </div>
+        </div>
       </header>
-      <main id="main-content" class="main-content" tabindex="-1">
+      <main id="main-content" ref="main" class="main-content" tabindex="-1">
         <a-alert v-if="error" :message="error" type="error" show-icon closable @close="error = ''" />
-        <router-view />
+        <router-view :key="route.path" />
       </main>
-      <footer class="workspace-footer">MBOSS · 让日常管理井然有序 <span>企业业务支撑平台</span></footer>
     </div>
   </div>
 </template>

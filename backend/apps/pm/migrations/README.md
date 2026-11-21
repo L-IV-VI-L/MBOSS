@@ -8,4 +8,8 @@
 
 `0011_target_breakdown_room` 为目标分解明细新增可空的 `project_room_id` 外键及 `ROOM` 范围。更新同名范围约束，原有日期及人员明细保留既有数据与范围。
 
+`0012_live_fact_versions` 为既有实播和参与段补齐版本及前版关系，分批用原参与段主键回填稳定标识。应用迁移时暂停旧版应用的实播写入。
+
+`0013_monthly_metric_live_fact_invalidation` 为月报增加实际采用的实播场次被确认更正的时间字段。
+
 迁移核对遵循[本地开发说明](../../../../docs/local-development.md)。

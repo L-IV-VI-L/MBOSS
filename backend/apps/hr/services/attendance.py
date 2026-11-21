@@ -8,18 +8,28 @@ from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.core.validators import DecimalValidator
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Prefetch
+from django.db.models import Exists, Max, OuterRef, Prefetch
 from django.utils import timezone
 
 from apps.hr.attendance_models import AttendanceEvidence, AttendanceMonth
 from apps.hr.models import Employee, Employment, RecordStatus
-from apps.pm.models import ConfirmationStatus, LiveParticipant
+from apps.pm.models import LiveParticipant, Project
+from apps.pm.services.live_fact_versions import with_current_live_participants
 
 
 SOURCE_KEYS = ("source_system_code", "source_record_key", "source_version_key", "source_line_key")
 MANUAL_SOURCES = {"MANUAL", "IMPORT"}
 LIVE_EVIDENCE_PAGE_SIZE = 50
 LIVE_EVIDENCE_RELATIONS = ("session__project_version", "session__project_room__room", "member")
+LIVE_EVIDENCE_REVIEW = "出勤采用的实播场次或参与段已更正，请重新选择当前确认的实播证据。"
+
+
+class AttendanceLiveEvidenceError(ValidationError):
+    """只在新采用或确认草稿时拒绝过时的物理实播引用。"""
+
+    def __init__(self, participant_id=None):
+        super().__init__(LIVE_EVIDENCE_REVIEW, code="attendance_live_evidence_changed")
+        self.participant_id = participant_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,10 +139,49 @@ def _check_day(day, period_month, employment):
 
 
 def _confirmed_live_participants(employee_id):
-    return LiveParticipant.objects.filter(
-        employee_id=employee_id, status_code=ConfirmationStatus.CONFIRMED,
-        session__status_code=ConfirmationStatus.CONFIRMED, left_at__isnull=False, duration_seconds__isnull=False,
+    return with_current_live_participants(LiveParticipant.objects.filter(
+        employee_id=employee_id, left_at__isnull=False, duration_seconds__isnull=False,
+    ))
+
+
+def attendance_live_project_ids(attendance_ids):
+    """工资等调用方在取得员工锁之前，合并需锁定的项目。"""
+    return set(AttendanceEvidence.objects.filter(
+        attendance_month_id__in=attendance_ids, live_participant_id__isnull=False,
+    ).values_list("live_participant__session__project_room__project_id", flat=True))
+
+
+def _lock_live_projects(project_ids):
+    if project_ids:
+        list(Project.objects.select_for_update().filter(pk__in=project_ids).order_by("pk").values_list("pk", flat=True))
+
+
+def _stale_live_evidence():
+    # 冻结的业务日和时段也须与物理引用一致，手工依据不受实播换版影响。
+    source = _confirmed_live_participants(OuterRef("attendance_month__employee_id")).filter(
+        pk=OuterRef("live_participant_id"), session__business_date=OuterRef("business_date"),
+        joined_at=OuterRef("started_at"), left_at=OuterRef("ended_at"), duration_seconds=OuterRef("duration_seconds"),
     )
+    return AttendanceEvidence.objects.filter(live_participant_id__isnull=False).filter(~Exists(source))
+
+
+def attendance_live_evidence_needs_review(attendance_id_field):
+    """构造按出勤物理版本检查实播证据的查询表达式。"""
+    return Exists(_stale_live_evidence().filter(attendance_month_id=OuterRef(attendance_id_field)))
+
+
+def stale_attendance_live_participant_ids(attendance_id):
+    return list(_stale_live_evidence().filter(attendance_month_id=attendance_id).values_list("live_participant_id", flat=True))
+
+
+def stale_attendance_ids(attendance_ids):
+    return set(_stale_live_evidence().filter(attendance_month_id__in=attendance_ids).values_list("attendance_month_id", flat=True))
+
+
+def assert_attendance_live_evidence_current(record):
+    """校验将被新确认或采用的实播证据，历史记录读取不调用。"""
+    if _stale_live_evidence().filter(attendance_month=record).exists():
+        raise AttendanceLiveEvidenceError()
 
 
 def _original_times(item, employee_id, frozen):
@@ -145,6 +194,8 @@ def _original_times(item, employee_id, frozen):
     else:
         participant = _confirmed_live_participants(employee_id).select_related("session").filter(pk=participant_id).first()
         if participant is None:
+            if LiveParticipant.objects.filter(pk=participant_id, employee_id=employee_id).exists():
+                raise AttendanceLiveEvidenceError(participant_id)
             raise ValidationError({"live_participant_id": "请选择该员工已确认的实际直播参与段。"})
         original = (participant.joined_at, participant.left_at, participant.duration_seconds)
         business_date = participant.session.business_date
@@ -246,6 +297,7 @@ def _confirm(record, actor_id):
     employment = _employment(record.employee_id, record.employment_id, record.period_month)
     for day in record.evidence.values_list("business_date", flat=True):
         _check_day(day, record.period_month, employment)
+    assert_attendance_live_evidence_current(record)
     record.status_code = RecordStatus.CONFIRMED
     record.confirmed_at = timezone.now()
     record.confirmed_by_id = actor_id
@@ -325,6 +377,15 @@ def record_attendance_month(
     """记录明确输入；资料缺项保留待补齐，更正另存一版并保留原依据。"""
     if type(confirm) is not bool:
         raise ValidationError("出勤确认参数不合法。")
+    # PM 修订确认和 HR 证据新采用在项目行上串行，之后才取得员工锁。
+    participant_ids = {
+        item.live_participant_id for item in evidence
+        if isinstance(item, AttendanceEvidenceInput) and type(item.live_participant_id) is int and item.live_participant_id > 0
+    } if isinstance(evidence, (list, tuple)) else set()
+    if participant_ids:
+        _lock_live_projects(set(LiveParticipant.objects.filter(pk__in=participant_ids).values_list(
+            "session__project_room__project_id", flat=True,
+        )))
     record, snapshots, identity, replayed = _prepare_attendance_month(
         employee_id=employee_id, period_month=period_month, source=source, employment_id=employment_id,
         required_units=required_units, credited_units=credited_units, unit_code=unit_code, rest_units=rest_units,
@@ -354,6 +415,7 @@ def confirm_attendance_month(attendance_month_id, *, actor_id=None):
     employee_id = AttendanceMonth.objects.filter(pk=record_id).values_list("employee_id", flat=True).first()
     if employee_id is None:
         raise ValidationError({"attendance_month_id": "出勤版本不存在。"})
+    _lock_live_projects(attendance_live_project_ids([record_id]))
     Employee.objects.select_for_update().get(pk=employee_id)
     return _confirm(AttendanceMonth.objects.get(pk=record_id), actor_id)
 

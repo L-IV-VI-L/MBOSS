@@ -1,14 +1,17 @@
 """核对薪资冻结、交接重送、缺税及确认零税额。"""
 
 from dataclasses import replace
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 import re
+from threading import Barrier
 from unittest.mock import patch
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.test import TestCase, override_settings
+from django.db import connections
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
 from apps.hr.models import Assignment, PayrollAdjustment, PayrollLine, RecordStatus
@@ -66,6 +69,32 @@ class PayrollTests(TestCase):
             source_system_code="MANUAL", source_record_key="wage", source_version_key="2",
             supersedes_id=self.wage.pk, change_reason="工资自月中调整")
         return confirm_wage_standard(wage.pk)
+
+    def test_overlapping_regular_and_adhoc_drafts_cannot_both_freeze_after_attendance_revision(self):
+        second = self._batch("DUPLICATE-ADHOC", batch_kind_code="ADHOC")
+        second_draft = self._prepare(second)
+        confirm_payroll_gross(self._prepare().pk)
+        with self.assertRaisesMessage(ValidationError, "计薪期间已进入其他工资批次"):
+            confirm_payroll_gross(second_draft.pk)
+        revision = confirm_attendance_month(record_attendance_month(
+            employee_id=self.job.employee_id, employment_id=self.job.pk, period_month=self.month,
+            source=AttendanceSource("MANUAL", "attendance", "2"), supersedes_id=self.attendance.pk,
+            adjustment_reason="修正本月出勤", unit_code="DAY", required_units="24", credited_units="21",
+        ).pk)
+        with self.assertRaisesMessage(ValidationError, "计薪期间已进入其他工资批次"):
+            prepare_payroll(batch_id=self._batch("REVISED-OTHER").pk, employment_id=self.job.pk, attendance_id=revision.pk)
+        replacement = self._batch(self.batch.batch_code, supersedes_id=self.batch.pk, change_reason="更正原批次")
+        replacement_draft = prepare_payroll(batch_id=replacement.pk, employment_id=self.job.pk, attendance_id=revision.pk)
+        self.assertIsNotNone(confirm_payroll_gross(replacement_draft.pk).gross_confirmed_at)
+
+    def test_adjacent_full_payroll_periods_do_not_conflict(self):
+        pivot = date(2026, 11, 16)
+        first = create_payroll_batch(batch_code="FIRST-PERIOD", period_month=self.month,
+                                     business_period_start=self.month, business_period_end=pivot)
+        second = create_payroll_batch(batch_code="SECOND-PERIOD", period_month=self.month,
+                                      business_period_start=pivot, business_period_end=self.end, batch_kind_code="ADHOC")
+        self.assertIsNotNone(confirm_payroll_gross(self._prepare(first).pk).gross_confirmed_at)
+        self.assertIsNotNone(confirm_payroll_gross(self._prepare(second).pk).gross_confirmed_at)
 
     def test_midmonth_uses_confirmed_allocation_and_reconciles_attendance(self):
         newer = self._raise_midmonth()
@@ -243,3 +272,26 @@ class PayrollTests(TestCase):
         close_payroll_batch(correction.pk)
         original.refresh_from_db()
         self.assertEqual(payroll_amounts(original), original_payload)
+
+
+class ConcurrentPayrollConfirmationTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_only_one_overlapping_batch_can_confirm_gross(self):
+        fixture = PayrollTests("test_adjacent_full_payroll_periods_do_not_conflict")
+        fixture.setUp()
+        first = fixture._prepare()
+        second = fixture._prepare(fixture._batch("CONCURRENT-ADHOC", batch_kind_code="ADHOC"))
+        barrier = Barrier(2)
+
+        def confirm(payroll_id):
+            try:
+                barrier.wait(timeout=10)
+                return confirm_payroll_gross(payroll_id).gross_confirmed_at is not None
+            except ValidationError as error:
+                self.assertIn("计薪期间已进入其他工资批次", str(error))
+                return False
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            self.assertEqual(sorted(executor.map(confirm, (first.pk, second.pk))), [False, True])

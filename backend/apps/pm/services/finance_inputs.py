@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
+from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
@@ -142,9 +143,18 @@ def record_settlement_feedback(*, project_id, feedback_key, business_period_mont
 def confirm_settlement_feedback(feedback_id, *, actor_id=None):
     """确认当前反馈事实，金额缺失和明确零维持不同状态。"""
 
-    reference = _get(SettlementFeedback.objects.only("project_id"), "feedback_id", pk=feedback_id)
+    reference = _get(SettlementFeedback.objects.all(), "feedback_id", pk=feedback_id)
     _project_lock(reference.project_id)
+    cash_kind = reference.feedback_kind_code in (SettlementFeedback.Kind.COLLECTION, SettlementFeedback.Kind.REFUND)
+    check_cash = apps.is_installed("apps.finance") and cash_kind and reference.status_code == DRAFT
+    if check_cash:
+        from apps.finance.services.receivables import check_cash_feedback_confirmation, lock_cash_feedback_origins
+
+        # 项目锁与核销共用，原凭据行按主键加锁以串行化不同归属的重复来源。
+        lock_cash_feedback_origins(reference)
     record = _get(SettlementFeedback.objects.select_for_update(), "feedback_id", pk=feedback_id)
+    if check_cash and record.status_code == DRAFT:
+        check_cash_feedback_confirmation(record)
     return _confirm(SettlementFeedback.objects.filter(feedback_key=record.feedback_key), record, actor_id)
 
 

@@ -9,10 +9,12 @@ from django.db import DatabaseError, transaction
 from apps.core.models import User
 from apps.core.services.guards import current_superuser
 from apps.infra.services.authorization_audit import record_change, record_denial
+from apps.infra.models import AuditLog
 from apps.rbac.models import Grant, GrantDepartment, GrantField, Permission, Role, RoleDelegation, RoleMenu, UserRole
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import CatalogError
 from apps.rbac.services.policy import DepartmentTree, PolicyDenied, for_user
+from apps.rbac.services.workbench import ROLE_CODE
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +55,7 @@ def _role(role_id):
     if type(role_id) is not int or role_id <= 0:
         raise PolicyDenied("delegation")
     role = Role.objects.filter(pk=role_id).first()
-    if role is None:
+    if role is None or role.code == ROLE_CODE:
         raise PolicyDenied("delegation")
     return role
 
@@ -61,7 +63,7 @@ def _role(role_id):
 def create_role(*, actor, catalog, code, name, protected=True, description=""):
     """超级控制面创建空角色，不复制角色、不默认赋权。"""
     with _change(actor, catalog=catalog, superuser=True) as context:
-        if type(protected) is not bool:
+        if type(protected) is not bool or not isinstance(code, str) or code.casefold() == ROLE_CODE:
             raise PolicyDenied("delegation")
         role = Role(code=code, name=name, is_protected=protected, description=description)
         role.full_clean()
@@ -221,3 +223,29 @@ def assign_role(*, actor, catalog, role_id, user_id, remove=False):
                 membership.save()
         # 角色变化实时解析，不把角色快照加入 Session，也不冒充凭证变更。
         record_change(actor=context.current_user(), action="role.assign", target=target)
+
+
+def replace_account_roles(*, actor, catalog, user_id, role_ids, expected_role_ids):
+    """锁内用原配置比对并替换人工角色，保护系统绑定和并行管理操作。"""
+    with _change(actor, catalog=catalog, superuser=True) as context:
+        target = User.objects.filter(pk=user_id).first()
+        if target is None:
+            raise PolicyDenied("delegation")
+        for values in (role_ids, expected_role_ids):
+            if not isinstance(values, list) or any(type(pk) is not int or pk < 1 for pk in values) or len(set(values)) != len(values):
+                raise ValidationError("角色清单无效。")
+        existing = UserRole.objects.filter(user=target).exclude(role__code=ROLE_CODE)
+        current = set(existing.values_list("role_id", flat=True))
+        if current != set(expected_role_ids):
+            raise ValidationError("账号角色已变更，请刷新后核对。")
+        desired = set(role_ids)
+        added, removed = desired - current, current - desired
+        allowed = Role.objects.filter(pk__in=added, is_active=True).exclude(code=ROLE_CODE).count()
+        if allowed != len(added) or (added and not target.is_active):
+            raise ValidationError("请选择可分配的有效角色和账号。")
+        existing.filter(role_id__in=removed).delete()
+        UserRole.objects.bulk_create([UserRole(user=target, role_id=pk) for pk in sorted(added)])
+        operator = context.current_user()
+        AuditLog.objects.create(actor=operator, actor_label=operator.display_name or operator.username,
+                                action="role.assign", target_id=str(target.pk),
+                                detail={"added": sorted(added), "removed": sorted(removed)})

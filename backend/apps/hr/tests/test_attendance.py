@@ -16,6 +16,7 @@ from apps.hr.attendance_models import AttendanceMonth
 from apps.hr.models import Assignment, RecordStatus
 from apps.hr.services.attendance import (
     AttendanceEvidenceInput,
+    AttendanceLiveEvidenceError,
     AttendanceSource,
     confirm_attendance_month,
     list_attendance_live_evidence,
@@ -23,8 +24,16 @@ from apps.hr.services.attendance import (
     record_attendance_month,
 )
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee
+from apps.hr.services.payroll import (
+    FeedbackSource, close_payroll_batch, confirm_payroll_adjustment, confirm_payroll_gross, confirm_payroll_net,
+    create_payroll_batch, payroll_amounts, prepare_payroll, record_payroll_adjustment, record_tax_feedback,
+)
+from apps.hr.services.payroll_attendance_corrections import review_attendance_correction
+from apps.hr.services.payroll_adjustment_sources import linked_adjustment_needs_review, list_payroll_adjustment_sources
+from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
+from apps.hr.services.payroll_readiness import get_payroll_readiness
 from apps.org.models import Department
-from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, Project, ProjectRoom, ProjectVersion
+from apps.pm.models import Client, ConfirmationStatus, LiveParticipant, LiveRoom, LiveSession, Project, ProjectRoom, ProjectVersion
 from apps.pm.services.operations import (
     confirm_live_participant,
     confirm_live_session,
@@ -32,6 +41,7 @@ from apps.pm.services.operations import (
     record_live_session,
     record_project_member,
 )
+from apps.pm.violations_models import Violation, ViolationParty
 
 
 class AttendanceTests(TestCase):
@@ -107,6 +117,216 @@ class AttendanceTests(TestCase):
             ),
             **overrides,
         )
+
+    def _revise_participant(self, original, *, session=None, status=ConfirmationStatus.CONFIRMED, other_member=None):
+        return LiveParticipant.objects.create(
+            participant_key=original.participant_key, revision_no=original.revision_no + 1, supersedes=original,
+            correction_reason="复核实际参与", session=session or original.session,
+            employee_id=other_member.employee_id if other_member is not None else original.employee_id,
+            member=other_member or original.member, role_code=original.role_code,
+            joined_at=original.joined_at, left_at=original.left_at, duration_seconds=original.duration_seconds,
+            status_code=status, confirmed_at=timezone.now() if status == ConfirmationStatus.CONFIRMED else None,
+        )
+
+    @override_settings(ROOT_URLCONF="apps.pm.tests.attendance_preview_urls", MBOSS_BUSINESS_PREVIEW=True)
+    def test_scene_revision_moves_business_day_and_stale_attendance_remains_replayable(self):
+        original = self.participants[1]
+        old = self.record(evidence=[self.pm_line(1)], confirm=True)
+        draft = self.record(
+            source=AttendanceSource("IMPORT", "attendance-sheet", "version-2", "row-1"),
+            supersedes_id=old.pk, adjustment_reason="出勤核对草稿", evidence=[self.pm_line(1)],
+        )
+        next_day = self.day + timedelta(days=1)
+        parent = original.session
+        corrected_session = LiveSession.objects.create(
+            project_room=parent.project_room, project_version=parent.project_version,
+            session_key=parent.session_key, revision_no=2, supersedes=parent, correction_reason="核实跨日归属",
+            business_date=next_day, actual_start_at=parent.actual_start_at, actual_end_at=parent.actual_end_at,
+            duration_seconds=parent.duration_seconds, status_code=ConfirmationStatus.DRAFT,
+        )
+        rows, _ = list_attendance_live_evidence(period_month=self.month, employment_id=self.employment.pk)
+        self.assertIn(original.pk, [row.pk for row in rows])
+        corrected_session.status_code = ConfirmationStatus.CONFIRMED
+        corrected_session.confirmed_at = timezone.now()
+        corrected_session.save(update_fields=["status_code", "confirmed_at"])
+        rows, _ = list_attendance_live_evidence(period_month=self.month, employment_id=self.employment.pk)
+        self.assertNotIn(original.pk, [row.pk for row in rows])
+        with self.assertRaises(AttendanceLiveEvidenceError):
+            confirm_attendance_month(draft.pk)
+        self.assertEqual(self.record(evidence=[self.pm_line(1)], confirm=True).pk, old.pk)
+        self.assertEqual(confirm_attendance_month(old.pk).pk, old.pk)
+
+        replacement = self._revise_participant(original, session=corrected_session)
+        latest = self.record(
+            source=AttendanceSource("IMPORT", "attendance-sheet", "version-3", "row-1"),
+            supersedes_id=draft.pk, adjustment_reason="采用新版业务日", confirm=True,
+            evidence=[self.pm_line(1, business_date=next_day, live_participant_id=replacement.pk,
+                                  source=AttendanceSource("PM", str(replacement.pk), "2"))],
+        )
+        self.assertEqual(latest.evidence.get().business_date, next_day)
+        self.assertEqual(latest.evidence.get().ended_at, original.left_at)
+        with patch.dict(settings.DATABASES["default"], NAME="mboss_model_test_0123456789ab"):
+            old_payload = self.client.get(f"/api/preview/attendance/{old.pk}/evidence/").json()
+            overview = self.client.get("/api/preview/attendance/", {"period_month": self.month}).json()
+            stale_confirmation = self.client.post(
+                f"/api/preview/attendance/{draft.pk}/confirm/", {}, content_type="application/json",
+            )
+            stale_submission = self.client.post("/api/preview/attendance/", {
+                "employee_id": self.employment.employee_id, "employment_id": self.employment.pk,
+                "period_month": self.month.isoformat(), "unit_code": "DAY", "required_units": "24", "credited_units": "20",
+                "source_record_key": "new-attempt", "source_version_key": "1", "evidence_ids": [original.pk],
+            }, content_type="application/json")
+        self.assertTrue(old_payload["items"][0]["live_evidence_needs_review"])
+        self.assertEqual(old_payload["items"][0]["business_date"], self.day.isoformat())
+        self.assertEqual(old_payload["items"][0]["session_revision"], 1)
+        self.assertEqual(old_payload["items"][0]["live_participant_id"], original.pk)
+        self.assertEqual({row["id"]: row["live_evidence_needs_review"] for row in overview["items"]},
+                         {old.pk: True, draft.pk: True, latest.pk: False})
+        self.assertEqual(stale_confirmation.status_code, 400)
+        self.assertEqual(stale_submission.json(), {
+            "attendance_validation": "attendance_live_evidence_changed", "stale_live_participant_ids": [original.pk],
+        })
+
+    def test_participation_correction_switches_employee_without_reassigning_old_attendance(self):
+        original = self.participants[0]
+        member = record_project_member(
+            project_id=original.session.project_room.project_id, project_room_id=original.session.project_room_id,
+            employee_id=self.other_employment.employee_id, role_code="HOST", valid_from=self.month,
+        )
+        old = self.record(evidence=[self.pm_line()], confirm=True)
+        revision = self._revise_participant(original, other_member=member, status=ConfirmationStatus.DRAFT)
+        rows, _ = list_attendance_live_evidence(period_month=self.month, employment_id=self.employment.pk)
+        self.assertIn(original.pk, [row.pk for row in rows])
+        revision.status_code = ConfirmationStatus.CONFIRMED
+        revision.confirmed_at = timezone.now()
+        revision.save(update_fields=["status_code", "confirmed_at"])
+        rows, _ = list_attendance_live_evidence(period_month=self.month, employment_id=self.employment.pk)
+        self.assertNotIn(original.pk, [row.pk for row in rows])
+        rows, _ = list_attendance_live_evidence(period_month=self.month, employment_id=self.other_employment.pk)
+        self.assertEqual([row.pk for row in rows], [revision.pk])
+        correction = {
+            "source": AttendanceSource("IMPORT", "attendance-sheet", "version-2", "row-1"),
+            "supersedes_id": old.pk, "adjustment_reason": "替换员工后复核原任用",
+        }
+        with self.assertRaises(AttendanceLiveEvidenceError):
+            self.record(evidence=[self.pm_line()], **correction)
+        with self.assertRaisesMessage(ValidationError, "请选择该员工"):
+            self.record(evidence=[self.pm_line(live_participant_id=revision.pk)], **correction)
+        self.assertEqual(self.record(evidence=[self.pm_line()], confirm=True).pk, old.pk)
+        self.assertEqual(old.employee_id, self.employment.employee_id)
+
+    def test_stale_live_evidence_blocks_new_gross_but_preserves_frozen_wage_and_correction_baseline(self):
+        attendance = self.record(evidence=[self.pm_line()], confirm=True)
+        wage = record_wage_standard(
+            employee_id=self.employment.employee_id, employment_id=self.employment.pk, valid_from=self.month,
+            items=[{"item_code": "BASE", "item_name_snapshot": "基本工资", "amount": "600.00", "attendance_policy_code": "PRORATE"}],
+            source_system_code="MANUAL", source_record_key="attendance-versions", source_version_key="1",
+        )
+        confirm_wage_standard(wage.pk)
+        original_batch = create_payroll_batch(
+            batch_code="LIVE-HISTORY", period_month=self.month, business_period_start=self.month, business_period_end=date(2026, 12, 1),
+        )
+        trial_batch = create_payroll_batch(
+            batch_code="LIVE-DRAFT", period_month=self.month, business_period_start=self.month, business_period_end=date(2026, 12, 1),
+        )
+        payroll_args = {"employment_id": self.employment.pk, "attendance_id": attendance.pk}
+        trial = prepare_payroll(batch_id=trial_batch.pk, **payroll_args)
+        frozen = confirm_payroll_gross(prepare_payroll(batch_id=original_batch.pk, **payroll_args).pk)
+        tax = record_tax_feedback(
+            payroll_id=frozen.pk, gross_fingerprint=frozen.gross_fingerprint, tax_amount="0",
+            source=FeedbackSource("FINANCE", "attendance-versions", "1"),
+        )
+        social = confirm_social_input(record_social_input(
+            employee_id=self.employment.employee_id, period_month=self.month, source_system_code="FINANCE",
+            source_record_key="attendance-versions", source_version_key="1", personal_amount="0", employer_amount="0",
+        ).pk)
+        frozen = confirm_payroll_net(frozen.pk, social_input_id=social.pk, tax_input_id=tax.pk)
+        close_payroll_batch(original_batch.pk)
+        line = frozen.lines.get(line_code="ATTENDANCE")
+        original_amounts = payroll_amounts(frozen)
+        replacement = self._revise_participant(self.participants[0])
+
+        readiness = get_payroll_readiness(batch_id=trial_batch.pk, employment_id=self.employment.pk)
+        self.assertEqual(readiness["stages"][1]["issues"][0]["code"], "attendance_live_evidence_changed")
+        with self.assertRaises(AttendanceLiveEvidenceError):
+            confirm_payroll_gross(trial.pk)
+        self.assertEqual(prepare_payroll(batch_id=trial_batch.pk, **payroll_args).pk, trial.pk)
+        self.assertEqual(confirm_payroll_gross(frozen.pk).gross_fingerprint, frozen.gross_fingerprint)
+        self.assertEqual(payroll_amounts(frozen), original_amounts)
+        with override_settings(ROOT_URLCONF="apps.pm.tests.payroll_preview_urls", MBOSS_BUSINESS_PREVIEW=True), patch.dict(
+            settings.DATABASES["default"], NAME="mboss_model_test_0123456789ab",
+        ):
+            overview = self.client.get("/api/preview/payroll/", {"period_month": self.month.isoformat()}).json()
+        self.assertEqual({item["id"]: item["attendance_live_evidence_needs_review"] for item in overview["rows"]},
+                         {trial.pk: True, frozen.pk: False})
+        self.assertFalse(overview["attendance"])
+        next_batch = create_payroll_batch(
+            batch_code="LIVE-NEW", period_month=self.month, business_period_start=self.month, business_period_end=date(2026, 12, 1),
+        )
+        with self.assertRaises(AttendanceLiveEvidenceError):
+            prepare_payroll(batch_id=next_batch.pk, **payroll_args)
+        newer = self.record(
+            source=AttendanceSource("IMPORT", "attendance-sheet", "version-2", "row-1"),
+            supersedes_id=attendance.pk, adjustment_reason="采用新版实际参与", credited_units="22", confirm=True,
+            evidence=[self.pm_line(live_participant_id=replacement.pk, source=AttendanceSource("PM", str(replacement.pk), "2"))],
+        )
+        readiness = get_payroll_readiness(batch_id=next_batch.pk, employment_id=self.employment.pk)
+        self.assertEqual(readiness["stages"][0]["status_code"], "BLOCKED")
+        self.assertEqual(readiness["stages"][0]["issues"][0]["code"], "PAYROLL_PERIOD_CONSUMED")
+        with self.assertRaisesMessage(ValidationError, "计薪期间已进入其他工资批次"):
+            prepare_payroll(batch_id=next_batch.pk, **(payroll_args | {"attendance_id": newer.pk}))
+        review = review_attendance_correction(line.pk)
+        self.assertEqual((review.original.pk, review.revised.pk, review.delta), (attendance.pk, newer.pk, Decimal("50.00")))
+        self._revise_participant(replacement)
+        with self.assertRaises(AttendanceLiveEvidenceError):
+            review_attendance_correction(line.pk)
+        self.assertEqual(payroll_amounts(frozen), original_amounts)
+
+    def test_violation_adopting_replaced_live_participation_cannot_freeze_new_wages(self):
+        participant = self.participants[0]
+        event = Violation.objects.create(
+            project=participant.session.project_room.project, session=participant.session, violation_key="phase25-live-violation",
+            source_record_key="phase25-live-violation", source_version_key="1", source_fingerprint="a" * 64,
+            occurred_at=participant.joined_at, level_code=Violation.Level.ONE,
+            status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now(),
+        )
+        party = ViolationParty.objects.create(
+            violation=event, employee_id=participant.employee_id, member=participant.member, live_participant=participant,
+            responsibility_code=ViolationParty.Responsibility.PRIMARY, hr_effect_code=ViolationParty.HREffect.WAGE_REVIEW,
+            status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now(),
+        )
+        wage = record_wage_standard(
+            employee_id=self.employment.employee_id, employment_id=self.employment.pk, valid_from=self.month,
+            items=[{"item_code": "BASE", "item_name_snapshot": "基本工资", "amount": "600.00", "attendance_policy_code": "PRORATE"}],
+            source_system_code="MANUAL", source_record_key="phase25-violation-wage", source_version_key="1",
+        )
+        confirm_wage_standard(wage.pk)
+        attendance = self.record(confirm=True)
+        source_scope = {"employment_id": self.employment.pk, "period_month": self.month, "limit": 20}
+        self.assertEqual([item["id"] for item in list_payroll_adjustment_sources(**source_scope)["violations"]], [party.pk])
+        adjustment_request = {
+            "employment_id": self.employment.pk, "period_month": self.month, "category_code": "PENALTY", "amount": "-10",
+            "reason": "已核定的手工扣罚", "source": None, "violation_party_id": party.pk,
+        }
+        adjustment = confirm_payroll_adjustment(record_payroll_adjustment(**adjustment_request).pk)
+        options = {"period_month": self.month, "business_period_start": self.month, "business_period_end": date(2026, 12, 1)}
+        batch = create_payroll_batch(batch_code="LIVE-VIOLATION-DRAFT", **options)
+        fresh_batch = create_payroll_batch(batch_code="LIVE-VIOLATION-NEW", **options)
+        inputs = {"employment_id": self.employment.pk, "attendance_id": attendance.pk, "adjustment_ids": [adjustment.pk]}
+        trial = prepare_payroll(batch_id=batch.pk, **inputs)
+        self._revise_participant(participant)
+        self.assertFalse(list_payroll_adjustment_sources(**source_scope)["violations"])
+        self.assertTrue(adjustment.__class__.objects.annotate(needs_review=linked_adjustment_needs_review()).get(pk=adjustment.pk).needs_review)
+        message = "违规责任采用的实播场次或参与段已更正"
+        with self.assertRaisesMessage(ValidationError, message):
+            prepare_payroll(batch_id=fresh_batch.pk, **inputs)
+        with self.assertRaisesMessage(ValidationError, message):
+            confirm_payroll_gross(trial.pk)
+        gross = get_payroll_readiness(batch_id=batch.pk, employment_id=self.employment.pk)["stages"][1]
+        self.assertEqual(gross["status_code"], "BLOCKED")
+        self.assertIn(message, gross["issues"][0]["message"])
+        self.assertEqual(record_payroll_adjustment(**adjustment_request).pk, adjustment.pk)
+        self.assertEqual(payroll_amounts(trial)["gross_amount"], "490.00")
 
     @override_settings(ROOT_URLCONF="apps.pm.tests.attendance_preview_urls", MBOSS_BUSINESS_PREVIEW=True)
     def test_confirmed_live_evidence_follows_employment_and_business_date(self):

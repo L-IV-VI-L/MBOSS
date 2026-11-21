@@ -7,6 +7,7 @@ from django.urls import path
 from apps.hr.models import Assignment, Employee, EmployeePrivate, Employment, RecordStatus
 from apps.hr.services.employee_profiles import CONTACT_LIMITS, read_employee_contacts, update_employee_profile
 from apps.hr.services.employment import record_probation_plan, regularize_employment
+from apps.hr.services.schedule_impact import list_employee_schedule_impact
 from apps.pm.tests.business_preview_urls import MAX_ROWS, PreviewRequestError, _body, _date, _id, _query, _text, preview_endpoint
 
 
@@ -106,8 +107,26 @@ def probation_plan(request, employment_id):
     return _response(_employment_data(job))
 
 
+@preview_endpoint("GET")
+def schedule_impact(request, employee_id):
+    query = _query(request, {"employment_id", "date_from", "date_to", "page"})
+    try:
+        employment_id = _id(int(query.get("employment_id", "")))
+        page = int(query.get("page", "1"))
+    except ValueError:
+        raise PreviewRequestError(400) from None
+    result = list_employee_schedule_impact(
+        employee_id=_id(employee_id), employment_id=employment_id, date_from=_date(query.get("date_from")),
+        date_to=_date(query.get("date_to")), page=page,
+    )
+    if result is None:
+        raise PreviewRequestError(404)
+    return _response(result)
+
+
 urlpatterns = [
     path("api/preview/employee-profiles/<int:employee_id>/", employee_profile),
+    path("api/preview/employee-profiles/<int:employee_id>/schedule-impact/", schedule_impact),
     path("api/preview/employments/<int:employment_id>/regularize/", regularize),
     path("api/preview/employments/<int:employment_id>/probation-plan/", probation_plan),
 ]

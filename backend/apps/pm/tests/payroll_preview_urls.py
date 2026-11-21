@@ -7,6 +7,7 @@ from django.http import JsonResponse
 from django.urls import path
 
 from apps.hr.models import AttendanceMonth, Employment, PayrollAdjustment, PayrollBatch, PayrollRecord, PerformanceItem, RecordStatus, SocialInput
+from apps.hr.services.attendance import AttendanceLiveEvidenceError, attendance_live_evidence_needs_review
 from apps.hr.services.payroll import (
     FeedbackSource, WageCalculationError, WageSegmentAllocation, close_payroll_batch, confirm_payroll_adjustment, confirm_payroll_gross,
     confirm_payroll_net, create_payroll_batch, get_payroll_wage_segments, payroll_adjustment_amount, payroll_amounts,
@@ -23,9 +24,14 @@ from apps.hr.services.payroll_attendance_corrections import (
 from apps.hr.services.payroll_corrections import (
     list_performance_correction_lines, record_performance_correction, review_performance_correction,
 )
-from apps.hr.services.payroll_employee_summary import get_employee_month_payroll_summary, list_employee_month_payroll_options
+from apps.hr.services.payroll_batch_coverage import get_payroll_batch_coverage
+from apps.hr.services.payroll_employee_summary import (
+    get_employee_month_payroll_summary, get_month_payment_overview, list_employee_month_payroll_options,
+)
 from apps.hr.services.payroll_exports import export_payroll_gross_handoff_csv, get_payroll_gross_handoff_status
+from apps.hr.services.payroll_net_archive import export_payroll_net_archive_csv, get_payroll_net_archive_status
 from apps.hr.services.payroll_reconciliation import get_payroll_batch_reconciliation
+from apps.hr.services.payroll_readiness import get_payroll_readiness, list_payroll_readiness_options
 from apps.hr.services.payroll_role_group_corrections import (
     ROLE_GROUP_DELTA_SOURCE, list_role_group_correction_lines, record_role_group_correction, review_role_group_correction,
     role_group_correction_needs_review, role_group_correction_snapshot,
@@ -63,7 +69,7 @@ def _origin(data, system):
 def _wage_response(action, status=200):
     try:
         payload = action()
-    except WageCalculationError as error:
+    except (AttendanceLiveEvidenceError, WageCalculationError) as error:
         # 与导入预检一样返回可处理的业务校验结果，平台 HTTP 错误仍使用统一信封。
         return JsonResponse({"wage_validation": error.code})
     except RoleGroupError as error:
@@ -83,6 +89,7 @@ def _row(row):
             "employee_name": row.employee_name_snapshot, "status_code": row.status_code, "gross_amount": amounts.get("gross_amount"),
             "net_amount": amounts.get("net_amount"), "incomplete_reason": row.incomplete_reason,
             "gross_fingerprint": row.gross_fingerprint or None, "latest_tax_id": latest_tax.pk if latest_tax else None,
+            "attendance_live_evidence_needs_review": getattr(row, "attendance_live_evidence_needs_review", False),
             "payment_status": payment.get_payment_status_code_display() if payment else None}
 
 
@@ -123,7 +130,14 @@ def context(request):
         Q(left_on__isnull=True) | Q(left_on__gte=month),
     ).select_related("employee").order_by("employee__full_name", "-hired_on", "pk")
     batches = PayrollBatch.objects.filter(period_month=month).order_by("-id")
-    attendance = AttendanceMonth.objects.filter(period_month=month, status_code=RecordStatus.CONFIRMED).order_by("-revision_no", "pk")
+    confirmed_attendance = AttendanceMonth.objects.filter(period_month=month, status_code=RecordStatus.CONFIRMED)
+    latest_attendance = confirmed_attendance.filter(
+        employee_id=OuterRef("employee_id"), employment_id=OuterRef("employment_id"),
+        revision_no__gt=OuterRef("revision_no"),
+    )
+    attendance = confirmed_attendance.filter(
+        employment_id__isnull=False,
+    ).filter(~Exists(latest_attendance), ~attendance_live_evidence_needs_review("pk")).order_by("-revision_no", "pk")
     confirmed_results = PerformanceItem.objects.filter(status_code=RecordStatus.CONFIRMED)
     latest_results = ~Exists(confirmed_results.filter(item_key=OuterRef("item_key"), revision_no__gt=OuterRef("revision_no")))
     results = confirmed_results.filter(latest_results, ~performance_sources_need_review("performance_input_id"),
@@ -140,7 +154,10 @@ def context(request):
     ).annotate(stale_delta=stale_delta, stale_linked=linked_adjustment_needs_review(), adopted=Exists(adopted_adjustment),
                attendance_adopted=Exists(adopted_attendance)).order_by("-id")
     socials = SocialInput.objects.filter(period_month=month, status_code=RecordStatus.CONFIRMED).order_by("-revision_no", "pk")
-    rows = PayrollRecord.objects.filter(batch__period_month=month).order_by("employee_name_snapshot", "id")
+    rows = PayrollRecord.objects.filter(batch__period_month=month).annotate(
+        attendance_live_evidence_needs_review=Q(gross_confirmed_at__isnull=True)
+        & attendance_live_evidence_needs_review("attendance_month_id"),
+    ).order_by("employee_name_snapshot", "id")
     return JsonResponse({
         "jobs": [{"id": row.pk, "employee_id": row.employee_id, "label": f"{row.employee.full_name} · {row.employee_no}"} for row in jobs[:MAX_ROWS]],
         "batches": [{"id": row.pk, "label": f"{row.batch_code} · V{row.revision_no}", "closed": bool(row.closed_at),
@@ -211,6 +228,18 @@ def employee_month_options(request):
     query = _query(request, {"period_month", "q"})
     options = list_employee_month_payroll_options(period_month=_month(query.get("period_month")), q=query.get("q", ""))
     return JsonResponse(options, headers={"Cache-Control": "private, no-store"})
+
+
+@preview_endpoint("GET")
+def month_payment(request):
+    """按工资归属月查看应发人员与实际付款回执。"""
+    query = _query(request, {"period_month", "page"})
+    raw_page = query.get("page", "1")
+    if not raw_page.isascii() or not raw_page.isdecimal() or len(raw_page) > 9:
+        raise PreviewRequestError(400)
+    return _private_export_status(get_month_payment_overview(
+        period_month=_month(query.get("period_month")), page=int(raw_page),
+    ))
 
 
 @preview_endpoint("GET", "POST")
@@ -375,6 +404,39 @@ def wage_segments(request):
     return _wage_response(lambda: get_payroll_wage_segments(**selections))
 
 
+@preview_endpoint("GET")
+def source_readiness(request):
+    data = _query(request, {"batch_id", "employment_id"})
+    try:
+        selections = {field: _id(int(data.get(field, ""))) for field in ("batch_id", "employment_id")}
+    except ValueError:
+        raise PreviewRequestError(400) from None
+    return _private_export_status(get_payroll_readiness(**selections))
+
+
+@preview_endpoint("GET")
+def source_readiness_options(request):
+    data = _query(request, {"batch_id", "q"})
+    try:
+        batch_id = _id(int(data.get("batch_id", "")))
+    except ValueError:
+        raise PreviewRequestError(400) from None
+    query = _text(data.get("q", ""), 128, blank=True).strip()
+    return _private_export_status(list_payroll_readiness_options(batch_id=batch_id, query=query))
+
+
+@preview_endpoint("GET")
+def batch_readiness_coverage(request, batch_id):
+    data = _query(request, {"q", "state", "page"})
+    raw_page = data.get("page", "1")
+    if not raw_page.isascii() or not raw_page.isdecimal() or len(raw_page) > 9:
+        raise PreviewRequestError(400)
+    return _private_export_status(get_payroll_batch_coverage(
+        batch_id=_id(batch_id), query=_text(data.get("q", ""), 128, blank=True).strip(),
+        state=_text(data.get("state", ""), 32, blank=True).strip(), page=int(raw_page),
+    ))
+
+
 @preview_endpoint("POST")
 def create_batch(request):
     data = _body(request, {"batch_code", "period_month", "business_period_start", "business_period_end"},
@@ -401,6 +463,19 @@ def gross_handoff_status(request, batch_id):
     """只读取所选批次版本的交接资格。"""
     _query(request, set())
     return _private_export_status(get_payroll_gross_handoff_status(batch_id=_id(batch_id)))
+
+
+@preview_endpoint("GET")
+def net_archive_status(request, batch_id):
+    _query(request, set())
+    return _private_export_status(get_payroll_net_archive_status(batch_id=_id(batch_id)))
+
+
+@preview_endpoint("GET")
+def net_archive_csv(request, batch_id):
+    _query(request, set())
+    batch_id = _id(batch_id)
+    return _private_csv(export_payroll_net_archive_csv(batch_id=batch_id), f"payroll-net-archive-{batch_id}.csv")
 
 
 @preview_endpoint("GET")
@@ -567,6 +642,7 @@ urlpatterns = [
     path("api/preview/payroll/history/", history),
     path("api/preview/payroll/employee-month/", employee_month_summary),
     path("api/preview/payroll/employee-month/options/", employee_month_options),
+    path("api/preview/payroll/month-payment/", month_payment),
     path("api/preview/payroll/performance-corrections/", performance_corrections),
     path("api/preview/payroll/performance-corrections/<int:original_line_id>/", performance_correction_review),
     path("api/preview/payroll/attendance-corrections/", attendance_corrections),
@@ -574,10 +650,15 @@ urlpatterns = [
     path("api/preview/payroll/role-group-corrections/", role_group_corrections),
     path("api/preview/payroll/role-group-corrections/<int:original_line_id>/review/", role_group_correction_review),
     path("api/preview/payroll/wage-segments/", wage_segments),
+    path("api/preview/payroll/source-readiness/", source_readiness),
+    path("api/preview/payroll/source-readiness/options/", source_readiness_options),
     path("api/preview/payroll/batches/", create_batch),
     path("api/preview/payroll/batches/<int:batch_id>/reconciliation/", batch_reconciliation),
+    path("api/preview/payroll/batches/<int:batch_id>/readiness-coverage/", batch_readiness_coverage),
     path("api/preview/payroll/batches/<int:batch_id>/gross-handoff/", gross_handoff_status),
     path("api/preview/payroll/batches/<int:batch_id>/gross-handoff.csv", gross_handoff_csv),
+    path("api/preview/payroll/batches/<int:batch_id>/net-archive/", net_archive_status),
+    path("api/preview/payroll/batches/<int:batch_id>/net-archive.csv", net_archive_csv),
     path("api/preview/payroll/batches/<int:batch_id>/close/", close),
     path("api/preview/payroll/prepare/", prepare),
     path("api/preview/payroll/adjustments/", adjustment),

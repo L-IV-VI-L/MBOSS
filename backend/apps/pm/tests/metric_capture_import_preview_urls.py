@@ -12,8 +12,8 @@ from kit.workbook_import import WORKBOOK_JSON_BYTES
 
 @preview_endpoint("GET")
 def template(request):
-    _query(request, set())
-    return JsonResponse(capture_import_template())
+    query = _query(request, {"scope_code"})
+    return JsonResponse(capture_import_template(scope_code=query.get("scope_code")))
 
 
 @preview_endpoint("POST")
@@ -32,19 +32,20 @@ def _mapping(payload):
 @preview_endpoint("POST")
 def preflight(request):
     _query(request, set())
-    payload = _body(request, {"project_id", "csv"}, {"column_mapping"})
+    payload = _body(request, {"project_id", "csv"}, {"column_mapping", "scope_code"})
     return JsonResponse(preflight_capture_import(project_id=_id(payload["project_id"]), content=payload["csv"],
-                                                column_mapping=_mapping(payload)))
+                                                column_mapping=_mapping(payload), scope_code=payload.get("scope_code")))
 
 
 @preview_endpoint("POST")
 def commit(request):
     _query(request, set())
-    payload = _body(request, {"project_id", "csv"}, {"column_mapping", "preview_token"})
+    payload = _body(request, {"project_id", "csv"}, {"column_mapping", "preview_token", "scope_code"})
     if "preview_token" in payload and "column_mapping" not in payload:
         raise PreviewRequestError(400)
     return JsonResponse(commit_capture_import(project_id=_id(payload["project_id"]), content=payload["csv"],
-                                             column_mapping=_mapping(payload), preview_token=payload.get("preview_token")))
+                                             column_mapping=_mapping(payload), preview_token=payload.get("preview_token"),
+                                             scope_code=payload.get("scope_code")))
 
 
 @preview_endpoint("POST")
@@ -54,10 +55,11 @@ def workbook_import(request, *, submit=False):
     required = {"project_id", "workbook", "column_mapping"}
     if submit:
         required.add("preview_token")
-    payload = _body(request, required, max_bytes=WORKBOOK_JSON_BYTES)
+    payload = _body(request, required, {"scope_code"}, max_bytes=WORKBOOK_JSON_BYTES)
     if not isinstance(payload["workbook"], dict):
         raise PreviewRequestError(400)
-    inputs = {"project_id": _id(payload["project_id"]), "workbook": payload["workbook"], "column_mapping": _mapping(payload)}
+    inputs = {"project_id": _id(payload["project_id"]), "workbook": payload["workbook"], "column_mapping": _mapping(payload),
+              "scope_code": payload.get("scope_code")}
     report = commit_capture_import(**inputs, preview_token=payload["preview_token"]) if submit else preflight_capture_import(**inputs)
     return JsonResponse(report, headers={"Cache-Control": "no-store"})
 

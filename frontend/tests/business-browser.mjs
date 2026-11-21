@@ -7,9 +7,79 @@ if (!address || !/^http:\/\/127\.0\.0\.1:\d+$/.test(address)) {
   throw new Error('请从 scripts/verify_models.py 启动业务浏览器。')
 }
 const visible = process.env.MBOSS_BUSINESS_VISIBLE === '1'
+const layoutOnly = process.env.MBOSS_BUSINESS_LAYOUT_ONLY === '1'
 const check = expect.configure({ timeout: 10000 })
 const field = (scope, name) => scope.getByLabel(name, { exact: true })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
+
+async function openBusinessPage(page, name) {
+  const side = page.getByRole('complementary')
+  const link = side.getByRole('link', { name, exact: true, includeHidden: true })
+  const groupId = await link.locator('xpath=ancestor::nav').getAttribute('id')
+  const toggle = side.locator(`button[aria-controls=${JSON.stringify(groupId)}]`)
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+  await link.click()
+}
+
+async function navigationLayoutWorkflow(page) {
+  const projects = button(page, '项目运营')
+  const people = button(page, '人事管理')
+  const projectLink = page.getByRole('link', { name: '项目管理', exact: true })
+  const payrollLink = page.getByRole('link', { name: '工资核算', exact: true })
+  await check(projects).toHaveAttribute('aria-expanded', 'true')
+  await check(people).toHaveAttribute('aria-expanded', 'false')
+  await check(payrollLink).toHaveCount(0)
+  await people.press('Enter')
+  await check(people).toHaveAttribute('aria-expanded', 'true')
+  await check(payrollLink).toBeVisible()
+  await people.press('Space')
+  await check(payrollLink).toHaveCount(0)
+  await projects.click()
+  await check(projectLink).toHaveCount(0)
+  await check(page.getByRole('heading', { name: '项目管理', exact: true })).toBeVisible()
+  await page.goto(new URL('/#/payroll', address).href)
+  await page.reload()
+  await check(people).toHaveAttribute('aria-expanded', 'true')
+  await check(projects).toHaveAttribute('aria-expanded', 'false')
+  await check(payrollLink).toHaveAttribute('aria-current', 'page')
+  await openBusinessPage(page, '项目管理')
+  await people.click()
+  await page.goBack()
+  await check(people).toHaveAttribute('aria-expanded', 'true')
+  await check(payrollLink).toHaveAttribute('aria-current', 'page')
+  await page.goForward()
+  await check(projectLink).toHaveAttribute('aria-current', 'page')
+
+  for (const width of [2560, 1920, 1440, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 960 })
+    const panel = page.getByRole('region', { name: '品牌项目列表' })
+    const box = await panel.boundingBox()
+    const contentWidth = await page.evaluate(() => document.documentElement.clientWidth)
+    check(Math.abs(contentWidth - (box.x + box.width) - (width <= 760 ? 16 : 24))).toBeLessThanOrEqual(2)
+    await check.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  }
+  await page.setViewportSize({ width: 1440, height: 960 })
+  await check(button(page, '新建项目')).toBeEnabled()
+  await button(page, '新建项目').click()
+  const editor = page.getByRole('region', { name: '填写项目基本资料' })
+  const box = await editor.boundingBox()
+  const contentWidth = await page.evaluate(() => document.documentElement.clientWidth)
+  check(Math.abs(contentWidth - (box.x + box.width) - 24)).toBeLessThanOrEqual(2)
+  await button(page, '返回项目列表').click()
+}
+
+async function narrowNavigationWorkflow(page) {
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const [link, heading] of [['人力资源', '员工花名册'], ['计划排班', '计划排班'], ['实播与经营', '实播与经营'],
+    ['月度经营', '月度经营'], ['财务来源与违规', '财务来源与违规'], ['项目维护', '项目维护'], ['月度出勤', '月度出勤'], ['绩效输入', '绩效输入'],
+    ['专项事实', '专项事实'], ['绩效结果', '绩效结果'], ['业绩来源查询', '业绩来源查询'], ['工资与社保输入', '工资与社保输入'], ['工资核算', '工资核算'],
+    ['人员成本', '人员成本'], ['月度经营结果', '月度经营结果'], ['经营看板', '经营看板'],
+    ['人工成本分摊', '人工成本分摊'], ['客户与直播间', '客户与直播间'], ['项目管理', '项目管理']]) {
+    await openBusinessPage(page, link)
+    await check(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    await check.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
+  }
+}
 
 async function checkNarrowEditor(page, editor) {
   const viewport = page.viewportSize()
@@ -35,11 +105,13 @@ async function readMonthlyCsv(page, dialog, filename) {
 async function select(page, scope, label, value) {
   const control = scope.getByRole('combobox', { name: label })
   await check(control).toBeEnabled()
+  // 弹窗退场后再打开页内下拉，避免离场焦点恢复关闭刚打开的列表。
+  if (scope === page) await check(page.locator('.ant-modal-wrap:visible')).toHaveCount(0)
   await control.press('ArrowDown')
   if (typeof value === 'string' && await control.isEditable()) await control.fill(value)
   const listId = await control.getAttribute('aria-controls')
   if (!listId) throw new Error(`下拉控件没有关联选项列表：${label}`)
-  const menu = page.locator('.ant-select-dropdown').filter({ has: page.locator(`[id=${JSON.stringify(listId)}]`) })
+  const menu = page.locator('.ant-select-dropdown:visible').filter({ has: page.locator(`[id=${JSON.stringify(listId)}]`) })
   // 虚拟下拉也会渲染辅助选项，点击实际的选项容器。
   await menu.locator('.ant-select-item-option').getByText(value, { exact: true }).click()
   if (await control.getAttribute('aria-expanded') === 'true') await control.blur()
@@ -54,7 +126,7 @@ async function chooseWorkbook(page, dialog, file, sheet) {
 }
 
 async function catalogWorkflow(page) {
-  await page.getByRole('link', { name: '客户与直播间', exact: true }).click()
+  await openBusinessPage(page, '客户与直播间')
   const dialog = page.getByRole('dialog')
   await button(page, '新增客户').click()
   await field(dialog, '客户名称').fill('联验品牌客户')
@@ -68,7 +140,7 @@ async function catalogWorkflow(page) {
   await button(dialog, '保存').click()
   await check(dialog).toBeHidden()
   await check(page.getByRole('row').filter({ hasText: '联验第 20 号直播间' })).toBeVisible()
-  await page.getByRole('link', { name: '项目管理', exact: true }).click()
+  await openBusinessPage(page, '项目管理')
 }
 
 async function projectWorkflow(page) {
@@ -81,7 +153,7 @@ async function projectWorkflow(page) {
   await check(field(page, '项目名称')).toBeFocused()
   await field(page, '项目名称').fill('联验品牌项目')
   const stay = page.waitForEvent('dialog').then(dialog => dialog.dismiss())
-  await page.getByRole('link', { name: '计划排班', exact: true }).click()
+  await openBusinessPage(page, '计划排班')
   await stay
   await check(field(page, '项目名称')).toHaveValue('联验品牌项目')
   await select(page, page, '客户', '联验品牌客户')
@@ -132,7 +204,7 @@ async function projectWorkflow(page) {
 
 async function narrowEditorWorkflow(page) {
   const entry = page.getByRole('navigation', { name: '人事管理' }).getByRole('link', { name: '专项事实' })
-  await entry.click()
+  await openBusinessPage(page, '专项事实')
   await check(entry).toHaveAttribute('aria-current', 'page')
   await button(page, '登记专项').click()
   const dialog = page.getByRole('dialog', { name: '登记专项' })
@@ -151,7 +223,7 @@ function dateOffset(date, offset) {
 }
 
 async function scheduleWorkflow(page) {
-  await page.getByRole('link', { name: '计划排班', exact: true }).click()
+  await openBusinessPage(page, '计划排班')
   await check(page.getByRole('heading', { name: '计划排班' })).toBeVisible()
   await select(page, page, '项目', '联验品牌项目')
   const day = await field(page, '起始业务日').inputValue()
@@ -249,7 +321,7 @@ async function scheduleWorkflow(page) {
 }
 
 async function staffingLifecycleWorkflow(page, day) {
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const name = '联验排班任用员工'
   const firstNo = 'YY.HOST.0002'
@@ -340,6 +412,25 @@ async function staffingLifecycleWorkflow(page, day) {
   await button(employee, '离职').click()
   await field(dialog, '最后在职日').fill(day)
   await save('确认离职')
+  await select(page, page, '任用状态', '已离职')
+  await field(page, '基准日期').fill(next)
+  await field(page, '姓名或工号').fill(firstNo)
+  await button(page, '查询').click()
+  const former = page.getByRole('row').filter({ hasText: firstNo })
+  await button(former, '档案').click()
+  const profile = page.getByRole('dialog', { name: '员工档案' })
+  const impact = profile.getByRole('region', { name: '后续排班影响' })
+  await field(impact, '排班业务起始日').fill(next)
+  await field(impact, '排班业务截止日').fill(next)
+  await button(impact, '查询后续排班').click()
+  await check(impact).toContainText('B 班')
+  await check(impact).toContainText('计划时段缺少有效覆盖')
+  await check(impact).toContainText('已确认任用未覆盖计划时段')
+  await impact.getByText('查看班次任用依据', { exact: true }).click()
+  await check(impact.getByText('当前计划版本已采用', { exact: true })).toBeVisible()
+  await check(impact.getByText('按计划时段复核', { exact: true })).toBeVisible()
+  await button(profile, 'Close').click()
+  await check(profile).toBeHidden()
   await showSchedule()
   await check(row(day, 'A')).toContainText('已发布 · V2')
   await check(row(next, 'B')).toContainText('人员变动阻断')
@@ -381,7 +472,7 @@ async function operatingWorkflow(page, day) {
   const end = `${next}T03:00`
   const session = `1 号直播间 · ${day.slice(5)} 22:00`
   const participant = `样例主播 · ${day.slice(5)} 22:00`
-  await page.getByRole('link', { name: '实播与经营', exact: true }).click()
+  await openBusinessPage(page, '实播与经营')
   await select(page, page, '项目', '联验品牌项目')
   const dialog = page.getByRole('dialog')
   const tab = name => page.getByRole('tab', { name, exact: true })
@@ -526,8 +617,43 @@ async function operatingWorkflow(page, day) {
   await check(workbookReading).toContainText('已确认')
 }
 
+async function liveReferenceReviewWorkflow(page, day) {
+  const dialog = page.getByRole('dialog', { name: '更正前核对引用' })
+  const group = label => dialog.getByRole('region', { name: label + '引用明细' })
+  const row = label => page.getByRole('row').filter({ hasText: label })
+  const tab = name => page.getByRole('tab', { name, exact: true })
+  const openReview = label => button(row(label), '核对引用').click()
+  const close = async () => {
+    await button(dialog, '关闭').click()
+    await check(dialog).toBeHidden()
+  }
+
+  await page.getByRole('link', { name: '实播与经营', exact: true }).click()
+  await select(page, page, '项目', '联验品牌项目')
+  await tab('实播场次').click()
+  await openReview(`1 号直播间 · ${day.slice(5)} 22:00`)
+  await check(group('经营读数')).toContainText('联验场次来源')
+  await check(dialog.getByRole('status')).toHaveText(/直接引用 [1-9]\d* 条/)
+  await select(page, dialog, '引用类型', /^工资记录 · [1-9]\d* 条$/)
+  await check(group('工资记录')).toContainText('可追溯引用')
+  await check(dialog.getByRole('status')).toHaveText(/直接引用 0 条 · 可追溯引用 [1-9]\d* 条/)
+  await checkNarrowEditor(page, dialog)
+  await close()
+
+  await tab('实际参与').click()
+  await openReview(`样例主播 · ${day.slice(5)} 22:00`)
+  await check(group('经营读数')).toContainText('联验个人来源')
+  await check(group('经营读数')).not.toContainText('联验场次来源')
+  await select(page, dialog, '引用类型', '经营区间 · 0 条')
+  await check(group('经营区间')).toContainText('此范围暂无该类型引用。')
+  await select(page, dialog, '引用类型', '月度出勤 · 1 条')
+  await check(group('月度出勤')).toContainText('已确认')
+  await check(dialog.getByRole('status')).toHaveText('直接引用 1 条 · 可追溯引用 0 条')
+  await close()
+}
+
 async function attendanceWorkflow(page, day) {
-  await page.getByRole('link', { name: '月度出勤', exact: true }).click()
+  await openBusinessPage(page, '月度出勤')
   await button(page, '登记出勤').click()
   const dialog = page.getByRole('dialog')
   await select(page, dialog, '员工及计薪任用', '样例主播 · YY.HOST.0001')
@@ -537,8 +663,9 @@ async function attendanceWorkflow(page, day) {
   await select(page, dialog, '实播参与证据', new RegExp(`^${day} · 1 号直播间 · 主播 · #\\d+$`))
   const selected = dialog.getByRole('region', { name: '已选实播证据' })
   await check(selected).toContainText('联验品牌项目')
-  await check(selected).toContainText(`${day} 22:00:00+08:00`)
-  await check(selected).toContainText(`${dateOffset(day, 1)} 03:00:00+08:00`)
+  await check(selected).toContainText(`${day} 22:00:00`)
+  await check(selected).toContainText(`${dateOffset(day, 1)} 03:00:00`)
+  await check(selected).not.toContainText('+08:00')
   await check(selected).toContainText('18000 秒')
   await checkNarrowEditor(page, dialog)
   await field(dialog, '来源说明').fill('联验出勤台账')
@@ -552,7 +679,7 @@ async function attendanceWorkflow(page, day) {
 }
 
 async function attendanceEvidenceHistoryWorkflow(page, day) {
-  await page.getByRole('link', { name: '月度出勤', exact: true }).click()
+  await openBusinessPage(page, '月度出勤')
   const rows = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
   const version = (status, number) => rows.filter({ has: page.getByText(`${status} · V${number}`, { exact: true }) })
   const dialog = page.getByRole('dialog')
@@ -571,8 +698,9 @@ async function attendanceEvidenceHistoryWorkflow(page, day) {
     const totals = dialog.getByRole('region', { name: '已登记出勤量' })
     const sources = dialog.getByRole('region', { name: '保存时的实播与来源依据' })
     await check(totals.getByText(new RegExp(`^${credited}(?:\\.0+)?$`))).toBeVisible()
-    await check(sources).toContainText(`${day} 22:00:00+08:00`)
-    await check(sources).toContainText(`${dateOffset(day, 1)} 03:00:00+08:00`)
+    await check(sources).toContainText(`${day} 22:00:00`)
+    await check(sources).toContainText(`${dateOffset(day, 1)} 03:00:00`)
+    await check(sources).not.toContainText('+08:00')
     await check(sources).toContainText('18000 秒')
     await check(sources).toContainText('联验品牌项目')
     await checkNarrowEditor(page, dialog)
@@ -592,7 +720,7 @@ async function roomDayWorkflow(page, day) {
     await button(dialog, label).click()
     await check(dialog).toBeHidden()
   }
-  await page.getByRole('link', { name: '实播与经营', exact: true }).click()
+  await openBusinessPage(page, '实播与经营')
   await select(page, page, '项目', '联验品牌项目')
   await button(page, '记录实播').click()
   await select(page, dialog, /直播间/, '2 号直播间')
@@ -602,22 +730,51 @@ async function roomDayWorkflow(page, day) {
   await save('保存并确认')
 
   await tab('经营读数')
-  for (const [index, gmv] of ['100', '180', '220'].entries()) {
-    await button(page, '登记经营读数').click()
-    await select(page, dialog, /读数范围/, '直播间业务日')
-    await select(page, dialog, /直播间/, '2 号直播间')
-    await field(dialog, '业务日').fill(day)
-    await select(page, dialog, /读数类型/, '累计读数')
-    await field(dialog, '来源记录编号').fill(refs[index])
-    await field(dialog, '来源版本').fill('1')
-    await field(dialog, '累计序列编号').fill('联验房间日累计')
-    await field(dialog, '读取时刻').fill(points[index])
-    await field(dialog, '覆盖开始').fill(day + 'T00:00')
-    await field(dialog, '覆盖结束').fill(points[index])
-    await field(dialog, 'GMV').fill(gmv)
-    await field(dialog, '投放消耗').fill(String((index + 1) * 10))
-    await save('保存并确认')
+  await button(page, '批量导入读数').click()
+  await dialog.getByRole('radio', { name: '直播间业务日', exact: true }).check()
+  await dialog.getByText('查看直播间关联编号', { exact: true }).click()
+  await select(page, dialog, /查找直播间/, '2 号直播间')
+  const roomId = (await dialog.getByTestId('capture-import-room-id').textContent()).trim()
+  const header = 'project_room_id,business_date,reading_kind_code,source_record_key,source_version_key,source_line_key,captured_at,coverage_start_at,coverage_end_at,series_key,gmv,gsv,ad_spend'
+  const csv = [header, ...['100', '180', '220'].map((gmv, index) => [
+    roomId, day, 'CUMULATIVE', refs[index], '1', '', points[index], day + 'T00:00', points[index],
+    '联验房间日累计', gmv, '', String((index + 1) * 10),
+  ].join(','))].join('\n')
+  await field(dialog, 'CSV 内容').fill(csv)
+  await button(dialog, '预检 CSV').click()
+  const report = dialog.getByRole('list', { name: 'CSV 逐行结果' })
+  await check(report.getByRole('listitem')).toHaveCount(3)
+  await check(report).toContainText('2 号直播间 · ' + day)
+  await save('提交导入')
+  for (const reference of refs) {
+    const draft = page.getByRole('row').filter({ hasText: reference + ' · V1' })
+    await check(draft).toContainText('草稿')
+    await button(draft, '确认记录').click()
+    await save('确认记录')
+    await check(draft).toContainText('已确认')
   }
+  await button(page, '批量导入读数').click()
+  await dialog.getByRole('radio', { name: '直播间业务日', exact: true }).check()
+  await dialog.getByRole('radio', { name: 'Excel 工作簿（XLSX）', exact: true }).check()
+  await chooseWorkbook(page, dialog, process.env.MBOSS_ROOM_WORKBOOK, '直播间经营')
+  await select(page, dialog, '直播间关联来源', '固定值')
+  await select(page, dialog, /^(?:\*\s*)?直播间关联$/, '2 号直播间')
+  await select(page, dialog, '读数业务日来源', '第 2 列 · 归属日')
+  await select(page, dialog, '读数类型来源', '固定值')
+  await select(page, dialog, /^(?:\*\s*)?读数类型$/, '时点读数')
+  for (const [label, value] of [['来源记录编号', '联验房间日工作簿'], ['来源版本编号', '1']]) {
+    await select(page, dialog, label + '来源', '固定值')
+    await field(dialog, label).fill(value)
+  }
+  await select(page, dialog, '来源行编号来源', '第 1 列 · 原始行')
+  await select(page, dialog, '读取时刻来源', '第 3 列 · 读取时间')
+  await select(page, dialog, '投放消耗（元）来源', '第 4 列 · 投放额')
+  await button(dialog, '预检工作簿').click()
+  await check(dialog.getByRole('list', { name: '工作簿逐行结果' })).toContainText('投放消耗 0（元）')
+  await save('提交导入')
+  const workbook = page.getByRole('row').filter({ hasText: '联验房间日工作簿 · V1' })
+  await button(workbook, '确认记录').click()
+  await save('确认记录')
   const capture = (name, revision) => new RegExp(`^${name} · V${revision} · 2 号直播间 · ${day}$`)
   async function newMetric(end, base) {
     await button(page, '生成经营区间').click()
@@ -659,7 +816,7 @@ async function roomDayWorkflow(page, day) {
 
 async function performanceCorrectionWorkflow(page, day) {
   const dialog = page.getByRole('dialog')
-  const nav = label => page.getByRole('link', { name: label, exact: true }).click()
+  const nav = label => openBusinessPage(page, label)
   const confirm = () => page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
   const save = async label => {
     await button(dialog, label).click()
@@ -750,7 +907,7 @@ async function performanceCorrectionWorkflow(page, day) {
 }
 
 async function performanceWorkflow(page, day) {
-  await page.getByRole('link', { name: '绩效输入', exact: true }).click()
+  await openBusinessPage(page, '绩效输入')
   await button(page, '登记绩效输入').click()
   const dialog = page.getByRole('dialog')
   const end = dateOffset(day, 2)
@@ -780,9 +937,22 @@ async function performanceWorkflow(page, day) {
   return complete
 }
 
+async function readNetArchive(page, archive) {
+  await button(page, '实发归档').click()
+  await check(archive.getByText('本批次已封账，可以下载确认实发。')).toBeVisible()
+  const downloading = page.waitForEvent('download')
+  await button(archive, '下载实发归档 CSV').click()
+  const file = await downloading
+  check(file.suggestedFilename()).toMatch(/^payroll-net-archive-\d+\.csv$/)
+  const contents = await readFile(await file.path())
+  await file.delete()
+  await check(archive).toBeHidden()
+  return contents
+}
+
 async function payrollWorkflow(page, hasPerformance) {
   const dialog = page.getByRole('dialog')
-  const nav = label => page.getByRole('link', { name: label, exact: true }).click()
+  const nav = label => openBusinessPage(page, label)
   const save = async label => {
     await button(dialog, label).click()
     await check(dialog).toBeHidden()
@@ -858,6 +1028,10 @@ async function payrollWorkflow(page, hasPerformance) {
   const gross = hasPerformance ? '5762.35' : '5750.00'
   const net = hasPerformance ? '5262.35' : '5250.00'
   await check(row).toContainText(gross)
+  await payrollReadinessCheck(page, 'YY.HOST.0001', async stage => {
+    await check(stage('确认应发')).toContainText('来源已齐')
+    await check(stage('确认实发')).toContainText('确认应发后')
+  })
   const reconciliation = page.getByRole('dialog', { name: '工资批次复核' })
   const stageCount = label => reconciliation.locator('dl[aria-label="核算进度"] > div').filter({ hasText: label })
   const total = label => reconciliation.getByRole('row').filter({ hasText: label })
@@ -916,14 +1090,28 @@ async function payrollWorkflow(page, hasPerformance) {
   await save('确认实发')
   await check(row).toContainText(net)
   await check(row).toContainText('暂无回执')
+  const archive = page.getByRole('dialog', { name: '封账实发归档' })
+  await button(page, '实发归档').click()
+  await check(archive.getByText('本批次实发均已确认，请先封账再下载。')).toBeVisible()
+  await check(button(archive, '下载实发归档 CSV')).toBeDisabled()
+  await checkNarrowEditor(page, archive)
+  await button(archive, '关闭').click()
+  await check(archive).toBeHidden()
   await button(page, '封账').click()
   await save('封账')
   await check(page.getByText('已封账', { exact: true })).toBeVisible()
+  const originalArchive = await readNetArchive(page, archive)
+  check([...originalArchive.subarray(0, 3)]).toEqual([239, 187, 191])
+  const [archiveHeader, archiveRow, archiveEnd] = originalArchive.subarray(3).toString('utf8').split('\r\n')
+  check(archiveHeader).toBe('"batch_id","batch_code","batch_revision","batch_kind_code","period_month","payroll_record_id","employment_id","employee_no","currency_code","gross_amount","tax_amount","personal_social_amount","net_amount","closed_at"')
+  check(archiveRow).toContain(`"YY.HOST.0001","CNY","${gross}","0.00","500.00","${net}"`)
+  check(archiveEnd).toBe('')
   await button(row, '登记付款回执').click()
   await field(dialog, '实付金额').fill(net)
   await field(dialog, '来源记录编号').fill('联验财务付款')
   await save('登记付款回执')
   await check(row).toContainText('已付款')
+  check((await readNetArchive(page, archive)).equals(originalArchive)).toBe(true)
   await button(page, '批次复核').click()
   await check(reconciliation.getByText('已封账', { exact: true })).toBeVisible()
   await check(total('已确认实发')).toContainText(net)
@@ -959,7 +1147,7 @@ async function payrollWorkflow(page, hasPerformance) {
 }
 
 async function supplementWorkflow(page) {
-  await page.getByRole('link', { name: '工资核算', exact: true }).click()
+  await openBusinessPage(page, '工资核算')
   const dialog = page.getByRole('dialog')
   const save = async label => {
     await button(dialog, label).click()
@@ -1012,7 +1200,7 @@ async function supplementWorkflow(page) {
 }
 
 async function employeeCostWorkflow(page, hasPerformance) {
-  await page.getByRole('link', { name: '人员成本', exact: true }).click()
+  await openBusinessPage(page, '人员成本')
   await button(page, '登记人员成本').click()
   const dialog = page.getByRole('dialog')
   await select(page, dialog, '成本员工', '样例主播')
@@ -1041,7 +1229,7 @@ async function projectMonthWorkflow(page, day, hasPerformance) {
   const dialog = page.getByRole('dialog')
   const project = /^联验品牌项目 · P\d+$/
   const profit = hasPerformance ? '3287.65' : '3300.00'
-  await page.getByRole('link', { name: '人工成本分摊', exact: true }).click()
+  await openBusinessPage(page, '人工成本分摊')
   await button(page, '登记分摊批次').click()
   await field(dialog, '分摊依据版本').fill('联验分摊V1')
   await select(page, dialog, '确认成本版本', '样例主播 · 成本第 1 版')
@@ -1064,7 +1252,7 @@ async function projectMonthWorkflow(page, day, hasPerformance) {
   await page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
   await check(allocation).toContainText('已确认')
 
-  await page.getByRole('link', { name: '月度经营结果', exact: true }).click()
+  await openBusinessPage(page, '月度经营结果')
   await select(page, page, '项目', project)
   await button(page, '生成月度结果').click()
   await select(page, dialog, '项目归属版本', 'V2 · 样例运营部')
@@ -1081,7 +1269,7 @@ async function projectMonthWorkflow(page, day, hasPerformance) {
   await button(dialog, '确认结果').click()
   await check(month).toContainText('已确认')
 
-  await page.getByRole('link', { name: '经营看板', exact: true }).click()
+  await openBusinessPage(page, '经营看板')
   await select(page, page, '月份部门归属', '样例运营部')
   const overview = page.getByRole('row').filter({ hasText: '联验品牌项目' })
   await check(overview).toContainText(profit)
@@ -1110,7 +1298,7 @@ async function projectMonthWorkflow(page, day, hasPerformance) {
 }
 
 async function sharedExpenseWorkflow(page, day, hasPerformance) {
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const tab = name => page.getByRole('tab', { name, exact: true }).click()
   const dialog = page.getByRole('dialog')
   const first = /^联验品牌项目 · P\d+$/
@@ -1262,7 +1450,7 @@ async function sharedExpenseWorkflow(page, day, hasPerformance) {
 }
 
 async function projectLifecycleWorkflow(page, day) {
-  await page.getByRole('link', { name: '项目维护', exact: true }).click()
+  await openBusinessPage(page, '项目维护')
   await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
   const dialog = page.getByRole('dialog')
   await button(page, '变更项目资料').click()
@@ -1272,6 +1460,16 @@ async function projectLifecycleWorkflow(page, day) {
   await button(dialog, '保存登记').click()
   await check(dialog).toBeHidden()
   await check(page.getByText(/样例运营部 · 存续 · 绿灯/)).toBeVisible()
+
+  await page.getByRole('tab', { name: '健康度历史', exact: true }).click()
+  const healthEvidence = page.getByRole('region', { name: '指定时刻健康度' })
+  await field(page, '核对时刻（北京时间）').fill(`${day}T00:00`)
+  await button(page, '查询健康度').click()
+  await check(healthEvidence).toContainText('尚未标记健康度')
+  await field(page, '核对时刻（北京时间）').fill(`${day}T00:01`)
+  await button(page, '查询健康度').click()
+  await check(healthEvidence).toContainText('绿灯 · 正常')
+  await check(healthEvidence).toContainText('联验健康度核对')
 
   await page.getByRole('tab', { name: '月度预算', exact: true }).click()
   await button(page, '登记月度预算').click()
@@ -1293,7 +1491,7 @@ async function projectLifecycleWorkflow(page, day) {
 }
 
 async function specialEventWorkflow(page) {
-  await page.getByRole('link', { name: '专项事实', exact: true }).click()
+  await openBusinessPage(page, '专项事实')
   await button(page, '登记专项').click()
   const dialog = page.getByRole('dialog')
   await select(page, dialog, '归属任用', '样例主播 · YY.HOST.0001')
@@ -1309,7 +1507,7 @@ async function specialEventWorkflow(page) {
 }
 
 async function financeWorkflow(page, day) {
-  await page.getByRole('link', { name: '财务来源与违规', exact: true }).click()
+  await openBusinessPage(page, '财务来源与违规')
   const dialog = page.getByRole('dialog')
   const confirm = async (row) => {
     await button(row, '确认').click()
@@ -1358,7 +1556,7 @@ async function financeWorkflow(page, day) {
 }
 
 async function revenueEstimateWorkflow(page, day) {
-  await page.getByRole('link', { name: '项目维护', exact: true }).click()
+  await openBusinessPage(page, '项目维护')
   await select(page, page, '品牌项目', /^联验档位品牌 · P\d+$/)
   await page.getByRole('tab', { name: '收费条款', exact: true }).click()
   await button(page, '登记收费条款').click()
@@ -1371,7 +1569,7 @@ async function revenueEstimateWorkflow(page, day) {
   await button(editor, '保存登记').click()
   await check(editor).toBeHidden()
 
-  await page.getByRole('link', { name: '财务来源与违规', exact: true }).click()
+  await openBusinessPage(page, '财务来源与违规')
   await page.getByRole('tab', { name: '收入预估', exact: true }).click()
   const panel = page.getByRole('tabpanel', { name: '收入预估' })
   await select(page, panel, '品牌项目', /^联验档位品牌 · P\d+$/)
@@ -1408,10 +1606,36 @@ async function revenueEstimateWorkflow(page, day) {
   await check(detail.getByText(/325\.00/).first()).toBeVisible()
   await check(detail.getByText(/280\.00/).first()).toBeVisible()
   await button(detail, 'Close').click()
+  await check(detail).toBeHidden()
+
+  const review = page.getByRole('dialog', { name: '项目扣罚核对' })
+  await button(record, '核对项目扣罚').click()
+  await check(review).toContainText('本月缺少已确认的月度财务输入')
+  await check(review).toContainText('¥605.00')
+  await button(review, 'Close').click()
+  await check(review).toBeHidden()
+  await page.getByRole('tab', { name: '月度财务输入', exact: true }).click()
+  await button(page, '登记月度输入').click()
+  await select(page, editor, '品牌项目', /^联验档位品牌 · P\d+$/)
+  await field(editor, '项目扣罚（元）').fill('105.00')
+  await field(editor, '来源记录编号').fill('联验预估扣罚')
+  await button(editor, '保存登记').click()
+  await check(editor).toBeHidden()
+  const penalty = page.getByRole('row').filter({ hasText: '联验档位品牌' })
+  await button(penalty, '确认').click()
+  await button(page.locator('.ant-popover:visible'), '确认').click()
+  await check(penalty).toContainText('已确认')
+  await page.getByRole('tab', { name: '收入预估', exact: true }).click()
+  await button(record, '核对项目扣罚').click()
+  await check(review).toContainText('¥105.00')
+  await check(review).toContainText('¥500.00')
+  await check(review).toContainText('联验预估扣罚')
+  await button(review, 'Close').click()
+  await check(review).toBeHidden()
 }
 
 async function monthlyMetricWorkflow(page) {
-  await page.getByRole('link', { name: '月度经营', exact: true }).click()
+  await openBusinessPage(page, '月度经营')
   await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
   await button(page, '登记月度经营').click()
   const dialog = page.getByRole('dialog')
@@ -1432,7 +1656,7 @@ async function monthlyMetricWorkflow(page) {
 }
 
 async function monthlyAggregationWorkflow(page, day) {
-  await page.getByRole('link', { name: '月度经营', exact: true }).click()
+  await openBusinessPage(page, '月度经营')
   await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
   await button(page, '汇总已确认实播').click()
   const dialog = page.getByRole('dialog', { name: '汇总已确认实播' })
@@ -1475,8 +1699,228 @@ async function monthlyAggregationWorkflow(page, day) {
   await button(details, 'Close').click()
 }
 
+async function monthlyLiveReferenceWorkflow(page, day) {
+  await page.getByRole('link', { name: '实播与经营', exact: true }).click()
+  await select(page, page, '项目', '联验品牌项目')
+  const session = page.getByRole('row').filter({ hasText: `1 号直播间 · ${day.slice(5)} 22:00` })
+  await button(session, '核对引用').click()
+  const dialog = page.getByRole('dialog', { name: '更正前核对引用' })
+  await select(page, dialog, '引用类型', '品牌月度经营 · 1 条')
+  const sources = dialog.getByRole('region', { name: '品牌月度经营引用明细' })
+  await check(sources).toContainText('已确认')
+  await sources.getByText(/^已采用经营区间 [1-9]\d* 个$/).click()
+  await check(sources.getByText(/^经营区间 #\d+$/).first()).toBeVisible()
+  await button(dialog, '关闭').click()
+  await check(dialog).toBeHidden()
+}
+
+async function gmvOverviewWorkflow(page, day, needsReview = false) {
+  const month = day.slice(0, 7)
+  await openBusinessPage(page, '经营看板')
+  await field(page, '业务月份').fill(month)
+  await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
+  await button(page, '刷新').click()
+  const summary = page.getByRole('region', { name: '汇总 GMV', exact: true })
+  await check(summary).toContainText(needsReview ? '待复核 1' : '8120.000000')
+  const table = page.getByRole('region', { name: '已确认的项目经营数据' })
+  const brand = table.getByRole('row').filter({ hasText: '联验品牌项目' })
+  await check(brand).toContainText('7345.123456')
+  await check(brand).toContainText(needsReview ? '待复核' : '8120.000000')
+  await button(brand, '查看 GMV 来源').click()
+  const dialog = page.getByRole('dialog', { name: '月度 GMV 来源' })
+  await check(dialog).toContainText('V2')
+  if (needsReview) await check(dialog).toContainText('已采用的实播有确认更正')
+  await dialog.getByText('查看冻结的实播区间', { exact: true }).click()
+  await check(dialog.getByText(/1 号直播间 · 场次 #/).first()).toBeVisible()
+  await button(dialog, '关闭').click()
+  await check(dialog).toBeHidden()
+  await button(page, '查看品牌 GMV 图').click()
+  const bars = page.getByRole('region', { name: '本月各品牌 GMV' })
+  await check(bars).toContainText(needsReview ? '待复核' : '8120.000000 元')
+  await page.getByText('GMV 趋势', { exact: true }).click()
+  const first = month + '-01'
+  const previous = dateOffset(first, -1).slice(0, 7)
+  await field(page, '起始月').fill(previous)
+  await field(page, '结束月').fill(month)
+  await button(page, '查询 GMV 趋势').click()
+  const trend = page.getByRole('region', { name: '月度 GMV 趋势明细' })
+  await check(trend.getByRole('row').filter({ hasText: previous })).toContainText('项目未生效')
+  await check(trend.getByRole('row').filter({ hasText: month })).toContainText(needsReview ? '待复核' : '8120.000000')
+}
+
+async function hrAchievementWorkflow(page, day) {
+  await openBusinessPage(page, '业绩来源查询')
+  await field(page, '开始业务日').fill(day)
+  await field(page, '截止业务日').fill(day)
+  await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
+  await select(page, page, '人事岗位', /^样例运营部 · 主播 · HOST$/)
+  await select(page, page, '历史部门', /^样例运营部 · yy$/)
+  await select(page, page, '员工', /^样例主播 · YY\.HOST\.0001$/)
+  await select(page, page, '用工类型', '全职（正式）')
+  await select(page, page, '实播角色', '主播')
+  await button(page, '查询业绩来源').click()
+  const result = page.getByRole('region', { name: '业绩来源结果' })
+  const row = result.getByRole('row').filter({ hasText: 'YY.HOST.0001' }).filter({ hasText: '1 号直播间' })
+  await check(row).toHaveCount(1)
+  await check(row).toContainText('1234.567891')
+  await check(row).toContainText(day)
+  await button(row, '查看归因').click()
+  const dialog = page.getByRole('dialog', { name: '实播归因依据' })
+  await check(dialog).toContainText(/归因 #\d+ · V\d+/)
+  await check(dialog).toContainText(/个人读数 #\d+ · V\d+/)
+  await checkNarrowEditor(page, dialog)
+  await button(dialog, 'Close').click()
+  await check(dialog).toBeHidden()
+  await select(page, page, '用工类型', '兼职')
+  await button(page, '查询业绩来源').click()
+  await check(row).toHaveCount(0)
+}
+
+async function funnelSourceWorkflow(page, day) {
+  await openBusinessPage(page, '实播与经营')
+  await select(page, page, '项目', '联验品牌项目')
+  await page.getByRole('tab', { name: '漏斗与高阶指标', exact: true }).click()
+  const panel = page.getByRole('region', { name: '漏斗与高阶指标来源' })
+  const definition = page.getByRole('dialog', { name: '登记指标定义' })
+  await button(panel, '登记指标定义').click()
+  await field(definition, '指标代码').fill('funnel_browser_viewers')
+  await field(definition, '指标名称').fill('联验来源观看人数')
+  await field(definition, '标准单位').fill('PERSON')
+  await select(page, definition, '值类型', '整数')
+  await field(definition, '定义版本').fill('V1')
+  await field(definition, '口径说明').fill('来源报表原值，由经办人核对并明确映射。')
+  await button(definition, '保存定义').click()
+  await check(definition).toBeHidden()
+
+  await button(panel, '登记漏斗来源').click()
+  const editor = page.getByRole('dialog', { name: '登记漏斗来源' })
+  await select(page, editor, '来源范围', '直播间业务日')
+  await select(page, editor, '直播间', '1 号直播间')
+  await field(editor, '业务日').fill(day)
+  await field(editor, '读取时刻').fill(`${day}T23:00`)
+  await field(editor, '来源记录编号').fill('联验漏斗原表')
+  await field(editor, '来源说明').fill('联验平台报表第 1 页')
+  await field(editor, '原始标签 1').fill('观看人数')
+  await field(editor, '原始值 1').fill('000')
+  await field(editor, '原始单位 1').fill('人')
+  await button(editor, '添加原始行').click()
+  await field(editor, '原始标签 2').fill('原表字段 B')
+  await field(editor, '原始值 2').fill('12.5%')
+  await button(editor, '保存来源').click()
+  await check(editor).toBeHidden()
+
+  const original = panel.getByRole('row').filter({ hasText: '联验漏斗原表' }).filter({ hasText: 'V1 · 来源版本 V1' })
+  await check(original).toContainText('待映射')
+  await check(button(original, '确认来源')).toHaveCount(0)
+  await button(original, '更正来源').click()
+  const correction = page.getByRole('dialog', { name: '更正漏斗来源' })
+  await field(correction, '来源版本').fill('V2')
+  await field(correction, '更正原因').fill('核对字段口径后补记明确映射')
+  await select(page, correction, '指标定义 1', '联验来源观看人数 · V1 · PERSON')
+  await field(correction, '标准值 1').fill('0')
+  await button(correction, '保存来源').click()
+  await check(correction).toBeHidden()
+  const revised = panel.getByRole('row').filter({ hasText: '联验漏斗原表' }).filter({ hasText: 'V2 · 来源版本 V2' })
+  await button(revised, '确认来源').click()
+  const confirmation = page.getByRole('dialog', { name: '确认漏斗来源' })
+  await button(confirmation, '确认来源').click()
+  await check(confirmation).toBeHidden()
+  await check(revised).toContainText('已确认')
+
+  const details = page.getByRole('dialog', { name: '漏斗来源详情' })
+  for (const [row, mapped] of [[original, false], [revised, true]]) {
+    await button(row, '查看来源').click()
+    const fields = details.getByRole('list', { name: '原始行顺序' }).getByRole('listitem')
+    await check(fields).toHaveCount(2)
+    await check(fields.nth(0)).toContainText('原始值 000')
+    await check(fields.nth(0)).toContainText(mapped ? '标准值 0' : '待映射')
+    await check(fields.nth(1)).toContainText('12.5%')
+    await check(fields.nth(1)).toContainText('待映射')
+    await button(details, '关闭').click()
+    await check(details).toBeHidden()
+  }
+  await page.getByRole('tab', { name: '经营读数', exact: true }).click()
+  await check(page.getByRole('row').filter({ hasText: '联验漏斗原表' })).toHaveCount(0)
+}
+
+
+async function liveFactRevisionWorkflow(page, day) {
+  await openBusinessPage(page, '实播与经营')
+  await select(page, page, '项目', '联验品牌项目')
+  const sessionLabel = `1 号直播间 · ${day.slice(5)} 22:00`
+  const participantLabel = `样例主播 · ${day.slice(5)} 22:00`
+  const tab = name => page.getByRole('tab', { name, exact: true }).click()
+  const row = (name, version = false) => page.getByRole('row').filter({ hasText: name })
+    .filter(version ? { hasText: '· V2' } : { hasNotText: '· V2' })
+  const dialog = page.getByRole('dialog')
+  const confirm = async item => {
+    await button(item, '确认记录').click()
+    await button(dialog, '确认记录').click()
+    await check(dialog).toBeHidden()
+    await check(item).toContainText('已确认')
+  }
+
+  await tab('实际参与')
+  await button(row(participantLabel), '登记更正').click()
+  await check(dialog).toHaveAccessibleName('更正实际参与')
+  await field(dialog, '实际结束').fill(`${dateOffset(day, 1)}T02:50`)
+  await field(dialog, '更正原因').fill('联验实际参与提前十分钟结束')
+  await button(dialog, '保存更正草稿').click()
+  await check(dialog).toBeHidden()
+  await check(row(participantLabel)).toContainText('已确认')
+  await check(row(participantLabel, true)).toContainText('草稿')
+  await confirm(row(participantLabel, true))
+  await check(row(participantLabel)).toContainText('历史确认')
+  await button(row(participantLabel), '核对引用').click()
+  await select(page, dialog, '引用类型', /^月度出勤 · [1-9]\d* 条$/)
+  await check(dialog.getByRole('region', { name: '月度出勤引用明细' })).toContainText('已确认')
+  await button(dialog, '关闭').click()
+  await check(dialog).toBeHidden()
+
+  await openBusinessPage(page, '月度出勤')
+  const attendance = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' }).filter({ hasText: '实播依据待复核' })
+  await check(attendance.first()).toBeVisible()
+  await button(attendance.first(), '查看出勤依据').click()
+  await check(dialog).toContainText('原采用依据')
+  await button(dialog, 'Close').click()
+  await check(dialog).toBeHidden()
+
+  await openBusinessPage(page, '实播与经营')
+  await select(page, page, '项目', '联验品牌项目')
+  await tab('实播场次')
+  await button(row(sessionLabel), '登记更正').click()
+  await check(dialog).toHaveAccessibleName('更正实播场次')
+  await field(dialog, '实播业务日').fill(dateOffset(day, 1))
+  await field(dialog, '实际结束').fill(`${dateOffset(day, 1)}T03:15`)
+  await field(dialog, '更正原因').fill('联验复核实际归属日及结束时刻')
+  await button(dialog, '保存更正草稿').click()
+  await check(dialog).toBeHidden()
+  await check(row(sessionLabel)).toContainText('已确认')
+  await button(row(sessionLabel, true), '撤销草稿').click()
+  await button(page.locator('.ant-popover:visible'), '撤销').click()
+  await check(row(sessionLabel, true)).toHaveCount(0)
+  await button(row(sessionLabel), '登记更正').click()
+  await field(dialog, '实播业务日').fill(dateOffset(day, 1))
+  await field(dialog, '实际结束').fill(`${dateOffset(day, 1)}T03:15`)
+  await field(dialog, '更正原因').fill('联验复核实际归属日及结束时刻')
+  await button(dialog, '保存更正草稿').click()
+  await check(dialog).toBeHidden()
+  await confirm(row(sessionLabel, true))
+  await check(row(sessionLabel)).toContainText('历史确认')
+  await tab('待复核')
+  await check(page.getByText('实播依据已更正，请从当前场次或参与段重新登记', { exact: true }).first()).toBeVisible()
+  await openBusinessPage(page, '月度经营')
+  await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
+  const report = page.getByRole('row').filter({ hasText: '实播更正待复核' })
+  await check(report.first()).toContainText('7345.123456')
+  await button(report.first(), '查看').click()
+  await check(dialog).toContainText('原场次编号')
+  await button(dialog, 'Close').click()
+  await check(dialog).toBeHidden()
+}
+
 async function noLiveBusinessDayWorkflow(page, day) {
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const date = day.slice(0, 7) + '-01'
   const dialog = page.getByRole('dialog', { name: '汇总已确认实播' })
   const dayRow = dialog.getByRole('row').filter({ hasText: date })
@@ -1543,21 +1987,23 @@ async function noLiveBusinessDayWorkflow(page, day) {
 }
 
 async function rosterWorkflow(page) {
-  await page.getByRole('link', { name: '人力资源' }).click()
+  await openBusinessPage(page, '人力资源')
   await check(page.getByRole('heading', { name: '员工花名册' })).toBeVisible()
   await check(field(page, '在职日期')).toHaveValue(/^\d{4}-\d{2}-\d{2}$/)
   const today = await field(page, '在职日期').inputValue()
   const rehiredOn = Number(today.slice(-2)) > 3 ? today : dateOffset(`${today.slice(0, 7)}-01`, -1)
   const hiredOn = dateOffset(rehiredOn, -3)
   const dialog = page.getByRole('dialog')
-  await button(page, '部门与岗位').click()
+  await button(page, '新建部门').click()
   await button(dialog, '保存部门').click()
   await check(field(dialog, '部门编码')).toBeFocused()
   await check(dialog.getByText(/请输入由英文字母、数字、短横线或下划线组成的部门编码/)).toBeVisible()
   await field(dialog, '部门编码').fill('growth')
   await field(dialog, '部门名称').fill('联验增长部')
+  await select(page, dialog, '上级部门', '样例运营部（yy）')
+  await field(dialog, '排序').fill('7')
   await button(dialog, '保存部门').click()
-  await check(dialog.getByText('联验增长部', { exact: true }).first()).toBeVisible()
+  await check(dialog.getByRole('listitem').filter({ hasText: '联验增长部' })).toContainText('样例运营部 · 排序 7')
   await dialog.getByRole('tab', { name: '岗位', exact: true }).click()
   await select(page, dialog, '所属部门', '联验增长部')
   await field(dialog, '岗位编码').fill('control')
@@ -1577,6 +2023,7 @@ async function rosterWorkflow(page) {
   await select(page, dialog, '岗位', '场控')
   await check(dialog.getByText('GROWTH.CONTROL.流水号', { exact: true })).toBeVisible()
   await select(page, dialog, '用工类型', '正式')
+  await field(dialog, '岗级').fill('0')
   await button(dialog, '保存并入职').click()
   await check(dialog).toBeHidden()
   await check(page.getByText(/生成工号：GROWTH\.CONTROL\.0001/)).toBeVisible()
@@ -1584,22 +2031,43 @@ async function rosterWorkflow(page) {
   await button(page, '查询').click()
   const row = page.getByRole('row').filter({ hasText: 'GROWTH.CONTROL.0001' })
   await check(row).toContainText('场控')
+  await check(row.getByRole('cell', { name: '0', exact: true })).toBeVisible()
 
   await button(row, '转岗').click()
   await field(dialog, '转岗生效日').fill(dateOffset(rehiredOn, -2))
   await select(page, dialog, '部门', '样例内容部')
   await select(page, dialog, '岗位', '内容运营')
+  await select(page, dialog, '岗级处理', '填写新岗级')
+  await field(dialog, '岗级').fill('4')
   await button(dialog, '确认转岗').click()
   await check(row).toContainText('内容运营')
+  await check(row.getByRole('cell', { name: '4', exact: true })).toBeVisible()
   await button(row, '离职').click()
-  await field(dialog, '最后在职日').fill(dateOffset(rehiredOn, -1))
+  const lastDay = dateOffset(rehiredOn, -1)
+  await field(dialog, '最后在职日').fill(lastDay)
   await button(dialog, '确认离职').click()
   await check(dialog).toBeHidden()
   await check(row).toHaveCount(0)
 
-  await button(page, '再入职').click()
-  await field(dialog, '原工号').fill('GROWTH.CONTROL.0001')
-  await button(dialog, '查找离职记录').click()
+  await select(page, page, '任用状态', '已离职')
+  await field(page, '基准日期').fill(lastDay)
+  await button(page, '查询').click()
+  await check(page.getByRole('heading', { name: '已离职名单' })).toBeVisible()
+  await check(page.getByText('没有匹配的已离职任用')).toBeVisible()
+  await field(page, '基准日期').fill(rehiredOn)
+  await button(page, '查询').click()
+  await check(row).toContainText(lastDay)
+  await check(row).toContainText('内容运营')
+  await button(row, '档案').click()
+  const profile = page.getByRole('dialog', { name: '员工档案' })
+  await check(profile).toContainText(`GROWTH.CONTROL.0001 · ${hiredOn} 至 ${lastDay}`)
+  await check(profile).toContainText('岗级 0')
+  await check(profile).toContainText('岗级 4')
+  await button(profile, 'Close').click()
+  await check(profile).toBeHidden()
+
+  await button(row, '再入职').click()
+  await check(field(dialog, '原工号')).toHaveValue('GROWTH.CONTROL.0001')
   await check(dialog.getByText('联验员工', { exact: true })).toBeVisible()
   await check(field(dialog, '新工号')).toHaveCount(0)
   await field(dialog, '再入职日期').fill(rehiredOn)
@@ -1608,14 +2076,54 @@ async function rosterWorkflow(page) {
   await select(page, dialog, '用工类型', '正式')
   await button(dialog, '确认再入职').click()
   await check(dialog).toBeHidden()
+  await check(row).toContainText('内容运营')
   await button(page, '重置').click()
-  await check(page.getByRole('row').filter({ hasText: 'GROWTH.CONTROL.0002' })).toContainText('联验员工')
+  const rehired = page.getByRole('row').filter({ hasText: 'GROWTH.CONTROL.0002' })
+  await check(rehired).toContainText('联验员工')
+  await check(rehired.getByRole('cell', { name: '—', exact: true })).toBeVisible()
   return { hiredOn, rehiredOn }
+}
+
+async function rosterFiltersWorkflow(page, day) {
+  await openBusinessPage(page, '人力资源')
+  await field(page, '在职日期').fill(day)
+  await field(page, '姓名或工号').fill('YY.HOST.0001')
+  await button(page, '更多筛选').click()
+  await select(page, page, '部门筛选', /^样例运营部 · yy$/)
+  await select(page, page, '岗位筛选', /^样例运营部 · 主播 · HOST$/)
+  await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
+  const hired = `${day.slice(0, 7)}-01`
+  await field(page, '入职起始日').fill(hired)
+  await field(page, '入职截止日').fill(hired)
+  await button(page, '查询').click()
+  const host = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  await check(host).toHaveCount(1)
+  await check(host).toContainText('样例运营部')
+  await check(page.getByText('共 1 条任用', { exact: false })).toBeVisible()
+  await button(host, '档案').click()
+  const profile = page.getByRole('dialog', { name: '员工档案' })
+  await button(profile, '查看项目角色历史').click()
+  const relationships = profile.getByRole('list', { name: '项目角色关系列表' })
+  const hostRelationship = relationships.getByRole('listitem').filter({ hasText: '联验品牌项目' })
+    .filter({ hasText: '主播' }).filter({ hasText: '直播间角色' })
+  await check(hostRelationship.first()).toContainText(/关系 #\d+/)
+  await check(hostRelationship.first()).toContainText('直播间角色')
+  await profile.getByRole('radio', { name: '与本次任用日期相交' }).check()
+  await check(hostRelationship.first()).toBeVisible()
+  await button(profile, 'Close').click()
+  await check(profile).toBeHidden()
+
+  await field(page, '入职起始日').fill(dateOffset(hired, 1))
+  await field(page, '入职截止日').fill(dateOffset(hired, 1))
+  await button(page, '查询').click()
+  await check(host).toHaveCount(0)
+  await check(page.getByText('没有匹配的在职员工', { exact: true })).toBeVisible()
+  await button(page, '重置').click()
 }
 
 async function employeeMonthPayrollWorkflow(page, { hiredOn, rehiredOn }) {
   const month = rehiredOn.slice(0, 7)
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const row = workNo => page.getByRole('row').filter({ hasText: workNo })
   const jobs = [['GROWTH.CONTROL.0001', hiredOn, '900.00'], ['GROWTH.CONTROL.0002', rehiredOn, '1600.00']]
@@ -1774,7 +2282,7 @@ async function attendancePayrollCorrectionWorkflow(page, { rehiredOn }) {
   const jobs = [['GROWTH.CONTROL.0001', '900.00'], ['GROWTH.CONTROL.0002', '1587.50']]
   const revisedJob = jobs[1][0]
   const dialog = page.getByRole('dialog')
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const row = workNo => page.getByRole('row').filter({ hasText: workNo })
   const confirm = () => button(page.locator('.ant-popover:visible'), '确认').click()
   const save = async name => {
@@ -1921,7 +2429,7 @@ async function rosterImportWorkflow(page) {
     return (await row(key).textContent()).match(/YY\.HOST\.\d{4}/)[0]
   }
 
-  await page.getByRole('link', { name: '人力资源', exact: true }).click()
+  await openBusinessPage(page, '人力资源')
   await button(page, '批量导入首次入职').click()
   const waiting = page.waitForEvent('download')
   await dialog.getByRole('link', { name: '下载花名册模板', exact: true }).click()
@@ -2020,7 +2528,7 @@ async function socialTotalsImportWorkflow(page, day) {
     await check(row).toContainText('已确认')
   }
 
-  await page.getByRole('link', { name: '工资与社保输入', exact: true }).click()
+  await openBusinessPage(page, '工资与社保输入')
   await page.getByRole('tab', { name: '社保账单', exact: true }).click()
   await open('1')
   const waiting = page.waitForEvent('download')
@@ -2105,6 +2613,43 @@ async function socialTotalsImportWorkflow(page, day) {
 }
 
 
+async function payrollReadinessCheck(page, workNo, verify) {
+  await button(page, '核对计薪来源').click()
+  const dialog = page.getByRole('dialog', { name: '计薪来源检查' })
+  const employment = dialog.getByRole('combobox', { name: '核对任用' })
+  await employment.press('ArrowDown')
+  await employment.fill(workNo)
+  await select(page, dialog, '核对任用', new RegExp(workNo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  const stage = name => dialog.getByRole('listitem', { name, exact: true })
+  await verify(stage, dialog)
+  await button(dialog, '关闭').click()
+  await check(dialog).toBeHidden()
+}
+
+async function payrollCoverageCheck(page, workNo, progress, issue, drillDown = false) {
+  await button(page, '核对批次任用').click()
+  const coverage = page.getByRole('dialog', { name: '批次任用覆盖' })
+  await field(coverage, '姓名或工号').fill(workNo)
+  await select(page, coverage, '处理进度', progress)
+  await button(coverage, '查询任用').click()
+  const row = coverage.getByRole('row').filter({ hasText: workNo })
+  await check(row).toContainText(progress)
+  await check(row).toContainText(issue)
+  if (drillDown) {
+    await checkNarrowEditor(page, coverage)
+    await button(row, '核对来源').click()
+    await check(coverage).toBeHidden()
+    const detail = page.getByRole('dialog', { name: '计薪来源检查' })
+    await check(detail).toContainText(workNo)
+    await check(detail.getByRole('listitem', { name: '试算应发', exact: true })).toContainText('来源已齐')
+    await button(detail, '关闭').click()
+    await check(detail).toBeHidden()
+  } else {
+    await button(coverage, '关闭').click()
+    await check(coverage).toBeHidden()
+  }
+}
+
 async function wageStandardsImportWorkflow(page, day) {
   const firstDay = day.slice(0, 7) + '-01'
   const month = firstDay.slice(0, 7)
@@ -2116,7 +2661,7 @@ async function wageStandardsImportWorkflow(page, day) {
   const row = group => report.getByRole('row').filter({ hasText: group })
   const preview = button(dialog, '预检工资标准')
   const commit = button(dialog, '提交工资标准')
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const save = async name => {
     await button(dialog, name).click()
     await check(dialog).toBeHidden()
@@ -2205,14 +2750,33 @@ async function wageStandardsImportWorkflow(page, day) {
   await button(page, '创建工资批次').click()
   await field(dialog, '批次编号').fill('联验导入标准试算')
   await save('创建工资批次')
+  await payrollCoverageCheck(page, workNo, '尚未试算', '当前阶段来源已齐', true)
+  await payrollReadinessCheck(page, workNo, async (stage, readiness) => {
+    await check(stage('试算应发')).toContainText('来源已齐')
+    await check(stage('试算应发')).toContainText('工资标准 V')
+    await check(stage('确认应发')).toContainText('请先完成本任用的应发试算')
+    await check(stage('确认实发')).toContainText('确认应发后')
+    await checkNarrowEditor(page, readiness)
+  })
   await button(page, '试算应发').click()
   await select(page, dialog, '员工任用', `${employee} · ${workNo}`)
   await select(page, dialog, '确认出勤', /^出勤 V1 ·/)
   await save('试算应发')
   await check(employeeRow()).toContainText('4700.00')
+  await payrollCoverageCheck(page, workNo, '待确认应发', '当前阶段来源已齐')
+  await payrollReadinessCheck(page, workNo, async stage => {
+    await check(stage('试算应发')).toContainText('已完成')
+    await check(stage('确认应发')).toContainText('来源已齐')
+    await check(stage('确认实发')).toContainText('待补齐')
+  })
   await button(employeeRow(), '确认应发').click()
   await save('确认应发')
   await check(employeeRow()).toContainText('待税额')
+  await payrollCoverageCheck(page, workNo, '待财务税额', '尚未收到本版应发的确认税额')
+  await payrollReadinessCheck(page, workNo, async stage => {
+    await check(stage('确认应发')).toContainText('已完成')
+    await check(stage('确认实发')).toContainText('尚未收到本版应发的确认税额')
+  })
 }
 
 
@@ -2266,7 +2830,7 @@ async function employeeProfileWorkflow(page) {
 }
 
 async function roleMergeSetup(page, employee, employeeNo, firstDay) {
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const policy = 'VERIFY_ROOM_ROLES'
   const roles = [['内容', '联验合并内容方案', 'VERIFY_ROLE_CONTENT', '60.00'], ['场控', '联验合并场控方案', 'VERIFY_ROLE_CONTROL', '30.00']]
@@ -2359,7 +2923,7 @@ async function roleMergeSetup(page, employee, employeeNo, firstDay) {
 
 async function wageSegmentWorkflow(page, day) {
   const dialog = page.getByRole('dialog')
-  const nav = label => page.getByRole('link', { name: label, exact: true }).click()
+  const nav = label => openBusinessPage(page, label)
   const month = day.slice(0, 7)
   const firstDay = month + '-01'
   const pivot = month + '-16'
@@ -2522,7 +3086,7 @@ async function wageSegmentWorkflow(page, day) {
 }
 
 async function roleGroupCorrectionWorkflow(page, day) {
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const tab = name => page.getByRole('tab', { name, exact: true }).click()
   const confirm = () => page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
@@ -2680,7 +3244,7 @@ async function commissionWorkflow(page, day) {
   const last = new Date(firstDay + 'T00:00:00Z')
   last.setUTCMonth(last.getUTCMonth() + 1)
   const afterMonth = last.toISOString().slice(0, 10)
-  const nav = label => page.getByRole('link', { name: label, exact: true }).click()
+  const nav = label => openBusinessPage(page, label)
   const confirm = () => page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
   const manager = '样例负责人'
   const plan = '联验 GSV 佣金档位'
@@ -2864,7 +3428,7 @@ async function weightedTargetWorkflow(page, day) {
   const firstDay = day.slice(0, 7) + '-01'
   const secondDay = dateOffset(firstDay, 1)
   const dialog = page.getByRole('dialog')
-  await page.getByRole('link', { name: '计划排班', exact: true }).click()
+  await openBusinessPage(page, '计划排班')
   await select(page, page, '项目', '联验档位品牌')
   await button(page, '添加直播间人员').click()
   await select(page, dialog, '直播间', '3 号直播间')
@@ -2873,7 +3437,7 @@ async function weightedTargetWorkflow(page, day) {
   await field(dialog, '生效日期').fill(firstDay)
   await button(dialog, '保存房间人员').click()
   await check(dialog).toBeHidden()
-  await page.getByRole('link', { name: '项目维护', exact: true }).click()
+  await openBusinessPage(page, '项目维护')
   await select(page, page, '品牌项目', /^联验档位品牌 · P\d+$/)
   await page.getByRole('tab', { name: '月度预算', exact: true }).click()
   await button(page, '登记月度预算').click()
@@ -2948,7 +3512,7 @@ async function weightedTargetWorkflow(page, day) {
 async function monthlyPerformanceCorrectionWorkflow(page) {
   const plan = '联验 GSV 佣金档位'
   const dialog = page.getByRole('dialog')
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const confirm = () => page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
   await nav('绩效输入')
   const input = page.getByRole('row').filter({ hasText: plan })
@@ -2990,7 +3554,7 @@ async function settlementCompletionWorkflow(page, day) {
   const manager = '样例负责人'
   const role = '部门经理'
   const dialog = page.getByRole('dialog')
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const tab = name => page.getByRole('tab', { name, exact: true }).click()
   const rows = name => page.getByRole('row').filter({ hasText: name })
   const revision = (row, status, version) => row.filter({ has: page.getByText(`${status} · V${version}`, { exact: true }) })
@@ -3146,8 +3710,63 @@ async function settlementCompletionWorkflow(page, day) {
   await check(revision(resultRows, '已确认', 1)).toContainText('64.00')
 }
 
+async function collectionReviewWorkflow(page, day) {
+  const businessMonth = day.slice(0, 7)
+  const next = dateOffset(`${businessMonth}-01`, 32).slice(0, 7)
+  const later = dateOffset(`${next}-01`, 32).slice(0, 7)
+  const project = '联验档位品牌'
+  const statement = '联验品牌整月结款'
+  const receipt = '联验跨月到账'
+  const refund = '联验零元退款'
+  await openBusinessPage(page, '财务来源与违规')
+  await page.getByRole('tab', { name: '结算反馈', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '登记财务反馈' })
+  for (const [document, kind, label, amount] of [
+    [receipt, '到账', '到账金额（元）', '72.50'], [refund, '退款', '退款金额（元）', '0.00'],
+  ]) {
+    await button(page, '登记财务反馈').click()
+    await select(page, editor, '品牌项目', /^联验档位品牌 · P\d+$/)
+    await select(page, editor, '反馈类别', kind)
+    await field(editor, '业务归属月').fill(businessMonth)
+    await field(editor, '结算确认月').fill(later)
+    await field(editor, '事实发生时刻（北京时间）').fill(`${later}-02T14:00`)
+    await field(editor, '财务单据号').fill(document)
+    await field(editor, '关联财务单据号').fill(statement)
+    await field(editor, label).fill(amount)
+    await button(editor, '保存登记').click()
+    await check(editor).toBeHidden()
+    const row = page.getByRole('row').filter({ hasText: document })
+    await button(row, '确认').click()
+    await button(page.locator('.ant-popover:visible'), '确认').click()
+    await check(row).toContainText('已确认')
+  }
+
+  await page.getByRole('tab', { name: '回款反馈核对', exact: true }).click()
+  await select(page, page, '品牌项目', project)
+  await select(page, page, '月份口径', '结算确认月份')
+  await page.getByRole('textbox', { name: /结算确认月份/ }).fill(later)
+  await select(page, page, '关联状态', '已匹配')
+  await button(page, '查询反馈').click()
+  const receipts = page.getByRole('row').filter({ hasText: receipt })
+  await check(receipts).toContainText('到账 72.50')
+  await check(receipts).toContainText(`业务 ${businessMonth}`)
+  await check(page.getByRole('row').filter({ hasText: refund })).toContainText('退款 0.00')
+  await button(receipts, '查看来源').click()
+  const detail = page.getByRole('dialog', { name: '回款反馈来源' })
+  await check(detail).toContainText('当前匹配来源')
+  await check(detail).toContainText(`结算 ${next}`)
+  await button(detail, '查看关联来源').click()
+  await check(detail.getByRole('heading', { name: `${statement} · 结算` })).toBeVisible()
+  const history = detail.getByRole('listitem').filter({ hasText: /^V1 ·/ })
+  await button(history, '查看版本').click()
+  await check(detail).toContainText('历史确认版')
+  await check(detail).toContainText('800.00')
+  await button(detail, 'Close').click()
+  await check(detail).toBeHidden()
+}
+
 async function openTargetGsvComparison(page, firstDay) {
-  await page.getByRole('link', { name: '经营看板', exact: true }).click()
+  await openBusinessPage(page, '经营看板')
   await page.getByText('分解目标核对', { exact: true }).click()
   await select(page, page, '品牌项目', /^联验档位品牌 · P\d+$/)
   await field(page, '业务月份').fill(firstDay.slice(0, 7))
@@ -3157,7 +3776,7 @@ async function openTargetGsvComparison(page, firstDay) {
 async function targetGsvComparisonWorkflow(page, day, incomplete = false) {
   const firstDay = day.slice(0, 7) + '-01'
   const businessDay = dateOffset(firstDay, 1)
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const tab = name => page.getByRole('tab', { name, exact: true }).click()
   const dialog = page.getByRole('dialog')
   const save = async () => {
@@ -3261,7 +3880,7 @@ async function roomOperatingCoverageWorkflow(page, day) {
   const firstDay = day.slice(0, 7) + '-01'
   const comparisonDay = dateOffset(firstDay, 1)
   const project = /^联验档位品牌 · P\d+$/
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
 
   // 复用 3 号房已确认区间与首日待确认场次、4 号房确认零；另关联已有的空房间。
@@ -3313,7 +3932,7 @@ async function roomOperatingCoverageWorkflow(page, day) {
 }
 
 async function brandComparisonWorkflow(page, day) {
-  await page.getByRole('link', { name: '经营看板', exact: true }).click()
+  await openBusinessPage(page, '经营看板')
   await page.getByText('跨品牌对比', { exact: true }).click()
   await check(field(page, '对比业务月份')).toHaveValue(day.slice(0, 7))
   await select(page, page, '对比品牌项目', /^联验档位品牌 · P\d+$/)
@@ -3338,7 +3957,7 @@ async function monthResultSourceCorrectionWorkflow(page, day, hasPerformance) {
   const totalCost = hasPerformance ? '7112.35' : '7100.00'
   const previousProfit = hasPerformance ? '2887.65' : '2900.00'
   const newProfit = hasPerformance ? '3137.65' : '3150.00'
-  const nav = name => page.getByRole('link', { name, exact: true }).click()
+  const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const settlement = version => page.getByRole('row').filter({ hasText: statement }).filter({ hasText: `第 ${version} 版` })
   const result = version => page.getByRole('row').filter({ hasText: new RegExp(`^V${version}`) })
@@ -3419,6 +4038,7 @@ async function monthResultSourceCorrectionWorkflow(page, day, hasPerformance) {
   await check(dialog).toHaveAccessibleName('月结采用来源待复核')
   await check(dialog).toContainText(`结算单 ${statement} 的确认收入来源已改版或失效。`)
   await closeSnapshot()
+  await monthResultSeriesWorkflow(page, month, '10000.00', previousProfit, 3, true)
 
   await openResults()
   const previous = result(3)
@@ -3458,11 +4078,42 @@ async function monthResultSourceCorrectionWorkflow(page, day, hasPerformance) {
   await checkSummaryTotal('确认收入', '10250.00')
   await checkSummaryTotal('经营利润', newProfit)
   await checkUnchangedSummary()
+  await monthResultSeriesWorkflow(page, month, '10250.00', newProfit, 4)
+}
+
+async function monthResultSeriesWorkflow(page, month, income, profit, version, needsReview = false) {
+  await openBusinessPage(page, '经营看板')
+  await page.getByText('收入与经营利润', { exact: true }).click()
+  await field(page, '起始月').fill(month)
+  await field(page, '结束月').fill(month)
+  await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
+  await button(page, '查询收入与经营利润').click()
+  const summary = page.getByRole('region', { name: '收入与利润汇总' })
+  const detail = page.getByRole('region', { name: '品牌月度结果' })
+  const row = detail.getByRole('row').filter({ hasText: '联验品牌项目' })
+  await check(summary).toContainText('命中 1 条品牌月度记录')
+  if (needsReview) {
+    await check(row.getByText('待复核', { exact: true })).toHaveCount(2)
+    await check(summary).not.toContainText(income)
+  } else {
+    await check(summary).toContainText(income)
+    await check(summary).toContainText(profit)
+    await check(page.getByRole('region', { name: '按月确认收入与经营利润' })).toContainText(income)
+  }
+  await button(row, '查看月结快照').click()
+  const snapshot = page.getByRole('dialog', { name: '月度经营结果快照' })
+  await check(snapshot).toContainText(`V${version} · 已确认`)
+  await check(snapshot).toContainText(`${income} 元`)
+  await check(snapshot).toContainText(`${profit} 元`)
+  await check(snapshot.getByRole('region', { name: '月结采用的冻结来源' })).toContainText('来源 #')
+  await checkNarrowEditor(page, snapshot)
+  await button(snapshot, 'Close').click()
+  await check(snapshot).toBeHidden()
 }
 
 async function allocationBalanceWorkflow(page, day, hasPerformance) {
   const month = day.slice(0, 7)
-  await page.getByRole('link', { name: '经营看板', exact: true }).click()
+  await openBusinessPage(page, '经营看板')
   await page.getByText('分摊余额核对', { exact: true }).click()
   await field(page, '分摊月份').fill(month)
   await button(page, '查询分摊余额').click()
@@ -3517,7 +4168,7 @@ let browser
 let expiry
 try {
   browser = await chromium.launch({ channel: 'msedge', headless: !visible })
-  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 960 } })
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: visible ? null : { width: 1440, height: 960 } })
   const failures = []
   page.on('pageerror', error => failures.push(error.message))
   page.setDefaultTimeout(12000)
@@ -3529,13 +4180,22 @@ try {
     console.log(`MBOSS business preview: ${address} (isolated sample database)`)
     expiry = setTimeout(() => void browser.close(), 4 * 60 * 60 * 1000)
     await new Promise(resolve => browser.once('disconnected', resolve))
+  } else if (layoutOnly) {
+    await navigationLayoutWorkflow(page)
+    await narrowNavigationWorkflow(page)
+    check(failures).toEqual([])
+    console.log('Business navigation and layout checks passed.')
   } else {
     try {
+      await navigationLayoutWorkflow(page)
       await catalogWorkflow(page)
       const startsOn = await projectWorkflow(page)
       await projectLifecycleWorkflow(page, startsOn)
       const day = await scheduleWorkflow(page)
       await operatingWorkflow(page, day)
+      await funnelSourceWorkflow(page, day)
+      await hrAchievementWorkflow(page, day)
+      await rosterFiltersWorkflow(page, day)
       await attendanceWorkflow(page, day)
       await monthlyMetricWorkflow(page)
       const hasPerformance = await performanceWorkflow(page, day)
@@ -3544,6 +4204,7 @@ try {
       await payrollWorkflow(page, hasPerformance)
       await employeeCostWorkflow(page, hasPerformance)
       await projectMonthWorkflow(page, day, hasPerformance)
+      await liveReferenceReviewWorkflow(page, day)
       await supplementWorkflow(page)
       const rehire = await rosterWorkflow(page)
       await employeeProfileWorkflow(page)
@@ -3557,6 +4218,7 @@ try {
       await roomDayWorkflow(page, day)
       if (hasPerformance) await performanceCorrectionWorkflow(page, day)
       await monthlyAggregationWorkflow(page, day)
+      await monthlyLiveReferenceWorkflow(page, day)
       await brandComparisonWorkflow(page, startsOn)
       await targetGsvComparisonWorkflow(page, startsOn)
       await noLiveBusinessDayWorkflow(page, startsOn)
@@ -3565,6 +4227,7 @@ try {
       await staffingLifecycleWorkflow(page, day)
       await employeeMonthPayrollWorkflow(page, rehire)
       await settlementCompletionWorkflow(page, startsOn)
+      await collectionReviewWorkflow(page, startsOn)
       await attendanceEvidenceHistoryWorkflow(page, day)
       await attendancePayrollCorrectionWorkflow(page, rehire)
       await monthResultSourceCorrectionWorkflow(page, day, hasPerformance)
@@ -3572,21 +4235,15 @@ try {
       await rosterImportWorkflow(page)
       await allocationBalanceWorkflow(page, day, hasPerformance)
       await wageStandardsImportWorkflow(page, startsOn)
+      await gmvOverviewWorkflow(page, day)
+      await liveFactRevisionWorkflow(page, day)
+      await gmvOverviewWorkflow(page, day, true)
     } catch (error) {
       console.error(await page.locator('main').ariaSnapshot())
       for (const dialog of await page.getByRole('dialog').all()) console.error(await dialog.ariaSnapshot())
       throw error
     }
-    await page.setViewportSize({ width: 390, height: 844 })
-    for (const [link, heading] of [['人力资源', '员工花名册'], ['计划排班', '计划排班'], ['实播与经营', '实播与经营'],
-      ['月度经营', '月度经营'], ['财务来源与违规', '财务来源与违规'], ['项目维护', '项目维护'], ['月度出勤', '月度出勤'], ['绩效输入', '绩效输入'],
-      ['专项事实', '专项事实'], ['绩效结果', '绩效结果'], ['工资与社保输入', '工资与社保输入'], ['工资核算', '工资核算'],
-      ['人员成本', '人员成本'], ['月度经营结果', '月度经营结果'], ['经营看板', '经营看板'],
-      ['人工成本分摊', '人工成本分摊'], ['客户与直播间', '客户与直播间'], ['项目管理', '项目管理']]) {
-      await page.getByRole('link', { name: link, exact: true }).click()
-      await check(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
-      await check.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
-    }
+    await narrowNavigationWorkflow(page)
     await check(page.getByRole('row').filter({ hasText: '联验品牌项目' })).toBeVisible()
     await narrowEditorWorkflow(page)
     check(failures).toEqual([])

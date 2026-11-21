@@ -9,16 +9,20 @@ from decimal import localcontext
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
+from django.utils import timezone
 
 from apps.hr.models import Employee, Employment, PayrollBatch, PayrollRecord, RecordStatus
+from apps.hr.payroll_models import PaymentFeedback
 from apps.hr.services.payroll_reconciliation import (
     PAYMENT_COUNTS, TOTAL_STAGES, WORKFLOW_COUNTS, _CurrencyTotals, _accumulate_payroll_facts,
     _read_payroll_facts, _with_latest_feedback,
 )
+from apps.hr.services.payroll_versions import effective_payroll_records
 from kit.money import fmt
 
 
 OPTION_LIMIT = 30
+PAYMENT_PAGE_SIZE = 50
 VOID = RecordStatus.VOID
 
 
@@ -64,6 +68,74 @@ def list_employee_month_payroll_options(*, period_month, q=""):
             numbers[pk].add(number)
     return {"items": [{"id": pk, "name": name, "employee_nos": sorted(numbers[pk])} for pk, name in page],
             "has_more": len(selected) > OPTION_LIMIT}
+
+
+def get_month_payment_overview(*, period_month, page=1):
+    """按工资所属月统计应发员工、待核算和真实付款情况。"""
+    month = _month(period_month)
+    if type(page) is not int or not 1 <= page <= 2**31 - 1:
+        raise ValidationError({"page": "页码须为正整数。"})
+    jobs = defaultdict(set)
+    for employee_id, job_id in _jobs_in_month(month).values_list("employee_id", "pk"):
+        jobs[employee_id].add(job_id)
+
+    scoped = PayrollRecord.objects.filter(batch__period_month=month, employment_id__isnull=False).exclude(
+        status_code=VOID,
+    ).exclude(batch__status_code=VOID)
+    expected = defaultdict(set)
+    for person, job, code in scoped.filter(batch__successor__isnull=True).values_list(
+        "employee_id", "employment_id", "batch__batch_code",
+    ):
+        expected[person].add((job, code))
+    effective_gross = defaultdict(set)
+    calculated_jobs = defaultdict(set)
+    for person, job, code, kind in effective_payroll_records("gross", scoped).values_list(
+        "employee_id", "employment_id", "batch__batch_code", "batch__batch_kind_code",
+    ):
+        expected[person].add((job, code))
+        effective_gross[person].add((job, code))
+        if kind != PayrollBatch.Kind.SUPPLEMENT:
+            calculated_jobs[person].add(job)
+
+    feedback = defaultdict(dict)
+    net = effective_payroll_records("net", scoped).select_related("batch")
+    for row in _with_latest_feedback(net).iterator(chunk_size=200):
+        receipt = next(iter(row.latest_confirmed_payment), None)
+        if receipt:
+            feedback[row.employee_id][(row.employment_id, row.batch.batch_code)] = receipt
+
+    items = []
+    paid_count = 0
+    people = Employee.objects.filter(pk__in=jobs.keys() | expected.keys()).order_by("full_name", "pk")
+    for employee_id, name in people.values_list("pk", "full_name"):
+        obligations = expected[employee_id]
+        pending = bool(jobs[employee_id] - calculated_jobs[employee_id] or obligations - effective_gross[employee_id])
+        receipts = feedback[employee_id].values()
+        payments = [receipt.occurred_at for receipt in receipts if receipt.payment_status_code == PaymentFeedback.Result.PAID]
+        is_paid = bool(obligations and len(payments) == len(obligations) and not pending)
+        paid_count += is_paid
+        recorded_states = {receipt.payment_status_code for receipt in receipts}
+        if is_paid:
+            state = "PAID"
+        elif payments:
+            state = "PARTIALLY_PAID"
+        else:
+            state = next((code for code in ("FAILED", "SUBMITTED", "RECEIVED") if code in recorded_states),
+                         "PENDING_CALCULATION" if pending else "PENDING_PAYMENT")
+        items.append({
+            "employee_id": employee_id, "name": name,
+            "employment_ids": sorted(jobs[employee_id] | {job for job, _ in obligations}),
+            "is_paid": is_paid, "paid_on": timezone.localtime(max(payments)).date().isoformat() if payments else None,
+            "pending_calculation": pending, "payment_status_code": state,
+        })
+    count = len(items)
+    offset = (page - 1) * PAYMENT_PAGE_SIZE
+    return {
+        "period_month": month.isoformat(), "owed_count": count, "paid_count": paid_count,
+        "page": page, "page_size": PAYMENT_PAGE_SIZE,
+        "total_pages": (count + PAYMENT_PAGE_SIZE - 1) // PAYMENT_PAGE_SIZE,
+        "items": items[offset:offset + PAYMENT_PAGE_SIZE],
+    }
 
 
 @dataclass(slots=True)
@@ -141,6 +213,8 @@ def get_employee_month_payroll_summary(*, employee_id, period_month):
     by_id = {batch.pk: batch for batch in batches}
     latest = {batch.batch_code: batch for batch in sorted(by_id.values(), key=lambda batch: batch.revision_no)}
     rows = scoped.filter(batch_id__in=by_id).order_by("batch__batch_code", "-batch__revision_no", "pk")
+    effective_gross = set(effective_payroll_records("gross", rows).values_list("pk", flat=True))
+    effective_net = set(effective_payroll_records("net", rows).values_list("pk", flat=True))
     rows = _with_latest_feedback(rows)
     records, groups, counts = [], defaultdict(_Group), Counter()
     historical, active_keys, void_keys = {}, set(), set()
@@ -166,7 +240,10 @@ def get_employee_month_payroll_summary(*, employee_id, period_month):
                     if row.employment_id is not None:
                         historical.setdefault(key, (row, batch))
             counts[state] += 1
-            records.append(_record_payload(row, batch, state, facts))
+            records.append({
+                **_record_payload(row, batch, state, facts),
+                "effective_gross": row.pk in effective_gross, "effective_net": row.pk in effective_net,
+            })
         missing = _missing_payroll_rows(latest, historical, active_keys, void_keys)
         groups_payload = _group_payloads(groups, missing)
     return {

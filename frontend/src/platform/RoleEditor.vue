@@ -18,6 +18,15 @@ const scopes = [{ value: 'ALL', label: '全部记录' }, { value: 'SELF', label:
 const readStates = [{ value: 'HIDDEN', label: '隐藏' }, { value: 'MASKED', label: '脱敏' }, { value: 'PLAIN', label: '明文' }]
 const path = `/api/rbac/roles/${props.role.id}/`
 
+// 菜单多选在选择后仍可继续操作，第一次 Escape 只收起选项并保留授权草稿。
+const menuOpen = ref(false)
+function handleMenuKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && menuOpen.value) {
+    event.stopPropagation()
+    menuOpen.value = false
+  }
+}
+
 function fieldOptions(grant: GrantRule) {
   const resource = permissions.value.find(p => p.code === grant.action)?.resource
   return permissions.value.filter(p => p.kind === 'FIELD' && p.resource === resource)
@@ -94,7 +103,7 @@ onMounted(load)
           </div>
           <a-empty v-if="!grants.length" description="当前角色未配置动作授权" />
           <a-button block class="add-grant" :disabled="saving" @click="grants.push({ action: '', scope: 'ALL', departments: [], fields: [] })">＋ 添加动作授权</a-button>
-          <h3><label for="role-menus">菜单入口</label></h3><a-select id="role-menus" v-model:value="menus" mode="multiple" placeholder="选择需要显示的菜单" style="width: 100%" :options="permissions.filter(p => p.kind === 'MENU').map(p => ({ value: p.code, label: p.name }))" />
+          <h3><label for="role-menus">菜单入口</label></h3><a-select id="role-menus" v-model:value="menus" mode="multiple" :open="menuOpen" @dropdown-visible-change="menuOpen = $event" @input-key-down="handleMenuKey" placeholder="选择需要显示的菜单" style="width: 100%" :options="permissions.filter(p => p.kind === 'MENU').map(p => ({ value: p.code, label: p.name }))" />
           <p class="muted">菜单只控制入口显示，不附带动作权限。当前角色管理资源仅支持“全部记录”。</p>
           <a-popconfirm title="确认完整替换该角色的动作和菜单授权？移除项将立即撤回。" @confirm="saveGrants"><a-button type="primary" :loading="saving" :disabled="grants.some(g => !g.action)">保存全部授权</a-button></a-popconfirm>
         </a-tab-pane>

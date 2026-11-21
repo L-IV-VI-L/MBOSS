@@ -7,14 +7,15 @@ from decimal import localcontext
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 
 from apps.pm.metrics_models import MetricCapture, PerformanceAttribution, SessionMetric
 from apps.pm.models import ConfirmationStatus, LiveParticipant, Project
 from apps.pm.project_lifecycle_models import TargetBreakdown
 from apps.pm.services.business_days import (
-    business_day_review_snapshot, latest_business_day_reviews, scoped_live_sessions, unassigned_sessions_by_day,
+    INITIAL_PENDING, business_day_review_snapshot, latest_business_day_reviews, scoped_live_sessions, unassigned_sessions_by_day,
 )
+from apps.pm.services.live_fact_versions import with_current_live_participants
 from apps.pm.services.metrics import with_current_performance_attribution, with_current_session_metric
 from apps.pm.services.operating_analysis import _bounded, _intervals
 from apps.pm.services.project_lifecycle import _scope_weight_candidates
@@ -23,7 +24,6 @@ from kit.money import sum_money
 
 
 CONFIRMED = ConfirmationStatus.CONFIRMED
-VOID = ConfirmationStatus.VOID
 ROOM = TargetBreakdown.Scope.ROOM
 EMPLOYEE = TargetBreakdown.Scope.EMPLOYEE
 DAY = TargetBreakdown.Scope.DAY
@@ -384,9 +384,10 @@ def get_target_gsv_comparison(*, project_id, period_month, dimension):
         if dimension == ROOM:
             sources = _room_sources([row.pk for row in session_rows if _ready_session(row)])
         else:
+            confirmed = with_current_live_participants(LiveParticipant.objects.filter(pk=OuterRef("pk")))
             rows = _bounded(LiveParticipant.objects.filter(
                 session_id__in=[row.pk for row in session_rows], employee_id__in={proof["employee_id"] for proof in eligible},
-            ).exclude(status_code=VOID).order_by("pk"))
+            ).filter(INITIAL_PENDING | Exists(confirmed)).order_by("pk"))
             for participant in rows:
                 people[participant.employee_id].append(participant)
             sources = _personal_sources([row.pk for row in rows if row.status_code == CONFIRMED])

@@ -13,8 +13,11 @@ from apps.org.models import Department
 from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectRoom, ProjectVersion
 from apps.pm.services.operations import (
     confirm_live_participant, confirm_live_session, record_live_participant, record_live_session, record_project_member,
+    revise_live_session,
 )
-from apps.pm.services.violations import confirm_violation, confirm_violation_party, record_violation, record_violation_party
+from apps.pm.services.violations import (
+    confirm_violation, confirm_violation_party, record_violation, record_violation_party, violation_live_evidence_is_current,
+)
 
 
 class ViolationServicesTests(TestCase):
@@ -78,6 +81,25 @@ class ViolationServicesTests(TestCase):
         self.assertEqual((amended.revision_no, amended.supersedes_id), (2, violation.pk))
         confirmed.refresh_from_db()
         self.assertEqual(confirmed.level_code, "6")
+
+    def test_new_responsibility_cannot_reuse_a_replaced_session(self):
+        violation = confirm_violation(self._record().pk)
+        fields = dict(violation_id=violation.pk, employee_id=self.employee.pk, live_participant_id=self.participant.pk,
+                      responsibility_code="PRIMARY", responsibility_note="平台通知的实际参与")
+        party = confirm_violation_party(record_violation_party(**fields).pk)
+        draft = revise_live_session(
+            self.session.pk, actual_start_at=self.session.actual_start_at,
+            actual_end_at=self.session.actual_end_at + timedelta(minutes=20), business_date=self.session.business_date,
+            correction_reason="复核原场次结束时刻",
+        )
+        self.assertTrue(violation_live_evidence_is_current(party))
+        confirm_live_session(draft.pk)
+        self.assertFalse(violation_live_evidence_is_current(party))
+        self.assertEqual(self._record().pk, violation.pk)
+        self.assertEqual(record_violation_party(**fields).pk, party.pk)
+        with self.assertRaisesMessage(ValidationError, "所引实播已有确认更正"):
+            record_violation_party(**{**fields, "responsibility_note": "再次确认历史事实"})
+        self.assertEqual(confirm_violation_party(party.pk).live_participant_id, self.participant.pk)
 
     def test_party_needs_actual_membership_and_keeps_deduction_as_review(self):
         violation = confirm_violation(self._record().pk)

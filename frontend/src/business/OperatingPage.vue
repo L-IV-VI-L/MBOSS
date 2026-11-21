@@ -1,20 +1,30 @@
 <script setup lang="ts">
 /** 按实播场次联动参与人、来源读数、经营区间和个人归因。 */
+import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
 import CsvColumnMapping, { type CsvColumn, type CsvMapping, type CsvMappingField } from './CsvColumnMapping.vue'
+import FunnelSourcesPanel from './FunnelSourcesPanel.vue'
+import LiveReferenceReview, { type LiveReferenceScope } from './LiveReferenceReview.vue'
+import LiveFactRevision, { type LiveRevisionScope } from './LiveFactRevision.vue'
 import WorkbookImportSource, { type WorkbookMappingSource } from './WorkbookImportSource.vue'
 import './records.css'
 
 interface Named { id: number; name: string }
 interface Line { id: number; label: string; status_code: string; can_confirm?: boolean }
-interface Session extends Line {
+interface LiveLine extends Line {
+  revision_no: number; is_current: boolean; can_revise: boolean; correction_reason: string | null
+}
+interface Session extends LiveLine {
   room_id: number
   business_date: string | null
   actual_start_at?: string
   actual_end_at?: string | null
 }
-interface Participant extends Line { session_id: number; employee_id: number; role_code?: string }
+interface Participant extends LiveLine {
+  session_id: number; employee_id: number; role_code?: string; member_id: number | null
+  joined_at: string; left_at: string | null; performance_share: string | null
+}
 interface Capture extends Line {
   session_id: number | null
   room_id: number
@@ -76,6 +86,7 @@ interface ImportTemplate { csv: string; max_rows: number; max_bytes: number }
 interface ImportRow {
   line: number; source_record_key: string; outcome: 'NEW' | 'EXISTING' | 'ERROR'
   status_code?: string; session_id?: number; live_participant_id?: number | null
+  project_room_id?: number; business_date?: string
   mapped_values?: { gmv: string | null; gsv: string | null; ad_spend: string | null }
   errors: { field: string | null; message: string }[]
 }
@@ -103,6 +114,7 @@ const captureScopes = [
   { value: 'ROOM_DAY', label: '直播间业务日' },
 ]
 const reviewReasons: Record<string, string> = {
+  LIVE_FACT_SUPERSEDED: '实播依据已更正，请从当前场次或参与段重新登记',
   MISSING_BASELINE: '缺少累计基线', COUNTER_RESET: '累计读数回退',
   MISSING_SOURCE_VALUES: '缺少来源指标', UNRESOLVED_READING: '读数口径待核对',
   UNRESOLVED_ATTRIBUTION: '归因口径待核对', SOURCE_SUPERSEDED: '上游已确认版本发生更正',
@@ -156,13 +168,19 @@ const mappingFields: CsvMappingField[] = [
   { key: 'gsv', label: 'GSV（元）' },
   { key: 'ad_spend', label: '投放消耗（元）' },
 ]
+const roomDayMappingFields: CsvMappingField[] = [
+  { key: 'project_room_id', label: '直播间关联', required: true, allowFixed: true },
+  { key: 'business_date', label: '读数业务日', required: true, allowFixed: true },
+]
 const fixedTimes = new Set(['captured_at', 'coverage_start_at', 'coverage_end_at'])
 const fixedTextLimits: Record<string, number> = { source_record_key: 128, source_version_key: 64, series_key: 128 }
 
 const projects = ref<Named[]>([])
 const projectId = ref<number>()
 const today = ref('')
-const activeTab = ref<Mode | 'reviews'>('sessions')
+const activeTab = ref<Mode | 'reviews' | 'funnel'>('sessions')
+const referenceScope = ref<LiveReferenceScope>()
+const revisionScope = ref<LiveRevisionScope>()
 const data = ref<OperatingData>()
 const loading = ref(true)
 const saving = ref(false)
@@ -176,6 +194,7 @@ const importTemplate = ref<ImportTemplate>()
 const templateLoading = ref(false)
 const importAction = ref<'file' | 'columns' | 'preflight' | 'commit'>()
 const importFormat = ref<'STANDARD' | 'MAPPED' | 'XLSX'>('STANDARD')
+const importScope = ref<'SESSION' | 'ROOM_DAY'>('SESSION')
 const csvContent = ref('')
 const csvColumns = ref<CsvColumn[]>([])
 const workbookSource = ref<WorkbookMappingSource>()
@@ -184,6 +203,7 @@ const validatedImport = ref<number>()
 const importReport = ref<ImportReport>()
 const importError = ref('')
 const importSessionId = ref<number>()
+const importRoomId = ref<number>()
 const copied = ref('')
 const sessionChoices = ref<SessionChoices>()
 const choicesLoading = ref(false)
@@ -239,18 +259,21 @@ const selectedMember = computed(() => data.value?.members.find(item => item.id =
 const endCapture = computed(() => editCaptures.value.find(item => item.id === draft.endCaptureId))
 const baselineCapture = computed(() => editCaptures.value.find(item => item.id === draft.baselineCaptureId))
 const selectedMetric = computed(() => editMetrics.value.find(item => item.id === draft.metricId))
-const confirmedSessions = computed(() => data.value?.sessions.filter(isConfirmed) ?? [])
+const confirmedSessions = computed(() => data.value?.sessions.filter(item => item.is_current) ?? [])
 const importSession = computed(() => confirmedSessions.value.find(item => item.id === importSessionId.value))
 const importParticipants = computed(() => data.value?.participants.filter(item =>
-  item.session_id === importSessionId.value && isConfirmed(item),
+  item.session_id === importSessionId.value && item.is_current,
 ) ?? [])
 const mappedSessionId = computed(() => mappingValue(columnMapping.value, 'session_id'))
 const fixedSessionOptions = computed(() => confirmedSessions.value.map(item => ({ label: item.label, value: String(item.id) })))
 const fixedParticipantOptions = computed(() => (data.value?.participants ?? []).filter(item =>
-  String(item.session_id) === mappedSessionId.value && isConfirmed(item),
+  String(item.session_id) === mappedSessionId.value && item.is_current,
 ).map(item => ({ label: item.label, value: String(item.id) })))
-const captureMappingFields = computed(() => mappingFields.map(field => field.key === 'live_participant_id'
-  ? { ...field, allowFixed: !!mappedSessionId.value && !!fixedParticipantOptions.value.length } : field))
+const fixedRoomOptions = computed(() => (data.value?.rooms ?? []).map(room => ({ value: String(room.id), label: room.name })))
+const captureMappingFields = computed(() => importScope.value === 'ROOM_DAY'
+  ? [...roomDayMappingFields, ...mappingFields.slice(2)]
+  : mappingFields.map(field => field.key === 'live_participant_id'
+    ? { ...field, allowFixed: !!mappedSessionId.value && !!fixedParticipantOptions.value.length } : field))
 const workbookImport = computed(() => importFormat.value === 'XLSX')
 const mappingColumns = computed(() => workbookImport.value ? workbookSource.value?.columns ?? [] : csvColumns.value)
 const canPreflightImport = computed(() => workbookImport.value ? !!workbookSource.value && !!mappingColumns.value.length
@@ -267,7 +290,7 @@ const eligibleSessions = computed(() => {
 const members = computed(() => data.value?.members.filter(item => item.room_id === selectedSession.value?.room_id) ?? [])
 const shifts = computed(() => data.value?.shifts.filter(item => item.room_id === draft.roomId) ?? [])
 const sessionParticipants = computed(() => editParticipants.value.filter(item =>
-  item.session_id === draft.sessionId && isConfirmed(item),
+  item.session_id === draft.sessionId && item.is_current,
 ))
 const intervalCaptures = computed(() => editCaptures.value.filter(item =>
   !!selectedSession.value && captureMatchesSession(item, selectedSession.value)
@@ -298,7 +321,7 @@ const correctableMetrics = computed(() => editMetrics.value.filter(item =>
   item.session_id === draft.sessionId && item.is_latest && item.status_code !== 'VOID'))
 const attributableParticipants = computed(() => {
   if (attributionRevision.value) return editParticipants.value.filter(item => item.id === attributionRevision.value?.participant_id)
-  return data.value?.participants.filter(item => isConfirmed(item)
+  return data.value?.participants.filter(item => item.is_current
     && data.value?.metrics.some(metric => metric.is_current && metric.session_id === item.session_id)) ?? []
 })
 const eligibleMetrics = computed(() => confirmedMetrics.value.filter(item => item.session_id === selectedParticipant.value?.session_id
@@ -322,10 +345,6 @@ const currentSection = computed(() => sections.find(item => item.key === mode.va
 const editorTitle = computed(() => captureRevision.value ? '更正经营读数' : attributionRevision.value ? '更正个人归因'
   : draft.metricSupersedesId ? '更正经营区间' : currentSection.value?.action)
 const popupContainer = (trigger: HTMLElement) => trigger.closest<HTMLElement>('.ant-modal-content') ?? document.body
-
-function isConfirmed(item: Line) {
-  return item.status_code === 'CONFIRMED'
-}
 
 function captureMatchesSession(capture: Capture, session: Session) {
   return (capture.scope_code === 'SESSION' && capture.session_id === session.id)
@@ -354,6 +373,14 @@ watch(importFormat, (next, previous) => {
   if (next === 'XLSX' || previous === 'XLSX') setWorkbookSource(undefined)
   else invalidateImport()
 }, { flush: 'sync' })
+watch(importScope, () => {
+  importTemplate.value = undefined
+  csvContent.value = ''
+  csvColumns.value = []
+  setWorkbookSource(undefined)
+  invalidateImport()
+  if (importOpen.value) void loadImportTemplate()
+}, { flush: 'sync' })
 watch(importOpen, open => {
   if (!open && workbookImport.value) setWorkbookSource(undefined)
 }, { flush: 'sync' })
@@ -361,12 +388,16 @@ watch(importOpen, open => {
 async function loadImportTemplate() {
   if (templateLoading.value || importTemplate.value) return
   templateLoading.value = true
+  const scope = importScope.value
   try {
-    importTemplate.value = await request<ImportTemplate>(captureImportPath + 'template/')
+    const query = scope === 'ROOM_DAY' ? '?scope_code=ROOM_DAY' : ''
+    const template = await request<ImportTemplate>(captureImportPath + 'template/' + query)
+    if (importScope.value === scope) importTemplate.value = template
   } catch (failure) {
     if (!workbookImport.value) importError.value = errorMessage(failure)
   } finally {
     templateLoading.value = false
+    if (importOpen.value && importScope.value !== scope && !importTemplate.value) void loadImportTemplate()
   }
 }
 
@@ -376,9 +407,11 @@ function openImport() {
   workbookSource.value = undefined
   columnMapping.value = {}
   importFormat.value = 'STANDARD'
+  importScope.value = confirmedSessions.value.length ? 'SESSION' : 'ROOM_DAY'
   invalidateImport()
   copied.value = ''
   importSessionId.value = confirmedSessions.value[0]?.id
+  importRoomId.value = data.value?.rooms[0]?.id
   importOpen.value = true
   void loadImportTemplate()
 }
@@ -391,7 +424,7 @@ async function downloadImportTemplate() {
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url
-  link.download = 'MBOSS-经营读数模板.csv'
+  link.download = importScope.value === 'ROOM_DAY' ? 'MBOSS-直播间业务日读数模板.csv' : 'MBOSS-经营读数模板.csv'
   document.body.append(link)
   link.click()
   link.remove()
@@ -506,6 +539,8 @@ function importMappingPayload() {
   if (session && !fixedSessionOptions.value.some(item => item.value === session)) throw new Error('请选择当前品牌已确认的实播场次。')
   const participant = mappingValue(mapping, 'live_participant_id')
   if (participant && !fixedParticipantOptions.value.some(item => item.value === participant)) throw new Error('请选择当前场次已确认的实际参与段。')
+  const room = mappingValue(mapping, 'project_room_id')
+  if (room && !fixedRoomOptions.value.some(item => item.value === room)) throw new Error('请选择当前品牌的直播间关联。')
   const kind = mappingValue(mapping, 'reading_kind_code')
   if (['CUMULATIVE', 'INTERVAL'].includes(kind) && (!mapping.coverage_start_at || !mapping.coverage_end_at)) {
     throw new Error('累计读数或区间读数须选择覆盖开始和覆盖结束的来源。')
@@ -530,7 +565,8 @@ async function runImport(action: 'preflight' | 'commit') {
     const data = useWorkbook ? { workbook: workbookSource.value?.workbook } : { csv: content }
     const path = captureImportPath + (useWorkbook ? 'workbook/' : '') + action + '/'
     const report = await request<ImportReport>(path, 'POST', {
-      project_id: project, ...data, column_mapping: mapped ? importMappingPayload() : undefined, preview_token: previewToken,
+      project_id: project, ...data, scope_code: importScope.value === 'ROOM_DAY' ? 'ROOM_DAY' : undefined,
+      column_mapping: mapped ? importMappingPayload() : undefined, preview_token: previewToken,
     })
     if (token !== importGeneration) return
     importReport.value = report
@@ -571,7 +607,7 @@ function byLabel(items: { id: number; label: string }[] = []) {
 function recordColumns(key: Mode) {
   if (key === 'captures' || key === 'metrics') return [...columns, ...amountColumns, actionColumn]
   if (key === 'attributions') return [...columns, amountColumns[1]!, actionColumn]
-  return [...columns, actionColumn]
+  return [...columns, { ...actionColumn, width: 170 }]
 }
 
 function inputTime(value?: string | null) {
@@ -619,8 +655,61 @@ async function initialize() {
 function selectProject(id: number) {
   projectId.value = id
   data.value = undefined
+  referenceScope.value = undefined
+  revisionScope.value = undefined
   notice.value = ''
   void reload(id)
+}
+
+function openReferenceReview(kind: 'sessions' | 'participants', record: Session | Participant) {
+  if (!projectId.value) return
+  const participant = kind === 'participants' ? record as Participant : undefined
+  referenceScope.value = {
+    projectId: projectId.value,
+    sessionId: participant?.session_id ?? record.id,
+    participantId: participant?.id,
+    label: record.label,
+  }
+}
+
+function openLiveRevision(kind: 'sessions' | 'participants', record: Session | Participant) {
+  if (!projectId.value) return
+  const target = { projectId: projectId.value, id: record.id, label: record.label, version: record.revision_no }
+  if (kind === 'sessions') {
+    const session = record as Session
+    revisionScope.value = { ...target, kind, day: session.business_date ?? '',
+      start: inputTime(session.actual_start_at), end: inputTime(session.actual_end_at) }
+  } else {
+    const participant = record as Participant
+    const session = data.value?.sessions.find(item => item.id === participant.session_id)
+    revisionScope.value = { ...target, kind, start: inputTime(participant.joined_at), end: inputTime(participant.left_at),
+      memberId: participant.member_id ?? undefined, share: participant.performance_share ?? '',
+      members: data.value?.members.filter(member => member.room_id === session?.room_id).map(member => ({
+        value: member.id, label: `${member.name} · ${member.role_name}`,
+      })) ?? [],
+    }
+  }
+}
+
+function finishLiveRevision() {
+  revisionScope.value = undefined
+  notice.value = '实播更正草稿已保存，请核对后确认。'
+  void reload()
+}
+
+async function discardLiveRevision(key: 'sessions' | 'participants', line: LiveLine) {
+  if (!projectId.value || saving.value) return
+  saving.value = true
+  loadError.value = ''
+  try {
+    await request(`/api/preview/${collections[key]}/${line.id}/discard-revision/`, 'POST', { project_id: projectId.value })
+    notice.value = '更正草稿已撤销。'
+    await reload()
+  } catch (failure) {
+    loadError.value = errorMessage(failure)
+  } finally {
+    saving.value = false
+  }
 }
 
 function selectRoom(id: number) {
@@ -980,7 +1069,7 @@ onMounted(initialize)
           <div class="business-actions operating-toolbar">
             <a-button type="primary" :disabled="loading || !data || !!prerequisites[section.key]"
               @click="open(section.key)">{{ section.action }}</a-button>
-            <a-button v-if="section.key === 'captures'" :disabled="loading || !data || !confirmedSessions.length"
+            <a-button v-if="section.key === 'captures'" :disabled="loading || !data || (!confirmedSessions.length && !data.rooms.length)"
               @click="openImport">批量导入读数</a-button>
             <span v-if="data && prerequisites[section.key]" class="muted">{{ prerequisites[section.key] }}</span>
           </div>
@@ -990,14 +1079,27 @@ onMounted(initialize)
             :locale="{ emptyText: loading ? '正在读取记录…' : section.empty }">
             <template #bodyCell="{ column, text, record }">
               <a-tag v-if="column.key === 'status'" :color="text === 'CONFIRMED' ? 'success' : text === 'INCOMPLETE' ? 'warning' : 'default'">
-                {{ statuses[text] ?? text }}
+                {{ (section.key === 'sessions' || section.key === 'participants') && text === 'CONFIRMED' && !record.is_current
+                  ? '历史确认' : statuses[text] ?? text }}
               </a-tag>
+              <template v-else-if="column.key === 'record' && (section.key === 'sessions' || section.key === 'participants')">
+                {{ record.label }} <span v-if="record.revision_no > 1" class="muted">· V{{ record.revision_no }}</span>
+                <div v-if="record.correction_reason" class="muted">{{ record.correction_reason }}</div>
+              </template>
               <span v-else-if="column.key === 'gmv' || column.key === 'gsv'" class="operating-money">{{ text ?? '—' }}</span>
               <div v-else-if="column.key === 'actions'" class="business-actions">
                 <a-button v-if="record.can_confirm" type="link" size="small"
                   :disabled="saving || loading" @click="openConfirmation(section.key, record)">确认记录</a-button>
                 <a-button v-if="section.key === 'captures' && record.can_correct" type="link" size="small"
                   :disabled="saving || loading" @click="openCaptureRevision(record)">更正读数</a-button>
+                <a-button v-if="(section.key === 'sessions' || section.key === 'participants') && record.status_code === 'CONFIRMED'"
+                  type="link" size="small" :disabled="loading" @click="openReferenceReview(section.key, record)">核对引用</a-button>
+                <a-button v-if="(section.key === 'sessions' || section.key === 'participants') && record.can_revise"
+                  type="link" size="small" :disabled="loading" @click="openLiveRevision(section.key, record)">登记更正</a-button>
+                <a-popconfirm v-if="(section.key === 'sessions' || section.key === 'participants') && record.can_discard_revision"
+                  title="撤销这份未确认的更正草稿？" ok-text="撤销" cancel-text="返回" @confirm="discardLiveRevision(section.key, record)">
+                  <a-button type="link" size="small" :disabled="saving || loading">撤销草稿</a-button>
+                </a-popconfirm>
               </div>
             </template>
           </a-table>
@@ -1017,9 +1119,16 @@ onMounted(initialize)
             </template>
           </a-table>
         </a-tab-pane>
+        <a-tab-pane key="funnel" tab="漏斗与高阶指标">
+          <FunnelSourcesPanel v-if="projectId && data" :key="projectId" :project-id="projectId" :today="today"
+            :rooms="data.rooms" :sessions="confirmedSessions" />
+        </a-tab-pane>
       </a-tabs>
     </section>
   </template>
+
+  <LiveReferenceReview :scope="referenceScope" @close="referenceScope = undefined" />
+  <LiveFactRevision :scope="revisionScope" @close="revisionScope = undefined" @saved="finishLiveRevision" />
 
   <a-modal wrap-class-name="business-dialog" :open="!!mode" :title="editorTitle" :ok-text="draft.confirm ? '保存并确认' : '保存'"
     :confirm-loading="saving" :ok-button-props="{ disabled: choicesLoading }" :mask-closable="false"
@@ -1188,11 +1297,21 @@ onMounted(initialize)
     :mask-closable="false" :keyboard="!saving" @ok="confirmRecord" @cancel="!saving && (confirming = undefined)">
     <a-alert v-if="formError" class="business-alert" type="error" show-icon role="alert" :message="formError" />
     <p v-if="confirming">{{ confirming.line.label }}</p>
+    <template v-if="confirming && 'correction_reason' in confirming.line && confirming.line.correction_reason">
+      <p>{{ confirming.line.correction_reason }}</p>
+      <p class="muted">确认后，新登记和核算将使用当前版本。已经冻结的来源保留原记录。</p>
+    </template>
   </a-modal>
   <a-modal wrap-class-name="business-dialog" :open="importOpen" title="批量导入经营读数" :width="760"
     :mask-closable="false" :keyboard="!importAction" :closable="!importAction" @cancel="!importAction && (importOpen = false)">
     <a-alert v-if="importError" class="business-alert" type="error" show-icon role="alert" :message="importError" />
     <p>品牌项目 {{ projects.find(item => item.id === projectId)?.name }}</p>
+    <div class="business-actions operating-toolbar">
+      <a-radio-group v-model:value="importScope" aria-label="导入读数范围" :disabled="!!importAction">
+        <a-radio value="SESSION" :disabled="!confirmedSessions.length">场次或参与段</a-radio>
+        <a-radio value="ROOM_DAY" :disabled="!data?.rooms.length">直播间业务日</a-radio>
+      </a-radio-group>
+    </div>
     <div class="business-actions operating-toolbar">
       <a-radio-group v-model:value="importFormat" aria-label="导入格式" :disabled="!!importAction">
         <a-radio value="STANDARD">MBOSS 标准模板</a-radio>
@@ -1205,13 +1324,14 @@ onMounted(initialize)
     <details v-if="importFormat === 'STANDARD'" class="operating-toolbar">
       <summary>字段填写说明</summary>
       <ul>
-        <li>填写 <code>session_id</code> 场次编号。<code>live_participant_id</code> 参与编号可留空。</li>
+        <li v-if="importScope === 'ROOM_DAY'">填写 <code>project_room_id</code> 直播间关联编号及 <code>business_date</code> 业务日。</li>
+        <li v-else>填写 <code>session_id</code> 场次编号。<code>live_participant_id</code> 参与编号可留空。</li>
         <li><code>source_record_key</code> 和 <code>source_version_key</code> 填可复核的来源记录编号及版本。同一记录含多行时，以 <code>source_line_key</code> 区分。</li>
         <li><code>captured_at</code> 填读取时刻。区间 <code>INTERVAL</code> 或累计 <code>CUMULATIVE</code> 须填覆盖起止，累计还须填写 <code>series_key</code>。时点填 <code>SNAPSHOT</code>，口径待核对填 <code>UNRESOLVED</code>。</li>
         <li><code>gmv</code>、<code>gsv</code>、<code>ad_spend</code> 填元，最多六位小数。缺失留空，零值填 0。</li>
       </ul>
     </details>
-    <details v-if="importFormat === 'STANDARD'" class="operating-toolbar">
+    <details v-if="importFormat === 'STANDARD' && importScope === 'SESSION'" class="operating-toolbar">
       <summary>查看场次及参与编号</summary>
       <a-form-item label="查找场次" html-for="capture-import-session">
         <a-select id="capture-import-session" v-model:value="importSessionId" aria-label="查找场次"
@@ -1220,7 +1340,7 @@ onMounted(initialize)
       <div v-if="importSession" class="business-actions operating-toolbar">
         <span>场次编号 <code data-testid="capture-import-session-id">{{ importSession.id }}</code></span>
         <a-button size="small" @click="copyImportId(importSession.id)">复制场次编号</a-button>
-        <span class="muted">{{ inputTime(importSession.actual_start_at) }} 至 {{ inputTime(importSession.actual_end_at) }}</span>
+        <span class="muted">{{ formatDateTime(importSession.actual_start_at) }} 至 {{ formatDateTime(importSession.actual_end_at) }}</span>
       </div>
       <ul v-if="importParticipants.length" class="business-list" aria-label="已确认实际参与段">
         <li v-for="person in importParticipants" :key="person.id" class="business-actions">
@@ -1231,13 +1351,25 @@ onMounted(initialize)
       <p v-else class="muted">此场次暂无已确认的参与段。</p>
       <p v-if="copied" class="muted" role="status">{{ copied }}</p>
     </details>
+    <details v-if="importFormat === 'STANDARD' && importScope === 'ROOM_DAY'" class="operating-toolbar">
+      <summary>查看直播间关联编号</summary>
+      <a-form-item label="查找直播间" html-for="capture-import-room">
+        <a-select id="capture-import-room" v-model:value="importRoomId" aria-label="查找直播间"
+          :options="byName(data?.rooms)" show-search option-filter-prop="label" :get-popup-container="popupContainer" />
+      </a-form-item>
+      <div v-if="importRoomId" class="business-actions operating-toolbar">
+        <span>直播间关联编号 <code data-testid="capture-import-room-id">{{ importRoomId }}</code></span>
+        <a-button size="small" @click="copyImportId(importRoomId)">复制关联编号</a-button>
+        <span v-if="copied" class="muted" role="status">{{ copied }}</span>
+      </div>
+    </details>
     <a-form layout="vertical" :disabled="!!importAction">
       <template v-if="!workbookImport">
         <a-form-item label="选择本地 CSV" html-for="capture-import-file">
           <input id="capture-import-file" type="file" accept=".csv,text/csv" :disabled="!!importAction || templateLoading" @change="readImportFile" />
         </a-form-item>
         <a-form-item label="CSV 内容" html-for="capture-import-content"
-          :extra="importFormat === 'STANDARD' ? '可粘贴完整 CSV。时刻用北京时间，例如 2026-11-12T22:00:00。参与编号留空时登记场次读数。' : '保留第一行表头及原始列顺序。时刻用北京时间，日期和时间之间可用 T 或一个空格。'">
+          :extra="importFormat === 'STANDARD' ? '可粘贴完整 CSV。时刻用北京时间，例如 2026-11-12T22:00:00。' : '保留第一行表头及原始列顺序。时刻用北京时间，日期和时间之间可用 T 或一个空格。'">
           <a-textarea id="capture-import-content" v-model:value="csvContent" :rows="6" spellcheck="false" />
         </a-form-item>
       </template>
@@ -1246,19 +1378,22 @@ onMounted(initialize)
           <a-button :loading="importAction === 'columns'" :disabled="!!importAction || !csvContent.trim()" @click="loadImportColumns">读取 CSV 表头</a-button>
           <span v-if="csvColumns.length" class="muted" role="status">已读取 {{ csvColumns.length }} 个可映射列</span>
         </div>
-        <WorkbookImportSource v-else-if="importOpen" :key="projectId" id-prefix="capture-xlsx" :disabled="!!importAction" @change="setWorkbookSource" />
+        <WorkbookImportSource v-else-if="importOpen" :key="projectId + '-' + importScope" id-prefix="capture-xlsx" :disabled="!!importAction" @change="setWorkbookSource" />
         <template v-if="mappingColumns.length">
-          <p class="muted">选择每个字段的原始列。整批共用的场次、读数类型、时刻或编号可选固定值。金额留空表示缺失，零值填 0。</p>
+          <p class="muted">选择每个字段的原始列。整批共用的归属、读数类型、时刻或编号可选固定值。金额留空表示缺失，零值填 0。</p>
           <p v-if="workbookImport" class="muted">读取与覆盖时刻使用北京时间，填写完整的 Excel 日期时间，或用 T 或单空格分隔日期和时间的文本。</p>
           <CsvColumnMapping id-prefix="capture-map" :columns="mappingColumns" :fields="captureMappingFields" :mapping="columnMapping"
             :disabled="!!importAction" @update:mapping="updateColumnMapping">
             <template #fixed="{ field, value, inputId, setValue }">
-              <a-select v-if="field.key === 'session_id' || field.key === 'live_participant_id' || field.key === 'reading_kind_code'"
+              <a-select v-if="['session_id', 'live_participant_id', 'project_room_id', 'reading_kind_code'].includes(field.key)"
                 :id="inputId" :aria-label="field.label" :value="value || undefined"
-                :options="field.key === 'session_id' ? fixedSessionOptions : field.key === 'live_participant_id' ? fixedParticipantOptions : readingKinds"
+                :options="field.key === 'session_id' ? fixedSessionOptions : field.key === 'live_participant_id' ? fixedParticipantOptions
+                  : field.key === 'project_room_id' ? fixedRoomOptions : readingKinds"
                 :get-popup-container="popupContainer" show-search option-filter-prop="label" placeholder="请选择"
                 @update:value="(next: string) => setValue(next)" />
               <a-input v-else-if="fixedTimes.has(field.key)" :id="inputId" :value="value" type="datetime-local" step="1"
+                @update:value="(next: string) => setValue(next)" />
+              <a-input v-else-if="field.key === 'business_date'" :id="inputId" :value="value" type="date"
                 @update:value="(next: string) => setValue(next)" />
               <a-input v-else :id="inputId" :value="value" :maxlength="fixedTextLimits[field.key]"
                 @update:value="(next: string) => setValue(next)" />
@@ -1281,6 +1416,9 @@ onMounted(initialize)
             <a-tag v-else :color="row.status_code === 'INCOMPLETE' ? 'warning' : 'success'">可导入 · {{ statuses[row.status_code ?? ''] }}</a-tag>
             <span v-if="row.session_id" class="muted">
               场次 {{ row.session_id }}<template v-if="row.live_participant_id"> · 参与 {{ row.live_participant_id }}</template>
+            </span>
+            <span v-if="row.project_room_id && row.business_date" class="muted">
+              {{ data?.rooms.find(room => room.id === row.project_room_id)?.name ?? '直播间关联 #' + row.project_room_id }} · {{ row.business_date }}
             </span>
           </div>
           <div v-if="row.mapped_values" class="muted operating-money import-amounts" aria-label="映射金额（元）">

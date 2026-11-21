@@ -26,7 +26,8 @@ from apps.hr.services.payroll_role_group_corrections import role_group_correctio
 from apps.hr.services.positions import create_position
 from apps.hr.services.roster_import import ROSTER_IMPORT_COLUMNS, ROSTER_IMPORT_SHEET
 from apps.org.models import Department
-from apps.pm.models import BusinessDayReview, ExpenseAllocation, LiveRoom, LiveSession, MetricCapture, MonthlyMetric, MonthResult, PerformanceAttribution, Project, ProjectRevenueEstimate, ScheduleNotification, ScheduleRelease, SessionMetric, SettlementFeedback, Violation
+from apps.pm.models import BusinessDayReview, Client, ExpenseAllocation, LiveRoom, LiveSession, MetricCapture, MonthlyMetric, MonthResult, PerformanceAttribution, Project, ProjectRevenueEstimate, ScheduleNotification, ScheduleRelease, SessionMetric, SettlementFeedback, Violation
+from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
 from apps.pm.services.projects import ProjectOpening, create_client, create_project
 
 
@@ -121,24 +122,52 @@ class BusinessBrowserTests(LiveServerTestCase):
                 base_service_fee="3000", commission_rate="0.025",
             ))
 
+    def test_round_one_database_operations(self):
+        """从隔离界面登记并核销应收，核对同页余额及经营和工资入口。"""
+        if os.environ.get("MBOSS_BUSINESS_VISIBLE") == "1" or os.environ.get("MBOSS_BUSINESS_LAYOUT_ONLY") == "1":
+            self.skipTest("此用例使用独立无头界面联验，人工或布局预览沿用现有入口。")
+        today = timezone.localdate()
+        self._sample_projects(Client.objects.get(name="样例品牌客户").pk,
+                              Department.objects.get(code="yy").pk, today)
+        project = Project.objects.get(name="溪岸家居 · 旗舰店")
+        receipt = record_settlement_feedback(
+            project_id=project.pk, feedback_key="preview-round-one-receipt", business_period_month=today.replace(day=1),
+            settlement_period_month=today.replace(day=1), feedback_kind_code="COLLECTION", financial_record_key="联验到账-01",
+            occurred_at=timezone.now(), source_record_key="preview-round-one-bank", source_version_key="1", collection_amount="300.00",
+        )
+        confirm_settlement_feedback(receipt.pk)
+        node = self.root / ".tools/node-v24.22.2-win-x64/node.exe"
+        subprocess.run([str(node), "tests/round-one-browser.mjs"], cwd=self.root / "frontend",
+                       env={**os.environ, "MBOSS_BUSINESS_URL": self.live_server_url,
+                            "MBOSS_ROUND_ONE_DATE": today.isoformat()}, check=True, timeout=120)
+        from apps.finance.models import Receivable
+
+        self.assertEqual(Receivable.objects.get(project=project).movements.get().amount, Decimal("300.00"))
+
     def test_business_pages(self):
         node = self.root / ".tools/node-v24.22.2-win-x64/node.exe"
         self.assertTrue(node.is_file())
         environment = {**os.environ, "MBOSS_BUSINESS_URL": self.live_server_url}
         visible = environment.get("MBOSS_BUSINESS_VISIBLE") == "1"
-        if not visible:
+        layout_only = environment.get("MBOSS_BUSINESS_LAYOUT_ONLY") == "1"
+        if not (visible or layout_only):
             files = Path(self.enterContext(TemporaryDirectory(prefix="mboss_workbook_fixture_")))
             metric_file, attendance_file = files / "live.xlsx", files / "attendance.xlsx"
+            room_file = files / "room-day.xlsx"
             today = timezone.localdate()
             tomorrow = today + timedelta(days=1)
             _workbook_fixture(metric_file, "场次经营", ["导出行", "成交金额", "成交金额", "读取时间", "区间开始", "区间结束", "投放", "备注"], [
                 ["0007", 9999.99, 345.678901, datetime.combine(tomorrow, time(3, 14)), datetime.combine(today, time(22)),
                  datetime.combine(tomorrow, time(3)), 0, "=1+1"],
             ])
+            _workbook_fixture(room_file, "直播间经营", ["原始行", "归属日", "读取时间", "投放额"], [
+                ["DAY-1", today, datetime.combine(tomorrow, time(3, 30)), 0],
+            ])
             _workbook_fixture(attendance_file, "出勤汇总", ["计薪日", "任用编号", "应出勤日", "原单行", "备注"], [
                 [2, "GROWTH.CONTROL.0001", 2, "0001", "=1+1"], [], [2, "GROWTH.CONTROL.0002", 2, "0002", "=1+1"],
             ])
-            environment.update(MBOSS_METRIC_WORKBOOK=str(metric_file), MBOSS_ATTENDANCE_WORKBOOK=str(attendance_file))
+            environment.update(MBOSS_METRIC_WORKBOOK=str(metric_file), MBOSS_ATTENDANCE_WORKBOOK=str(attendance_file),
+                               MBOSS_ROOM_WORKBOOK=str(room_file))
             # 两条同名人员来自不同稳定行，并覆盖 Excel 日期值和 ISO 文本日期。
             hired = today.replace(day=1)
             for key, filename, first_name, second_position in (
@@ -179,7 +208,8 @@ class BusinessBrowserTests(LiveServerTestCase):
             timeout=4 * 60 * 60 + 60 if visible else 540,
         )
         self.assertEqual(result.returncode, 0, "项目管理或 HR 浏览器联验失败。")
-        if not visible:
+        # 仅验证布局时，浏览器不会建档或录入全流程的业务夹具。
+        if not (visible or layout_only):
             project = Project.objects.get(name="联验品牌项目")
             self.assertEqual(project.room_links.count(), 2)
             self.assertEqual(project.client.name, "联验品牌客户")
@@ -201,7 +231,14 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertEqual(notification.release.revision_no, 1)
             self.assertEqual(notification.status_code, "FAILED")
             self.assertEqual(notification.attempt_count, 1)
-            session = LiveSession.objects.get(project_room__project=project, project_room__room__room_code="1")
+            session = LiveSession.objects.get(project_room__project=project, project_room__room__room_code="1", revision_no=1)
+            revised_session = LiveSession.objects.get(supersedes=session, revision_no=2)
+            self.assertEqual((revised_session.business_date, revised_session.duration_seconds),
+                             (session.business_date + timedelta(days=1), 18900))
+            self.assertEqual(revised_session.status_code, "CONFIRMED")
+            original_participation = session.participants.get(employee__full_name="样例主播", revision_no=1)
+            revised_participation = session.participants.get(supersedes=original_participation, revision_no=2)
+            self.assertEqual((original_participation.duration_seconds, revised_participation.duration_seconds), (18000, 17400))
             self.assertEqual(session.planned_shift.project_room_id, session.project_room_id)
             capture = MetricCapture.objects.get(source_record_key="联验CSV经营读数")
             self.assertEqual(capture.session_id, session.pk)
@@ -221,6 +258,25 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertIsNone(workbook_capture.gmv)
             self.assertEqual(workbook_capture.status_code, "CONFIRMED")
             self.assertNotIn("=1+1", workbook_capture.raw_payload.values())
+            room_capture = MetricCapture.objects.get(source_record_key="联验房间日工作簿")
+            self.assertEqual((room_capture.scope_code, room_capture.project_room.room.room_code, room_capture.business_date),
+                             ("ROOM_DAY", "2", session.business_date))
+            self.assertEqual((room_capture.session_id, room_capture.live_participant_id, room_capture.ad_spend), (None, None, Decimal(0)))
+            funnel = MetricCapture.objects.get(project=project, source_record_key="联验漏斗原表", revision_no=1)
+            revised_funnel = MetricCapture.objects.get(supersedes=funnel, revision_no=2)
+            self.assertEqual((funnel.source_system_code, funnel.scope_code, funnel.status_code), ("MANUAL_FUNNEL", "ROOM_DAY", "INCOMPLETE"))
+            self.assertEqual(revised_funnel.status_code, "CONFIRMED")
+            self.assertEqual(revised_funnel.raw_payload["fields"][0]["raw_value"], "000")
+            self.assertEqual(revised_funnel.raw_payload["fields"][1]["raw_value"], "12.5%")
+            value = revised_funnel.values.get()
+            self.assertEqual((value.metric_definition.metric_code, value.integer_value), ("funnel_browser_viewers", 0))
+            self.assertFalse(SessionMetric.objects.filter(end_capture=revised_funnel).exists())
+            receipt = SettlementFeedback.objects.get(financial_record_key="联验跨月到账")
+            refund = SettlementFeedback.objects.get(financial_record_key="联验零元退款")
+            self.assertEqual((receipt.status_code, receipt.collection_amount), ("CONFIRMED", Decimal("72.50")))
+            self.assertEqual((refund.status_code, refund.collection_amount), ("CONFIRMED", Decimal(0)))
+            self.assertEqual(receipt.related_financial_record_key, "联验品牌整月结款")
+            self.assertGreater(receipt.settlement_period_month, receipt.business_period_month)
             attribution = PerformanceAttribution.objects.get(live_participant__session=session, revision_no=1)
             self.assertEqual(attribution.attributed_gsv, Decimal("1234.567891"))
             self.assertEqual(attribution.gsv_source_capture.live_participant_id, attribution.live_participant_id)
@@ -230,6 +286,7 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertEqual(monthly.final_gsv, Decimal("7345.123456"))
             self.assertEqual(monthly.status_code, "CONFIRMED")
             rollup = MonthlyMetric.objects.get(project=project, revision_no=2)
+            self.assertIsNotNone(rollup.live_fact_invalidated_at)
             self.assertEqual((rollup.status_code, rollup.live_duration_seconds), ("CONFIRMED", 36000))
             self.assertEqual((rollup.total_gmv, rollup.total_ad_spend), (Decimal("8120.000000"), Decimal("920.000000")))
             self.assertEqual((rollup.final_gsv, rollup.gsv_confirmation_note), (monthly.final_gsv, monthly.gsv_confirmation_note))
