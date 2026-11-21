@@ -181,8 +181,11 @@ test('部门与账号创建、错误反馈、角色成员及完整授权往返',
   await page.getByRole('button', { name: '确定', exact: true }).click()
   await expect(page.getByText('配置已保存', { exact: true })).toBeVisible()
   await page.getByRole('tab', { name: '角色成员' }).click()
-  await page.getByRole('combobox', { name: '选择账号' }).press('ArrowDown')
-  await page.getByTitle('新建联验账号 (browser_created)', { exact: true }).click()
+  // 按登录名搜索成员，覆盖候选账号超过下拉可见条数的情形。
+  const memberSearch = page.getByRole('combobox', { name: '选择账号' })
+  await memberSearch.click()
+  await memberSearch.fill('browser_created')
+  await page.locator('.ant-select-dropdown:visible').getByTitle('新建联验账号 (browser_created)', { exact: true }).click()
   await page.getByRole('button', { name: '添加成员', exact: true }).click()
   await expect(page.locator('.member-list')).toContainText('browser_created')
   await page.getByRole('button', { name: '移除成员', exact: true }).click()
