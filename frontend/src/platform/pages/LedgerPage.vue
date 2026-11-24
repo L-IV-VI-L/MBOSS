@@ -10,6 +10,7 @@ import LedgerField from '../LedgerField.vue'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
+import AllocationPreview from '../AllocationPreview.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
@@ -66,6 +67,8 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+const allocationPreview = ref<InstanceType<typeof AllocationPreview>>()
+const awaitingPreview = computed(() => isReceivable && action.value === 'allocate' && !allocationPreview.value?.canSubmit)
 const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>()
 // 用十进制文本比较金额，避免大额票据经浏览器浮点数转换后丢失分位差额。
 function comparableAmount(value:unknown) {
@@ -232,11 +235,16 @@ async function loadChoices() {
       const resource = businessResources.find(r=>r.path === path)
       if (!resource || !session.menus.some(m=>m.code === resource.menu)) return
       try {
-        const first = path === '/finance/income'
+        // 已被更正的旧凭据也可能保留已确认状态，候选按服务端有效版本查询并沿其分页链接继续读取。
+        const allocating = isReceivable && action.value==='allocate' && path===relations.receipt_id
+        const first = path === '/finance/income' || allocating
           ? await request<ApiPage<Row>>(resource.api + '?current=1&page_size=100') : undefined
         const items = await allPages<Row>(resource.api, first)
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
+          // 优先按已获准读取的项目及状态筛选到账凭据，核销服务还会校验具体有效版本。
+          if (allocating && Number.isSafeInteger(current.value?.project_id) && Number.isSafeInteger(row.project_id)
+              && row.project_id!==current.value?.project_id) return []
           const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
           seen.add(id); return [{ value:id, label:choiceLabel(row,id) }]
@@ -327,7 +335,7 @@ function payload() {
   return data
 }
 async function submit() {
-  if (saving.value || choiceBusy.value || prefillBusy.value || prefillFailed.value) return
+  if (saving.value || choiceBusy.value || prefillBusy.value || prefillFailed.value || awaitingPreview.value) return
   let data:Row
   try { data=payload() } catch (reason) { formError.value = reason instanceof Error ? reason.message : '请核对表单。'; return }
   saving.value=true; formError.value=''
@@ -341,7 +349,10 @@ async function submit() {
     }
     close(); message.success('已保存'); await load(1)
     if (isPosition && Number.isSafeInteger(data.department_id)) positionGroups.value?.expand(data.department_id)
-  } catch (reason) { formError.value=errorMessage(reason) } finally { saving.value=false }
+  } catch (reason) {
+    formError.value=errorMessage(reason)
+    if (allocationPreview.value && reason instanceof ApiError && [400,403,409].includes(reason.status)) allocationPreview.value.refresh()
+  } finally { saving.value=false }
 }
 const sourceParent = ref<number>()
 // 正式原单只认工作台内的三种只读资源和正整数主键；应收保持报表的截止日。
@@ -470,7 +481,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
   </section>
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" ok-text="提交" cancel-text="取消"
-    :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
+    :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
     <p v-if="isInvoice && current && (action==='confirm' || action==='update') && comparableAmount(current.suggested_gross_amount) !== null">
@@ -502,6 +513,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </template>
         <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
+      <AllocationPreview v-if="isReceivable && action==='allocate' && current" ref="allocationPreview" :receivable-id="current.id"
+        :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
       <template v-if="fields.includes('lines')">
         <p v-if="prefillBusy || choiceBusy" role="status">正在读取费用明细…</p>
         <div v-else-if="!prefillFailed" :inert="saving"><ReimbursementLines v-model="form.lines" :projects="choices[relations.project_id]" :allowed="writable" /></div>

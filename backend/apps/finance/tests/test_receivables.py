@@ -13,7 +13,7 @@ from django.test import RequestFactory, TestCase, TransactionTestCase, skipUnles
 from apps.finance.models import Receivable, ReceivableAllocation
 from apps.finance.services.receivables import (
     allocate_receivable, complete_receivable, confirm_receivable, get_receivable, import_opening_receivables,
-    list_receivables, record_receivable, reverse_receivable,
+    list_receivables, preview_receivable_allocation, record_receivable, reverse_receivable,
 )
 from apps.finance.tests.receivables_preview_urls import collection
 from apps.org.models import Department
@@ -65,7 +65,13 @@ class ReceivableTests(ReceivableFixtures, TestCase):
         cash_one = self.cash(self.project, "TX-001", NOV, "300")
         cash_two = self.cash(self.project, "TX-002", DEC, "500")
         refund_day = date(2026, 12, 20)
+        first = preview_receivable_allocation(row.pk, receipt_id=cash_one.pk, effective_on=NOV, amount="300")
+        self.assertEqual(first, {"receipt_available": "300.00", "amount": "300.00",
+                                 "max_allocatable": "300.00", "remaining_balance": "700.00"})
+        self.assertFalse(row.movements.exists())
         allocate_receivable(row.pk, request_key="apply-one", receipt_id=cash_one.pk, effective_on=NOV, amount="300")
+        second = preview_receivable_allocation(row.pk, receipt_id=cash_two.pk, effective_on=DEC, amount="500")
+        self.assertEqual(second["remaining_balance"], "200.00")
         allocation = allocate_receivable(row.pk, request_key="apply-two", receipt_id=cash_two.pk,
                                          effective_on=DEC, amount="500")
         refund = self.cash(self.project, "RF-001", refund_day, "-100", related="TX-002")
@@ -73,6 +79,14 @@ class ReceivableTests(ReceivableFixtures, TestCase):
                                       effective_on=refund_day, amount="100", refund_id=refund.pk)
         self.assertEqual(reversal.original_id, allocation.pk)
         self.assertEqual(reversal.refund_id, refund.pk)
+        third_receipt = self.cash(self.project, "TX-003", refund_day, "50")
+        after_refund = preview_receivable_allocation(row.pk, receipt_id=third_receipt.pk,
+                                                    effective_on=refund_day, amount="50")
+        self.assertEqual(after_refund, {"receipt_available": "50.00", "amount": "50.00",
+                                        "max_allocatable": "50.00", "remaining_balance": "250.00"})
+        exhausted = preview_receivable_allocation(row.pk, receipt_id=cash_two.pk, effective_on=refund_day, amount="1")
+        self.assertEqual(exhausted, {"receipt_available": "0.00", "amount": "1.00",
+                                     "max_allocatable": "0.00", "remaining_balance": None})
         due = get_receivable(row.pk, as_of=date(2026, 10, 31))
         self.assertEqual((due["balance"], due["age_days"], due["overdue_days"], due["aging_bucket"]),
                          ("1000.00", 30, 0, "CURRENT"))
@@ -170,6 +184,12 @@ class ReceivableTests(ReceivableFixtures, TestCase):
         row = self.create_receivable(self.project, "AR-001", "100")
         receipt = self.cash(self.project, "TX-001", NOV, "150")
         allocate_receivable(row.pk, request_key="future", receipt_id=receipt.pk, amount="80", effective_on=DEC)
+        preview = preview_receivable_allocation(row.pk, receipt_id=receipt.pk, amount="20", effective_on=NOV)
+        self.assertEqual(preview, {"receipt_available": "70.00", "amount": "20.00",
+                                   "max_allocatable": "20.00", "remaining_balance": "80.00"})
+        over = preview_receivable_allocation(row.pk, receipt_id=receipt.pk, amount="30", effective_on=NOV)
+        self.assertEqual(over, {"receipt_available": "70.00", "amount": "30.00",
+                                "max_allocatable": "20.00", "remaining_balance": None})
         with self.assertRaisesMessage(ValidationError, "应收可用"):
             allocate_receivable(row.pk, request_key="backdated", receipt_id=receipt.pk, amount="30", effective_on=NOV)
         self.assertEqual(get_receivable(row.pk, as_of=NOV)["balance"], "100.00")
@@ -180,6 +200,9 @@ class ReceivableTests(ReceivableFixtures, TestCase):
         second = self.create_receivable(self.project, "AR-002")
         receipt = self.cash(self.project, "TX-001", NOV, "100")
         allocate_receivable(first.pk, request_key="future", receipt_id=receipt.pk, amount="80", effective_on=DEC)
+        proposed = preview_receivable_allocation(second.pk, receipt_id=receipt.pk, amount="20", effective_on=NOV)
+        self.assertEqual(proposed, {"receipt_available": "20.00", "amount": "20.00",
+                                    "max_allocatable": "20.00", "remaining_balance": "980.00"})
         with self.assertRaisesMessage(ValidationError, "到账可用"):
             allocate_receivable(second.pk, request_key="backdated", receipt_id=receipt.pk, amount="30", effective_on=NOV)
         allocate_receivable(second.pk, request_key="allowed", receipt_id=receipt.pk, amount="20", effective_on=NOV)

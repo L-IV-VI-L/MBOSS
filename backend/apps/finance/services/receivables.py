@@ -218,20 +218,22 @@ def _net(query):
     return money.sub(amounts["up"], amounts["down"])
 
 
-def _room_for_posting(capacity, query, on, deductions=()):
-    """后补历史流水时同时检查生效日及所有受影响的后续日期。"""
+def _posting_balances(capacity, query, on, deductions=()):
+    """返回生效日余额和可入账额度。后补流水还须覆盖此后已经登记的占用。"""
     consumed = defaultdict(lambda: money.ZERO)
     for effective_on, kind, amount in query.values_list("effective_on", "kind", "amount"):
         consumed[effective_on] = money.add(consumed[effective_on], _signed(kind, amount))
     for effective_on, amount in deductions:
         consumed[effective_on] = money.add(consumed[effective_on], amount)
     consumed.setdefault(on, money.ZERO)
-    available, lowest = capacity, None
+    available = on_date = lowest = capacity
     for effective_on, amount in sorted(consumed.items()):
         available = money.sub(available, amount)
-        if effective_on >= on:
-            lowest = available if lowest is None else min(lowest, available)
-    return lowest
+        if effective_on == on:
+            on_date = lowest = available
+        elif effective_on > on:
+            lowest = min(lowest, available)
+    return on_date, lowest
 
 
 def _refunds_for(receipt):
@@ -252,16 +254,8 @@ def _posting_digest(fields):
     return _digest({**fields, "effective_on": fields["effective_on"].isoformat(), "amount": money.fmt(fields["amount"])})
 
 
-@transaction.atomic
-def allocate_receivable(receivable_id, *, request_key, receipt_id, effective_on, amount, actor_id=None):
-    row = _locked_receivable(receivable_id)
-    key, fields, actor = _posting_fields(row, request_key, effective_on, amount, ReceivableAllocation.Kind.ALLOCATE,
-                                        actor_id)
-    fields["receipt_id"] = receipt_id
-    fingerprint = _posting_digest(fields)
-    existing = _replay(ReceivableAllocation, key, fingerprint)
-    if existing is not None:
-        return existing
+def _allocation_limits(row, receipt_id, effective_on):
+    """项目锁内核对凭据及生效日，计算当日应收余额和两边可追加核销的额度。"""
     receipt = _receipt_or_refund(row.project_id, receipt_id, SettlementFeedback.Kind.COLLECTION)
     _verify_cash_identity(receipt)
     if row.status_code != ConfirmationStatus.CONFIRMED or effective_on < _start(row):
@@ -273,9 +267,37 @@ def allocate_receivable(receivable_id, *, request_key, receipt_id, effective_on,
     if len({item.financial_record_key.casefold() for item in refund_rows}) != len(refund_rows):
         raise ValidationError("原到账关联到重复退款凭据，请先核对。")
     refunds = [(timezone.localdate(item.occurred_at), abs(item.collection_amount)) for item in refund_rows]
-    if fields["amount"] > receivable_available(row, effective_on):
+    balance, receivable_limit = _receivable_balances(row, effective_on)
+    _, receipt_available = _posting_balances(receipt.collection_amount, ledger, effective_on, refunds)
+    return balance, max(receivable_limit, money.ZERO), max(receipt_available, money.ZERO)
+
+
+@transaction.atomic
+def preview_receivable_allocation(receivable_id, *, receipt_id, effective_on, amount):
+    """试算核销生效日的剩余应收。释放项目锁后由正式提交重新校验。"""
+    row = _locked_receivable(receivable_id)
+    amount = _amount(amount)
+    balance, receivable_limit, receipt_available = _allocation_limits(row, receipt_id, _date(effective_on, "effective_on"))
+    maximum = min(receivable_limit, receipt_available)
+    return {"receipt_available": money.fmt(receipt_available), "amount": money.fmt(amount),
+            "max_allocatable": money.fmt(maximum),
+            "remaining_balance": money.fmt(money.sub(balance, amount)) if amount <= maximum else None}
+
+
+@transaction.atomic
+def allocate_receivable(receivable_id, *, request_key, receipt_id, effective_on, amount, actor_id=None):
+    row = _locked_receivable(receivable_id)
+    key, fields, actor = _posting_fields(row, request_key, effective_on, amount, ReceivableAllocation.Kind.ALLOCATE,
+                                        actor_id)
+    fields["receipt_id"] = receipt_id
+    fingerprint = _posting_digest(fields)
+    existing = _replay(ReceivableAllocation, key, fingerprint)
+    if existing is not None:
+        return existing
+    _, receivable_limit, receipt_available = _allocation_limits(row, receipt_id, effective_on)
+    if fields["amount"] > receivable_limit:
         raise ValidationError("核销超过应收可用余额。")
-    if fields["amount"] > _room_for_posting(receipt.collection_amount, ledger, effective_on, refunds):
+    if fields["amount"] > receipt_available:
         raise ValidationError("核销超过到账可用余额。")
     return _save(ReceivableAllocation, key, fingerprint, {**fields, **actor})
 
@@ -328,10 +350,16 @@ def check_cash_feedback_confirmation(record):
         raise ValidationError("退款已用于应收冲回，须保留该凭据，另行登记修正依据。")
 
 
-def receivable_available(row, on):
-    """已确认本金纠错提高或降低有效额度，同时复核所有后续核销日期。"""
+def _receivable_balances(row, on):
+    """本金更正从各自生效日参与余额及后续可核销额度计算。"""
     adjustments = [(day, -delta) for day, delta in row.corrections.values_list("effective_on", "delta")]
-    return _room_for_posting(row.amount, row.movements.all(), on, adjustments)
+    return _posting_balances(row.amount, row.movements.all(), on, adjustments)
+
+
+def receivable_available(row, on):
+    """已登记流水和本金更正约束下，还能从指定日期起核销的额度。"""
+    _, available = _receivable_balances(row, on)
+    return available
 
 
 def _dated(query, as_of):

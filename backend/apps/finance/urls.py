@@ -2,10 +2,11 @@
 from django.urls import include, path
 from .reconciliation_workbench import Reconciliation
 from .project_income_workbench import ProjectIncomeLedger
-from .workbench import FinanceCommand, Receipts, Receivables, Reimbursements
+from .workbench import AllocationPreview, FinanceCommand, Receipts, Receivables, Reimbursements
 from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOptions, Original, SPECS
 
 urlpatterns = [
+    path("receivables/<int:pk>/allocation-preview/", AllocationPreview.as_view()),
     path("project-income/", ProjectIncomeLedger.as_view()),
     path("project-income/<int:pk>/", ProjectIncomeLedger.as_view()),
     path("", include("apps.finance.income_workbench")),

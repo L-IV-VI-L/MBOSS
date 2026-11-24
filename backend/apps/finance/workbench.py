@@ -121,6 +121,13 @@ class FinanceRows(ResourceAPIView):
             if row is None:
                 raise PolicyDenied()
             return Response(self.detail(row))
+        if self.model is SettlementFeedback and "current" in request.query_params:
+            if request.query_params["current"] != "1":
+                raise ValidationError("到账凭据筛选参数无效。")
+            # 核销候选只取当前确认版，台账仍可查旧确认版及待确认的更正草稿。
+            self.policy.require_query_fields(self.resource_code, "view", ("status_code", "financial_record_key"))
+            rows = with_current_settlement_feedback(rows)
+            filters = ("current",)
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params, *filters)
         page = pager.paginate_queryset(rows.order_by("-pk"), request)
@@ -346,6 +353,34 @@ def _full_expense_access(policy, row, projects, *, action=None):
     except PolicyDenied:
         return False
     return True
+
+
+class AllocationPreview(ResourceAPIView):
+    """核销经办人须能读取对应应收余额及到账凭据，才能取得金额试算。"""
+
+    resource_code = "finance.receivable"
+    action_map = {"post": "allocate"}
+
+    def post(self, request, pk):
+        validate_query(request)
+        fields = _data(request, ("receipt_id", "effective_on", "amount"))
+        with control_transaction():
+            row = self.policy.scope(self.resource_code, "allocate").get(Receivable.objects.all(), pk)
+            row.project = _project(row.project_id)
+            self.policy.require_write_fields(self.resource_code, "allocate", row, fields.keys())
+            states = self.policy.read_fields(self.resource_code, "view", row)
+            if any(states[key] != "PLAIN" for key in ("balance", "project_id", "status_code", "recognized_on")):
+                raise PolicyDenied("field")
+            receipts = SettlementFeedback.objects.filter(feedback_kind_code="COLLECTION")
+            receipt = self.policy.scope("finance.receipt", "view").get(receipts, _positive_key(fields["receipt_id"]))
+            states = self.policy.read_fields("finance.receipt", "view", receipt)
+            if any(states[key] != "PLAIN" for key in ("collection_amount", "project_id", "status_code", "occurred_at")):
+                raise PolicyDenied("field")
+            if receipt.project_id != row.project_id:
+                raise ValidationError("请选择本项目的到账凭据。")
+            result = ar.preview_receivable_allocation(pk, receipt_id=receipt.pk, amount=fields["amount"],
+                                                      effective_on=_date(fields["effective_on"]))
+        return Response(result)
 
 
 class FinanceCommand(ResourceAPIView):

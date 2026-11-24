@@ -4,12 +4,15 @@ from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import Receivable, ReceivableAllocation, Reimbursement
+from apps.finance.tests.test_receivables import ReceivableFixtures
 from apps.hr.models import Assignment, Employee
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
 from apps.pm.models import Client as BrandClient, Project
 from apps.pm.finance_input_models import SettlementFeedback
+from apps.pm.services.finance_inputs import confirm_settlement_feedback
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.registry import get_catalog
 
@@ -48,10 +51,32 @@ class FinanceWorkbenchTests(TestCase):
         self.assertEqual(submit(self.client,cash_url,body).status_code,204)
         cash = SettlementFeedback.objects.get()
         self.assertEqual(submit(self.client,f"{cash_url}{cash.pk}/confirm/",{}).status_code,204)
+        preview_url = f"{self.url}{ar_id}/allocation-preview/"
+        proposal = {"amount": "300.00", "effective_on": "2026-08-03", "receipt_id": cash.pk}
+        for _ in range(2):
+            response = submit(self.client, preview_url, proposal)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"receipt_available": "300.00", "amount": "300.00",
+                                               "max_allocatable": "300.00", "remaining_balance": "700.00"})
+        over = submit(self.client, preview_url, {**proposal, "amount": "300.01"})
+        self.assertEqual(over.status_code, 200)
+        self.assertEqual(over.json(), {"receipt_available": "300.00", "amount": "300.01",
+                                       "max_allocatable": "300.00", "remaining_balance": None})
+        self.assertFalse(ReceivableAllocation.objects.exists())
+        for invalid in ({"amount": "0"}, {"amount": "1.001"}, {"effective_on": "2026-08-02"}, {"receipt_id": True}):
+            self.assertEqual(submit(self.client, preview_url, {**proposal, **invalid}).status_code, 400)
         self.assertEqual(submit(self.client,f"{self.url}{ar_id}/allocate/",{
             "request_key":"test-match","amount":"300.00","effective_on":"2026-08-03","receipt_id":cash.pk,
         }).status_code,204)
         detail = self.client.get(f"{self.url}{ar_id}/").json()
+        used = submit(self.client, preview_url, proposal)
+        self.assertEqual(used.status_code, 200)
+        self.assertEqual(used.json(), {"receipt_available": "0.00", "amount": "300.00",
+                                       "max_allocatable": "0.00", "remaining_balance": None})
+        # 别的请求已占用这笔到账时，旧预览无法覆盖提交时的余额校验。
+        stale = submit(self.client, f"{self.url}{ar_id}/allocate/", {**proposal, "request_key": "stale-preview"})
+        self.assertEqual(stale.status_code, 400)
+        self.assertEqual(ReceivableAllocation.objects.count(), 1)
         self.assertEqual(detail["balance"], "700.00")
         self.assertEqual(detail["movements"][0]["id"],ReceivableAllocation.objects.get().pk)
         prior = self.client.get(f"{self.url}{ar_id}/", {"as_of": "2026-08-02"}).json()
@@ -60,6 +85,70 @@ class FinanceWorkbenchTests(TestCase):
         first_overdue = self.client.get(self.url, {"as_of": "2026-09-01"}).json()["results"][0]
         self.assertEqual((first_overdue["balance"], first_overdue["overdue_days"], first_overdue["aging_bucket"]),
                          ("700.00", 1, "DAYS_01_30"))
+
+    def test_allocation_preview_respects_both_sources_and_preserves_existing_write_access(self):
+        fixtures = ReceivableFixtures()
+        ar = fixtures.create_receivable(self.projects[0], "PREVIEW-AR")
+        cash = fixtures.cash(self.projects[0], "PREVIEW-CASH", date(2026, 10, 2), "100")
+        foreign_cash = fixtures.cash(self.projects[1], "FOREIGN-CASH", date(2026, 10, 2), "100")
+        preview = f"{self.url}{ar.pk}/allocation-preview/"
+        values = {"amount": "10.01", "effective_on": "2026-10-03", "receipt_id": cash.pk}
+        self.assertEqual(submit(self.client, preview, {**values, "receipt_id": foreign_cash.pk}).status_code, 400)
+        rights = {"finance.receivable": "view allocate", "finance.receipt": "view"}
+        for name, ar_rights, hidden in (
+            ("preview_full", "view allocate", {}),
+            ("preview_no_action", "view", {}),
+            ("preview_hide_cash", "view allocate", {"finance.receipt": {"project_id", "status_code", "occurred_at"}}),
+            ("preview_hide_balance", "view allocate", {"finance.receivable": {"project_id", "status_code", "recognized_on"}}),
+        ):
+            staff = create_operator(admin=self.admin, catalog=get_catalog(), username=name, password=PASSWORD,
+                department=self.department, department_ids=(self.department.pk,), menus=set(rights),
+                rights={**rights, "finance.receivable": ar_rights}, read_fields=hidden)
+            self.assertEqual(sign_in(self.client, staff.username).status_code, 200)
+            result = submit(self.client, preview, values)
+            if name == "preview_full":
+                self.assertEqual(result.status_code, 200)
+                self.assertEqual(result.json()["remaining_balance"], "989.99")
+                denied = submit(self.client, preview, {**values, "receipt_id": foreign_cash.pk})
+                self.assertEqual(denied.status_code, 403)
+            else:
+                self.assertEqual(result.status_code, 403)
+                self.assertNotIn("receipt_available", result.json())
+        # 最后一个账号具有核销写权、看不到应收余额，已有的核销动作仍可独立提交。
+        self.assertFalse(ReceivableAllocation.objects.exists())
+        self.assertEqual(submit(self.client, f"{self.url}{ar.pk}/allocate/",
+                                {**values, "request_key": "limited-commit"}).status_code, 204)
+
+    def test_current_receipt_choices_follow_confirmed_revisions_and_scope_before_paging(self):
+        fixtures = ReceivableFixtures()
+        received = date(2026, 10, 2)
+        old = fixtures.cash(self.projects[0], "REVISED-RECEIPT", received, "100")
+        revised = fixtures.cash(self.projects[0], "REVISED-RECEIPT", received, "150", prior=old, confirm=False)
+        fixtures.cash(self.projects[1], "OUTSIDE-RECEIPT", received, "200")
+        url = "/api/finance/receipts/"
+        resource = "finance.receipt"
+        staff = create_operator(admin=self.admin, catalog=get_catalog(), username="receipt_picker", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,), menus={resource}, rights={resource: "view"})
+        self.assertEqual(sign_in(self.client, staff.username).status_code, 200)
+
+        def current_id():
+            response = self.client.get(url, {"current": "1", "page_size": "1"})
+            self.assertEqual(response.status_code, 200)
+            page = response.json()
+            self.assertEqual((page["count"], page["next"]), (1, None))
+            return page["results"][0]["id"]
+
+        self.assertEqual(current_id(), old.pk)
+        confirm_settlement_feedback(revised.pk)
+        self.assertEqual(current_id(), revised.pk)
+        self.assertEqual({item["id"] for item in self.client.get(url).json()["results"]}, {old.pk, revised.pk})
+        self.assertEqual(self.client.get(url, {"current": "0"}).status_code, 400)
+        hidden = create_operator(admin=self.admin, catalog=get_catalog(), username="receipt_masked", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,), menus={resource}, rights={resource: "view"},
+            read_fields={resource: {"financial_record_key"}})
+        self.assertEqual(sign_in(self.client, hidden.username).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url, {"current": "1"}).status_code, 403)
 
     def test_department_field_limits_and_menu_revocation(self):
         for p in self.projects:
