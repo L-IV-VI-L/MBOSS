@@ -165,6 +165,102 @@ class ProjectIncomeLedgerTests(TestCase):
                 response = self.client.get(f"{self.report}{self.p.pk}/", {"period_month":"2026-08", **values})
                 self.assertEqual(response.status_code, 400)
 
+    def test_range_paginates_project_month_rows_in_month_then_project_order(self):
+        """一页可同时包含两个业务月；同一项目的每个月份各占一行。"""
+        expected = [(month, project.pk) for month in ("2026-08-01", "2026-09-01") for project in self.projects]
+        actual = []
+        for page in (1, 2):
+            result = self.ledger_page(end_month="2026-09", page_size=3, page=page)
+            self.assertEqual(result["count"], 4)
+            self.assertEqual(len(result["results"]), 3 if page == 1 else 1)
+            actual.extend((row["period_month"], row["id"]) for row in result["results"])
+        self.assertEqual(actual, expected)
+        single = self.ledger_page()
+        self.assertEqual(single["max_range_months"], 24)
+        same_month = self.ledger_page(end_month="2026-08")
+        for key in ("count", "results", "filter_options"):
+            self.assertEqual(same_month[key], single[key])
+
+    def test_range_month_end_and_explicit_cutoff_trace_each_row_to_its_debt(self):
+        """八月的应收九月收到钱，九月另有应收；统一截止日仅改变八月的回款。"""
+        august = self.debt("RANGE-AR8", self.settlement("RANGE-SET8"))
+        september = self.debt("RANGE-AR9", self.settlement("RANGE-SET9",
+            business_period_month="2026-09-01", recognized_income_amount="400"), amount="400",
+            recognized_on="2026-09-02", due_on="2026-09-30")
+        cash = ReceivableFixtures().cash(self.p, "RANGE-BANK", date(2026, 9, 10), "250")
+        allocate_receivable(august.pk, request_key="range-pay-august", receipt_id=cash.pk,
+                            effective_on=date(2026, 9, 10), amount="250")
+        for cutoff, expected_august in (({}, ("0.00", "1000.00", "2026-08-31")),
+                                        ({"as_of": "2026-09-30"}, ("250.00", "750.00", "2026-09-30"))):
+            with self.subTest(cutoff=cutoff):
+                result = self.ledger_page(end_month="2026-09", department_id=self.department.pk, **cutoff)
+                self.assertEqual(result["count"], 2)
+                expected = [(august, "2026-08", "1000.00", expected_august),
+                            (september, "2026-09", "400.00", ("0.00", "400.00", "2026-09-30"))]
+                for row, (debt, month, income, (received, balance, day)) in zip(result["results"], expected, strict=True):
+                    self.assertEqual((row["id"], row["period_month"], row["recognized_income"]),
+                                     (self.p.pk, month+"-01", income))
+                    self.assertEqual((row["received_amount"], row["remaining_amount"]), (received, balance))
+                    detail = self.detail(month, **cutoff)
+                    source, = [r for section in detail["sections"] for r in section["rows"]
+                               if r.get("source_resource") == "finance.receivable"]
+                    self.assertEqual((source["source_id"], source["as_of"]), (debt.pk, day))
+                    original = self.client.get(f"{self.url}{source['source_id']}/", {"as_of": source["as_of"]})
+                    self.assertEqual(original.status_code, 200)
+                    self.assertEqual(original.json()["balance"], balance)
+
+    def test_range_filters_use_each_months_department_and_current_source_access(self):
+        """名称、部门及可见项目按同一个月求交，不能把八月名称和九月归属拼成一行。"""
+        self.p.versions.update(project_name_snapshot="八月选品", department_name_snapshot="八月业务部")
+        # 第二个部门同一编号在八九月有不同名称，候选按编号只保留区间内较新的名称。
+        self.projects[1].versions.update(department_name_snapshot="八月协作部")
+        self.p.name = "九月选品"
+        self.p.department = self.other
+        self.p.save(update_fields=["name", "department"])
+        self.add_version(self.p, self.other, 9, 2)
+        for name, dept, months in (("八月", self.department, ["2026-08-01"]), ("八月", self.other, []),
+                                   ("九月", self.other, ["2026-09-01"]), ("九月", self.department, [])):
+            with self.subTest(name=name, dept=dept.pk):
+                result = self.ledger_page(end_month="2026-09", department_id=dept.pk, project_name=name)
+                self.assertEqual([(row["period_month"], row["id"]) for row in result["results"]],
+                                 [(month, self.p.pk) for month in months])
+                self.assertCountEqual(result["filter_options"]["departments"],
+                    [{"id":self.department.pk, "name":"八月业务部"}, {"id":self.other.pk, "name":self.other.name}])
+        self.filter_reader("range_transfer", {"project_name", "department_name"}, {"name", "department_id"})
+        historic = self.ledger_page(end_month="2026-09")
+        self.assertEqual(historic["count"], 1)
+        self.assertEqual(historic["results"][0]["period_month"], "2026-08-01")
+        self.assertNotIn("project_name", historic["results"][0])
+        self.assertEqual(historic["filter_options"]["departments"], [])
+        self.assertEqual(self.ledger_page(end_month="2026-09", project_name="选品")["count"], 0)
+
+    def test_range_boundaries_and_detail_validation(self):
+        """跨年最多 24 个月。起止月份重复、缺失、倒置或附在单月明细请求时拒绝。"""
+        longest = self.ledger_page("2024-10", end_month="2026-09", department_id=self.department.pk)
+        self.assertEqual(longest["count"], 2)
+        self.assertEqual([r["period_month"] for r in longest["results"]], ["2026-08-01", "2026-09-01"])
+        invalid = ({"end_month":"2026-09"}, {"period_month":"2026-08", "end_month":""},
+                   {"period_month":"2026-09", "end_month":"2026-08"}, {"period_month":"2024-09", "end_month":"2026-09"},
+                   {"period_month":"2026-08", "end_month":["2026-08", "2026-09"]},
+                   {"period_month":["2026-08", "2026-09"], "end_month":"2026-09"},
+                   {"period_month":"2026-08", "end_month":"2026-13"},
+                   {"period_month":"9999-11", "end_month":"9999-12"})
+        for params in invalid:
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(self.report, params).status_code, 400)
+        self.assertEqual(self.client.get(f"{self.report}{self.p.pk}/",
+            {"period_month":"2026-08", "end_month":"2026-09"}).status_code, 400)
+        # 未授权月份字段的岗位仍可打开缺省台账，月范围能力隐藏，不能通过区间推断月份。
+        report = "finance.project_income"
+        reader = create_operator(admin=self.admin, catalog=get_catalog(), username="range_hidden_month",
+            password=PASSWORD, department=self.department, department_ids=(self.department.pk,), menus={report},
+            rights={report:"view"}, read_fields={report:{"project_code"}})
+        self.assertEqual(sign_in(self.client, reader.username).status_code, 200)
+        default = self.client.get(self.report)
+        self.assertEqual(default.status_code, 200)
+        self.assertEqual(default.json()["max_range_months"], 0)
+        self.assertEqual(self.client.get(self.report, {"period_month":"2026-08", "end_month":"2026-09"}).status_code, 403)
+
     def test_split_receipt_tracks_each_debt_at_selected_date_and_preserves_month_end(self):
         """一笔九月到账分核两张跨月应收，每个业务月沿原单返回累计净核销。"""
         august = self.debt("AR-AUG", self.settlement("SET-AUG"), amount="20000")

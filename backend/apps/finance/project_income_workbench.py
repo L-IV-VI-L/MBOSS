@@ -1,13 +1,15 @@
 """项目月收入只读台账。先限定当月项目，再按各来源的实际归属和字段投影。"""
+from datetime import date
 from functools import lru_cache
+from itertools import groupby
 import re
 from django.core.exceptions import ValidationError
-from django.db.models import F, Window
+from django.db.models import F, Value, Window
 from django.db.models.functions import RowNumber
 from django.utils.timezone import localdate
 from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, validate_query
-from apps.pm.models import Project
+from apps.pm.models import Project, ProjectVersion
 from apps.pm.services.close_review import month_versions
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.declarations import Ownership
@@ -38,8 +40,30 @@ def _can_filter(policy, report_field, source_field):
     return True
 
 
-def _filter_projects(policy, rows, query):
-    """按月末快照筛选。来源授权仍按项目当前归属核对，与台账行的投影一致。"""
+MAX_RANGE_MONTHS = 24
+
+
+def _report_months(request, start):
+    """限制一次查询展开的月末快照数；月末版本还需计算下月首日。"""
+    if "end_month" in request.query_params and "period_month" not in request.query_params:
+        raise ValidationError("请选择起始月份。")
+    end = report_month(request, "end_month") if "end_month" in request.query_params else start
+    if start.year < 1000 or end >= date(9999, 12, 1):
+        raise ValidationError("月份超出可用期间。")
+    first = start.year * 12 + start.month - 1
+    last = end.year * 12 + end.month - 1
+    if not 0 <= last - first < MAX_RANGE_MONTHS:
+        raise ValidationError("结束月份须在起始月之后或与其相同，单次最多查询 24 个月。")
+    return [date(index // 12, index % 12 + 1, 1) for index in range(first, last + 1)]
+
+
+def _union(parts):
+    """在计数与分页前保留每一个项目月份；单月无需生成联合查询。"""
+    return parts[0].union(*parts[1:], all=True) if len(parts) > 1 else parts[0]
+
+
+def _filter_projects(policy, allowed_versions, months, query):
+    """各月独立选最新快照，再按同次请求的台账与项目来源授权筛选。"""
     name = query.get("project_name")
     department = query.get("department_id")
     if name is not None:
@@ -57,27 +81,37 @@ def _filter_projects(policy, rows, query):
         raise PolicyDenied("field")
 
     options = {"project_name": can_name, "departments": []}
-    if not can_department and name is None:
-        return rows, options
-    projects = policy.scope("pm.project", "view").filter(Project.objects.all())
-    visible = rows.filter(project_id__in=projects.order_by().values("pk"))
-    if can_department:
-        # 一个部门可能因改名出现多种历史快照；选本月有权看到的最近一条作为下拉标签。
-        choices = visible.annotate(department_row=Window(
-            expression=RowNumber(), partition_by=[F("department_id")],
-            order_by=[F("effective_from_at").desc(), F("pk").desc()],
-        )).filter(department_row=1).order_by("department_name_snapshot", "department_id")
-        options["departments"] = [
-            {"id": pk, "name": label} for pk, label in
-            choices.values_list("department_id", "department_name_snapshot")
-        ]
-    if name is None and department is None:
-        return rows, options
-    if name is not None:
-        visible = visible.filter(project_name_snapshot__icontains=name)
-    if department is not None:
-        visible = visible.filter(department_id=department)
-    return visible, options
+    source_projects = None
+    if can_department or name is not None:
+        source_projects = policy.scope("pm.project", "view").filter(Project.objects.all()).order_by().values("pk")
+    parts, choices = [], []
+    for index, month in enumerate(months):
+        rows = month_versions(month).order_by().filter(pk__in=allowed_versions.order_by().values("pk"))
+        rows = rows.annotate(month_index=Value(index))
+        visible = rows.filter(project_id__in=source_projects) if source_projects is not None else rows
+        if can_department:
+            # 先收集各月该角色能读的部门，用本月最后的名称快照显示候选。
+            latest = visible.annotate(department_row=Window(
+                expression=RowNumber(), partition_by=[F("department_id")],
+                order_by=[F("effective_from_at").desc(), F("pk").desc()],
+            )).filter(department_row=1)
+            choices.append(latest.values_list("month_index", "department_id", "department_name_snapshot"))
+        if name is not None or department is not None:
+            rows = visible
+            if name is not None:
+                rows = rows.filter(project_name_snapshot__icontains=name)
+            if department is not None:
+                rows = rows.filter(department_id=department)
+        parts.append(rows.values_list("month_index", "project_id", "pk"))
+    if choices:
+        # 保留数据库的部门名称排序；同一部门取本人最近可见月份的标签。
+        all_choices = list(_union(choices).order_by("department_name_snapshot", "department_id"))
+        latest_month = {}
+        for index, pk, _ in all_choices:
+            if pk not in latest_month or index > latest_month[pk]:
+                latest_month[pk] = index
+        options["departments"] = [{"id": pk, "name": label} for index, pk, label in all_choices if index == latest_month[pk]]
+    return _union(parts).order_by("month_index", "project_id"), options
 
 
 class IncomeRow:
@@ -243,30 +277,23 @@ class ProjectIncomeLedger(ResourceAPIView):
 
     def get(self, request, pk=None):
         detail = pk is not None
-        if "period_month" in request.query_params:
+        pager = APIPagination()
+        pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "end_month", "as_of",
+                                      "project_name", "department_id")
+        validate_query(request, ("period_month", "as_of") if detail else pager.allowed_query_params)
+        try:
             self.policy.require_query_fields(RESOURCE, "view", ("period_month",))
-        month = report_month(request)
+            can_query_month = True
+        except PolicyDenied as error:
+            if error.reason != "field" or "period_month" in request.query_params or "end_month" in request.query_params:
+                raise
+            can_query_month = False
+        months = _report_months(request, report_month(request))
         # 独立截至日只用于回款余额和来源回查；项目归属、经营和收入仍取所选业务月。
         cutoff = request.query_params.get("as_of")
-        as_of = date_value(cutoff) if cutoff is not None else last_day(month)
+        as_of = date_value(cutoff) if cutoff is not None else None
         if cutoff is not None and as_of.isoformat() != cutoff:
             raise ValidationError("回款截至日格式应为 YYYY-MM-DD。")
-        rows = self.policy.scope(RESOURCE, "view").filter(month_versions(month)).order_by("project_id")
-        if detail:
-            validate_query(request, ("period_month", "as_of"))
-            version = rows.filter(project_id=pk).first()
-            if version is None:
-                raise PolicyDenied()
-            versions = [version]
-        else:
-            pager = APIPagination()
-            pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "as_of",
-                                          "project_name", "department_id")
-            validate_query(request, pager.allowed_query_params)
-            rows, options = _filter_projects(self.policy, rows, request.query_params)
-            versions = pager.paginate_queryset(rows, request)
-        projects = get_project_sources(versions, month, detail=detail)
-        settlements, debts, movements = finance_sources(list(projects), month, as_of, detail=detail)
 
         @lru_cache(maxsize=None)
         def source_states(code, department_id):
@@ -275,6 +302,33 @@ class ProjectIncomeLedger(ResourceAPIView):
             except PolicyDenied:
                 return {}
 
+        scope = self.policy.scope(RESOURCE, "view")
+        if detail:
+            month = months[0]
+            version = scope.filter(month_versions(month)).filter(project_id=pk).first()
+            if version is None:
+                raise PolicyDenied()
+            return Response(self.month_rows([version], month, as_of or last_day(month), source_states, detail=True)[0])
+
+        allowed = scope.filter(ProjectVersion.objects.all())
+        keys, options = _filter_projects(self.policy, allowed, months, request.query_params)
+        page = pager.paginate_queryset(keys, request)
+        versions = allowed.select_related("project").in_bulk({pk for _, _, pk in page})
+        result = []
+        # 同一项目在不同月份可能使用同一版本。每一组均按该业务月取得来源并选择默认截至日。
+        for index, items in groupby(page, key=lambda item: item[0]):
+            month = months[index]
+            rows = [versions[pk] for _, _, pk in items if pk in versions]
+            result.extend(self.month_rows(rows, month, as_of or last_day(month), source_states, detail=False))
+        response = pager.get_paginated_response(result)
+        response.data["filter_options"] = options
+        response.data["max_range_months"] = MAX_RANGE_MONTHS if can_query_month else 0
+        return response
+
+    def month_rows(self, versions, month, as_of, source_states, *, detail):
+        """为一页中的一个业务月读取金额、来源及回款入口。"""
+        projects = get_project_sources(versions, month, detail=detail)
+        settlements, debts, movements = finance_sources(list(projects), month, as_of, detail=detail)
         reports = []
         candidates = []
         for version in versions:
@@ -287,9 +341,4 @@ class ProjectIncomeLedger(ResourceAPIView):
                 candidates.extend(debt for debt in row.debts if money.d(receivable_payload(debt, as_of)["balance"]) > money.ZERO)
         # 历史金额维持所选截至日。入口同时要求单据在该日未清、今天仍有额度且经办人有核销授权。
         eligible_ids = currently_allocatable(candidates, localdate())
-        result = [row.present(detail, eligible_ids) for row in reports]
-        if detail:
-            return Response(result[0])
-        response = pager.get_paginated_response(result)
-        response.data["filter_options"] = options
-        return response
+        return [row.present(detail, eligible_ids) for row in reports]

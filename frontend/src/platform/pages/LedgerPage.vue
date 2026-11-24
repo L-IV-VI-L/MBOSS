@@ -43,10 +43,12 @@ type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:s
 interface Page extends ApiPage<Row> {
   capabilities?:{ can_create:boolean; create_fields:string[] }
   filter_options?:IncomeFilterOptions
+  max_range_months?:number
 }
 type Choice = {value:number;label:string}
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
+const endMonth = ref(''), maxIncomeMonths = ref(0)
 const asOf = ref('')
 const incomeOptions = ref<IncomeFilterOptions>()
 // 输入中的条件只在提交查询后采用，翻页和查原单时沿用已提交的条件。
@@ -88,7 +90,7 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
 const allocationPreview = ref<InstanceType<typeof AllocationPreview>>()
-const pickingProject = ref<number>()
+const pickingProject = ref<{id:number;month:string}>()
 const allocating = computed(() => (isReceivable || isProjectIncome) && action.value === 'allocate')
 const awaitingPreview = computed(() => allocating.value && !allocationPreview.value?.canSubmit)
 const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>()
@@ -120,6 +122,7 @@ watch(() => form.value.unit_code, (unit, previous) => {
   }
 })
 const detail = ref<Row>(), detailOpen = ref(false), detailError = ref(''), detailBusy = ref(false)
+const detailIncomeMonth = ref('')
 const choices = ref<Record<string,Choice[]>>({}), choiceBusy = ref(false)
 const prefillBusy = ref(false), prefillFailed = ref(false), original = ref<File>()
 const activeSpec = computed<RowAction | undefined>(() => actions[action.value])
@@ -132,7 +135,7 @@ const fieldLabel=(key:string)=> (props.resource.menu==='finance.invoice.menu.lis
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
 const projectIncomeLabels:Record<string,string> = {
-  row_number:'序号', department_name:'部门', project_name:'项目名称', project_code:'项目编号', planned_gsv:'规划 GSV',
+  row_number:'序号', period_month:'业务月份', department_name:'部门', project_name:'项目名称', project_code:'项目编号', planned_gsv:'规划 GSV',
   actual_gsv:'实际 GSV', planned_settlement:'规划结款', actual_settlement:'实际结款', penalty_amount:'当月扣罚',
   recognized_income:'确认收入', income_status:'收入状态', received_amount:'已回款（净核销）', remaining_amount:'剩余应收',
   payment_status:'回款情况', source_type:'来源类型', source_id:'来源编号', document_no:'原单号', revision_no:'版本',
@@ -156,7 +159,8 @@ function visibleColumn(key:string) {
     ['received_amount','remaining_amount','payment_status'].some(k=>Object.hasOwn(row,k)))
   return rows.value.some(row=>Object.hasOwn(row,key))
 }
-const columns = computed(() => props.resource.columns.filter(visibleColumn).map(k=>({
+const listedFields = computed(() => isProjectIncome && endMonth.value ? ['period_month', ...props.resource.columns] : props.resource.columns)
+const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
   title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
   align:isProjectIncome && projectIncomeAmounts.has(k) ? 'right' as const : undefined,
 })))
@@ -179,6 +183,14 @@ function rowButtons(row:Row) {
   if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProjectIncome ? '查看依据' : '查看详情',danger:false})
   return buttons
 }
+// 月份来自实际返回的项目行；单月旧响应未提供该字段时沿用单月查询上下文。
+function incomeMonthOf(row:Row) {
+  return typeof row.period_month === 'string' ? row.period_month.slice(0,7) : periodMonth.value
+}
+function ledgerRowKey(row:Row) {
+  if (isProjectIncome && endMonth.value && row.id != null) return incomeMonthOf(row) + ':' + row.id
+  return row.id ?? rows.value.indexOf(row)
+}
 async function selectAction(cmd:string,row:Row) {
   if (cmd==='start_invoice') {
     await router.push({path:'/finance/invoices', query:{settlement_feedback_id:String(row.id),
@@ -194,6 +206,22 @@ async function selectAction(cmd:string,row:Row) {
 }
 let generation = 0, formGeneration = 0, detailGeneration = 0, key = ''
 
+function incomePeriodError() {
+  const start = periodMonth.value, end = endMonth.value
+  if (end && !start) return '请选择所属月份作为区间起点。'
+  for (const value of [start, end]) {
+    if (value && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value) || value < '1000-01' || value > '9999-11')) {
+      return '请选择 1000 年 1 月至 9999 年 11 月之间的月份。'
+    }
+  }
+  if (end && end < start) return '结束月份不能早于所属月份。'
+  const index = (month:string) => Number(month.slice(0,4)) * 12 + Number(month.slice(5))
+  if (end && index(end) - index(start) + 1 > maxIncomeMonths.value) {
+    return '一次最多查询 ' + maxIncomeMonths.value + ' 个月（含首尾月）。'
+  }
+  return ''
+}
+
 async function load(target = page.value, background = false) {
   target = Math.max(1, target)
   const token = ++generation
@@ -201,11 +229,16 @@ async function load(target = page.value, background = false) {
     loading.value = true; error.value = ''; rows.value = []; createAllowed.value = false; total.value = 0
   }
   try {
+    if (isProjectIncome) {
+      const invalidPeriod = incomePeriodError()
+      if (invalidPeriod) { error.value = invalidPeriod; return }
+    }
     const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
     if (pendingOnly.value) query.set('pending_approval','1')
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
     if ((isReceivable || isProjectIncome) && asOf.value) query.set('as_of', asOf.value)
     if (isProjectIncome) {
+      if (endMonth.value) query.set('end_month',endMonth.value)
       if (incomeFilter.value.projectName) query.set('project_name',incomeFilter.value.projectName)
       if (incomeFilter.value.department) query.set('department_id',incomeFilter.value.department)
     }
@@ -213,6 +246,7 @@ async function load(target = page.value, background = false) {
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     if (isProjectIncome) {
+      maxIncomeMonths.value = result.max_range_months ?? 0
       incomeOptions.value = result.filter_options
       const validDepartment = (id:string) => !id || incomeDepartments.value.some(choice => choice.value === id)
       if (!incomeOptions.value?.project_name) incomeDraft.value.projectName = ''
@@ -261,6 +295,7 @@ async function load(target = page.value, background = false) {
       error.value = errorMessage(reason)
       if (isProjectIncome && reason instanceof ApiError && [401,403].includes(reason.status)) {
         incomeOptions.value = undefined
+        maxIncomeMonths.value = 0; endMonth.value = ''
         incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
       }
       allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
@@ -445,8 +480,9 @@ async function loadDetail(url:string) {
   } catch (reason) { if (detailGeneration===token) detailError.value=errorMessage(reason) }
   finally { if (detailGeneration===token) detailBusy.value=false }
 }
-async function showDetail(row:Row, sourceLine?:number, month=periodMonth.value) {
+async function showDetail(row:Row, sourceLine?:number, month=isProjectIncome ? incomeMonthOf(row) : periodMonth.value) {
   financeSource.value=undefined
+  if (isProjectIncome) detailIncomeMonth.value=month
   sourceParent.value = sourceLine === undefined ? undefined : row.id
   const params = new URLSearchParams()
   if ((isReceivable || isProjectIncome) && asOf.value) params.set('as_of', asOf.value)
@@ -458,7 +494,7 @@ async function openFinanceOriginal(row:Row) {
   const resource = originalResource(row)
   if (!resource || !Number.isSafeInteger(detail.value?.id)) return
   const date = row.source_resource === 'finance.receivable' ? row.as_of : ''
-  financeSource.value = {resource,asOf:date,projectId:detail.value!.id,month:periodMonth.value,
+  financeSource.value = {resource,asOf:date,projectId:detail.value!.id,month:detailIncomeMonth.value,
     buttonKey:row.source_resource+':'+row.source_id}
   await loadDetail(resource.api + row.source_id + '/' + (date ? '?' + new URLSearchParams({as_of:date}) : ''))
 }
@@ -540,7 +576,7 @@ function searchIncome(clear = false) {
   incomeFilter.value = {...incomeDraft.value}
   void load(1)
 }
-function changeFilter(event: Event, kind: 'period' | 'asOf') {
+function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
   const value = (event.target as HTMLInputElement).value
   if (isProjectIncome) {
     resetIncomePage()
@@ -551,6 +587,7 @@ function changeFilter(event: Event, kind: 'period' | 'asOf') {
     }
   }
   if (kind === 'period') periodMonth.value = value
+  else if (kind === 'end') endMonth.value = value
   else asOf.value = value
   void load(1)
 }
@@ -585,6 +622,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <label v-if="resource.supportsPeriodFilter">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
+        <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
+          :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
+      </label>
       <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
       <label v-if="isEmployee">任职状态 <select v-model="employmentState" @change="load(1)"><option value="current">在职</option><option value="left">已离职</option></select></label>
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
@@ -602,7 +643,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     </PositionGroups>
     <a-table v-else v-table-scroll="resource.name+'表格'" :columns="tableColumnsWithActions"
       :class="{'room-table':isRoom}" :table-layout="isRoom ? 'auto' : undefined"
-      :data-source="rows" :pagination="false" :row-key="(row:Row) => row.id ?? rows.indexOf(row)" :loading="loading"
+      :data-source="rows" :pagination="false" :row-key="ledgerRowKey" :loading="loading"
       :locale="pendingOnly && !loading && !error ? {emptyText:'当前没有待我审批的报销单'} : undefined"
       :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
@@ -611,13 +652,13 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <span v-if="Object.hasOwn(record,'payment_status')" class="payment-state">{{ display('payment_status',record.payment_status) }}</span>
           <dl><template v-if="Object.hasOwn(record,'received_amount')"><dt>已回款</dt><dd>{{ displayedValue('received_amount',record.received_amount) }}</dd></template>
             <template v-if="Object.hasOwn(record,'remaining_amount')"><dt>剩余应收</dt><dd>{{ displayedValue('remaining_amount',record.remaining_amount) }}</dd></template></dl>
-          <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject=record.id">确认回款</a-button>
+          <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
         <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
   </section>
-  <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject" :month="periodMonth"
+  <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" ok-text="提交" cancel-text="取消"
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">

@@ -25,8 +25,9 @@ from .services.maintenance import version
 from .workbench import _data, _project
 
 
-def report_month(request):
-    value = request.query_params.get("period_month")
+def report_month(request, key="period_month"):
+    """读取指定参数中的业务月，未指定时沿用本月。"""
+    value = request.query_params.get(key)
     if value is None:
         return timezone.localdate().replace(day=1)
     try:
