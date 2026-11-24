@@ -98,6 +98,19 @@ class RoiPlanApiTests(MonthlyRoiFixtures, TestCase):
         replace_authorizations(actor=self.admin, catalog=self.catalog, role_id=operator.roles.get().pk, grants=())
         self.assertEqual(self.client.get(url).status_code, 403)
 
+    def test_two_people_in_same_room_role_receive_one_binding(self):
+        """人员不同、直播间和角色相同，整月绩效核对取同一确认版本。"""
+        from apps.pm.services.operations import record_project_member
+        second = record_project_member(project_id=self.room.project_id, project_room_id=self.room.pk,
+            role_code="HOST", employee_id=self.manager.employee_id, valid_from=fixture.MONTH)
+        self.publish(204)
+        binding = MemberPlan.objects.get()
+        for member in (self.room_member, second):
+            response = self.client.get(f"/api/hr/monthly-roi/{member.pk}/", {"period_month":"2026-11"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["choices"]["plans"], [
+                {"id":binding.pk, "name":self.data["plan_name"], "version":binding.plan_version_id}])
+
     def test_reuse_same_version_for_another_room_role_and_recheck_source_rights(self):
         """复用不复制版本；遗漏试算读权、无对应成员、越期或方案重叠时拒绝。"""
         from apps.pm.services.operations import record_project_member

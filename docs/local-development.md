@@ -8,7 +8,7 @@
 
 其他实例升级时，先备份并核验目标库，检查 `migrate --plan` 后应用迁移，再校验、发布工作台目录并部署同版前端。普通业务账号按岗位配置菜单、动作、数据范围和字段。已有员工的账号绑定由管理员核对后维护。
 
-2026-11-24，5184 使用独立的持久演练库。当前前端固定构建在本机 `E:/MBOSS/.cache/manual-browser-20261120/releases/f99f6db/frontend`，代理到回环端口 8014。原演练配置、历史驾驶舱和会话沿用同一专库。当前构建已验项目月收入台账的月份区间、项目名称和部门组合查询。[跨月收入验收](plans/stability-and-next-iteration.md#rehearsal-income-range-1124) 同库此前已复核四级报销待办、11 月实付和两个项目的费用依据。[项目收入筛选记录](plans/stability-and-next-iteration.md#rehearsal-income-filters-1124) · [演练报销工作台](http://127.0.0.1:5184/finance/reimbursements) · [审批验收](plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付归属记录](plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
+2026-11-24，5184 使用独立持久演练库，前端固定在本机 `E:/MBOSS/.cache/manual-browser-20261120/releases/432f1de/frontend`，代理到回环端口 8014。本版沿用原演练配置与会话，核对了 37 个构建文件和项目详情入口。此前已验跨月收入查询、四级报销待办及实付费用归属。[项目档案](http://127.0.0.1:5184/pm/projects) · [项目团队验收](plans/stability-and-next-iteration.md#project-team-1124) · [跨月收入](plans/stability-and-next-iteration.md#rehearsal-income-range-1124) · [报销审批](plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付归属](plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
 
 ## 已安装版本
 

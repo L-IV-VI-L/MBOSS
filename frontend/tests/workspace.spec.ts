@@ -632,6 +632,8 @@ test('直播间台账在宽屏收拢操作列，在手机同屏显示四列并�
 
   await page.setViewportSize({ width: 320, height: 568 })
   const menu = row.getByRole('button', { name: '操作', exact: true })
+  // 测试房间可能在首屏下方。只滚动页面纵轴，四列和操作仍须同时横向可见。
+  await row.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - window.innerHeight / 2))
   await expect(menu).toBeInViewport({ ratio: 1 })
   await expect(table.getByRole('columnheader')).toHaveCount(4)
   for (const cell of await row.getByRole('cell').all()) await expect(cell).toBeInViewport({ ratio: 1 })

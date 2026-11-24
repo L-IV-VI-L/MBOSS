@@ -9,6 +9,8 @@
 
 接口、权限与操作步骤见[API 规范](api-conventions.md)、[统一权限契约](authorization-contract.md)、[工作台使用指南](platform-user-guide.md#建好项目后怎样配人和绩效)。
 
+版本 `432f1de` 已发布至 5184。项目及绩效专项 16 项、完整 Edge 工作台 35 项通过。已验证空项目建档、人员关联、创建方案、跨角色复用，以及两名同角色员工采用同一版本。5184 已打开原有项目并复核详情和表单。[本轮验收记录](plans/stability-and-next-iteration.md#project-team-1124)
+
 ### 2026-11-24 财务工作台
 
 2026-11-24，5184 的项目月收入台账可按连续月份、项目名称及当月归属部门查询。区间含首尾，最多 24 个月。每个项目每月独立列示，回款截至日留空按各月月末计算，指定日期后所有行按同一天回看。FIN-01 待补收入阶段和回款状态筛选。本轮功能提交 `f99f6db`，隔离 MySQL 专项 51 项、Edge 浏览器 34 项通过。[区间查询与验收](plans/stability-and-next-iteration.md#rehearsal-income-range-1124)
