@@ -319,6 +319,27 @@ class PolicyContext:
             result[field.key] = state
         return MappingProxyType(result)
 
+    def departments_with_access(self, resource, action, *, plain_fields=()):
+        """对 Ownership(department_id=...) 批量求同一动作及明文字段可用的部门，供业务查询作子查询。"""
+        resolved = self._resolve(resource, action)
+        # None 表示 ALL；本人范围不提供部门归属。先在内存求交，每个子查询至多带一个部门 IN。
+        area = _union(area for _, area in resolved.grants)
+        allowed = None if area.all_records else area.departments
+        declared = {field.key: field for field in resolved.spec.fields}
+        for key in plain_fields:
+            field = declared.get(key)
+            if field is None or field.classification == FieldClass.INTERNAL:
+                raise PolicyDenied("field")
+            if field.classification == FieldClass.PUBLIC:
+                continue
+            if allowed == frozenset():
+                return Department.objects.none()
+            plain = _union(area for grant, area in resolved.grants if self._state(grant, field, resource) == "PLAIN")
+            if not plain.all_records:
+                allowed = plain.departments if allowed is None else allowed & plain.departments
+        departments = Department.objects.order_by()
+        return departments if allowed is None else departments.filter(pk__in=allowed)
+
     def project(self, resource, action, record, values, *, plain_loaders=None):
         """明文授权后才调用对应的受控读取器。脱敏可直接使用后端提供的占位值。"""
         states = self.read_fields(resource, action, record)

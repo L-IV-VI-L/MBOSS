@@ -3,12 +3,12 @@
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework.response import Response
 from apps.finance.declaration import AR_CREATE, CASH_CREATE, EXPENSE_CREATE, LINE_KEYS
 from apps.finance.commands import APPROVAL, RULES
-from apps.finance.models import FinancialAction, Receivable, Reimbursement
+from apps.finance.models import FinancialAction, Receivable, Reimbursement, ReimbursementLine
 from apps.finance.services import maintenance, payments
 from apps.finance.services import receivables as ar
 from apps.finance.services.reimbursements import record_reimbursement
@@ -21,10 +21,10 @@ from apps.pm.models import Project
 from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback, with_current_settlement_feedback
 from apps.pm.services.metrics import _digest
 from apps.pm.services.operations import _required_text
-from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.base import AuthorizationAPIView, ResourceAPIView
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import Ownership
-from apps.rbac.services.policy import PolicyDenied
+from apps.rbac.services.policy import PolicyDenied, for_user
 
 
 def _data(request, required, optional=()):
@@ -121,6 +121,11 @@ class FinanceRows(ResourceAPIView):
             if row is None:
                 raise PolicyDenied()
             return Response(self.detail(row))
+        if self.model is Reimbursement and "pending_approval" in request.query_params:
+            if request.query_params["pending_approval"] != "1":
+                raise ValidationError("报销审批筛选参数无效。")
+            rows = _pending_approvals(self.policy, rows)
+            filters = ("pending_approval",)
         if self.model is SettlementFeedback and "current" in request.query_params:
             if request.query_params["current"] != "1":
                 raise ValidationError("到账凭据筛选参数无效。")
@@ -328,9 +333,42 @@ class Reimbursements(FinanceRows):
         return result
 
 
+# 审批提交、待办列表和计数使用同一组明文字段。项目归属只检查明细所需的字段。
+_EXPENSE_LINE_FIELDS = ("lines", *("line_" + key for key in LINE_KEYS))
+_EXPENSE_HEAD_FIELDS = (*EXPENSE_CREATE, "total_amount", "status_code", *_EXPENSE_LINE_FIELDS[1:])
+
+
+def _pending_approvals(policy, rows):
+    """单据所属部门和全部明细的项目部门都须满足当前步骤授权，过滤完成后方可计数或分页。"""
+    code = Reimbursements.resource_code
+    heads = policy.departments_with_access(code, "view", plain_fields=_EXPENSE_HEAD_FIELDS)
+    lines = policy.departments_with_access(code, "view", plain_fields=_EXPENSE_LINE_FIELDS)
+    project_lines = ReimbursementLine.objects.filter(reimbursement_id=OuterRef("pk"), project_id__isnull=False)
+    eligible = Q(pk__in=[])
+    for state, (action, _, _) in APPROVAL.items():
+        departments = policy.departments_with_access(code, action)
+        outside = project_lines.exclude(project__department_id__in=departments)
+        eligible |= Q(status_code=state, department_id__in=departments) & ~Exists(outside)
+    return rows.filter(eligible, department_id__in=heads).filter(~Exists(project_lines.exclude(project__department_id__in=lines)))
+
+
+class PendingApprovalCount(AuthorizationAPIView):
+    """导航仅读当前身份可处理的数量；菜单与实际动作独立，已登录的只读账号可返回零。"""
+
+    def get(self, request):
+        validate_query(request)
+        policy = for_user(request.user)
+        try:
+            count = _pending_approvals(policy, Reimbursement.objects.all()).count()
+        except PolicyDenied as exc:
+            if exc.reason != "module":
+                raise
+            count = 0
+        return Response({"count": count})
+
+
 def _full_expense_access(policy, row, projects, *, action=None):
     """覆盖原行、替换行及其项目，防止部分可见字段被预填空值覆盖。"""
-    line_fields = ["line_" + k for k in LINE_KEYS]
     owners = [row]
     owners.extend(
         Ownership(department_id=dept)
@@ -339,17 +377,13 @@ def _full_expense_access(policy, row, projects, *, action=None):
     try:
         for owner in owners:
             states = policy.read_fields("finance.reimbursement", "view", owner)
-            fields = (
-                (*EXPENSE_CREATE, "total_amount", "status_code", *line_fields)
-                if owner is row
-                else ("lines", *line_fields)
-            )
+            fields = _EXPENSE_HEAD_FIELDS if owner is row else _EXPENSE_LINE_FIELDS
             if any(states[key] != "PLAIN" for key in fields):
                 return False
             if action:
                 policy.require_object("finance.reimbursement", action, owner)
                 if action == "edit":
-                    policy.require_write_fields("finance.reimbursement", action, owner, ("lines", *line_fields))
+                    policy.require_write_fields("finance.reimbursement", action, owner, _EXPENSE_LINE_FIELDS)
     except PolicyDenied:
         return False
     return True

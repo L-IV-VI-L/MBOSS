@@ -131,6 +131,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         environment.update(seed_project_collection(admin, catalog))
         from apps.finance.tests.allocation_browser_data import seed_allocation_preview
         environment.update(seed_allocation_preview(admin, catalog, Project.objects.get(project_code='EDGE-P')))
+        from apps.finance.tests.approval_browser_data import seed_approval_inbox
+        environment.update(seed_approval_inbox(admin, catalog))
         environment.update({
             'PATH': str(node.parent) + os.pathsep + environment.get('PATH', ''),
             'MBOSS_API_TARGET': self.live_server_url,

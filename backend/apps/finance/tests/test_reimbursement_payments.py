@@ -1,6 +1,7 @@
 """工作台终审、分次付款和项目成本闭环；各费用按实际支付月归集。"""
 from datetime import date, datetime
 from decimal import Decimal
+from unittest.mock import patch
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -48,6 +49,38 @@ class ReimbursementPaymentTests(TestCase):
     @staticmethod
     def pay(line, amount, reference, day):
         return dict(approved_line_no=str(line), paid_amount=amount, payment_reference=reference, paid_on=day, expense_category_code="TRAVEL")
+
+    def test_month_end_approval_cost_enters_project_only_on_next_month_payment(self):
+        """8 月终审确定可付金额，项目月结只在 9 月实际支付后采用对应费用。"""
+        project = self.projects[0]
+
+        def close_review(month):
+            response = self.client.get("/api/pm/close-reviews/", {"period_month": month})
+            self.assertEqual(response.status_code, 200)
+            return next(row for row in response.json()["results"] if row["project_name"] == project.name)
+
+        approved_at = datetime.fromisoformat("2026-08-31T23:59:59+08:00")
+        with patch("django.utils.timezone.now", return_value=approved_at):
+            path = self.prepare()
+            approval = FinancialAction.objects.get(action="general_approve")
+            self.assertEqual(approval.created_at, approved_at)
+            self.assertEqual(self.client.get(path).json()["status_code"], "APPROVED")
+            self.assertFalse(ReimbursementPaymentLine.objects.exists())
+            self.assertEqual(close_review("2026-08")["expense_basis"], "")
+
+        paid_at = datetime.fromisoformat("2026-09-01T00:01:00+08:00")
+        with patch("django.utils.timezone.now", return_value=paid_at):
+            self.do(path, "pay_line", "f12-next-month-pay", self.pay(1, "100.00", "BANK-SEP01", "2026-09-01"))
+        payment = ReimbursementPaymentLine.objects.select_related("expense_input").get()
+        self.assertEqual((payment.approval_id, payment.line_no, payment.paid_on),
+                         (approval.pk, 1, date(2026, 9, 1)))
+        expense = payment.expense_input
+        self.assertEqual((expense.project_id, expense.period_month, expense.amount),
+                         (project.pk, date(2026, 9, 1), Decimal("100.00")))
+        self.assertEqual(close_review("2026-08")["expense_basis"], "")
+        september = close_review("2026-09")
+        self.assertEqual(september["management_expense_ids"], str(expense.pk))
+        self.assertIn("100.00 付款 BANK-SEP01（2026-09-01），终审第 2 轮", september["expense_basis"])
 
     def test_partial_payments_and_classification(self):
         path=self.prepare()

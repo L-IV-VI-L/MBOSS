@@ -7,6 +7,7 @@ import { logout, session } from './session'
 import UiIcon from '../shared/UiIcon.vue'
 import WorkspaceNav from './WorkspaceNav.vue'
 import { systemLinks, visibleSystems } from './resourceMenus'
+import { approvalInbox, approvalSummary, canReadReimbursements, clearApprovalCount, refreshApprovalCount } from './reimbursementApprovals'
 
 const route = useRoute()
 const router = useRouter()
@@ -36,6 +37,13 @@ const accountButton = ref<HTMLButtonElement>()
 const desktopSide = ref<HTMLElement>()
 const main = ref<HTMLElement>()
 const displayName = computed(() => session.user?.display_name || session.user?.username || '')
+let approvalTimer: number | undefined
+
+// 登录、路由切换、窗口重新获得焦点和撤权都会通过公共会话重新读取身份。
+watch([() => session.user, canReadReimbursements], () => {
+  clearApprovalCount()
+  if (canReadReimbursements.value) void refreshApprovalCount()
+}, {immediate:true})
 
 function toggleCompact() {
   savedCompact.value = !compact.value
@@ -97,11 +105,17 @@ watch(() => route.path, () => {
   if (drawerOpen.value || (compact.value && desktopSide.value?.contains(document.activeElement))) finishNavigation()
 })
 onMounted(() => {
+  // 另一岗位完成签审后，停留在当前可见页面的经办人也能收到下一环节提醒。
+  approvalTimer = window.setInterval(() => {
+    if (document.visibilityState === 'visible' && canReadReimbursements.value) void refreshApprovalCount()
+  }, 30000)
   breakpoint.addEventListener('change', breakpointChanged)
   railBreakpoint.addEventListener('change', railChanged)
   document.addEventListener('pointerdown', dismissAccount)
 })
 onUnmounted(() => {
+  window.clearInterval(approvalTimer)
+  clearApprovalCount()
   breakpoint.removeEventListener('change', breakpointChanged)
   railBreakpoint.removeEventListener('change', railChanged)
   document.removeEventListener('pointerdown', dismissAccount)
@@ -132,6 +146,11 @@ onUnmounted(() => {
             <strong aria-current="page">{{ route.meta.title }}</strong>
           </div>
         </div>
+        <router-link v-if="canReadReimbursements && approvalSummary?.count" class="approval-reminder"
+          :to="approvalInbox" :aria-label="'报销待办 ' + approvalSummary.count"
+          :aria-current-value="route.query.pending_approval === '1' ? 'page' : 'false'">
+          报销待办 <span>{{ approvalSummary.count }}</span>
+        </router-link>
         <div ref="account" class="account-bar" @focusout="dismissAccount" @keydown.esc="accountEscape">
           <button ref="accountButton" type="button" class="account-trigger" aria-label="账号菜单"
             :aria-expanded="accountOpen" :aria-controls="accountOpen ? 'account-actions' : undefined"
@@ -153,3 +172,14 @@ onUnmounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+.approval-reminder {
+  margin-inline-start: auto; flex-shrink: 0; min-height: 44px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; font-weight: 600; color: var(--primary); white-space: nowrap;
+}
+.approval-reminder:hover { text-decoration: underline; }
+.approval-reminder span {
+  padding: 1px 6px; border-radius: 5px; background: var(--primary-soft); font-variant-numeric: tabular-nums;
+}
+</style>

@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from '../api'
 import { session } from '../session'
+import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
 import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
@@ -48,6 +49,8 @@ const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
 const isInvoice = props.resource.menu === 'finance.invoice.menu.list'
+const isReimbursement = props.resource.menu === reimbursementMenu
+const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
@@ -175,12 +178,15 @@ async function selectAction(cmd:string,row:Row) {
 }
 let generation = 0, formGeneration = 0, detailGeneration = 0, key = ''
 
-async function load(target = page.value) {
+async function load(target = page.value, background = false) {
   target = Math.max(1, target)
   const token = ++generation
-  loading.value = true; error.value = ''; rows.value = []; createAllowed.value = false; total.value = 0
+  if (!background) {
+    loading.value = true; error.value = ''; rows.value = []; createAllowed.value = false; total.value = 0
+  }
   try {
     const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
+    if (pendingOnly.value) query.set('pending_approval','1')
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
     if ((isReceivable || isProjectIncome) && asOf.value) query.set('as_of', asOf.value)
     if (isEmployee && employmentState.value!=='current') query.set('employment_state',employmentState.value)
@@ -214,9 +220,14 @@ async function load(target = page.value) {
         periodMonth.value = month.slice(0, 7)
       }
     }
+    error.value = ''
     total.value = isPosition ? rows.value.length : result.count; page.value = target
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
-  } catch (reason) { if (token === generation) { error.value = errorMessage(reason); allowed.value = [] } }
+  } catch (reason) {
+    if (token === generation) {
+      error.value = errorMessage(reason); allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
+    }
+  }
   finally { if (token === generation) loading.value = false }
 }
 
@@ -363,10 +374,16 @@ async function submit() {
     } else {
       await request(url, 'POST', data, props.resource.system === 'pm' ? key : undefined)
     }
-    close(); message.success('已保存'); await load(isProjectIncome ? page.value : 1)
+    close(); message.success('已保存')
+    if (isReimbursement) void refreshApprovalCount()
+    await load(isProjectIncome ? page.value : 1)
     if (isPosition && Number.isSafeInteger(data.department_id)) positionGroups.value?.expand(data.department_id)
   } catch (reason) {
     formError.value=errorMessage(reason)
+    if (isReimbursement && reason instanceof ApiError && [403,409].includes(reason.status)) {
+      void refreshApprovalCount()
+      void load(1)
+    }
     if (allocationPreview.value && reason instanceof ApiError && [400,403,409].includes(reason.status)) allocationPreview.value.refresh()
   } finally { saving.value=false }
 }
@@ -448,6 +465,29 @@ function refreshOnFocus() {
   if (detailOpen.value) { ++detailGeneration;detailOpen.value=false;detail.value=undefined }
   void load()
 }
+function refreshList() {
+  if (isReimbursement) void refreshApprovalCount()
+  void load()
+}
+watch(pendingOnly, () => {
+  if (route.path !== props.resource.path) return
+  ++detailGeneration
+  detailOpen.value = false
+  detail.value = undefined
+  close()
+  void load(1)
+})
+// 两张单可能同时交出、交入。即使数量相同，也按本次授权重新读取当前页，保留正在填写的意见。
+watch(approvalSummary, summary => {
+  if (!pendingOnly.value || !summary) return
+  if (!summary.count) {
+    ++generation
+    rows.value = []; total.value = 0; page.value = 1; loading.value = false; error.value = ''
+  } else if (!loading.value) {
+    const lastPage = Math.ceil(summary.count / 20)
+    void load(Math.min(page.value, lastPage), true)
+  }
+})
 function changeFilter(event: Event, kind: 'period' | 'asOf') {
   const value = (event.target as HTMLInputElement).value
   if (isProjectIncome) {
@@ -487,19 +527,23 @@ onMounted(()=>{
 onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration; window.removeEventListener('focus',refreshOnFocus) })
 </script>
 <template>
-  <div class="page-heading"><h1>{{ resource.name }}</h1><a-button v-if="canCreate" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
+  <div class="page-heading"><h1>{{ resource.name }}</h1><a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
-  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
-    <div class="ledger-filters"><label v-if="resource.supportsPeriodFilter">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
+    <div class="ledger-filters">
+      <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
+      <label v-if="resource.supportsPeriodFilter">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
       <label v-if="isEmployee">任职状态 <select v-model="employmentState" @change="load(1)"><option value="current">在职</option><option value="left">已离职</option></select></label>
-      <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="load()">刷新</a-button></div></div>
+      <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>
     <a-table v-else v-table-scroll="resource.name+'表格'" :columns="tableColumnsWithActions"
       :class="{'room-table':isRoom}" :table-layout="isRoom ? 'auto' : undefined"
-      :data-source="rows" :pagination="false" :row-key="(row:Row) => row.id ?? rows.indexOf(row)" :loading="loading" :scroll="{x:isRoom ? '100%' : 'max-content'}">
+      :data-source="rows" :pagination="false" :row-key="(row:Row) => row.id ?? rows.indexOf(row)" :loading="loading"
+      :locale="pendingOnly && !loading && !error ? {emptyText:'当前没有待我审批的报销单'} : undefined"
+      :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
         <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
@@ -510,7 +554,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </div>
         <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
-    </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
+    </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
   </section>
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject" :month="periodMonth"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
