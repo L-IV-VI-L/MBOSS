@@ -3,14 +3,16 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import UiIcon from '../shared/UiIcon.vue'
-import { systemLinks, visibleSystems } from './resourceMenus'
+import { systemGroups, visibleSystems } from './resourceMenus'
 
 const props = defineProps<{ compact: boolean; mobile: boolean; currentSystem?: string }>()
 const emit = defineEmits<{ toggleSize: []; dismiss: []; navigate: [] }>()
 const route = useRoute()
 const router = useRouter()
-const groups = computed(() => visibleSystems().map(area => ({ ...area, links: systemLinks(area.key) })))
-const openGroup = ref(props.currentSystem ?? '')
+const groups = computed(() => visibleSystems().map(area => ({ ...area, sections: systemGroups(area.key) })))
+// 概览正文已经展示所有分组，侧栏留给系统切换；进入具体业务页才展开对应系统。
+const isOverview = () => groups.value.some(group => group.path === route.path)
+const openGroup = ref(isOverview() ? '' : props.currentSystem ?? '')
 const flyout = ref('')
 const flyoutTop = ref(76)
 const navigation = ref<HTMLElement>()
@@ -42,11 +44,11 @@ function toggleGroup(key: string) {
   }
 }
 function handleOutside(event: PointerEvent) {
-  const group = groupButton(flyout.value)?.parentElement
+  const group = groupButton(flyout.value)?.closest('.nav-group')
   if (group && event.target instanceof Node && !group.contains(event.target)) closeFlyout()
 }
 function leaveGroup(event: FocusEvent) {
-  const group = groupButton(flyout.value)?.parentElement
+  const group = groupButton(flyout.value)?.closest('.nav-group')
   if (group && event.relatedTarget instanceof Node && !group.contains(event.relatedTarget)) closeFlyout()
 }
 function escapeFlyout(event: KeyboardEvent) {
@@ -69,7 +71,8 @@ function choose(event: MouseEvent, path: string) {
 watch(() => [route.path, props.currentSystem], () => {
   closeFlyout()
   // 站内路由会等待后端重验。慢请求返回时，保留用户在等待期间刚刚打开或收起的分组。
-  if (props.currentSystem && requestedPath !== route.path) openGroup.value = props.currentSystem
+  if (isOverview()) openGroup.value = ''
+  else if (props.currentSystem && requestedPath !== route.path) openGroup.value = props.currentSystem
   requestedPath = ''
 })
 const stopObserving = router.afterEach((to, _from, failure) => {
@@ -107,19 +110,21 @@ onUnmounted(() => {
     </router-link>
     <div v-if="groups.length" class="nav-divider"></div>
     <div v-for="group in groups" :key="group.key" class="nav-group">
-      <button type="button" class="nav-entry group-trigger" :class="{ 'is-area': currentSystem === group.key }"
-        :data-system="group.key" :aria-label="group.name" :title="compact ? group.name : undefined"
-        :aria-expanded="shown === group.key" :aria-controls="shown === group.key ? 'nav-' + group.key : undefined"
-        @click="toggleGroup(group.key)">
-        <UiIcon :name="group.icon" /><span v-if="!compact" class="group-name">{{ group.name }}</span>
-        <UiIcon v-if="!compact" name="chevron" class="disclosure-chevron" />
-      </button>
-      <ul v-if="shown === group.key" :id="'nav-' + group.key" :aria-label="group.name" class="nav-children"
+      <div class="system-trigger">
+        <router-link v-if="!compact" :to="group.path" class="nav-entry system-entry" :class="{ 'is-current': currentSystem === group.key }"
+          @click="choose($event, group.path)"><UiIcon :name="group.icon" />{{ group.name }}</router-link>
+        <button type="button" class="nav-entry group-trigger" :class="{ 'is-area': currentSystem === group.key }"
+          :data-system="group.key" :aria-label="group.name" :title="compact ? group.name : group.name+'功能菜单'"
+          :aria-expanded="shown === group.key" :aria-controls="shown === group.key ? 'nav-' + group.key : undefined" @click="toggleGroup(group.key)">
+          <UiIcon v-if="compact" :name="group.icon" /><UiIcon v-else name="chevron" class="disclosure-chevron" />
+        </button>
+      </div>
+      <ul v-if="shown === group.key" :id="'nav-' + group.key" :aria-label="group.name+'功能'" class="nav-children"
         :class="{ 'nav-flyout': compact }" :style="compact ? { top: flyoutTop + 'px' } : undefined">
-        <li><router-link :to="group.path" class="sub-entry" :class="{ 'is-current': route.path === group.path }"
-          @click="choose($event, group.path)">{{ group.name }}概览</router-link></li>
-        <li v-for="entry in group.links" :key="entry.path">
-          <router-link :to="entry.path" class="sub-entry"
+        <li v-if="compact"><router-link :to="group.path" class="sub-entry" @click="choose($event, group.path)">{{ group.name }}概览</router-link></li>
+        <li v-for="section in group.sections" :key="section.name">
+          <span class="nav-section">{{ section.name }}</span>
+          <router-link v-for="entry in section.links" :key="entry.path" :to="entry.path" class="sub-entry"
             :class="{ 'is-current': route.path === entry.path || route.path.startsWith(entry.path + '/') }"
             @click="choose($event, entry.path)">{{ entry.name }}</router-link>
         </li>
@@ -133,3 +138,11 @@ onUnmounted(() => {
     </button>
   </div>
 </template>
+
+<style scoped>
+.system-trigger {display:flex;align-items:center;gap:4px}
+.system-entry {flex:1}
+.system-entry + .group-trigger {width:36px;justify-content:center;padding:0}
+.nav-section {display:block;font-weight:600;font-size:12px;padding:12px 10px 4px;color:var(--muted)}
+@media(max-width:760px){.system-entry + .group-trigger {width:44px}}
+</style>

@@ -103,6 +103,26 @@ test('普通账号强制改密、路由拒绝和后端拒绝', async ({ page }) 
   await expect(page.getByText('暂无可用业务入口。开通后将在这里显示。')).toBeVisible()
 })
 
+test('系统名称直达分组首页，移动端可直接选择业务入口', async ({page}) => {
+  await login(page)
+  const main = page.getByRole('main')
+  for (const [system,group,entry,path] of [
+    ['项目管理','项目与团队','项目档案','/pm/projects'],
+    ['人力资源','组织与人员','员工花名册','/hr/employees'],
+    ['财务管理','应收与回款','回款记录','/finance/receipts'],
+  ]) {
+    await mainNav(page).getByRole('link',{name:system,exact:true}).click()
+    const item = main.getByRole('region',{name:group}).getByRole('link',{name:entry,exact:true})
+    await expect(item).toHaveAttribute('href',path)
+    await item.click()
+    await expect(page).toHaveURL(new RegExp(path+'$'))
+  }
+  await page.setViewportSize({width:375,height:760})
+  await page.goto('/pm')
+  await main.getByRole('region',{name:'排班与实播'}).getByRole('link',{name:'排班',exact:true}).click()
+  await expect(page).toHaveURL(/\/pm\/shifts$/)
+})
+
 test('桌面分组可键盘开合，折叠侧栏仍能直达业务页', async ({ page }) => {
   await login(page)
   const nav = mainNav(page)
@@ -536,7 +556,7 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
   await login(page)
   await expect(page.getByRole('heading',{name:'我的系统'})).toBeVisible()
   for (const name of ['人力资源','项目管理','财务管理','平台设置']) {
-    await openEntry(page, name, name + '概览')
+    await mainNav(page).getByRole('link',{name,exact:true}).click()
     await expect(page.getByRole('heading',{name,level:1,exact:true})).toBeVisible()
   }
   await openEntry(page, '人力资源', '工资结果')
@@ -593,6 +613,8 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
     await expect(reader.getByRole('button',{name:'新建部门'})).toHaveCount(0)
     await expect(nav.getByRole('link', { name: '工资结果', exact: true })).toHaveCount(0)
     for (const name of ['项目管理','财务管理','平台设置']) await expect(nav.getByRole('button',{name,exact:true})).toHaveCount(0)
+    await reader.goto('/pm/project-performance')
+    await expect(reader).toHaveURL(/\/$/)
     await reader.goto('/finance/receivables')
     await expect(reader).toHaveURL(/\/$/)
     expect((await reader.request.get('/api/finance/receivables/')).status()).toBe(403)

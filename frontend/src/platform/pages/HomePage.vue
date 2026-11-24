@@ -4,7 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { errorMessage, request } from '../api'
 import { session } from '../session'
 import UiIcon from '../../shared/UiIcon.vue'
-import { systemLinks, visibleSystems } from '../resourceMenus'
+import { systemGroups, systemLinks, visibleSystems } from '../resourceMenus'
 const health = ref('正在检查…'), error = ref('')
 const entries = computed(visibleSystems)
 onMounted(async () => {
@@ -20,7 +20,7 @@ onMounted(async () => {
       <div v-if="entries.length" class="quick-grid">
         <router-link v-for="entry in entries" :key="entry.key" :to="entry.path" class="quick-card">
           <span class="quick-icon" :class="entry.icon"><UiIcon :name="entry.icon" /></span>
-          <div><h3>{{ entry.name }}</h3><p>{{ systemLinks(entry.key).slice(0, 3).map(link => link.name).join(' · ') }}</p></div><UiIcon name="arrow" />
+          <div><h3>{{ entry.name }}</h3><p>{{ entry.key==='platform' ? systemLinks(entry.key).slice(0,3).map(link=>link.name).join(' · ') : systemGroups(entry.key).map(group=>group.name).join(' · ') }}</p></div><UiIcon name="arrow" />
         </router-link>
       </div><div v-else class="panel business-empty">暂无可用业务入口。开通后将在这里显示。</div>
     </section>

@@ -10,11 +10,13 @@ import ProjectPayReview from './ProjectPayReview.vue'
 import { useRouter } from 'vue-router'
 import { session } from './session'
 
-const props = defineProps<{ projectId:number }>()
+const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]}>()
 type Row = Record<string, any>
 type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]}
 const router = useRouter()
+const tab = ref(props.initialTab)
+const chosenMemberId = ref<number>()
 const payMember=ref<Row>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
@@ -88,6 +90,12 @@ function schemeLines(raw:unknown):string[]{
 const canBind = computed(() => !!detail.value?.plan_fields.length && canSee('hr.roi_plan'))
 function bindable(row:Row) { return canBind.value && rooms.value.some(r=>r.value===row.project_room_id)
   && Object.hasOwn(roiPlanRoles,row.role_code) }
+const configurable = computed(() => team.value.filter(row => payEligible(row) || bindable(row)))
+const chosenMember = computed(() => configurable.value.find(row => row.id === chosenMemberId.value))
+function configure(row:Row) {
+  chosenMemberId.value = row.id
+  tab.value = 'plans'
+}
 const titles = {member:'关联人员', reuse:'绑定已有方案', new:'创建并绑定 ROI 方案',paidReuse:'绑定已有计薪方案'}
 const newFields = ['plan_name','payout_mode','sample_gsv','sample_spend','expected_roi']
 const savingDisabled = computed(() => saving.value || choosing.value || !form.value.valid_from ||
@@ -169,10 +177,16 @@ async function save() {
       <template #action><a-button size="small" @click="refresh">重试</a-button></template>
     </a-alert>
     <template v-else-if="detail">
+      <h2 class="project-title">{{ detail.project.name ?? '项目详情' }}</h2>
+      <a-tabs v-model:active-key="tab" class="project-tabs">
+      <a-tab-pane key="overview" tab="项目概况">
       <h3>项目信息</h3>
       <dl class="project-info"><template v-for="key in headerKeys" :key="key">
-        <dt>{{ headerLabels[key] }}</dt><dd>{{ display(key,detail.project[key]) }}</dd>
-      </template><template v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></template></dl>
+        <div v-if="key!=='name'"><dt>{{ headerLabels[key] }}</dt><dd>{{ display(key,detail.project[key]) }}</dd></div>
+      </template><div v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></div></dl>
+      <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code)" @click="navigate(code)">{{ text }}</a-button></template></div>
+      </a-tab-pane>
+      <a-tab-pane key="people" tab="项目人员">
       <div class="team-heading"><h3>项目人员</h3>
         <a-button v-if="canAdd" type="primary" @click="open('member')">关联人员</a-button>
       </div>
@@ -185,14 +199,31 @@ async function save() {
           <div v-for="plan in paidFor(row)" :key="'pay'+plan.id">计薪方案 · {{ plan.plan_name }}（{{ period(plan) }}）
             <a-button v-if="plan.month_fields?.length" size="small" @click="payReview={member:row,plan}">核对月度绩效</a-button></div>
         </div>
-        <div v-if="payEligible(row)" class="team-actions"><a-button size="small" @click="payMember=row">配置角色绩效</a-button>
-          <a-button size="small" @click="open('paidReuse',row)">绑定已有计薪方案</a-button></div>
-        <div v-if="bindable(row)" class="team-actions">
-          <a-button size="small" @click="open('reuse',row)">绑定已有方案</a-button>
-          <a-button size="small" @click="open('new',row)">创建并绑定 ROI 方案</a-button>
-        </div>
+        <a-button v-if="payEligible(row) || bindable(row)" @click="configure(row)">设置绩效</a-button>
       </li></ul>
-      <h3>角色绩效方案</h3>
+      </a-tab-pane>
+      <a-tab-pane key="plans" tab="绩效方案">
+      <div v-if="configurable.length" class="plan-editor">
+        <h3>配置角色绩效</h3>
+        <label for="scheme-role">人员与角色</label>
+        <select id="scheme-role" v-model="chosenMemberId">
+          <option :value="undefined" disabled>请选择人员与角色</option>
+          <option v-for="row in configurable" :key="row.id" :value="row.id">{{ row.employee_name ?? '员工' }} · {{ roleNames[row.role_code] }} · {{ row.project_room_id===null ? '全项目' : roomLabel(row.project_room_id) }} · {{ period(row) }}</option>
+        </select>
+          <div v-if="chosenMember ? payEligible(chosenMember) : configurable.some(payEligible)" class="plan-kind"><strong>角色计薪</strong><div class="team-actions">
+            <a-button type="primary" :disabled="!chosenMember" @click="payMember=chosenMember">创建绩效方案</a-button>
+            <a-button :disabled="!chosenMember" @click="open('paidReuse',chosenMember)">绑定已有计薪方案</a-button>
+          </div></div>
+          <div v-if="chosenMember ? bindable(chosenMember) : configurable.some(bindable)" class="plan-kind"><strong>整月 ROI 核对</strong><div class="team-actions">
+            <a-button :disabled="!chosenMember" @click="open('new',chosenMember)">创建并绑定 ROI 方案</a-button>
+            <a-button :disabled="!chosenMember" @click="open('reuse',chosenMember)">绑定已有 ROI 方案</a-button>
+          </div></div>
+      </div>
+      <div v-else-if="canAdd && (detail.paid_fields.length || detail.plan_fields.length)" class="plan-editor">
+        <p>当前没有可配置绩效的角色。请先在项目人员中关联管理岗位或直播间岗位。</p>
+        <div><a-button @click="tab='people'">前往项目人员</a-button></div>
+      </div>
+      <h3>已绑定方案</h3>
       <p v-if="!detail.plans.length && !detail.paid_plans.length">暂无可见的角色绩效方案。</p>
       <ul v-else class="team-list"><li v-for="row in detail.plans" :key="row.id">
         <div><strong>{{ row.plan_name ?? '方案' }}</strong><span v-if="row.plan_version_id"> · 版本 #{{ row.plan_version_id }}</span>
@@ -204,7 +235,8 @@ async function save() {
         <div>{{ p.project_room_id===null ? '全项目' : roomLabel(p.project_room_id) }} · {{ period(p) }} · 版本 #{{ p.plan_version_id }}</div>
         <div v-if="p.expected!=null">确认样例金额 {{ p.expected }} 元</div>
         <details v-if="schemeLines(p.scheme).length"><summary>查看计薪规则</summary><p v-for="line in schemeLines(p.scheme)" :key="line">{{ line }}</p></details></div></li></ul>
-      <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code)" @click="navigate(code)">{{ text }}</a-button></template></div>
+      </a-tab-pane>
+      </a-tabs>
     </template>
   </a-drawer>
   <a-modal :open="!!mode" :title="mode ? titles[mode] : ''" ok-text="保存" cancel-text="取消" :closable="!saving"
@@ -226,7 +258,7 @@ async function save() {
           <template v-if="mode==='reuse' || mode==='paidReuse'">
             <a-form-item label="已发布方案" html-for="team-plan" required><a-select id="team-plan" v-model:value="form.source_id"
               :options="choices" show-search option-filter-prop="label" :disabled="saving || choosing" /></a-form-item>
-            <p v-if="!choosing && !formError && !choices.length">暂无可复用的方案，可返回人员行创建方案。</p>
+            <p v-if="!choosing && !formError && !choices.length">暂无可复用的方案，可返回绩效方案页创建。</p>
           </template>
           <template v-else><LedgerField v-for="key in newFields" :key="key" v-model="form[key]" :field="key"
             :input-id="'team-'+key" :label="labels[key]" :disabled="saving" required /></template>
@@ -245,7 +277,13 @@ async function save() {
 </template>
 <style scoped>
 h3 {margin:0;font-size:1rem}
-.project-info {display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:12px 0 24px}
+.project-info {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0 24px}
+.project-title {margin:0;font-size:20px;overflow-wrap:anywhere}
+.project-info dt {font-size:13px;margin-bottom:4px}
+.plan-editor {display:grid;gap:12px;margin-bottom:24px;padding:16px;background:var(--canvas);border-radius:8px}
+.plan-editor select {max-width:100%;min-width:0;min-height:36px;border:1px solid var(--control-border,#a6b2c3);border-radius:8px;background:var(--surface);padding:6px 8px;font:inherit}
+.plan-kind {display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
+@media(max-width:580px){.project-info{grid-template-columns:repeat(2,minmax(0,1fr))}.project-tabs :deep(.ant-tabs-tab + .ant-tabs-tab){margin-left:16px}.team-actions :deep(button){min-height:44px}}
 .project-info dt,.team-list li div div {color:var(--muted)}
 .project-info dd {margin:0;overflow-wrap:anywhere}
 .team-heading,.team-list li,.team-actions {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}

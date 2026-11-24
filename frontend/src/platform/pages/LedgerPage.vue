@@ -37,7 +37,8 @@ const vTableScroll:ObjectDirective<HTMLElement,string>={
   updated:(element,binding)=>labelScrollRegion(element,binding.value),
 }
 
-const props = defineProps<{ resource:Resource }>()
+import { canAccessProjectPerformance, projectPerformancePath } from '../resourceMenus'
+const props = defineProps<{ resource:Resource; choosePerformance?:boolean }>()
 const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
@@ -78,6 +79,11 @@ const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
 const isMember = props.resource.menu === 'pm.member.menu.manage'
 const teamProject = ref<number>()
+const projectTab = ref<'overview' | 'people' | 'plans'>('overview')
+function openProject(id:number, tab:'overview'|'people'|'plans') {
+  projectTab.value = tab
+  teamProject.value = id
+}
 const shiftProject = ref<number>()
 const openingStep = ref(1)
 const commissionKinds = ['commission_rate','commission_amount','commission_note']
@@ -141,6 +147,7 @@ const fields = computed(() => action.value === 'create' ? props.resource.fields.
 const openingProject = computed(() => isProject && action.value==='create')
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
   key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : fields.value)
+const openingHeadings:Record<string,string> = {name:'基础信息',leader_id:'项目人员',starts_on:'周期与考核',base_service_fee:'收费约定'}
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
@@ -187,6 +194,7 @@ const title = computed(() => action.value === 'create' ? props.resource.createLa
 const objectLabel = (row:Row) => row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
 function rowButtons(row:Row) {
   if (!Number.isSafeInteger(row.id)) return []
+  if (props.choosePerformance) return [{key:'project_plans',label:'查看绩效方案',danger:false}]
   const buttons = (row.actions as string[] ?? []).flatMap(key => {
     if (key === 'start_invoice' && !session.menus.some(m=>m.code==='finance.invoice.menu.list')) return []
     const label = actions[key]?.label ?? commandNames[key]
@@ -204,7 +212,8 @@ function ledgerRowKey(row:Row) {
   return row.id ?? rows.value.indexOf(row)
 }
 async function selectAction(cmd:string,row:Row) {
-  if (isProject && cmd==='detail') { teamProject.value=row.id; return }
+  if (props.choosePerformance && cmd==='project_plans') { openProject(row.id,'plans'); return }
+  if (isProject && cmd==='detail') { openProject(row.id,'overview'); return }
   if (cmd==='start_invoice') {
     await router.push({path:'/finance/invoices', query:{settlement_feedback_id:String(row.id),
       project_id:String(row.project_id), period_month:String(row.business_period_month).slice(0,7)}})
@@ -480,7 +489,8 @@ async function submit() {
       if(!original.value) { formError.value='请选择实际发票原件。'; return }
       await uploadInvoiceOriginal(props.resource.api+current.value!.id+'/original/',original.value)
     } else if (isProject && action.value==='create') {
-      teamProject.value = await createProject(data,key)
+      const id = await createProject(data,key)
+      if (id !== undefined) openProject(id,'overview')
     } else {
       await request(url, 'POST', data, props.resource.system === 'pm' ? key : undefined)
     }
@@ -659,7 +669,9 @@ onMounted(()=>{
 onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration; window.removeEventListener('focus',refreshOnFocus) })
 </script>
 <template>
-  <div class="page-heading"><h1>{{ resource.name }}</h1><a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
+  <div class="page-heading"><div><h1>{{ choosePerformance ? '项目绩效方案' : resource.name }}</h1><p v-if="choosePerformance">选择项目，查看、创建或绑定角色绩效方案。</p></div>
+    <router-link v-if="resource.menu==='hr.project_plan.menu.manage' && canAccessProjectPerformance()" class="text-link" :to="projectPerformancePath">按项目配置方案</router-link>
+    <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
@@ -691,6 +703,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
+        <div v-else-if="isProject && !choosePerformance && column.key==='name' && Number.isSafeInteger(record.id)" class="project-cell">
+          <button type="button" class="project-name" @click="openProject(record.id,'overview')">{{ displayedValue('name',record.name) }}</button>
+          <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="canAccessProjectPerformance()" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
+        </div>
         <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
           <span v-if="Object.hasOwn(record,'payment_status')" class="payment-state">{{ display('payment_status',record.payment_status) }}</span>
           <dl><template v-if="Object.hasOwn(record,'received_amount')"><dt>已回款</dt><dd>{{ displayedValue('received_amount',record.received_amount) }}</dd></template>
@@ -722,7 +738,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
         <p v-if="openingStep===2">保存后可关联直播间人员并排班，角色绩效方案可后补。 <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
       </template>
-      <div class="form-grid"><template v-for="field in visibleFields" :key="field">
+      <div class="form-grid" :class="{'opening-fields':openingProject}"><template v-for="field in visibleFields" :key="field">
+        <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
         <AttendanceAssignment v-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
@@ -749,7 +766,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-form>
   </a-modal>
-  <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" @close="teamProject=undefined" />
+  <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @close="teamProject=undefined" />
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
     <a-button v-if="financeSource" type="link" @click="returnToProjectIncome">返回项目月收入依据</a-button>
@@ -813,4 +830,14 @@ details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .compact-ledger .room-table :deep(.ant-table-cell) {padding-inline:clamp(4px,1.25vw,12px)}
 .compact-ledger .room-table .ledger-cell {display:inline}
 :deep(.ant-table-content:focus-visible) {outline:2px solid var(--primary);outline-offset:-2px}
+.opening-group {grid-column:1/-1;font-size:15px;margin:4px 0 0;padding-top:12px;border-top:1px solid var(--line)}
+.opening-group:first-child {padding:0;border:0}
+.opening-fields {gap:12px 16px}
+.opening-fields :deep(.ant-form-item) {margin-bottom:0}
+.project-cell {min-width:9rem;display:grid;gap:2px}
+.project-cell button {border:0;background:transparent;color:var(--primary);cursor:pointer;text-align:start;padding:4px 0;font:inherit}
+.project-cell button:hover {text-decoration:underline}
+.project-cell .project-name {font-weight:600;color:var(--ink)}
+.project-cell div {display:flex;gap:16px}
+@media(max-width:760px){.project-cell button {min-height:44px}}
 </style>
