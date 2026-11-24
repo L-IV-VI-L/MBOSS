@@ -1,9 +1,13 @@
 """项目月收入只读台账。先限定当月项目，再按各来源的实际归属和字段投影。"""
 from functools import lru_cache
+import re
 from django.core.exceptions import ValidationError
+from django.db.models import F, Window
+from django.db.models.functions import RowNumber
 from django.utils.timezone import localdate
 from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, validate_query
+from apps.pm.models import Project
 from apps.pm.services.close_review import month_versions
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.declarations import Ownership
@@ -20,6 +24,60 @@ from .services.reconciliation import last_day
 
 def plain(states, *fields):
     return all(states.get(field) == "PLAIN" for field in fields)
+
+
+def _can_filter(policy, report_field, source_field):
+    """筛选需要台账及来源字段在各自完整授权范围内均为明文。"""
+    try:
+        policy.require_query_fields(RESOURCE, "view", (report_field,))
+        policy.require_query_fields("pm.project", "view", (source_field,))
+    except PolicyDenied as error:
+        if error.reason not in {"action", "field", "module"}:
+            raise
+        return False
+    return True
+
+
+def _filter_projects(policy, rows, query):
+    """按月末快照筛选。来源授权仍按项目当前归属核对，与台账行的投影一致。"""
+    name = query.get("project_name")
+    department = query.get("department_id")
+    if name is not None:
+        name = name.strip()
+        if not 1 <= len(name) <= 128:
+            raise ValidationError("项目名称应为 1 至 128 个字符。")
+    if department is not None:
+        if not re.fullmatch(r"[1-9][0-9]{0,18}", department) or int(department) >= 2**63:
+            raise ValidationError("请选择有效的部门。")
+        department = int(department)
+
+    can_name = _can_filter(policy, "project_name", "name")
+    can_department = _can_filter(policy, "department_name", "department_id")
+    if (name is not None and not can_name) or (department is not None and not can_department):
+        raise PolicyDenied("field")
+
+    options = {"project_name": can_name, "departments": []}
+    if not can_department and name is None:
+        return rows, options
+    projects = policy.scope("pm.project", "view").filter(Project.objects.all())
+    visible = rows.filter(project_id__in=projects.order_by().values("pk"))
+    if can_department:
+        # 一个部门可能因改名出现多种历史快照；选本月有权看到的最近一条作为下拉标签。
+        choices = visible.annotate(department_row=Window(
+            expression=RowNumber(), partition_by=[F("department_id")],
+            order_by=[F("effective_from_at").desc(), F("pk").desc()],
+        )).filter(department_row=1).order_by("department_name_snapshot", "department_id")
+        options["departments"] = [
+            {"id": pk, "name": label} for pk, label in
+            choices.values_list("department_id", "department_name_snapshot")
+        ]
+    if name is None and department is None:
+        return rows, options
+    if name is not None:
+        visible = visible.filter(project_name_snapshot__icontains=name)
+    if department is not None:
+        visible = visible.filter(department_id=department)
+    return visible, options
 
 
 class IncomeRow:
@@ -202,7 +260,10 @@ class ProjectIncomeLedger(ResourceAPIView):
             versions = [version]
         else:
             pager = APIPagination()
-            pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "as_of")
+            pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "as_of",
+                                          "project_name", "department_id")
+            validate_query(request, pager.allowed_query_params)
+            rows, options = _filter_projects(self.policy, rows, request.query_params)
             versions = pager.paginate_queryset(rows, request)
         projects = get_project_sources(versions, month, detail=detail)
         settlements, debts, movements = finance_sources(list(projects), month, as_of, detail=detail)
@@ -227,4 +288,8 @@ class ProjectIncomeLedger(ResourceAPIView):
         # 历史金额维持所选截至日。入口同时要求单据在该日未清、今天仍有额度且经办人有核销授权。
         eligible_ids = currently_allocatable(candidates, localdate())
         result = [row.present(detail, eligible_ids) for row in reports]
-        return Response(result[0]) if detail else pager.get_paginated_response(result)
+        if detail:
+            return Response(result[0])
+        response = pager.get_paginated_response(result)
+        response.data["filter_options"] = options
+        return response

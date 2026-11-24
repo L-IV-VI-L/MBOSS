@@ -12,7 +12,7 @@ from apps.finance.services.receivables import allocate_receivable, reverse_recei
 from apps.finance.tests import test_workbench
 from apps.finance.tests.test_receivables import ReceivableFixtures
 from apps.pm.finance_input_models import SettlementFeedback
-from apps.pm.models import MonthlyMetric, ProjectVersion
+from apps.pm.models import MonthlyMetric, Project, ProjectVersion
 from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
 from apps.rbac.services.registry import get_catalog
 
@@ -62,6 +62,108 @@ class ProjectIncomeLedgerTests(TestCase):
         debt = Receivable.objects.get(receivable_no=number)
         self.post(f"{self.url}{debt.pk}/confirm/", {})
         return debt
+
+    def ledger_page(self, month="2026-08", **query):
+        response = self.client.get(self.report, {"period_month": month, **query})
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def filter_reader(self, name, report_fields, project_fields):
+        """按当前部门独立赋予台账与来源字段，覆盖筛选所需的两个授权入口。"""
+        report = "finance.project_income"
+        viewer = create_operator(admin=self.admin, catalog=get_catalog(), username=name, password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,), rights={report:"view", "pm.project":"view"},
+            menus={report}, read_fields={report:{"period_month", *report_fields}, "pm.project":set(project_fields)})
+        self.assertEqual(sign_in(self.client, viewer.username).status_code, 200)
+
+    def test_name_and_department_filters_intersect_before_pagination(self):
+        """跨部门存在同名项目。先筛选再分页，两页均可取回命中项目。"""
+        self.projects[1].versions.update(project_name_snapshot="同名 Aster 店")
+        matches = []
+        for seq in (3, 4):
+            project = Project.objects.create(client=self.p.client, department=self.department,
+                project_code=f"F01-{seq}", code_month=self.p.code_month, sequence_no=seq,
+                name=f"Aster 直播间 {seq}", starts_on=self.p.starts_on,
+                create_request_key=f"f01-project-{seq}", create_request_fingerprint="c"*64)
+            self.add_version(project, self.department, 8, 1)
+            matches.append(project.pk)
+        ordinary = self.ledger_page()
+        self.assertEqual(ordinary["count"], 4)
+        self.assertTrue(ordinary["filter_options"]["project_name"])
+        self.assertCountEqual(ordinary["filter_options"]["departments"],
+            [{"id": dept.pk, "name": dept.name} for dept in (self.department, self.other)])
+        self.assertEqual(self.ledger_page(project_name="ster")["count"], 3)
+        self.assertEqual(self.ledger_page(department_id=self.department.pk)["count"], 3)
+        query = {"department_id": self.department.pk, "project_name": "  stER  ", "page_size": 1}
+        for page, pk in enumerate(matches, 1):
+            result = self.ledger_page(page=page, **query)
+            self.assertEqual(result["count"], 2)
+            self.assertEqual([row["id"] for row in result["results"]], [pk])
+            self.assertEqual(result["filter_options"], ordinary["filter_options"])
+
+    def test_filters_follow_month_end_names_and_departments(self):
+        """九月转部并更名，八月名称与归属仍取八月快照，详情保留原月份。"""
+        self.p.versions.update(project_name_snapshot="八月选品", department_name_snapshot="八月业务部")
+        self.p.name = "九月选品"
+        self.p.department = self.other
+        self.p.save(update_fields=["name", "department"])
+        self.add_version(self.p, self.other, 9, 2)
+        old = {"project_name":"八月", "department_id":self.department.pk}
+        new = {"project_name":"九月", "department_id":self.other.pk}
+        august = self.ledger_page(**old)
+        self.assertEqual([row["id"] for row in august["results"]], [self.p.pk])
+        self.assertIn({"id":self.department.pk, "name":"八月业务部"}, august["filter_options"]["departments"])
+        self.assertEqual(self.detail()["project_name"], "八月选品")
+        self.assertEqual(self.ledger_page(**new)["count"], 0)
+        self.assertEqual(self.ledger_page("2026-09", **old)["count"], 0)
+        september = self.ledger_page("2026-09", **new)
+        self.assertEqual([row["id"] for row in september["results"]], [self.p.pk])
+        self.assertEqual(september["filter_options"]["departments"], [{"id":self.other.pk, "name":self.other.name}])
+
+    def test_filters_and_options_respect_source_department_after_transfer(self):
+        self.filter_reader("filter_transfer", {"project_name", "department_name"}, {"name", "department_id"})
+        home = {"id":self.department.pk, "name":self.department.name}
+        self.assertEqual(self.ledger_page()["filter_options"]["departments"], [home])
+        foreign = self.ledger_page(department_id=self.other.pk)
+        unknown = self.ledger_page(department_id=999999)
+        for result in (foreign, unknown):
+            self.assertEqual(result["count"], 0)
+            self.assertEqual(result["results"], [])
+            self.assertEqual(result["filter_options"]["departments"], [home])
+        self.p.department = self.other
+        self.p.save(update_fields=["department"])
+        self.add_version(self.p, self.other, 9, 2)
+        # 历史月份可见本部门项目行，但失去当前项目来源权限后，两种条件都不能命中该行。
+        historic = self.ledger_page()
+        self.assertEqual(historic["count"], 1)
+        self.assertNotIn("project_name", historic["results"][0])
+        self.assertEqual(historic["filter_options"]["departments"], [])
+        self.assertEqual(self.ledger_page(project_name=self.p.name)["count"], 0)
+        self.assertEqual(self.ledger_page(department_id=self.department.pk)["count"], 0)
+
+    def test_hidden_report_or_source_fields_cannot_be_queried(self):
+        # 第一岗只能读部门，第二岗只能读项目名；另一资源即使有明文也不补足隐藏字段。
+        for user, report_fields, source_fields, denied_key, denied_value in (
+            ("hide_report_name", {"department_name"}, {"department_id", "name"}, "project_name", self.p.name),
+            ("hide_source_department", {"project_name", "department_name"}, {"name"}, "department_id", self.department.pk),
+        ):
+            with self.subTest(user=user):
+                self.filter_reader(user, report_fields, source_fields)
+                choices = self.ledger_page()["filter_options"]
+                self.assertEqual(choices["project_name"], denied_key != "project_name")
+                self.assertEqual(bool(choices["departments"]), denied_key != "department_id")
+                response = self.client.get(self.report, {"period_month":"2026-08", denied_key:denied_value})
+                self.assertEqual(response.status_code, 403)
+
+    def test_filter_query_shape_is_validated_on_list_and_detail(self):
+        for values in ({"department_id":0}, {"department_id":"01"}, {"department_id":str(2**63)},
+                       {"project_name":" "}, {"project_name":"x"*129}, {"project_name":["one", "two"]}):
+            with self.subTest(values=values):
+                self.assertEqual(self.client.get(self.report, {"period_month":"2026-08", **values}).status_code, 400)
+        for values in ({"project_name":"项目"}, {"department_id":self.department.pk}):
+            with self.subTest(values=values):
+                response = self.client.get(f"{self.report}{self.p.pk}/", {"period_month":"2026-08", **values})
+                self.assertEqual(response.status_code, 400)
 
     def test_split_receipt_tracks_each_debt_at_selected_date_and_preserves_month_end(self):
         """一笔九月到账分核两张跨月应收，每个业务月沿原单返回累计净核销。"""

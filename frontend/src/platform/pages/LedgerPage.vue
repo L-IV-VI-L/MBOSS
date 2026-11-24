@@ -39,11 +39,27 @@ const vTableScroll:ObjectDirective<HTMLElement,string>={
 const props = defineProps<{ resource:Resource }>()
 const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
-interface Page extends ApiPage<Row> { capabilities?:{ can_create:boolean; create_fields:string[] } }
+type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
+interface Page extends ApiPage<Row> {
+  capabilities?:{ can_create:boolean; create_fields:string[] }
+  filter_options?:IncomeFilterOptions
+}
 type Choice = {value:number;label:string}
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
 const asOf = ref('')
+const incomeOptions = ref<IncomeFilterOptions>()
+// 输入中的条件只在提交查询后采用，翻页和查原单时沿用已提交的条件。
+const emptyIncomeFilter = {projectName:'', department:''}
+const incomeDraft = ref({...emptyIncomeFilter}), incomeFilter = ref({...emptyIncomeFilter})
+const hasIncomeFilter = computed(() => !!(incomeFilter.value.projectName || incomeFilter.value.department
+  || incomeDraft.value.projectName || incomeDraft.value.department))
+const incomeDepartments = computed(() => {
+  const choices = incomeOptions.value?.departments ?? []
+  const names = new Map<string, number>()
+  for (const dept of choices) names.set(dept.name, (names.get(dept.name) ?? 0) + 1)
+  return choices.map(dept => ({value:String(dept.id), label:names.get(dept.name)! > 1 ? dept.name+'（#'+dept.id+'）' : dept.name}))
+})
 const employmentState = ref('current')
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const actions = catalog[props.resource.menu] ?? {}
@@ -189,9 +205,26 @@ async function load(target = page.value, background = false) {
     if (pendingOnly.value) query.set('pending_approval','1')
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
     if ((isReceivable || isProjectIncome) && asOf.value) query.set('as_of', asOf.value)
+    if (isProjectIncome) {
+      if (incomeFilter.value.projectName) query.set('project_name',incomeFilter.value.projectName)
+      if (incomeFilter.value.department) query.set('department_id',incomeFilter.value.department)
+    }
     if (isEmployee && employmentState.value!=='current') query.set('employment_state',employmentState.value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
+    if (isProjectIncome) {
+      incomeOptions.value = result.filter_options
+      const validDepartment = (id:string) => !id || incomeDepartments.value.some(choice => choice.value === id)
+      if (!incomeOptions.value?.project_name) incomeDraft.value.projectName = ''
+      if (!validDepartment(incomeDraft.value.department)) incomeDraft.value.department = ''
+      if ((incomeFilter.value.projectName && !incomeOptions.value?.project_name) || !validDepartment(incomeFilter.value.department)) {
+        // 权限或月末项目变化后，避免将更大范围的数据误作原条件的结果。
+        incomeFilter.value = {...emptyIncomeFilter}
+        page.value = 1; rows.value = []; total.value = 0
+        error.value = '原筛选条件已不可用，请重新查询或刷新。'
+        return
+      }
+    }
     if (isPosition) {
       // 按完整岗位目录分组，跨服务端分页的同一部门只出现一次。
       const positions = await allPages<Row>(props.resource.api, result)
@@ -225,7 +258,12 @@ async function load(target = page.value, background = false) {
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
   } catch (reason) {
     if (token === generation) {
-      error.value = errorMessage(reason); allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
+      error.value = errorMessage(reason)
+      if (isProjectIncome && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        incomeOptions.value = undefined
+        incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
+      }
+      allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
     }
   }
   finally { if (token === generation) loading.value = false }
@@ -488,15 +526,29 @@ watch(approvalSummary, summary => {
     void load(Math.min(page.value, lastPage), true)
   }
 })
+function resetIncomePage() {
+  // 查询条件改变后撤下上一次的原单与待选应收，忽略迟到的详情响应。
+  page.value = 1
+  pickingProject.value = undefined
+  ++detailGeneration
+  detailOpen.value = false; detail.value = undefined; financeSource.value = undefined
+}
+function searchIncome(clear = false) {
+  resetIncomePage()
+  if (clear) incomeDraft.value = {...emptyIncomeFilter}
+  incomeDraft.value.projectName = incomeDraft.value.projectName.trim()
+  incomeFilter.value = {...incomeDraft.value}
+  void load(1)
+}
 function changeFilter(event: Event, kind: 'period' | 'asOf') {
   const value = (event.target as HTMLInputElement).value
   if (isProjectIncome) {
-    // 查询条件改变后撤下上次截止日的依据及待选单据，忽略迟到的详情响应。
-    pickingProject.value = undefined
-    ++detailGeneration
-    detailOpen.value = false
-    detail.value = undefined
-    financeSource.value = undefined
+    resetIncomePage()
+    if (kind === 'period') {
+      // 部门候选取自业务月的项目归属，切月后重新取得服务端允许查询的部门。
+      incomeOptions.value = undefined
+      incomeDraft.value.department = ''; incomeFilter.value.department = ''
+    }
   }
   if (kind === 'period') periodMonth.value = value
   else asOf.value = value
@@ -536,6 +588,15 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
       <label v-if="isEmployee">任职状态 <select v-model="employmentState" @change="load(1)"><option value="current">在职</option><option value="left">已离职</option></select></label>
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
+    <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
+      aria-label="项目收入筛选" @submit.prevent="searchIncome()">
+      <label v-if="incomeOptions?.project_name">项目名称 <input v-model="incomeDraft.projectName" type="search" maxlength="128" placeholder="输入全部或部分名称"></label>
+      <label v-if="incomeDepartments.length">所属部门 <select v-model="incomeDraft.department">
+        <option value="">全部部门</option><option v-for="dept in incomeDepartments" :key="dept.value" :value="dept.value">{{ dept.label }}</option>
+      </select></label>
+      <a-button html-type="submit">查询</a-button>
+      <a-button :disabled="!hasIncomeFilter" @click="searchIncome(true)">清除筛选</a-button>
+    </form>
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>
@@ -647,6 +708,9 @@ details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .ledger-filters {display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%}
 .ledger-filters label {display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%}
 .ledger-filters :is(input,select) {border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:inherit;background:var(--surface);font:inherit;max-width:100%}
+.income-search {padding:0 16px 12px}
+.income-search select {max-inline-size:min(100%,20rem)}
+.compact-ledger .income-search {padding-inline:12px}
 .compact-ledger .table-toolbar {flex-wrap:wrap;padding:12px;gap:8px 14px}
 .compact-ledger .ledger-filters :is(input,select,button) {min-height:40px}
 .compact-ledger .ledger-cell {display:inline-block;max-inline-size:min(65vw,25rem);overflow-wrap:anywhere;vertical-align:middle}
