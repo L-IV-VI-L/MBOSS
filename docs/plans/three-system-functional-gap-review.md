@@ -15,7 +15,7 @@
 
 ## 本地开发进展（11 月 21 日至 24 日）
 
-上表保留 11 月 21 日的 5184 原始盘点。11 月 24 日四轮共复核 8 项。FIN-02 从「未见实现」更新为「已实现」，FIN-04、06、07、11 从「部分实现」更新为「已实现」。其中 3 项部分实现，FIN-01 已按单月验证项目名称及部门组合查询，FIN-05 待超期发票现场办理，FIN-12 已验同月付款与归属，待 12 月现场核对自然跨月付款。其他 72 项沿用原判定。当前合计 9 项已实现、32 项部分实现、39 项未见实现。[项目收入筛选](stability-and-next-iteration.md#rehearsal-income-filters-1124) · [收入与开票验收](stability-and-next-iteration.md#rehearsal-income-invoices-1124) · [回款验收](stability-and-next-iteration.md#rehearsal-receipts-1124) · [报销审批](stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付归属](stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
+上表保留 11 月 21 日的 5184 原始盘点。11 月 24 日五轮共复核 8 项。FIN-02 从「未见实现」更新为「已实现」，FIN-04、06、07、11 从「部分实现」更新为「已实现」。其中 3 项部分实现，FIN-01 已验证按月份区间、项目名称和当月归属部门组合查询，FIN-05 待超期发票现场办理，FIN-12 已验同月付款与归属，待 12 月现场核对自然跨月付款。其他 72 项沿用原判定。当前合计 9 项已实现、32 项部分实现、39 项未见实现。[跨月收入](stability-and-next-iteration.md#rehearsal-income-range-1124) · [单月筛选](stability-and-next-iteration.md#rehearsal-income-filters-1124) · [收入与开票验收](stability-and-next-iteration.md#rehearsal-income-invoices-1124) · [回款验收](stability-and-next-iteration.md#rehearsal-receipts-1124) · [报销审批](stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付归属](stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
 
 11 月 21 日后续迭代补上了两项原先预置的前提。**HR-09** 已可在本地工作台按员工任职和月份登记应出勤、补录实际数及确认计薪出勤；按出勤折算的月标准 1,000 元在 18/20 天时试算为 900 元。**HR-10、HR-14** 新增整月 ROI 指标方案的试算、发布及项目直播间角色绑定；同房间角色的成员按有效期匹配。通用佣金方案、净利润或排名计提、单人例外及管理岗跨项目绑定仍待分别核对。[本轮样本](stability-and-next-iteration.md#hr-formal-sources)
 
@@ -24,7 +24,7 @@
 | PM-07、PM-26、HR-10 | 运营可登记实播与个人归因，HR 能按实际参与范围核对整月 ROI。跨房间、漏段、缺消耗及来源更正有独立用例。 | 班次的全天汇总；双主播各类业绩指标；完整绩效方案的配置路径。 |
 | HR-09、HR-14、HR-16、HR-19、HR-21、HR-22 | HR 可以登记和更正计薪出勤，按项目直播间角色绑定 ROI 指标方案，再办理应发、反馈税额和确认实发。工资保留出勤及绩效版本。 | 结合原图继续核对其他计提方案、薪资构成、更正和个人综合收入查询。 |
 | PM-17、PM-20、PM-22、FIN-14 | 两项目按实际时长分摊 1,200 元人员成本。首项目取确认结算、人工和管理费后利润 560 元，保留来源版本。 | 拓展到公司人工占比及经营报表，复核其他项目成本构成。 |
-| FIN-01 | 选定业务月后，可按项目名称和月末归属部门组合查找收入行，保留回款截至日。[现场记录](stability-and-next-iteration.md#rehearsal-income-filters-1124) | 月份区间、收入阶段和回款状态筛选待补。 |
+| FIN-01 | 支持含首尾月的 1 至 24 个月区间。每个项目每月一行，可按各行月份查看原单及余额。[跨月验收](stability-and-next-iteration.md#rehearsal-income-range-1124) | 收入阶段和回款状态筛选待补。 |
 | FIN-02 | 11 月 24 日在 5184 普通账号核对项目月收入台账，从目标、实绩、扣罚和结算核到应收及到账原单。跨月核销后能回看原月末余额。[现场记录](stability-and-next-iteration.md#rehearsal-income-invoices-1124) | 本轮已整项通过。 |
 | FIN-04 | 11 月 24 日在 5184 从已确认结算发起开票，核对实际结款参考额、票面差异理由及跨月金额。按 F-01，收入计入确认结算业务月，净开票按开票日统计。[现场记录](stability-and-next-iteration.md#rehearsal-income-invoices-1124) | 已按确认口径整项通过。 |
 | FIN-06、FIN-07 | 可按生效日预览核销，按截至日查看项目应收和净回款。 | 5184 普通经办与只读账号已通过本项复验。[5184 回款验收记录](stability-and-next-iteration.md#rehearsal-receipts-1124) |
@@ -580,6 +580,8 @@
 本模块依据见 [财务设计与 F-01 至 F-06](../system-planning/16-财务数据库表与字段设计.md) · [正式应收与逐笔核销](../system-planning/14-财务应收字段字典.md) · [项目字段字典](../system-planning/11-项目管理数据库详细字段字典.md)。
 
 #### FIN-01 按条件查询项目收入 · 未见实现
+
+- **11 月 24 日跨月复验**　已在 5184 按月核对项目收入、多页结果、月末余额和统一截至日余额，整项为「部分实现」。[跨月验收](stability-and-next-iteration.md#rehearsal-income-range-1124)
 
 - **11 月 24 日复验**　5184 已从「未见实现」更新为「部分实现」。业务月内可按名称和部门查项目，已验空结果、清除、截至日和窄屏查询。[现场记录](stability-and-next-iteration.md#rehearsal-income-filters-1124)
 

@@ -3,7 +3,9 @@
 最后更新：2026-11-24（北京时间）
 当前版本：0.1.0
 
-2026-11-24，FIN-01 已在 5184 验收单个业务月按项目名称和部门查询。九月项目从月末到十月底的已回款由 1,800 元增至 2,300 元，筛选后可查回原结算单。月份区间、收入阶段和回款状态筛选待补。本轮功能提交 `60153cf`，隔离 MySQL 专项 25 项、Edge 浏览器 33 项通过。[查询与验收](plans/stability-and-next-iteration.md#rehearsal-income-filters-1124)
+2026-11-24，5184 的项目月收入台账可按连续月份、项目名称及当月归属部门查询。区间含首尾，最多 24 个月。每个项目每月独立列示，回款截至日留空按各月月末计算，指定日期后所有行按同一天回看。FIN-01 待补收入阶段和回款状态筛选。本轮功能提交 `f99f6db`，隔离 MySQL 专项 51 项、Edge 浏览器 34 项通过。[区间查询与验收](plans/stability-and-next-iteration.md#rehearsal-income-range-1124)
+
+2026-11-24，FIN-01 已在 5184 验收单个业务月按项目名称和部门查询。九月项目从月末到十月底的已回款由 1,800 元增至 2,300 元，筛选后可查回原结算单。此次为单月查询验收。本轮功能提交 `60153cf`，隔离 MySQL 专项 25 项、Edge 浏览器 33 项通过。[查询与验收](plans/stability-and-next-iteration.md#rehearsal-income-filters-1124)
 
 2026-11-24，FIN-11 报销待办已在 5184 通过退回、重提和四级交接。FIN-12 同一张 100 元报销单有两行、三笔实付，11 月 24 日按付款归属 A 项目 60 元、B 项目 30 元、公司承担 10 元。原请求重送后金额一致，可从项目月结查回第二轮终审原行及凭据。跨月已有隔离用例，12 月现场付款待验。功能提交 `ece44d4`。隔离 MySQL 后端全量 873 项、财务专项 21 项、Edge 32 项通过。[审批现场记录](plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [付款与成本依据](plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
 
