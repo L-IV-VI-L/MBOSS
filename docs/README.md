@@ -5,6 +5,7 @@
 ## 现行规范与状态
 
 - [开发进度](development-progress.md)维护当前范围、任务状态、验收结果和下一步。
+- [三系统功能需求与开发进展](requirements-progress/README.md)按系统列出 80 项原图需求、实现形式、当前进度和验收要点，另附[项目进展总览](requirements-progress/总览.md)。
 - [本地开发说明](local-development.md)维护本机环境、运行入口、开发库和初始账号状态。
 - [开发基线](development-baseline.md)和[项目目录约定](project-layout.md)分别说明技术版本和目录归属。
 - [统一权限契约 v1](authorization-contract.md)、[API 规范](api-conventions.md)和[统一 UI 设计规范 v1](ui-design-spec.md)分别维护权限、接口和界面规则。
