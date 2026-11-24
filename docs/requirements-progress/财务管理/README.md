@@ -1,12 +1,12 @@
 # 财务管理系统 · 功能需求与开发进展
 
-5 个模块，21 项原图需求。11 月 24 日在 5184 分三轮复核 FIN-02、04、05、06、07、11、12，共 7 项。5 项整项通过，FIN-05 超期发票、FIN-12 自然跨月付款仍为「部分实现」。其余 14 项沿用 11 月 21 日盘点，当前为 6 项已实现、5 项部分实现、10 项未见实现。[收入与开票](../../plans/stability-and-next-iteration.md#rehearsal-income-invoices-1124) · [回款](../../plans/stability-and-next-iteration.md#rehearsal-receipts-1124) · [审批](../../plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付](../../plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124) · [返回总览](../总览.md)
+5 个模块，21 项原图需求。11 月 24 日在 5184 分四轮复核 FIN-01、02、04、05、06、07、11、12，共 8 项。5 项整项通过，FIN-01 项目收入筛选、FIN-05 超期发票、FIN-12 自然跨月付款仍为「部分实现」。其余 13 项沿用 11 月 21 日盘点，当前为 6 项已实现、6 项部分实现、9 项未见实现。[项目收入筛选](../../plans/stability-and-next-iteration.md#rehearsal-income-filters-1124) · [收入与开票](../../plans/stability-and-next-iteration.md#rehearsal-income-invoices-1124) · [回款](../../plans/stability-and-next-iteration.md#rehearsal-receipts-1124) · [审批](../../plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付](../../plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124) · [返回总览](../总览.md)
 
 ## 收入管理（7 项）
 
 | 编号与功能 | 功能要求 | 已开发的形式与进度 | 实现与验收要点 |
 | --- | --- | --- | --- |
-| FIN-01 按条件查询项目收入 | 按月份区间、项目、部门、收入阶段和回款状态组合筛选。 | **未见实现**。5184 可按截止日查应收。本地已有按业务月查项目的台账，组合筛选待补。 | 分开计算对账、开票、核销状态。待确认“已回款”是否包含部分核销，再用同部门多个项目验证交叉筛选。 |
+| FIN-01 按条件查询项目收入 | 按月份区间、项目、部门、收入阶段和回款状态组合筛选。 | **部分实现**。已支持在单个业务月按项目名称的全部或部分文字、当月归属部门组合查询。回款截至日可单独调整。 | 5184 已查回九月项目并核对两期余额。待补月份区间、收入阶段和回款状态筛选，其中部分核销的筛选归类待确认。[验收记录](../../plans/stability-and-next-iteration.md#rehearsal-income-filters-1124) |
 | FIN-02 项目月收入台账 | 逐项目展示部门、编号、规划与实际 GSV 和结款、当月扣罚、收入状态和回款情况。 | **已实现**。5184 普通只读账号按业务月核对列表及采用的来源，能查回结算、应收和到账原单。 | 九月实际结款 7,100 元、确认收入 6,800 元、已回款 1,800 元、剩余 5,000 元。十月补收后回看九月底，金额一致。[现场记录](../../plans/stability-and-next-iteration.md#rehearsal-income-invoices-1124) |
 | FIN-03 获取项目开票依据 | 取得项目编号、基础费、佣金率、GSV、扣罚、千川费用、本月收入及收入和回款状态。 | **部分实现**。开票可关联项目并带出客户及购方。本地新增关联确认结算、回查原单。 | 在开票依据中展示同项目同月采用的有效版本。逐项追到项目或财务原单，另确认项目千川费用与报销投流是否同笔。 |
 | FIN-04 按结算开票及调额 | 按 F-01 以确认结算的业务月计收入，发票独立登记。首次开票金额与结算参考额有差异时须写明理由。 | **已实现**。5184 经办人从确认结算发起开票，核对参考额、实际票面和首次调额理由，并查回来源。 | 十月确认收入 1,000 元、实际结款 1,250 元，十一月开票 1,060 元。分别按业务月、开票日核对。[现场记录](../../plans/stability-and-next-iteration.md#rehearsal-income-invoices-1124) |

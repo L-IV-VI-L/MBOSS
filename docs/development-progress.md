@@ -3,6 +3,8 @@
 最后更新：2026-11-24（北京时间）
 当前版本：0.1.0
 
+2026-11-24，FIN-01 已在 5184 验收单个业务月按项目名称和部门查询。九月项目从月末到十月底的已回款由 1,800 元增至 2,300 元，筛选后可查回原结算单。月份区间、收入阶段和回款状态筛选待补。本轮功能提交 `60153cf`，隔离 MySQL 专项 25 项、Edge 浏览器 33 项通过。[查询与验收](plans/stability-and-next-iteration.md#rehearsal-income-filters-1124)
+
 2026-11-24，FIN-11 报销待办已在 5184 通过退回、重提和四级交接。FIN-12 同一张 100 元报销单有两行、三笔实付，11 月 24 日按付款归属 A 项目 60 元、B 项目 30 元、公司承担 10 元。原请求重送后金额一致，可从项目月结查回第二轮终审原行及凭据。跨月已有隔离用例，12 月现场付款待验。功能提交 `ece44d4`。隔离 MySQL 后端全量 873 项、财务专项 21 项、Edge 32 项通过。[审批现场记录](plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [付款与成本依据](plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
 
 2026-11-24，5184 使用普通财务账号和只读账号复核项目月收入、跨月开票及期限内更正。9 月确认收入 6,800 元的样本可逐项追到原单。另一项目从 10 月结算登记 11 月发票，10 月收入保持 1,000 元，11 月净开票为 1,060 元。FIN-05 的第 30 天截止及超期办理已在隔离环境复验，5184 自然到期仍待现场核对。[项目月收入及开票验收记录](plans/stability-and-next-iteration.md#rehearsal-income-invoices-1124)
