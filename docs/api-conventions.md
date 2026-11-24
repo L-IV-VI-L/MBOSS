@@ -4,9 +4,13 @@
 
 ## 响应与兼容性
 
-项目建档 `POST /api/pm/projects/` 可省略 `leader_id`、`host_ids`。沿用 204 空响应；拥有新项目读取权时，响应头 `Location` 提供可直接打开的项目详情。重复提交使用相同的 Idempotency-Key。
+项目建档 `POST /api/pm/projects/` 使用同一次提交保存主档、名单、条款和本月目标。新请求必填 `leader_id` 和 1–5 个 `host_ids`，已有项目可继续读取。允许填写 `ends_on`、`opening_status`（ONGOING / ENDED）、`assessment_note`。佣金在 `commission_rate`、`commission_amount`、`commission_note` 中选择一项。成功返回 204，有读取权时返回 Location，重复提交沿用同一 Idempotency-Key。
 
-`GET /api/pm/projects/{id}/` 返回 `project`、`rooms`、`members`、`plans` 和当前项目的 `member_fields`、`plan_fields`。项目名单的 `project_room_id` 为空，直播间人员引用项目房间绑定。姓名、房间名、方案分别按来源资源投影。调用方须容忍未获授权的字段缺省。
+`GET /api/pm/projects/{id}/` 按字段授权返回建档目标、条款、房间、人员、ROI 方案和计薪方案。成员新增 `POST /api/pm/members/` 须选 `project_id` 或 `project_room_id` 之一。前三种管理角色用项目，实际执行角色用项目直播间。详情的 `paid_fields`、`member_fields`、`plan_fields` 仅表示当前目标上的可写字段。
+
+`POST /api/hr/project-plans/trial/` 接收 member_id、scheme，列出所需输入，另传 sample 返回金额。正式提交至 `POST /api/hr/project-plans/`，附名称、有效期、样例及预期金额，复算相符后返回 204。已有同角色方案通过 `/{绑定编号}/bind/` 复用同一版本。
+
+`POST /api/hr/project-plans/{绑定编号}/month-review/` 接收 member_id、period_month（YYYY-MM）。方案使用结款时同时提供 settlement_feedback_id 和 coverage_note。预览返回金额、来源版本、是否需要更正原因及已确认的绩效结果编号。确认时附预览 version，更正时另附 reason。服务端在项目锁内重新计算，成功返回 204。
 
 在详情关联人员沿用 `POST /api/pm/members/`，首次创建方案沿用 `POST /api/hr/roi-plans/`。复用方案调用 `POST /api/hr/roi-plans/{来源绑定编号}/bind/`，提交 `project_room_id`、`role_code`、`valid_from` 和可选的 `valid_to`。服务端复核来源明文字段、目标发布权限和版本有效期，复算留存样例。相同目标、角色、期间和版本重复提交返回 204。
 

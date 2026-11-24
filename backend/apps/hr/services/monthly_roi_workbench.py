@@ -44,7 +44,10 @@ def member_options(member, month):
         revisions__status_code=RecordStatus.CONFIRMED,
     ).select_related("plan", "plan_version").order_by("valid_from", "pk")
     plans = []
+    from .project_role_plans import TEMPLATE as paid_template
     for binding in bindings:
+        if (binding.trial_snapshot or {}).get("template") == paid_template:
+            continue
         schema = {item["code"]: item["unit_code"] for item in binding.plan_version.input_schema}
         if all(schema.get(code) == "CNY" for code in PERSONAL):
             plans.append({"id": binding.pk, "name": binding.plan.name, "version": binding.plan_version_id})

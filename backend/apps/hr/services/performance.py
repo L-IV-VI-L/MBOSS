@@ -627,7 +627,9 @@ def confirm_member_plan(*, version_id, scope_code, scope_id, role_code, valid_fr
     )
     if not _contains(version.valid_from, version.valid_to, valid_from, valid_to):
         raise ValidationError("适用期间须在所选方案版本有效期内。")
-    if scope_code != MemberPlan.Scope.PROJECT and "project_settlement" in _definitions(version.input_schema, parameter=False):
+    single_brand = scope_code == MemberPlan.Scope.PROJECT or (
+        scope_code == MemberPlan.Scope.ROOM and version.engine_version == CONFIGURED_ENGINE_VERSION)
+    if not single_brand and "project_settlement" in _definitions(version.input_schema, parameter=False):
         raise ValidationError("采用品牌月确认结款的方案须匹配单个品牌项目。")
     if (version.engine_version == TIER_ENGINE_VERSION and scope_code != MemberPlan.Scope.ROOM
         and _definitions(version.input_schema, parameter=False).keys() & {"personal_gsv", "session_interval_roi"}):

@@ -178,7 +178,7 @@ def normalize_components(components, input_schema, parameter_values):
 
     inputs = _definitions(input_schema, parameter=False)
     parameters = _definitions(parameter_values, parameter=True)
-    supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS
+    supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS | {"project_settlement": (None, "CNY")}
     if any(code not in supported or unit != supported[code][1] for code, (_, unit) in inputs.items()):
         raise ValidationError("输入须引用已支持的绩效取数指标和单位。")
     if not isinstance(components, list) or not 1 <= len(components) <= MAX_COMPONENTS:

@@ -1,9 +1,13 @@
 """项目档案详情。每个关联区块沿用来源资源的范围和字段授权。"""
 from django.urls import path
+from django.db.models import Q
 from rest_framework.response import Response
 
 from apps.hr.roi_plan_declaration import REQUIRED, RESOURCE, WRITE_FIELDS
 from apps.hr.services.roi_plans import room_plan_rows
+from apps.hr.project_plan_declaration import REQUIRED as PAID_REQUIRED, RESOURCE as PAID_RESOURCE, WRITE as PAID_WRITE
+from apps.hr.project_plan_api import projected as paid_projection
+from apps.hr.services.project_role_plans import paid_rows
 from apps.hr.workbench_actions import roster_rows
 from apps.infra.api.pagination import validate_query
 from apps.org.models import Department
@@ -57,6 +61,17 @@ class ProjectDetail(ResourceAPIView):
         info = policy.project(self.resource_code, "view", project, {
             key: getattr(project, attr) for key, attr in PROJECT_READ.items()
         })
+        # 展示建档时录入的目标和条款，两者各自保留原始版本。
+        target = project.monthly_targets.filter(status_code="CONFIRMED").order_by("pk").first()
+        terms = project.terms_versions.filter(status_code="CONFIRMED").order_by("pk").first()
+        opening = {}
+        if target:
+            opening.update(target_month=target.period_month, target_gsv=target.target_gsv,
+                           target_settlement=target.target_settlement, target_roi=target.target_roi)
+        if terms:
+            opening.update(base_service_fee=terms.base_service_fee, commission_rate=terms.commission_rate,
+                           commission_amount=terms.commission_amount, commission_note=terms.commission_note)
+        info.update(policy.project(self.resource_code, "view", project, opening))
         project_fields = policy.read_fields(self.resource_code, "view", project)
         for field, resource, model in (("client_id", "pm.client", Client), ("department_id", "hr.department", Department)):
             reference = info.get(field)
@@ -114,8 +129,15 @@ class ProjectDetail(ResourceAPIView):
                 "status_code": "SUPERSEDED" if binding.is_replaced else binding.status_code})
             if data.get("project_room_id") == binding.project_room_id:
                 plans.append(data)
-        return Response({"project": info, "rooms": links, "members": members, "plans": plans,
-            "member_fields": writable(policy, "pm.member", project, MEMBER_WRITE, set(MEMBER_WRITE) - {"valid_to"}),
+        paid = []
+        query = paid_rows().filter(Q(project=project) | Q(project_room_id__in=room_ids))
+        for binding in visible(policy, PAID_RESOURCE, query).order_by("pk"):
+            row = paid_projection(policy, binding)
+            if row.get("project_id") == pk and "project_room_id" in row:
+                paid.append(row)
+        return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
+            "paid_fields": writable(policy, PAID_RESOURCE, project, PAID_WRITE, PAID_REQUIRED),
+            "member_fields": writable(policy, "pm.member", project, MEMBER_WRITE, ("employee_id", "role_code", "valid_from")),
             "plan_fields": writable(policy, RESOURCE, project, WRITE_FIELDS, REQUIRED)})
 
 

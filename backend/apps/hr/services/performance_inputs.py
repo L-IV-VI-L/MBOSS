@@ -653,12 +653,13 @@ def _mark_confirmed(record, actor_id):
     member = _member(binding, record.member_id, record.employee_id, start, end)
     if PROJECT_SETTLEMENT in _definitions(binding.plan_version.input_schema, parameter=False):
         settlement_line = record.sources.filter(source_kind_code=KIND.PROJECT_SETTLEMENT).first()
-        if binding.scope_code != MemberPlan.Scope.PROJECT or settlement_line is None or not (
+        if binding.scope_code == MemberPlan.Scope.MANAGED_PROJECTS or settlement_line is None or not (
             record.request_snapshot.get("settlement_coverage_note")
             and (settlement_line.covered_from, settlement_line.covered_to) == (start, end)
         ):
             raise ValidationError("确认前须固定覆盖品牌整月的确认结款来源和说明。")
-        _confirmed_project_settlement(settlement_line.settlement_feedback_id, binding.project_id, start, end)
+        project_id = binding.project_room.project_id if binding.project_room_id else binding.project_id
+        _confirmed_project_settlement(settlement_line.settlement_feedback_id, project_id, start, end)
         if SETTLEMENT_COMPLETION in plan_completion_codes(binding.plan_version) and (
             record.target_id is None or record.target.target_settlement is None or record.target.target_settlement <= 0
         ):
@@ -795,7 +796,7 @@ def record_performance_input(
         coverage = None
         definitions = _definitions(binding.plan_version.input_schema, parameter=False)
         uses_settlement = PROJECT_SETTLEMENT in definitions
-        if (settlement_requested or uses_settlement) and (binding.scope_code != MemberPlan.Scope.PROJECT or not uses_settlement):
+        if (settlement_requested or uses_settlement) and (managed or not uses_settlement):
             raise ValidationError({"settlement_feedback_id": "请选择适用品牌结款的单品牌方案。"})
         uses_metric, uses_target = month_source_usage(definitions, managed=managed)
         full_month = _full_month(start, end)
@@ -815,7 +816,9 @@ def record_performance_input(
             )
             if member is not None:
                 monthly_personal = _requires_monthly_personal_coverage(binding, start, end)
-                attributions = _attributions(attribution_ids, member, start, end, by_business_date=monthly_personal)
+                from .project_role_plans import TEMPLATE as paid_template
+                role_month = full_month and (binding.trial_snapshot or {}).get("template") == paid_template
+                attributions = _attributions(attribution_ids, member, start, end, by_business_date=monthly_personal or role_month)
                 if monthly_personal:
                     coverage = room_roi_coverage(employee_id, binding.project_room_id, binding.role_code, start, end,
                                                  attribution_ids, employment_id)
@@ -834,7 +837,7 @@ def record_performance_input(
                     if code not in missing_metrics:
                         missing_metrics.append(code)
         if uses_settlement:
-            settlement = _confirmed_project_settlement(settlement_feedback_id, binding.project_id, start, end)
+            settlement = _confirmed_project_settlement(settlement_feedback_id, project_id, start, end)
             if settlement is None or not settlement_coverage_note or definitions[PROJECT_SETTLEMENT][1] != "CNY":
                 missing.append("品牌整月确认结款及覆盖说明")
             else:

@@ -20,7 +20,9 @@ PERSONAL_INPUTS = ("personal_gsv", "personal_ad_spend")
 def room_plan_rows():
     """工作台与项目详情共用版本状态，不把被后续确认替代的记录当作当前绑定。"""
     revisions = MemberPlan.objects.filter(supersedes_id=OuterRef("pk"), status_code=RecordStatus.CONFIRMED)
-    return MemberPlan.objects.filter(scope_code=MemberPlan.Scope.ROOM).select_related(
+    from .project_role_plans import TEMPLATE as paid_template
+    return MemberPlan.objects.filter(scope_code=MemberPlan.Scope.ROOM).filter(
+        Q(trial_snapshot__template__isnull=True) | ~Q(trial_snapshot__template=paid_template)).select_related(
         "project_room__project", "project_room__room", "plan", "plan_version",
     ).annotate(is_replaced=Exists(revisions))
 

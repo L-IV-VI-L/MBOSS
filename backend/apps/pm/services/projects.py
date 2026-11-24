@@ -205,6 +205,8 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
         raise ValidationError("项目结束日期无效。")
     if opening.status_code not in Project.Status.values:
         raise ValidationError("请选择存续或结束状态。")
+    if opening.status_code == Project.Status.ENDED and opening.ends_on is None:
+        raise ValidationError("结束的项目须填写最后一个业务日。")
 
     target_gsv = _number(opening.target_gsv, "GSV 目标", 22, 6)
     target_settlement = _number(opening.target_settlement, "结款目标", 18, 2)

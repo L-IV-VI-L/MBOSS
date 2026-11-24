@@ -8,6 +8,7 @@ from django.urls import path
 from .attendance_api import urlpatterns as attendance_urls
 from .monthly_roi_api import urlpatterns as monthly_roi_urls
 from .roi_plan_api import urlpatterns as roi_plan_urls
+from .project_plan_api import urlpatterns as project_plan_urls
 
 from apps.org.models import Department
 from apps.infra.api.pagination import APIPagination
@@ -123,7 +124,7 @@ class Employees(BusinessListView):
 
 
 urlpatterns = [
-    *attendance_urls, *roi_plan_urls, *monthly_roi_urls,
+    *attendance_urls, *roi_plan_urls, *monthly_roi_urls, *project_plan_urls,
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),
     path("employees/", Employees.as_view()), path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),

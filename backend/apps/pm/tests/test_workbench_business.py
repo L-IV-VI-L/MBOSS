@@ -98,6 +98,12 @@ class WorkbenchBusinessTests(TestCase):
                    "room_ids":[first("pm/rooms")["id"]], "leader_id":employee, "host_ids":[employee],
                    "starts_on":month.isoformat(), "target_month":month.isoformat(), "target_gsv":"10000",
                    "target_settlement":"1000", "target_roi":"2", "base_service_fee":"50", "commission_rate":"0.1"}
+        for change in ({"leader_id": None}, {"host_ids": []}, {"host_ids": [employee] * 6},
+                       {"commission_amount": "50"}, {"opening_status": "ENDED"}):
+            denied = self.post("/api/pm/projects/", project | change, key="invalid-project")
+            self.assertEqual(denied.status_code, 400, denied.content)
+        self.assertFalse(Project.objects.exists())
+        project["assessment_note"] = "按本月三项目标考核"
         project_url = create("pm/projects", project)["Location"]
         create("pm/projects", project)
         self.assertEqual(Project.objects.count(), 1)
@@ -105,6 +111,8 @@ class WorkbenchBusinessTests(TestCase):
         create("pm/members", {"project_room_id":room, "employee_id":employee, "valid_from":current, "role_code":"HOST"})
         detail = self.client.get(project_url).json()
         self.assertEqual(detail["project"]["client_name"], "测试客户")
+        self.assertEqual(detail["project"]["assessment_note"], project["assessment_note"])
+        self.assertEqual(detail["project"]["target_month"], month.isoformat())
         self.assertEqual(detail["rooms"][0]["room_name"], "一号直播间")
         self.assertCountEqual([(r["employee_name"], r["role_code"], r["project_room_id"]) for r in detail["members"]],
             [("测试主播", "PROJECT_LEAD", None), ("测试主播", "HOST", None), ("测试主播", "HOST", room)])

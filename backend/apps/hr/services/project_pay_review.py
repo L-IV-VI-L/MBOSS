@@ -1,0 +1,181 @@
+"""按确认的项目、任用、成员和当月来源生成人员绩效，供工资初审采用。"""
+
+import json
+from datetime import timedelta
+from hashlib import sha256
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Q
+
+from apps.hr.models import Employee, Employment
+from apps.hr.performance_input_models import PerformanceInput
+from apps.hr.performance_result_models import PerformanceItem
+from apps.pm.models import MonthlyMetric, MonthlyTarget, Project
+
+from .monthly_roi import room_roi_coverage
+from .monthly_roi_workbench import month_end
+from .performance import _definitions, trial_plan_version
+from .performance_inputs import (
+    ATTRIBUTION_FIELDS,
+    _attributions,
+    _binding,
+    _confirmed_project_settlement,
+    _member,
+    _take_metrics,
+    month_source_usage,
+    record_performance_input,
+    with_current_month_source,
+)
+from .performance_results import (
+    calculate_performance_result,
+    confirm_performance_result,
+)
+
+
+@transaction.atomic
+def review_paid_month(
+    binding, member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None
+):
+    """先预览来源和金额，确认时重新取数；更正沿用已有输入及绩效结果链。"""
+    Project.objects.select_for_update().get(pk=member.project_id)
+    Employee.objects.select_for_update().get(pk=member.employee_id)
+    end = month_end(month)
+    binding = _binding(binding.pk, binding.plan_version_id, month, end)
+    _member(binding, member.pk, member.employee_id, month, end)
+    jobs = list(
+        Employment.objects.filter(
+            employee_id=member.employee_id, hired_on__lte=month, status_code="CONFIRMED"
+        ).filter(Q(left_on__isnull=True) | Q(left_on__gte=end - timedelta(days=1)))[:2]
+    )
+    if len(jobs) != 1:
+        raise ValidationError("整月初审需要该员工唯一且覆盖本月的已确认任用。")
+    job = jobs[0]
+    definitions = _definitions(binding.plan_version.input_schema, parameter=False)
+    metric_needed, target_needed = month_source_usage(definitions, managed=False)
+    lookup = dict(project_id=member.project_id, period_month=month)
+    metric = (
+        with_current_month_source(MonthlyMetric.objects.filter(**lookup)).first() if metric_needed else None
+    )
+    target = (
+        with_current_month_source(MonthlyTarget.objects.filter(**lookup)).first() if target_needed else None
+    )
+    ids = []
+    if definitions.keys() & ATTRIBUTION_FIELDS.keys():
+        coverage = room_roi_coverage(
+            member.employee_id, member.project_room_id, member.role_code, month, end, None, job.pk
+        )
+        optional = {
+            flag
+            for code, flag in (("personal_gsv", "MISSING_GSV"), ("personal_ad_spend", "MISSING_SPEND"))
+            if code not in definitions
+        }
+        issues = [issue for issue in coverage["issues"] if issue["code"] not in optional]
+        if issues or any(p["member_id"] != member.pk for p in coverage["participants"]):
+            raise ValidationError("本月参与段或所需个人归因尚未核齐。")
+        ids = coverage["expected_attribution_ids"]
+    rows = _attributions(ids, member, month, end, by_business_date=True)
+    amounts, _, _, missing = _take_metrics(
+        definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True
+    )
+    if "project_settlement" in definitions:
+        source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)
+        if not source or not isinstance(note, str) or not note.strip() or len(note) > 2000:
+            raise ValidationError("请选择本项目当月的确认结款并说明整月覆盖依据。")
+        amounts["project_settlement"] = source.settlement_amount
+    elif settlement_id is not None or note:
+        raise ValidationError("本方案不采用结款依据。")
+    if missing:
+        raise ValidationError("尚缺确认的经营来源或目标。")
+    values = {k: format(v, "f") for k, v in amounts.items()}
+    total = trial_plan_version(version_id=binding.plan_version_id, inputs=values)
+    evidence = dict(
+        inputs=values,
+        member_id=member.pk,
+        employment_id=job.pk,
+        binding_id=binding.pk,
+        plan_version_id=binding.plan_version_id,
+        month=month.isoformat(),
+        attributions=ids,
+        metric_id=metric.pk if metric else None,
+        target_id=target.pk if target else None,
+        settlement_id=settlement_id,
+        coverage=note,
+        amount=str(total),
+    )
+    digest = sha256(json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    scope = (
+        {"member_plan__project_room_id": member.project_room_id}
+        if member.project_room_id
+        else {"member_plan__project_id": member.project_id}
+    )
+    chain = PerformanceInput.objects.filter(
+        employment=job,
+        business_period_start=month,
+        business_period_end=end,
+        member_plan__scope_code=binding.scope_code,
+        member_plan__role_code=member.role_code,
+        **scope,
+    )
+    previous = chain.order_by("-pk").first()
+    if previous and chain.exclude(input_key=previous.input_key).exists():
+        raise ValidationError("该月存在多条输入链，请先核对。")
+    prior = (
+        PerformanceItem.objects.filter(performance_input__input_key=previous.input_key)
+        .order_by("-revision_no")
+        .first()
+        if previous
+        else None
+    )
+    current = bool(
+        previous
+        and previous.source_system_code == "HR"
+        and previous.source_reference == digest
+        and prior
+        and prior.performance_input_id == previous.pk
+        and prior.status_code == "CONFIRMED"
+    )
+    token = sha256(f"{digest}/{previous.pk if previous else 0}/{prior.pk if prior else 0}".encode()).hexdigest()
+    if version is None:
+        return {
+            "amount": str(total),
+            "evidence": evidence,
+            "version": token,
+            "needs_reason": bool(previous and not current),
+            "performance_item_id": prior.pk if current else None,
+        }
+    if current:
+        return prior
+    if version != token or (previous and (not isinstance(reason, str) or not reason.strip())):
+        raise ValidationError("请刷新核对版本，更正原记录须填写原因。")
+    key = previous.input_key if previous else f"WB-PAY-{member.pk}-{job.pk}-{month:%Y%m}"
+    source = record_performance_input(
+        input_key=key,
+        employee_id=member.employee_id,
+        employment_id=job.pk,
+        member_id=member.pk,
+        member_plan_id=binding.pk,
+        period_month=month,
+        business_period_start=month,
+        business_period_end=end,
+        source_system_code="HR",
+        source_record_key=key,
+        source_version_key=token,
+        source_reference=digest,
+        attribution_ids=ids,
+        monthly_metric_id=evidence["metric_id"],
+        target_id=evidence["target_id"],
+        settlement_feedback_id=settlement_id,
+        settlement_coverage_note=note,
+        supersedes_id=previous.pk if previous else None,
+        correction_reason=reason or None,
+        confirm=True,
+        actor_id=actor,
+    )
+    result = calculate_performance_result(
+        performance_input_id=source.pk,
+        supersedes_id=prior.pk if prior else None,
+        correction_reason=reason or None,
+        actor_id=actor,
+    )
+    return confirm_performance_result(result.pk, actor_id=actor)

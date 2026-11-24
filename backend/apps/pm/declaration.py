@@ -11,10 +11,11 @@ from .workbench_specs import extend
 CLIENT_WRITE = ("name", "short_name")
 ROOM_WRITE = ("room_code", "name")
 PROJECT_WRITE = ("client_id", "department_id", "name", "starts_on", "room_ids", "leader_id", "host_ids",
-                 "target_month", "target_gsv", "target_settlement", "target_roi", "base_service_fee", "commission_rate")
-MEMBER_WRITE = ("project_room_id", "employee_id", "role_code", "valid_from", "valid_to")
+                 "target_month", "target_gsv", "target_settlement", "target_roi", "base_service_fee", "commission_rate",
+                 "ends_on", "opening_status", "assessment_note", "commission_amount", "commission_note")
+MEMBER_WRITE = ("project_id", "project_room_id", "employee_id", "role_code", "valid_from", "valid_to")
 PROJECT_READ = {key: key for key in ("id", "project_code", "name", "client_id", "department_id", "starts_on", "status_code")}
-PROJECT_READ["expected_revision_no"] = "current_revision_no"
+PROJECT_READ.update(ends_on="ends_on", assessment_note="assessment_note", expected_revision_no="current_revision_no")
 SHIFT_WRITE = ("project_room_id", "shift_code", "business_date", "planned_start_at", "planned_end_at", "host_id")
 READING_MONEY = ("gmv", "ad_spend", "gsv")
 READING_WRITE = ("project_room_id", "business_date", "captured_at", *READING_MONEY)
@@ -45,13 +46,14 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
         "name": "项目名称", "starts_on": "开始日期", "status_code": "状态", "room_ids": "直播间",
         "leader_id": "负责人", "host_ids": "主播", "target_month": "目标月份", "target_gsv": "GSV 目标",
         "target_settlement": "结算目标", "target_roi": "ROI 目标", "base_service_fee": "基础服务费",
-        "commission_rate": "佣金比例",
+        "commission_rate": "佣金比例", "commission_amount": "佣金金额", "commission_note": "佣金约定",
+        "ends_on": "项目结束日期", "opening_status": "建档状态", "assessment_note": "考核标准",
     }, department_path="department_id", writable=PROJECT_WRITE),
     form_resource("project_room", "项目直播间", ProjectRoom, "/pm/project-rooms", {
         "id": "关联编号", "project_id": "项目", "room_id": "房间", "valid_from": "生效日", "valid_to": "结束日",
     }, department_path="project.department_id"),
     form_resource("member", "直播间成员", ProjectMember, "/pm/members", {
-        "id": "编号", "project_room_id": "项目直播间", "employee_id": "员工", "role_code": "角色",
+        "id": "编号", "project_id": "项目", "project_room_id": "项目直播间", "employee_id": "员工", "role_code": "角色",
         "valid_from": "生效日", "valid_to": "结束日",
     }, department_path="project.department_id", writable=MEMBER_WRITE),
     form_resource("shift", "项目排班", Shift, "/pm/shifts", {

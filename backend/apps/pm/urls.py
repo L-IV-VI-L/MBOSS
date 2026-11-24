@@ -69,7 +69,8 @@ class Rooms(PMList):
 class Projects(PMList):
     resource_code = "pm.project"
     writable_fields = PROJECT_WRITE
-    required_fields = tuple(key for key in PROJECT_WRITE if key not in ("leader_id", "host_ids"))
+    required_fields = ("client_id", "department_id", "name", "starts_on", "room_ids", "leader_id", "host_ids",
+                       "target_month", "target_gsv", "target_settlement", "target_roi", "base_service_fee")
     read_fields = PROJECT_READ
 
     def queryset(self):
@@ -87,19 +88,20 @@ class Projects(PMList):
         dept = department(context, data["department_id"])
         check_target(context, self.resource_code, dept.pk, data)
         related(context, "pm.client", Client.objects.all(), pk=positive_id(data["client_id"]))
-        data.setdefault("host_ids", [])
-        data.setdefault("leader_id", None)
-        for field, minimum, limit in (("room_ids", 1, 20), ("host_ids", 0, 5)):
+        for field, minimum, limit in (("room_ids", 1, 20), ("host_ids", 1, 5)):
             if not isinstance(data[field], list) or not minimum <= len(data[field]) <= limit:
                 raise ValidationError("项目人员或直播间数量无效。")
         for rid in data["room_ids"]:
             related(context, "pm.room", LiveRoom.objects.all(), pk=positive_id(rid))
-        if data["leader_id"] is not None:
-            employee(context, data["leader_id"])
+        employee(context, data["leader_id"])
         for eid in data["host_ids"]:
             employee(context, eid)
         data["starts_on"] = day(data["starts_on"])
         data["target_month"] = day(data["target_month"])
+        if data.get("ends_on") is not None:
+            data["ends_on"] = day(data["ends_on"])
+        if "opening_status" in data:
+            data["status_code"] = data.pop("opening_status")
         return create_project(request_key=request_key(self.request, self.resource_code),
                               opening=ProjectOpening(**data), actor_id=context.current_user().pk)
 
@@ -116,20 +118,26 @@ class ProjectRooms(PMList):
 class Members(PMList):
     resource_code = "pm.member"
     writable_fields = MEMBER_WRITE
-    required_fields = tuple(k for k in MEMBER_WRITE if k != "valid_to")
+    required_fields = ("employee_id", "role_code", "valid_from")
     read_fields = {key: key for key in ("id", "status_code", *MEMBER_WRITE)}
 
     def queryset(self):
         return ProjectMember.objects.select_related("project").filter(project_room__isnull=False)
 
     def create(self, context, data):
-        link = room_link(context, data["project_room_id"])
-        check_target(context, self.resource_code, link.project.department_id, data)
+        if ("project_id" in data) == ("project_room_id" in data):
+            raise ValidationError("请选择项目或项目直播间作为人员归属。")
+        if "project_room_id" in data:
+            project = room_link(context, data["project_room_id"]).project
+        else:
+            project = related(context, "pm.project", Project.objects.all(), pk=positive_id(data["project_id"]))
+        check_target(context, self.resource_code, project.department_id, data)
+        data["project_id"] = project.pk
         employee(context, data["employee_id"])
         data["valid_from"] = day(data["valid_from"])
         if data.get("valid_to") is not None:
             data["valid_to"] = day(data["valid_to"])
-        return record_project_member(project_id=link.project_id, **data, actor_id=context.current_user().pk)
+        return record_project_member(**data, actor_id=context.current_user().pk)
 
 
 class Shifts(PMList):

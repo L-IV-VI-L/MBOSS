@@ -78,6 +78,10 @@ const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
 const isMember = props.resource.menu === 'pm.member.menu.manage'
 const teamProject = ref<number>()
+const shiftProject = ref<number>()
+const openingStep = ref(1)
+const commissionKinds = ['commission_rate','commission_amount','commission_note']
+const commissionField = ref('commission_rate')
 const departmentNames = ref(new Map<number, string>())
 const positionGroups = ref<InstanceType<typeof PositionGroups>>()
 const panel = ref<HTMLElement>()
@@ -134,7 +138,11 @@ const optional = computed(() => action.value==='create' ? props.resource.optiona
 const writable = computed<string[]>(() => action.value==='create' ? allowed.value : current.value?.action_fields?.[action.value] ?? [])
 const fields = computed(() => action.value === 'create' ? props.resource.fields.filter(k=>allowed.value.includes(k)) :
   (activeSpec.value?.fields ?? commandFields[action.value] ?? []).filter(k => writable.value.includes(k)))
-const fieldLabel=(key:string)=> (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
+const openingProject = computed(() => isProject && action.value==='create')
+const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
+  key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : fields.value)
+const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
+  ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
@@ -341,6 +349,7 @@ async function loadChoices() {
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
           // 优先按已获准读取的项目及状态筛选到账凭据，核销服务还会校验具体有效版本。
+          if (shiftProject.value && path===relations.project_room_id && row.project_id!==shiftProject.value) return []
           if (allocationReceipts && Number.isSafeInteger(current.value?.project_id) && Number.isSafeInteger(row.project_id)
               && row.project_id!==current.value?.project_id) return []
           const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
@@ -349,13 +358,23 @@ async function loadChoices() {
         })
       } catch (reason) { if (!(reason instanceof ApiError && reason.status === 403)) throw reason }
     }))
-    if (token===formGeneration) choices.value = result
+    if (token===formGeneration) {
+      choices.value=result
+      const roomChoices=result[relations.project_room_id]
+      if (shiftProject.value && roomChoices?.length===1) form.value.project_room_id=roomChoices[0].value
+    }
   } catch (reason) { if (token===formGeneration) formError.value = errorMessage(reason) }
   finally { if (token===formGeneration) choiceBusy.value = false }
 }
 
 async function open(kind:string, row?:Row) {
   current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}
+  if (openingProject.value) {
+    openingStep.value=1
+    commissionField.value=commissionKinds.find(k=>fields.value.includes(k)) ?? ''
+    if (fields.value.includes('opening_status')) form.value.opening_status='ONGOING'
+    form.value.target_month=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date())
+  }
   suggestedGross.value = undefined; sourceSettlementMonth.value = undefined
   original.value=undefined; prefillBusy.value=false; prefillFailed.value=false
   if (kind==='create' && fields.value.includes('lines')) form.value.lines = [{ uiKey:crypto.randomUUID() }]
@@ -380,7 +399,7 @@ async function open(kind:string, row?:Row) {
   } catch(reason) { if(token===formGeneration) { prefillFailed.value=true; formError.value=errorMessage(reason) } }
   finally { if(token===formGeneration) prefillBusy.value=false }
 }
-function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; choices.value = {} }
+function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; choices.value = {}; shiftProject.value=undefined }
 
 function openIncomeAllocation(receivable:Row) {
   pickingProject.value = undefined
@@ -397,7 +416,7 @@ function cleaned(field:string, value:any):any {
   if (field.endsWith('_at')) return String(value) + '+08:00'
   return typeof value === 'string' ? value.trim() : value
 }
-function payload() {
+function payload(keys = fields.value) {
   const data:Row = {}
   if (isInvoice && action.value === 'create' && form.value.settlement_feedback_id && suggestedGross.value === undefined) {
     throw new Error('请重新选择可用的结算单，或清除关联后手工开票。')
@@ -408,12 +427,13 @@ function payload() {
   if (adjustsInvoice.value && fields.value.includes('initial_adjustment_reason') && !String(form.value.initial_adjustment_reason ?? '').trim()) {
     throw new Error(missingReason)
   }
-  for (const field of fields.value) {
+  for (const field of keys) {
+    if (openingProject.value && commissionKinds.includes(field) && field!==commissionField.value) continue
     if (field === 'initial_adjustment_reason' && action.value === 'create' && !adjustsInvoice.value) continue
     const value = form.value[field]
-    if (isProject && action.value==='create' && field==='host_ids' && Array.isArray(value) && !value.length) continue
+    if (openingProject.value && field==='host_ids' && (!Array.isArray(value) || !value.length || value.length>5)) throw new Error('请选择 1 至 5 名项目主播。')
     if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
-      if (optional.value.includes(field)) {
+      if (optional.value.includes(field) && !(openingProject.value && field===commissionField.value)) {
         // 经办人清空原先可读的值才提交 null；受限值或旧表单省略的字段继续沿用。
         const previous = current.value?.[field]
         if (activeSpec.value?.clearable?.includes(field) && previous != null && previous !== '***') data[field] = null
@@ -441,7 +461,16 @@ function payload() {
 async function submit() {
   if (saving.value || choiceBusy.value || prefillBusy.value || prefillFailed.value || awaitingPreview.value) return
   let data:Row
-  try { data=payload() } catch (reason) { formError.value = reason instanceof Error ? reason.message : '请核对表单。'; return }
+  try {
+    if (openingProject.value && openingStep.value===1) {
+      payload(visibleFields.value)
+      if (!commissionField.value) throw new Error('需要至少一种佣金约定的录入权限。')
+      if (form.value.opening_status==='ENDED' && !form.value.ends_on) throw new Error('结束的项目须填写最后一个业务日。')
+      if (form.value.ends_on && form.value.ends_on<form.value.starts_on) throw new Error('结束日期不能早于开始日期。')
+      openingStep.value=2; formError.value=''; return
+    }
+    data=payload()
+  } catch (reason) { formError.value = reason instanceof Error ? reason.message : '请核对表单。'; return }
   saving.value=true; formError.value=''
   try {
     // 项目月收入行只负责定位原单。核销动作、幂等键和服务端金额校验沿用正式应收。
@@ -602,6 +631,12 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 async function loadLanding() {
   const from = route.query
   await load()
+  if (props.resource.menu==='pm.shift.menu.manage' && from.from_project && route.path===props.resource.path) {
+    const project=Number(from.from_project)
+    await router.replace({path:route.path})
+    if(canCreate.value && Number.isSafeInteger(project) && project>0){shiftProject.value=project;void open('create')}
+    return
+  }
   if (!isInvoice || !from.settlement_feedback_id || route.path !== props.resource.path) return
   const sourceId = Number(from.settlement_feedback_id), projectId = Number(from.project_id)
   // 路由只传来源编号与筛选条件，自动选中后仍由结算候选和写入接口分别校验。
@@ -668,7 +703,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </section>
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
-  <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" ok-text="提交" cancel-text="取消"
+  <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : '提交'" cancel-text="取消"
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
@@ -683,7 +718,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
     <a-form layout="vertical" @submit.prevent="submit">
-      <div class="form-grid"><template v-for="field in fields" :key="field">
+      <template v-if="openingProject">
+        <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
+        <p v-if="openingStep===2">保存后可关联直播间人员并排班，角色绩效方案可后补。 <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
+      </template>
+      <div class="form-grid"><template v-for="field in visibleFields" :key="field">
+        <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
         <AttendanceAssignment v-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
           :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"
