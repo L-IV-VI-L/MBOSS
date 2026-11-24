@@ -8,7 +8,7 @@
 
 其他实例升级时，先备份并核验目标库，检查 `migrate --plan` 后应用迁移，再校验、发布工作台目录并部署同版前端。普通业务账号按岗位配置菜单、动作、数据范围和字段。已有员工的账号绑定由管理员核对后维护。
 
-2026-11-24，5184 使用独立持久演练库，前端固定在本机 `E:/MBOSS/.cache/manual-browser-20261120/releases/432f1de/frontend`，代理到回环端口 8014。本版沿用原演练配置与会话，核对了 37 个构建文件和项目详情入口。此前已验跨月收入查询、四级报销待办及实付费用归属。[项目档案](http://127.0.0.1:5184/pm/projects) · [项目团队验收](plans/stability-and-next-iteration.md#project-team-1124) · [跨月收入](plans/stability-and-next-iteration.md#rehearsal-income-range-1124) · [报销审批](plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付归属](plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
+2026-11-24，5184 演练工作台固定使用 `E:/MBOSS/.cache/manual-browser-20261120/releases/ab73fed/frontend`，专用后端监听 8014。通过受控目录发布同步角色计薪与月度初审权限，沿用原会话、账号和业务库。逐文件验证 37 个构建产物，已用原账号重新打开建档与角色计薪入口。[项目档案](http://127.0.0.1:5184/pm/projects) · [项目流程验收](plans/stability-and-next-iteration.md#project-pay-flow-1124)
 
 ## 已安装版本
 
