@@ -8,7 +8,7 @@
 
 其他实例升级时，先备份并核验目标库，检查 `migrate --plan` 后应用迁移，再校验、发布工作台目录并部署同版前端。普通业务账号按岗位配置菜单、动作、数据范围和字段。已有员工的账号绑定由管理员核对后维护。
 
-2026-11-24，5184 使用独立的持久演练库完成本轮发布。前端固定构建在本机 `E:/MBOSS/.cache/manual-browser-20261120/releases/362469b/frontend`，代理到回环端口 8014。原演练配置、历史驾驶舱和会话继续使用同一专库。普通财务和只读账号已通过 FIN-06、FIN-07 现场复验。[演练项目月收入台账](http://127.0.0.1:5184/finance/project-income) · [升级与回款验收记录](plans/stability-and-next-iteration.md#rehearsal-receipts-1124)
+2026-11-24，5184 使用独立的持久演练库。当前前端固定构建在本机 `E:/MBOSS/.cache/manual-browser-20261120/releases/ece44d4/frontend`，代理到回环端口 8014。原演练配置、历史驾驶舱和会话沿用同一专库。当前构建已通过四级报销待办现场复验，同库已复核 11 月实付和两个项目的费用依据。[演练报销工作台](http://127.0.0.1:5184/finance/reimbursements) · [审批验收](plans/stability-and-next-iteration.md#rehearsal-approval-inbox-1124) · [实付归属记录](plans/stability-and-next-iteration.md#rehearsal-reimbursement-payments-1124)
 
 ## 已安装版本
 
