@@ -1,5 +1,6 @@
 """FIN-02 正式入口验证业务月、原始凭据、应收月末回放和独立字段范围。"""
 from datetime import date, datetime
+from unittest.mock import patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -7,7 +8,9 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in,
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import Receivable
 from apps.finance.services.maintenance import version
+from apps.finance.services.receivables import allocate_receivable, reverse_receivable
 from apps.finance.tests import test_workbench
+from apps.finance.tests.test_receivables import ReceivableFixtures
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import MonthlyMetric, ProjectVersion
 from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
@@ -21,6 +24,8 @@ class ProjectIncomeLedgerTests(TestCase):
 
     def setUp(self):
         test_workbench.FinanceWorkbenchTests.setUp(self)
+        # 固定查询时的办理日，使历史余额、未来占用及当前可执行的入口可重复验证。
+        self.enterContext(patch("apps.finance.project_income_workbench.localdate", return_value=date(2026,11,24)))
         self.p = self.projects[0]
         for project in self.projects:
             self.add_version(project, project.department, 8, 1)
@@ -35,8 +40,8 @@ class ProjectIncomeLedgerTests(TestCase):
         response = submit(self.client, url, data)
         self.assertEqual(response.status_code, 204, response.content)
 
-    def detail(self, month="2026-08"):
-        response = self.client.get(f"{self.report}{self.p.pk}/", {"period_month": month})
+    def detail(self, month="2026-08", **query):
+        response = self.client.get(f"{self.report}{self.p.pk}/", {"period_month": month, **query})
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
@@ -48,15 +53,103 @@ class ProjectIncomeLedgerTests(TestCase):
         self.post(f"{self.income}{row.pk}/confirm/", {"request_key": "confirm"+number, "action_version": version(row)})
         return row
 
-    def debt(self, number, settlement=None):
+    def debt(self, number, settlement=None, **fields):
         data = {"request_key": number, "receivable_no": number, "project_id": self.p.pk, "amount": "1000",
-                "due_on": "2026-08-31", "recognized_on": "2026-08-10", "source_record_key": "SOURCE"+number}
+                "due_on": "2026-08-31", "recognized_on": "2026-08-10", "source_record_key": "SOURCE"+number, **fields}
         if settlement is not None:
             data["settlement_feedback_id"] = settlement.pk
         self.post(self.url, data)
         debt = Receivable.objects.get(receivable_no=number)
         self.post(f"{self.url}{debt.pk}/confirm/", {})
         return debt
+
+    def test_split_receipt_tracks_each_debt_at_selected_date_and_preserves_month_end(self):
+        """一笔九月到账分核两张跨月应收，每个业务月沿原单返回累计净核销。"""
+        august = self.debt("AR-AUG", self.settlement("SET-AUG"), amount="20000")
+        september = self.debt("AR-SEP", self.settlement("SET-SEP", business_period_month="2026-09-01",
+            recognized_income_amount="99000"), amount="100000", recognized_on="2026-09-01", due_on="2026-09-30")
+        receipt = ReceivableFixtures().cash(self.p, "CASH-50000", date(2026,9,2), "50000")
+        # 已到账待核销时，应收的已收仍为零，与“没有已确认的关联应收”分别显示。
+        before = self.detail("2026-09", as_of="2026-09-02")
+        self.assertEqual((before["received_amount"], before["remaining_amount"]), ("0.00", "100000.00"))
+        self.assertIsNone(self.detail("2026-09", as_of="2026-08-31")["received_amount"])
+        for debt, amount in ((august, "20000"), (september, "30000")):
+            allocate_receivable(debt.pk, request_key=debt.receivable_no+"-allocate", receipt_id=receipt.pk,
+                                effective_on=date(2026,9,3), amount=amount)
+        for month, debt, paid, balance, income in (
+            ("2026-08", august, "20000.00", "0.00", "1000.00"),
+            ("2026-09", september, "30000.00", "70000.00", "99000.00"),
+        ):
+            query = {"period_month": month, "as_of": "2026-09-03"}
+            listing = self.client.get(self.report, query).json()["results"]
+            entry = next(row for row in listing if row["id"] == self.p.pk)
+            detail = self.detail(month, as_of=query["as_of"])
+            for row in (entry, detail):
+                self.assertEqual((row["received_amount"], row["remaining_amount"], row["recognized_income"]),
+                                 (paid, balance, income))
+                self.assertEqual(row.get("can_allocate", False), debt == september)
+            lines = [r for section in detail["sections"] for r in section["rows"]]
+            source, = [r for r in lines if r["source_type"] == "正式应收"]
+            self.assertEqual((source["source_id"], source["as_of"], source["received_amount"], source["remaining_amount"]),
+                             (debt.pk, query["as_of"], paid, balance))
+            self.assertEqual(source.get("can_allocate", False), debt == september)
+            original = self.client.get(f"{self.url}{debt.pk}/", {"as_of": source["as_of"]}).json()
+            self.assertEqual(original["balance"], balance)
+            cash, = [r for r in lines if r.get("source_resource") == "finance.receipt"]
+            cash_original = self.client.get(f"/api/finance/receipts/{cash['source_id']}/").json()
+            self.assertEqual(cash_original["collection_amount"], "50000.00")
+        # 九月底的部分冲回只影响九月应收在冲回生效后的余额。
+        reverse_receivable(september.pk, request_key="reverse-5000", allocation_id=september.movements.get().pk,
+                           effective_on=date(2026,9,29), amount="5000")
+        september_end = self.detail("2026-09")
+        self.assertEqual((september_end["received_amount"], september_end["remaining_amount"]), ("25000.00", "75000.00"))
+        self.assertEqual(self.detail("2026-09", as_of="2026-09-28")["received_amount"], "30000.00")
+        august_end = self.detail()
+        self.assertEqual((august_end["received_amount"], august_end["remaining_amount"]), ("0.00", "20000.00"))
+        self.assertNotIn("can_allocate", august_end)
+        self.assertFalse(any("can_allocate" in r for section in august_end["sections"] for r in section["rows"]))
+
+    def test_receipt_fully_assigned_to_one_debt_and_only_open_detail_has_action(self):
+        settlement = self.settlement()
+        debt = self.debt("AR-OPEN", settlement, amount="100000")
+        closed = self.debt("AR-CLOSED", settlement)
+        for target, amount in ((debt, "50000"), (closed, "1000")):
+            cash = ReceivableFixtures().cash(self.p, "CASH-"+target.receivable_no, date(2026,8,15), amount)
+            allocate_receivable(target.pk, request_key="USE-"+target.receivable_no, receipt_id=cash.pk,
+                                effective_on=date(2026,8,15), amount=amount)
+        result = self.detail()
+        self.assertEqual((result["received_amount"], result["remaining_amount"]), ("51000.00", "50000.00"))
+        sources = {r["source_id"]:r for section in result["sections"] for r in section["rows"]
+                   if r["source_type"] == "正式应收"}
+        self.assertEqual((sources[debt.pk]["received_amount"], sources[debt.pk]["remaining_amount"]), ("50000.00", "50000.00"))
+        self.assertTrue(sources[debt.pk]["can_allocate"])
+        self.assertNotIn("can_allocate", sources[closed.pk])
+        # 已登记十二月的全额核销，今天不能再占用这 5 万元。八月底的余额仍照常回看。
+        next_cash = ReceivableFixtures().cash(self.p, "FUTURE-CASH", date(2026,12,1), "50000")
+        allocate_receivable(debt.pk, request_key="FUTURE-FULL", receipt_id=next_cash.pk,
+                            effective_on=date(2026,12,1), amount="50000")
+        snapshot = self.detail()
+        self.assertEqual(snapshot["remaining_amount"], "50000.00")
+        self.assertNotIn("can_allocate", snapshot)
+
+    def test_collection_date_validation_and_action_visibility(self):
+        self.debt("AR", self.settlement())
+        for endpoint in (self.report, f"{self.report}{self.p.pk}/"):
+            for suffix in ("2026-02-30", "20260905", "2026-09-02&as_of=2026-08-31"):
+                self.assertEqual(self.client.get(endpoint+"?period_month=2026-08&as_of="+suffix).status_code, 400)
+        for name, ar_actions, visible in (
+            ("read_only", "view", {"period_month","received_amount","remaining_amount","evidence"}),
+            ("no_balance", "view allocate", {"period_month","received_amount","evidence"}),
+            ("no_evidence", "view allocate", {"period_month","received_amount","remaining_amount"}),
+        ):
+            viewer = create_operator(admin=self.admin, catalog=get_catalog(), username="fin07_"+name, password=PASSWORD,
+                department=self.department, department_ids=(self.department.pk,), menus={"finance.project_income"},
+                rights={"finance.project_income":"view","finance.income":"view","finance.receivable":ar_actions},
+                read_fields={"finance.project_income": visible})
+            sign_in(self.client, viewer.username)
+            detail = self.detail(as_of="2026-09-03")
+            self.assertNotIn("can_allocate", detail)
+            self.assertFalse(any("can_allocate" in row for section in detail.get("sections", []) for row in section["rows"]))
 
     def test_one_row_per_project_with_distinct_business_income_and_month_end_debt(self):
         settlement = self.settlement(settlement_amount="800.00")

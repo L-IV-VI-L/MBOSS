@@ -25,8 +25,11 @@ test('财务按月份核对项目收入、扣罚和应收原单', async ({ page 
   for (const [label, expected] of Object.entries({
     序号:'1', 部门:'品牌财务一部', 项目名称:'青禾品牌', '规划 GSV':'10,000.00', '实际 GSV':'9,250.125',
     规划结款:'8,000.00', 实际结款:'7,100.00', 当月扣罚:'60.50', 确认收入:'6,800.00', 收入状态:'已确认',
-    截至月底净核销:'1,800.00', 月底剩余应收:'5,000.00', 回款情况:'部分核销',
   })) await value(label, expected)
+  const payment = project.getByRole('cell').filter({has:page.getByText('已回款',{exact:true})})
+  await expect(payment.locator('dd')).toHaveText(['1,800.00','5,000.00'])
+  await expect(payment).toContainText('部分核销')
+  await expect(payment.getByRole('button',{name:'确认回款'})).toHaveCount(0)
   await project.getByRole('button', {name:'查看依据'}).click()
   const drawer = page.locator('.ant-drawer-content:visible')
   for (const document of ['FIN02-SET-09','FIN02-AR-09','FIN02-PEN-9']) await expect(drawer).toContainText(document)

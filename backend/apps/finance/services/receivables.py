@@ -218,10 +218,10 @@ def _net(query):
     return money.sub(amounts["up"], amounts["down"])
 
 
-def _posting_balances(capacity, query, on, deductions=()):
+def _posting_balances(capacity, movements, on, deductions=()):
     """返回生效日余额和可入账额度。后补流水还须覆盖此后已经登记的占用。"""
     consumed = defaultdict(lambda: money.ZERO)
-    for effective_on, kind, amount in query.values_list("effective_on", "kind", "amount"):
+    for effective_on, kind, amount in movements:
         consumed[effective_on] = money.add(consumed[effective_on], _signed(kind, amount))
     for effective_on, amount in deductions:
         consumed[effective_on] = money.add(consumed[effective_on], amount)
@@ -268,7 +268,8 @@ def _allocation_limits(row, receipt_id, effective_on):
         raise ValidationError("原到账关联到重复退款凭据，请先核对。")
     refunds = [(timezone.localdate(item.occurred_at), abs(item.collection_amount)) for item in refund_rows]
     balance, receivable_limit = _receivable_balances(row, effective_on)
-    _, receipt_available = _posting_balances(receipt.collection_amount, ledger, effective_on, refunds)
+    _, receipt_available = _posting_balances(receipt.collection_amount, ledger.values_list("effective_on", "kind", "amount"),
+                                            effective_on, refunds)
     return balance, max(receivable_limit, money.ZERO), max(receipt_available, money.ZERO)
 
 
@@ -353,7 +354,7 @@ def check_cash_feedback_confirmation(record):
 def _receivable_balances(row, on):
     """本金更正从各自生效日参与余额及后续可核销额度计算。"""
     adjustments = [(day, -delta) for day, delta in row.corrections.values_list("effective_on", "delta")]
-    return _posting_balances(row.amount, row.movements.all(), on, adjustments)
+    return _posting_balances(row.amount, row.movements.values_list("effective_on", "kind", "amount"), on, adjustments)
 
 
 def receivable_available(row, on):

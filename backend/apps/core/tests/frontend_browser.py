@@ -127,6 +127,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         environment.update(seed_month_browser_roles(admin, catalog))
         from apps.finance.tests.project_income_browser_data import seed_income_project
         environment.update(seed_income_project(admin, catalog))
+        from apps.finance.tests.project_collection_browser_data import seed_project_collection
+        environment.update(seed_project_collection(admin, catalog))
         from apps.finance.tests.allocation_browser_data import seed_allocation_preview
         environment.update(seed_allocation_preview(admin, catalog, Project.objects.get(project_code='EDGE-P')))
         environment.update({

@@ -9,8 +9,8 @@ LABELS = {
     "id": "项目记录编号", "period_month": "业务月份", "department_name": "所属部门",
     "project_name": "项目名称", "project_code": "项目编号", "planned_gsv": "规划 GSV", "actual_gsv": "实际 GSV",
     "planned_settlement": "规划结款", "actual_settlement": "实际结款", "penalty_amount": "当月扣罚",
-    "recognized_income": "确认收入", "income_status": "收入状态", "received_amount": "截至月末已核销",
-    "remaining_amount": "截至月末应收余额", "payment_status": "回款情况", "evidence": "采用的原始依据",
+    "recognized_income": "确认收入", "income_status": "收入状态", "received_amount": "截至日已收（累计净核销）",
+    "remaining_amount": "截至日剩余应收", "payment_status": "回款情况", "evidence": "采用的原始依据",
 }
 AMOUNTS = ("planned_gsv", "actual_gsv", "planned_settlement", "actual_settlement", "penalty_amount",
            "recognized_income", "received_amount", "remaining_amount")

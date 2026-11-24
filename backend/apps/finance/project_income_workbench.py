@@ -1,5 +1,7 @@
 """项目月收入只读台账。先限定当月项目，再按各来源的实际归属和字段投影。"""
 from functools import lru_cache
+from django.core.exceptions import ValidationError
+from django.utils.timezone import localdate
 from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.pm.services.close_review import month_versions
@@ -9,7 +11,9 @@ from apps.rbac.services.policy import PolicyDenied
 from kit import money
 from .income_workbench import report_month
 from .project_income_declaration import RESOURCE
-from .services.project_income_finance import finance_sources, receivable_values, settlement_values
+from .services.maintenance import date_value
+from .services.project_income_finance import currently_allocatable, finance_sources, receivable_values, settlement_values
+from .services.receivables import receivable_payload
 from .services.project_income_sources import get_project_sources
 from .services.reconciliation import last_day
 
@@ -20,10 +24,11 @@ def plain(states, *fields):
 
 class IncomeRow:
     """来源权限与报表权限取交集。汇总、状态和原单行都沿用这次的判断。"""
-    def __init__(self, policy, source_states, version, month, project, settlements, debts, movements):
+    def __init__(self, policy, source_states, version, month, as_of, project, settlements, debts, movements):
         self.policy = policy
         self.version = version
         self.month = month
+        self.as_of = as_of
         self.project = project
         self.settlements = settlements
         self.debts = debts
@@ -57,12 +62,26 @@ class IncomeRow:
         for field, source in (("actual_settlement", "settlement_amount"), ("recognized_income", "recognized_income_amount")):
             self.expose(field, financial[field], settlement_visible and plain(self.income, source))
         self.expose("income_status", financial["income_status"], self.visible("recognized_income"))
-        received = receivable_values(self.debts, self.month)
+        received = receivable_values(self.debts, self.as_of)
         linked = settlement_visible and plain(self.ar, "settlement_feedback_id", "status_code", "recognized_on")
         payments = plain(self.ar, "movements", "kind", "amount", "effective_on")
         self.expose("received_amount", received["received_amount"], linked and payments)
         self.expose("remaining_amount", received["remaining_amount"], linked and plain(self.ar, "balance"))
         self.expose("payment_status", received["payment_status"], self.visible("received_amount", "remaining_amount"))
+
+    def can_confirm_payment(self):
+        """同项目各应收共用当前部门的核销授权，动作提示同样受余额与依据读取权限限制。"""
+        if not plain(self.output, "evidence") or not self.visible("remaining_amount"):
+            return False
+        remaining = self.values["remaining_amount"]
+        if remaining is None or money.d(remaining) <= money.ZERO:
+            return False
+        try:
+            self.policy.require_write_fields("finance.receivable", "allocate",
+                Ownership(department_id=self.version.project.department_id), ("receipt_id", "effective_on", "amount"))
+        except PolicyDenied:
+            return False
+        return True
 
     def project_evidence(self):
         """项目目标两项可以独立披露；按实际采用同一来源行合并。"""
@@ -106,20 +125,22 @@ class IncomeRow:
             rows.append(row)
         return rows
 
-    def receivable_evidence(self):
+    def receivable_evidence(self, allocatable_ids):
         rows = []
         receipts = {}
         if not (self.visible("received_amount") or self.visible("remaining_amount")):
             return rows
         for debt in self.debts:
             row = {"source_type": "正式应收", "source_resource": "finance.receivable", "source_id": debt.pk,
-                   "as_of": last_day(self.month).isoformat(), "settlement_feedback_id": debt.settlement_feedback_id}
+                   "as_of": self.as_of.isoformat(), "settlement_feedback_id": debt.settlement_feedback_id}
             if plain(self.ar, "receivable_no"):
                 row["document_no"] = debt.receivable_no
-            amounts = receivable_values([debt], self.month)
+            amounts = receivable_values([debt], self.as_of)
             for key in ("received_amount", "remaining_amount"):
                 if self.visible(key):
                     row[key] = amounts[key]
+            if debt.pk in allocatable_ids:
+                row["can_allocate"] = True
             rows.append(row)
             if self.visible("received_amount"):
                 for move in self.movements[debt.pk]:
@@ -140,18 +161,21 @@ class IncomeRow:
                     rows.append(movement)
         return [*rows, *receipts.values()]
 
-    def present(self, detail):
-        self.prepare()
+    def present(self, detail, allocatable_ids):
         show_evidence = detail and plain(self.output, "evidence")
         if show_evidence:
             self.values["evidence"] = True
         result = self.policy.project(RESOURCE, "view", self.version, self.values)
+        if any(debt.pk in allocatable_ids for debt in self.debts):
+            result["can_allocate"] = True
         if show_evidence:
             # 先用声明字段执行受保护读取和审计，再按前面已通过的字段投影每条明细。
             result.pop("evidence")
+            debt_title = ("截至月末的应收与核销依据" if self.as_of == last_day(self.month)
+                          else f"截至 {self.as_of.isoformat()} 的应收与核销依据")
             result["sections"] = [{"title": title, "rows": rows} for title, rows in (
                 ("项目与经营依据", self.project_evidence()), ("结算依据", self.settlement_evidence()),
-                ("截至月末的应收与核销依据", self.receivable_evidence())) if rows]
+                (debt_title, self.receivable_evidence(allocatable_ids))) if rows]
         return result
 
 
@@ -164,19 +188,24 @@ class ProjectIncomeLedger(ResourceAPIView):
         if "period_month" in request.query_params:
             self.policy.require_query_fields(RESOURCE, "view", ("period_month",))
         month = report_month(request)
+        # 独立截至日只用于回款余额和来源回查；项目归属、经营和收入仍取所选业务月。
+        cutoff = request.query_params.get("as_of")
+        as_of = date_value(cutoff) if cutoff is not None else last_day(month)
+        if cutoff is not None and as_of.isoformat() != cutoff:
+            raise ValidationError("回款截至日格式应为 YYYY-MM-DD。")
         rows = self.policy.scope(RESOURCE, "view").filter(month_versions(month)).order_by("project_id")
         if detail:
-            validate_query(request, ("period_month",))
+            validate_query(request, ("period_month", "as_of"))
             version = rows.filter(project_id=pk).first()
             if version is None:
                 raise PolicyDenied()
             versions = [version]
         else:
             pager = APIPagination()
-            pager.allowed_query_params = (*pager.allowed_query_params, "period_month")
+            pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "as_of")
             versions = pager.paginate_queryset(rows, request)
         projects = get_project_sources(versions, month, detail=detail)
-        settlements, debts, movements = finance_sources(list(projects), month, detail=detail)
+        settlements, debts, movements = finance_sources(list(projects), month, as_of, detail=detail)
 
         @lru_cache(maxsize=None)
         def source_states(code, department_id):
@@ -185,7 +214,17 @@ class ProjectIncomeLedger(ResourceAPIView):
             except PolicyDenied:
                 return {}
 
-        result = [IncomeRow(self.policy, source_states, version, month, projects[version.project_id],
-                            settlements[version.project_id], debts[version.project_id], movements).present(detail)
-                  for version in versions]
+        reports = []
+        candidates = []
+        for version in versions:
+            key = version.project_id
+            row = IncomeRow(self.policy, source_states, version, month, as_of, projects[key],
+                            settlements[key], debts[key], movements)
+            row.prepare()
+            reports.append(row)
+            if row.can_confirm_payment():
+                candidates.extend(debt for debt in row.debts if money.d(receivable_payload(debt, as_of)["balance"]) > money.ZERO)
+        # 历史金额维持所选截至日。入口同时要求单据在该日未清、今天仍有额度且经办人有核销授权。
+        eligible_ids = currently_allocatable(candidates, localdate())
+        result = [row.present(detail, eligible_ids) for row in reports]
         return Response(result[0]) if detail else pager.get_paginated_response(result)

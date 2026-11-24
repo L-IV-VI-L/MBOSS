@@ -11,6 +11,7 @@ import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
 import AllocationPreview from '../AllocationPreview.vue'
+import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
@@ -68,7 +69,9 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
 const allocationPreview = ref<InstanceType<typeof AllocationPreview>>()
-const awaitingPreview = computed(() => isReceivable && action.value === 'allocate' && !allocationPreview.value?.canSubmit)
+const pickingProject = ref<number>()
+const allocating = computed(() => (isReceivable || isProjectIncome) && action.value === 'allocate')
+const awaitingPreview = computed(() => allocating.value && !allocationPreview.value?.canSubmit)
 const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>()
 // 用十进制文本比较金额，避免大额票据经浏览器浮点数转换后丢失分位差额。
 function comparableAmount(value:unknown) {
@@ -108,11 +111,11 @@ const fields = computed(() => action.value === 'create' ? props.resource.fields.
 const fieldLabel=(key:string)=> (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
-// 收入、实际结款与该业务月应收的月底净核销分别取数，列名保留日期和金额口径。
+// 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
 const projectIncomeLabels:Record<string,string> = {
   row_number:'序号', department_name:'部门', project_name:'项目名称', project_code:'项目编号', planned_gsv:'规划 GSV',
   actual_gsv:'实际 GSV', planned_settlement:'规划结款', actual_settlement:'实际结款', penalty_amount:'当月扣罚',
-  recognized_income:'确认收入', income_status:'收入状态', received_amount:'截至月底净核销', remaining_amount:'月底剩余应收',
+  recognized_income:'确认收入', income_status:'收入状态', received_amount:'已回款（净核销）', remaining_amount:'剩余应收',
   payment_status:'回款情况', source_type:'来源类型', source_id:'来源编号', document_no:'原单号', revision_no:'版本',
   source_version:'来源版本', source_line:'原单行号', submitted_on:'提交日期', source_reference:'原单依据',
   receivable_id:'应收编号', settlement_feedback_id:'关联结算编号', effective_on:'生效日期', amount:'本次金额',
@@ -128,7 +131,13 @@ function displayedValue(key:string, value:unknown) {
 }
 // 直播间编号和状态是短值。给这两列保留稳定比例，名称使用其余空间并可换行。
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
-const columns = computed(() => props.resource.columns.filter(k=>rows.value.some(row=>Object.hasOwn(row,k))).map(k=>({
+function visibleColumn(key:string) {
+  if (isProjectIncome && ['received_amount','remaining_amount'].includes(key)) return false
+  if (isProjectIncome && key==='payment_status') return rows.value.some(row=>
+    ['received_amount','remaining_amount','payment_status'].some(k=>Object.hasOwn(row,k)))
+  return rows.value.some(row=>Object.hasOwn(row,key))
+}
+const columns = computed(() => props.resource.columns.filter(visibleColumn).map(k=>({
   title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
   align:isProjectIncome && projectIncomeAmounts.has(k) ? 'right' as const : undefined,
 })))
@@ -173,7 +182,7 @@ async function load(target = page.value) {
   try {
     const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
-    if (isReceivable && asOf.value) query.set('as_of', asOf.value)
+    if ((isReceivable || isProjectIncome) && asOf.value) query.set('as_of', asOf.value)
     if (isEmployee && employmentState.value!=='current') query.set('employment_state',employmentState.value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
@@ -236,14 +245,14 @@ async function loadChoices() {
       if (!resource || !session.menus.some(m=>m.code === resource.menu)) return
       try {
         // 已被更正的旧凭据也可能保留已确认状态，候选按服务端有效版本查询并沿其分页链接继续读取。
-        const allocating = isReceivable && action.value==='allocate' && path===relations.receipt_id
-        const first = path === '/finance/income' || allocating
+        const allocationReceipts = allocating.value && path===relations.receipt_id
+        const first = path === '/finance/income' || allocationReceipts
           ? await request<ApiPage<Row>>(resource.api + '?current=1&page_size=100') : undefined
         const items = await allPages<Row>(resource.api, first)
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
           // 优先按已获准读取的项目及状态筛选到账凭据，核销服务还会校验具体有效版本。
-          if (allocating && Number.isSafeInteger(current.value?.project_id) && Number.isSafeInteger(row.project_id)
+          if (allocationReceipts && Number.isSafeInteger(current.value?.project_id) && Number.isSafeInteger(row.project_id)
               && row.project_id!==current.value?.project_id) return []
           const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
@@ -283,6 +292,11 @@ async function open(kind:string, row?:Row) {
   finally { if(token===formGeneration) prefillBusy.value=false }
 }
 function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; choices.value = {} }
+
+function openIncomeAllocation(receivable:Row) {
+  pickingProject.value = undefined
+  void open('allocate',receivable)
+}
 
 function cleaned(field:string, value:any):any {
   if (field.endsWith('_ids')) {
@@ -340,14 +354,16 @@ async function submit() {
   try { data=payload() } catch (reason) { formError.value = reason instanceof Error ? reason.message : '请核对表单。'; return }
   saving.value=true; formError.value=''
   try {
-    const url = props.resource.api + (action.value === 'create' ? '' : current.value!.id + '/' + action.value + '/')
+    // 项目月收入行只负责定位原单。核销动作、幂等键和服务端金额校验沿用正式应收。
+    const api = allocating.value ? '/api/finance/receivables/' : props.resource.api
+    const url = api + (action.value === 'create' ? '' : current.value!.id + '/' + action.value + '/')
     if(action.value==='attach_original'){
       if(!original.value) { formError.value='请选择实际发票原件。'; return }
       await uploadInvoiceOriginal(props.resource.api+current.value!.id+'/original/',original.value)
     } else {
       await request(url, 'POST', data, props.resource.system === 'pm' ? key : undefined)
     }
-    close(); message.success('已保存'); await load(1)
+    close(); message.success('已保存'); await load(isProjectIncome ? page.value : 1)
     if (isPosition && Number.isSafeInteger(data.department_id)) positionGroups.value?.expand(data.department_id)
   } catch (reason) {
     formError.value=errorMessage(reason)
@@ -378,7 +394,7 @@ async function showDetail(row:Row, sourceLine?:number, month=periodMonth.value) 
   financeSource.value=undefined
   sourceParent.value = sourceLine === undefined ? undefined : row.id
   const params = new URLSearchParams()
-  if (isReceivable && asOf.value) params.set('as_of', asOf.value)
+  if ((isReceivable || isProjectIncome) && asOf.value) params.set('as_of', asOf.value)
   if ((isProjectIncome || props.resource.menu === 'finance.reconciliation.menu.list') && month) params.set('period_month',month)
   const suffix = sourceLine === undefined ? '' : 'sources/' + sourceLine + '/'
   await loadDetail(props.resource.api + row.id + '/' + suffix + (params.size ? '?' + params : ''))
@@ -403,11 +419,12 @@ function tableColumns(entries:Row[]) {
   if (isProjectIncome && !financeSource.value) {
     keys.delete('source_resource')
     keys.delete('as_of')
+    keys.delete('can_allocate')
     if (entries.some(originalResource)) keys.add('open_finance_original')
   }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource'])
+const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource','can_allocate'])
 const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
@@ -433,6 +450,14 @@ function refreshOnFocus() {
 }
 function changeFilter(event: Event, kind: 'period' | 'asOf') {
   const value = (event.target as HTMLInputElement).value
+  if (isProjectIncome) {
+    // 查询条件改变后撤下上次截止日的依据及待选单据，忽略迟到的详情响应。
+    pickingProject.value = undefined
+    ++detailGeneration
+    detailOpen.value = false
+    detail.value = undefined
+    financeSource.value = undefined
+  }
   if (kind === 'period') periodMonth.value = value
   else asOf.value = value
   void load(1)
@@ -466,6 +491,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters"><label v-if="resource.supportsPeriodFilter">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
       <label v-if="isEmployee">任职状态 <select v-model="employmentState" @change="load(1)"><option value="current">在职</option><option value="left">已离职</option></select></label>
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="load()">刷新</a-button></div></div>
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
@@ -476,10 +502,18 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :data-source="rows" :pagination="false" :row-key="(row:Row) => row.id ?? rows.indexOf(row)" :loading="loading" :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
+        <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
+          <span v-if="Object.hasOwn(record,'payment_status')" class="payment-state">{{ display('payment_status',record.payment_status) }}</span>
+          <dl><template v-if="Object.hasOwn(record,'received_amount')"><dt>已回款</dt><dd>{{ displayedValue('received_amount',record.received_amount) }}</dd></template>
+            <template v-if="Object.hasOwn(record,'remaining_amount')"><dt>剩余应收</dt><dd>{{ displayedValue('remaining_amount',record.remaining_amount) }}</dd></template></dl>
+          <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject=record.id">确认回款</a-button>
+        </div>
         <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
   </section>
+  <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject" :month="periodMonth"
+    :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" ok-text="提交" cancel-text="取消"
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
@@ -513,7 +547,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </template>
         <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
-      <AllocationPreview v-if="isReceivable && action==='allocate' && current" ref="allocationPreview" :receivable-id="current.id"
+      <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
       <template v-if="fields.includes('lines')">
         <p v-if="prefillBusy || choiceBusy" role="status">正在读取费用明细…</p>
@@ -559,6 +593,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 .record-fields {display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr);gap:12px clamp(8px,3vw,24px);overflow-wrap:anywhere}
 .record-fields dt {color:var(--muted)}
 .record-fields dd {margin:0}
+.income-payment {display:grid;justify-items:start;gap:3px}
+.income-payment dl {display:grid;grid-template-columns:auto 1fr;gap:2px 12px;width:100%;margin:0}
+.income-payment dt,.payment-state {color:var(--muted)}
+.income-payment dd {margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.income-payment button {padding-inline:0}
 details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .invoice-upload input {max-inline-size:100%}
 .ledger-filters {display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%}
