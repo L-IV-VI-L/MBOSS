@@ -37,7 +37,7 @@ test('从项目月收入确认回款，分单核销后回看月末及跨月冲�
   await expect(picker.getByRole('listitem')).toHaveCount(2)
   await expect(picker.getByRole('button',{name:'FIN07-AR-09A',exact:true})).toBeVisible()
   await expect(picker.getByRole('button',{name:'FIN07-AR-09B',exact:true})).toBeVisible()
-  await page.keyboard.press('Escape')
+  await picker.getByRole('button',{name:/^(Close|关闭)$/i}).click()
   await expect(picker).toBeHidden()
   await endMonth.fill('')
   await expect(project).toHaveCount(1)
