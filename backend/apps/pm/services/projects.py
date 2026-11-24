@@ -38,7 +38,7 @@ class ProjectOpening:
     name: str
     starts_on: date
     room_ids: tuple[int, ...]
-    leader_id: int
+    leader_id: int | None
     host_ids: tuple[int, ...]
     target_month: date
     target_gsv: Decimal | str
@@ -113,7 +113,15 @@ def _sequence(kind, month):
 
 
 def _next_code(sequence, prefix):
-    sequence.last_value += 1
+    # 历史导入可能先于流水登记。持有月流水锁，只跳过从下一号起已占用的连续编号。
+    model = Project if sequence.code_kind == CodeSequence.Kind.PROJECT else Client
+    candidate = sequence.last_value + 1
+    occupied = model.objects.filter(code_month=sequence.period_month, sequence_no__gte=candidate)
+    for number in occupied.order_by("sequence_no").values_list("sequence_no", flat=True).iterator():
+        if number != candidate:
+            break
+        candidate += 1
+    sequence.last_value = candidate
     sequence.save(update_fields=["last_value", "updated_at"])
     return f"{prefix}{sequence.period_month:%Y%m}{sequence.last_value:04d}"
 
@@ -178,13 +186,15 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
     name = _text(opening.name, "项目名称", 128, required=True)
     assessment = _text(opening.assessment_note, "考核标准")
     room_ids = _ids(opening.room_ids, "直播间", 20)
-    host_ids = _ids(opening.host_ids, "项目主播", 5)
+    # 允许先建档再配人；已选的建档人员仍逐个验证，房间数量规则保持原样。
+    host_ids = [] if opening.host_ids in ([], ()) else _ids(opening.host_ids, "项目主播", 5)
     for value, label in (
         (opening.client_id, "客户"),
         (opening.department_id, "所属部门"),
-        (opening.leader_id, "项目负责人"),
     ):
         _ids((value,), label, 1)
+    if opening.leader_id is not None:
+        _ids((opening.leader_id,), "项目负责人", 1)
     if type(opening.starts_on) is not date or type(opening.target_month) is not date:
         raise ValidationError("请填写项目开始日期和目标月份。")
     if opening.ends_on is not None and (
@@ -273,7 +283,10 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
                 room_ids, starts_on=opening.starts_on,
                 ends_before=opening.ends_on + timedelta(days=1) if opening.ends_on else None,
             )
-            employee_ids = set(host_ids) | {opening.leader_id}
+            roster = [(employee_id, "HOST", "主播") for employee_id in host_ids]
+            if opening.leader_id is not None:
+                roster.insert(0, (opening.leader_id, "PROJECT_LEAD", "项目负责人"))
+            employee_ids = {employee_id for employee_id, _, _ in roster}
             available_employees = Employee.objects.filter(
                 pk__in=employee_ids, record_state_code=Employee.State.ACTIVE,
             )
@@ -316,10 +329,7 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
                     project=project, employee_id=employee_id, role_code=role,
                     role_name_snapshot=label, **interval, **confirmed,
                 )
-                for employee_id, role, label in [
-                    (opening.leader_id, "PROJECT_LEAD", "项目负责人"),
-                    *((employee_id, "HOST", "主播") for employee_id in host_ids),
-                ]
+                for employee_id, role, label in roster
             ])
             ProjectTerms.objects.create(
                 project=project, revision_no=1, base_service_fee=base_fee,

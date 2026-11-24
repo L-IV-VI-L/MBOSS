@@ -3,13 +3,14 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { allPages, ApiError, errorMessage, request } from '../api'
+import { allPages, ApiError, createProject, errorMessage, request } from '../api'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
 import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
+import ProjectTeam from '../ProjectTeam.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
 import AllocationPreview from '../AllocationPreview.vue'
 import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
@@ -74,6 +75,9 @@ const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
+const isProject = props.resource.menu === 'pm.project.menu.manage'
+const isMember = props.resource.menu === 'pm.member.menu.manage'
+const teamProject = ref<number>()
 const departmentNames = ref(new Map<number, string>())
 const positionGroups = ref<InstanceType<typeof PositionGroups>>()
 const panel = ref<HTMLElement>()
@@ -164,7 +168,7 @@ const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>(
   title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
   align:isProjectIncome && projectIncomeAmounts.has(k) ? 'right' as const : undefined,
 })))
-const hasDetail = props.resource.system === 'finance'
+const hasDetail = props.resource.system === 'finance' || isProject
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
 const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.value,{
   key:'operation',title:'操作',dataIndex:'operation',className:'ledger-operation',
@@ -180,7 +184,7 @@ function rowButtons(row:Row) {
     const label = actions[key]?.label ?? commandNames[key]
     return label ? [{key,label,danger:actions[key]?.danger}] : []
   })
-  if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProjectIncome ? '查看依据' : '查看详情',danger:false})
+  if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProject ? '查看项目详情' : isProjectIncome ? '查看依据' : '查看详情',danger:false})
   return buttons
 }
 // 月份来自实际返回的项目行；单月旧响应未提供该字段时沿用单月查询上下文。
@@ -192,6 +196,7 @@ function ledgerRowKey(row:Row) {
   return row.id ?? rows.value.indexOf(row)
 }
 async function selectAction(cmd:string,row:Row) {
+  if (isProject && cmd==='detail') { teamProject.value=row.id; return }
   if (cmd==='start_invoice') {
     await router.push({path:'/finance/invoices', query:{settlement_feedback_id:String(row.id),
       project_id:String(row.project_id), period_month:String(row.business_period_month).slice(0,7)}})
@@ -406,6 +411,7 @@ function payload() {
   for (const field of fields.value) {
     if (field === 'initial_adjustment_reason' && action.value === 'create' && !adjustsInvoice.value) continue
     const value = form.value[field]
+    if (isProject && action.value==='create' && field==='host_ids' && Array.isArray(value) && !value.length) continue
     if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
       if (optional.value.includes(field)) {
         // 经办人清空原先可读的值才提交 null；受限值或旧表单省略的字段继续沿用。
@@ -444,6 +450,8 @@ async function submit() {
     if(action.value==='attach_original'){
       if(!original.value) { formError.value='请选择实际发票原件。'; return }
       await uploadInvoiceOriginal(props.resource.api+current.value!.id+'/original/',original.value)
+    } else if (isProject && action.value==='create') {
+      teamProject.value = await createProject(data,key)
     } else {
       await request(url, 'POST', data, props.resource.system === 'pm' ? key : undefined)
     }
@@ -654,7 +662,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <template v-if="Object.hasOwn(record,'remaining_amount')"><dt>剩余应收</dt><dd>{{ displayedValue('remaining_amount',record.remaining_amount) }}</dd></template></dl>
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
-        <span v-else class="ledger-cell">{{ isRoiPlan && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
+        <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
   </section>
@@ -691,7 +699,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roiPlanRoles : activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
       <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
@@ -701,6 +709,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-form>
   </a-modal>
+  <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" @close="teamProject=undefined" />
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
     <a-button v-if="financeSource" type="link" @click="returnToProjectIncome">返回项目月收入依据</a-button>

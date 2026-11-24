@@ -1,0 +1,188 @@
+<script setup lang="ts">
+/** 从当前项目办理人员及角色方案；来源菜单、字段与目标写权分别控制入口。 */
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { message } from 'ant-design-vue'
+import { allPages, errorMessage, request } from './api'
+import { display, labels, roiPlanRoles } from './businessResources'
+import LedgerField from './LedgerField.vue'
+import { session } from './session'
+
+const props = defineProps<{ projectId:number }>()
+const emit = defineEmits<{close:[]}>()
+type Row = Record<string, any>
+type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; member_fields:string[]; plan_fields:string[]}
+type Mode = 'member' | 'reuse' | 'new'
+type Choice = {value:number; label:string}
+const detail = ref<Detail>(), loading = ref(false), failure = ref('')
+const mode = ref<Mode>(), form = ref<Row>({}), choices = ref<Choice[]>([])
+const formError = ref(''), choosing = ref(false), saving = ref(false)
+let readToken = 0, formToken = 0
+const canSee = (menu:string) => session.menus.some(item => item.code === menu+'.menu.manage')
+const roleNames:Record<string,string> = {...roiPlanRoles, PROJECT_LEAD:'项目负责人', MANAGER:'部门经理',
+  DEPUTY_GENERAL_MANAGER:'副总经理', GENERAL_MANAGER:'总经理'}
+const headerLabels:Record<string,string> = {name:'项目名称',project_code:'项目编号',client_name:'客户',client_id:'客户编号',
+  department_name:'部门',department_id:'部门编号',starts_on:'开始日期',status_code:'项目状态'}
+const headerKeys = computed(() => Object.keys(headerLabels).filter(key => detail.value && key in detail.value.project
+  && !(key==='client_id' && 'client_name' in detail.value.project) && !(key==='department_id' && 'department_name' in detail.value.project)))
+function roomTitle(row:Row) { return row.room_name ?? (Number.isSafeInteger(row.room_id) ? '直播间 #'+row.room_id : '直播间绑定 #'+row.id) }
+const rooms = computed(() => (detail.value?.rooms ?? []).filter(row => Number.isSafeInteger(row.id))
+  .map(row => ({value:row.id,label:roomTitle(row)})))
+const roomLabel = (id:number) => rooms.value.find(room => room.value===id)?.label ?? '—'
+const period = (row:Row) => ('valid_from' in row ? display('valid_from',row.valid_from) : '—') + ' 至 '
+  + (row.valid_to === null ? '长期' : display('valid_to',row.valid_to))
+const team = computed(() => detail.value?.members ?? [])
+function applicablePlans(member:Row) {
+  // 同房间同角色仍可能跨期换方案。仅用明文日期匹配，旧成员不会套上后来的方案。
+  if (!Number.isSafeInteger(member.project_room_id) || !Object.hasOwn(roiPlanRoles,member.role_code) || !knownPeriod(member)) return []
+  return (detail.value?.plans ?? []).filter(plan => plan.status_code==='CONFIRMED' && plan.plan_name &&
+    plan.project_room_id===member.project_room_id && plan.role_code===member.role_code && knownPeriod(plan) &&
+    (!member.valid_to || plan.valid_from<member.valid_to) && (!plan.valid_to || member.valid_from<plan.valid_to))
+}
+function knownPeriod(row:Row) {
+  const date = /^\d{4}-\d{2}-\d{2}$/
+  return date.test(row.valid_from) && (row.valid_to===null || date.test(row.valid_to))
+}
+const canAdd = computed(() => !!rooms.value.length && !!detail.value?.member_fields.length && canSee('pm.member') && canSee('hr.employee'))
+const canBind = computed(() => !!detail.value?.plan_fields.length && canSee('hr.roi_plan'))
+function bindable(row:Row) { return canBind.value && rooms.value.some(r=>r.value===row.project_room_id)
+  && Object.hasOwn(roiPlanRoles,row.role_code) }
+const titles = {member:'关联人员', reuse:'绑定已有方案', new:'创建并绑定 ROI 方案'}
+const newFields = ['plan_name','payout_mode','sample_gsv','sample_spend','expected_roi']
+const savingDisabled = computed(() => saving.value || choosing.value || !form.value.valid_from ||
+  (mode.value==='member' && (!form.value.employee_id || !form.value.project_room_id || !form.value.role_code)) ||
+  (mode.value==='reuse' && !form.value.source_id) ||
+  (mode.value==='new' && newFields.some(field => !String(form.value[field] ?? '').trim())))
+
+async function refresh() {
+  const token = ++readToken
+  loading.value = true; failure.value = ''; detail.value = undefined
+  try {
+    const result = await request<Detail>('/api/pm/projects/'+props.projectId+'/')
+    if (readToken===token) detail.value = result
+  } catch (error) { if (readToken===token) failure.value=errorMessage(error) }
+  finally { if (readToken===token) loading.value=false }
+}
+function cancel() {
+  ++formToken; mode.value=undefined; choices.value=[]; choosing.value=false; formError.value=''
+}
+watch(() => props.projectId, () => { cancel(); void refresh() }, {immediate:true})
+onBeforeUnmount(() => { ++readToken; ++formToken })
+
+async function open(next:Mode, member?:Row) {
+  const token = ++formToken
+  mode.value=next; formError.value=''; choices.value=[]; choosing.value=next!=='new'
+  form.value={project_room_id:member?.project_room_id ?? (rooms.value.length===1 ? rooms.value[0].value : undefined),
+    role_code:member?.role_code, valid_from:undefined}
+  try {
+    if (next==='member') {
+      const rows = await allPages<Row>('/api/hr/employees/')
+      if (token===formToken) choices.value=rows.filter(r=>Number.isSafeInteger(r.employee_id)).map(r=>({
+        value:r.employee_id, label:[r.full_name, r.employee_no, '#'+r.employee_id].filter(Boolean).join(' · ')}))
+    } else if (next==='reuse') {
+      const rows = await allPages<Row>('/api/hr/roi-plans/')
+      // 多个角色可以引用同一版本；下拉只保留一个经授权可读取试算依据的来源。
+      const seen = new Set<number>()
+      const eligible = rows.filter(row => {
+        if (!Number.isSafeInteger(row.id) || !Number.isSafeInteger(row.plan_version_id) || seen.has(row.plan_version_id)
+          || row.status_code!=='CONFIRMED' || row.payout_mode!=='METRIC_ONLY'
+          || ['plan_name','sample_gsv','sample_spend','expected_roi'].some(key => row[key]==null || row[key]==='***')) return false
+        seen.add(row.plan_version_id); return true
+      })
+      if (token===formToken) choices.value=eligible.map(r=>({value:r.id,label:r.plan_name+' · 版本 #'+r.plan_version_id}))
+    }
+  } catch (error) { if (token===formToken) formError.value=errorMessage(error) }
+  finally { if (token===formToken) choosing.value=false }
+}
+async function save() {
+  if (!mode.value || savingDisabled.value) return
+  const data = {...form.value}
+  if (!data.valid_to) delete data.valid_to
+  if (data.valid_to && data.valid_to<=data.valid_from) { formError.value='截止日期须晚于生效日期。'; return }
+  const path = mode.value==='member' ? '/api/pm/members/' : mode.value==='new' ? '/api/hr/roi-plans/' : '/api/hr/roi-plans/'+data.source_id+'/bind/'
+  delete data.source_id
+  saving.value=true; formError.value=''
+  try {
+    await request(path,'POST',data)
+    message.success(mode.value==='member' ? '已关联人员' : '已绑定角色方案')
+    cancel(); await refresh()
+  } catch (error) { formError.value=errorMessage(error) }
+  finally { saving.value=false }
+}
+</script>
+<template>
+  <a-drawer open title="项目详情" :width="'min(860px, 100vw)'" :closable="!saving" :mask-closable="!saving"
+    :keyboard="!mode && !saving" @close="emit('close')">
+    <p v-if="loading" role="status">正在读取项目详情…</p>
+    <a-alert v-else-if="failure" type="error" show-icon role="alert" :message="failure">
+      <template #action><a-button size="small" @click="refresh">重试</a-button></template>
+    </a-alert>
+    <template v-else-if="detail">
+      <h3>项目信息</h3>
+      <dl class="project-info"><template v-for="key in headerKeys" :key="key">
+        <dt>{{ headerLabels[key] }}</dt><dd>{{ display(key,detail.project[key]) }}</dd>
+      </template><template v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></template></dl>
+      <div class="team-heading"><h3>项目人员</h3>
+        <a-button v-if="canAdd" type="primary" @click="open('member')">关联人员</a-button>
+      </div>
+      <p v-if="!team.length">暂无可见的项目人员。</p>
+      <ul v-else class="team-list"><li v-for="row in team" :key="row.id">
+        <div><strong>{{ row.employee_name ?? (row.employee_id ? '员工 #'+row.employee_id : '—') }}</strong>
+          · {{ roleNames[row.role_code] ?? display('role_code',row.role_code) }}
+          <div>{{ row.project_room_id===null ? '项目名单' : roomLabel(row.project_room_id) }} · {{ period(row) }}</div>
+          <div v-for="plan in applicablePlans(row)" :key="plan.id">绩效方案 · {{ plan.plan_name }}（{{ period(plan) }}）</div>
+        </div>
+        <div v-if="bindable(row)" class="team-actions">
+          <a-button size="small" @click="open('reuse',row)">绑定已有方案</a-button>
+          <a-button size="small" @click="open('new',row)">创建并绑定 ROI 方案</a-button>
+        </div>
+      </li></ul>
+      <h3>角色绩效方案</h3>
+      <p v-if="!detail.plans.length">暂无可见的角色绩效方案。</p>
+      <ul v-else class="team-list"><li v-for="row in detail.plans" :key="row.id">
+        <div><strong>{{ row.plan_name ?? '方案' }}</strong><span v-if="row.plan_version_id"> · 版本 #{{ row.plan_version_id }}</span>
+          <div>{{ roomLabel(row.project_room_id) }} · {{ roleNames[row.role_code] ?? display('role_code',row.role_code) }} · {{ period(row) }}
+            <span v-if="row.status_code"> · {{ display('status_code',row.status_code) }}</span></div>
+        </div>
+      </li></ul>
+    </template>
+  </a-drawer>
+  <a-modal :open="!!mode" :title="mode ? titles[mode] : ''" ok-text="保存" cancel-text="取消" :closable="!saving"
+    :keyboard="!saving" :mask-closable="false" :cancel-button-props="{disabled:saving}" :confirm-loading="saving"
+    :ok-button-props="{disabled:savingDisabled}" @cancel="cancel" @ok="save">
+    <template v-if="mode">
+      <p>{{ detail?.project.name }}</p>
+      <a-alert v-if="formError" :message="formError" type="error" show-icon role="alert" />
+      <p v-if="choosing" role="status">正在读取可选记录…</p>
+      <a-form layout="vertical" @submit.prevent="save">
+        <template v-if="mode==='member'">
+          <LedgerField v-model="form.project_room_id" field="project_room_id" input-id="team-room" label="直播间" :choices="rooms" :disabled="saving" required />
+          <LedgerField v-model="form.employee_id" field="employee_id" input-id="team-employee" label="员工" :choices="choices" :disabled="choosing || saving" required />
+          <LedgerField v-model="form.role_code" field="role_code" input-id="team-role" label="直播间角色" :field-options="roiPlanRoles" :disabled="saving" required />
+        </template>
+        <template v-else>
+          <p>{{ roomLabel(form.project_room_id) }} · {{ roleNames[form.role_code] }}。此方案适用于该直播间在有效期内担任此角色的人员。</p>
+          <template v-if="mode==='reuse'">
+            <a-form-item label="已发布方案" html-for="team-plan" required><a-select id="team-plan" v-model:value="form.source_id"
+              :options="choices" show-search option-filter-prop="label" :disabled="saving || choosing" /></a-form-item>
+            <p v-if="!choosing && !formError && !choices.length">暂无可复用的整月 ROI 方案，可返回人员行创建方案。</p>
+          </template>
+          <template v-else><LedgerField v-for="key in newFields" :key="key" v-model="form[key]" :field="key"
+            :input-id="'team-'+key" :label="labels[key]" :disabled="saving" required /></template>
+        </template>
+        <LedgerField v-model="form.valid_from" field="valid_from" input-id="team-from" label="生效日期" :disabled="saving" required />
+        <LedgerField v-if="(mode==='member' ? detail?.member_fields : detail?.plan_fields)?.includes('valid_to')"
+          v-model="form.valid_to" field="valid_to" input-id="team-to" label="截止日期（不含当日）" :disabled="saving" />
+      </a-form>
+    </template>
+  </a-modal>
+</template>
+<style scoped>
+h3 {margin:0;font-size:1rem}
+.project-info {display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 16px;margin:12px 0 24px}
+.project-info dt,.team-list li div div {color:var(--muted)}
+.project-info dd {margin:0;overflow-wrap:anywhere}
+.team-heading,.team-list li,.team-actions {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.team-list {padding:0;margin:8px 0 24px;list-style:none}
+.team-list li {padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.team-actions {justify-content:flex-start}
+</style>

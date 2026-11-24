@@ -83,6 +83,46 @@ class RoiPlanApiTests(MonthlyRoiFixtures, TestCase):
         row, = self.client.get(self.path).json()["results"]
         self.assertEqual((row["sample_gsv"], row["expected_roi"]), ("0", "0"))
 
+    def test_project_only_reader_has_no_implicit_team_or_plan_access(self):
+        """项目读权独立于人员、文档来源及方案写权；同一会话的撤权即时生效。"""
+        self.publish(204)
+        operator = create_operator(admin=self.admin, catalog=self.catalog, username="team_project_reader",
+            password=PASSWORD, department=self.department, department_ids=[self.department.pk], menus={"pm.project"},
+            rights={"pm.project":"view"}, read_fields={"pm.project":{"name"}})
+        sign_in(self.client, operator.username)
+        url = f"/api/pm/projects/{self.room.project_id}/"
+        result = self.client.get(url).json()
+        self.assertEqual(result["project"], {"id": self.room.project_id, "name": self.room.project.name})
+        for key in ("members", "rooms", "plans", "plan_fields", "member_fields"):
+            self.assertEqual(result[key], [])
+        replace_authorizations(actor=self.admin, catalog=self.catalog, role_id=operator.roles.get().pk, grants=())
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_reuse_same_version_for_another_room_role_and_recheck_source_rights(self):
+        """复用不复制版本；遗漏试算读权、无对应成员、越期或方案重叠时拒绝。"""
+        from apps.pm.services.operations import record_project_member
+        self.publish(204)
+        source = MemberPlan.objects.get()
+        url = f"{self.path}{source.pk}/bind/"
+        target = {key: self.data[key] for key in ("project_room_id", "valid_from", "valid_to")}
+        target["role_code"] = "CONTENT"
+        self.assertEqual(submit(self.client, url, target).status_code, 400)
+        record_project_member(project_id=self.room.project_id, project_room_id=self.room.pk,
+            employee_id=self.host.employee_id, role_code="CONTENT", valid_from=fixture.MONTH)
+        self.assertEqual(submit(self.client, url, target | {"valid_to": "2027-01-01"}).status_code, 400)
+        for _ in range(2):
+            self.assertEqual(submit(self.client, url, target).status_code, 204)
+        self.assertEqual(MemberPlan.objects.filter(plan_version=source.plan_version).count(), 2)
+        self.publish(400, role_code="CONTENT", plan_name="重叠的另一份方案")
+        self.assertEqual(PerformancePlanVersion.objects.count(), 1)
+        limited = create_operator(admin=self.admin, catalog=self.catalog, username="team_limited", password=PASSWORD,
+            department=self.department, department_ids=[self.department.pk], menus=set(),
+            rights={"pm.project_room":"view", "hr.roi_plan":"view create"},
+            read_fields={"hr.roi_plan":{"plan_name", "plan_version_id", "status_code", "payout_mode"}})
+        sign_in(self.client, limited.username)
+        self.assertEqual(submit(self.client, url, target).status_code, 403)
+        self.assertEqual(MemberPlan.objects.count(), 2)
+
     def test_existing_general_plan_is_preserved_and_not_marked_metric_only(self):
         legacy = fixture.PerformanceInputTests._binding(self, "personal_gsv")
         self.publish(400)

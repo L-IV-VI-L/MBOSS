@@ -14,7 +14,7 @@ from apps.rbac.api.business import check_target, positive_id, related
 from apps.rbac.models import GrantField
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
-from .declaration import (CLIENT_WRITE, MEMBER_WRITE, METRIC_FIELDS, PROJECT_WRITE, READING_FIELDS, READING_MONEY,
+from .declaration import (CLIENT_WRITE, MEMBER_WRITE, METRIC_FIELDS, PROJECT_READ, PROJECT_WRITE, READING_FIELDS, READING_MONEY,
                           READING_WRITE, RESULT_FIELDS, ROOM_WRITE, SHIFT_WRITE)
 from .models import (Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project,
                      ProjectMember, ProjectRoom, Shift)
@@ -68,23 +68,35 @@ class Rooms(PMList):
 
 class Projects(PMList):
     resource_code = "pm.project"
-    writable_fields = required_fields = PROJECT_WRITE
-    read_fields = {key: key for key in ("id", "project_code", "name", "client_id", "department_id", "starts_on", "status_code")}
-    read_fields["expected_revision_no"] = "current_revision_no"
+    writable_fields = PROJECT_WRITE
+    required_fields = tuple(key for key in PROJECT_WRITE if key not in ("leader_id", "host_ids"))
+    read_fields = PROJECT_READ
 
     def queryset(self):
         return Project.objects.all()
+
+    def created_headers(self, context, record):
+        """仅向有该项目读取权的建档人提供详情入口。"""
+        try:
+            states = context.read_fields(self.resource_code, "view", record)
+        except PolicyDenied:
+            return {}
+        return {"Location": f"/api/pm/projects/{record.pk}/"} if states["id"] == "PLAIN" else {}
 
     def create(self, context, data):
         dept = department(context, data["department_id"])
         check_target(context, self.resource_code, dept.pk, data)
         related(context, "pm.client", Client.objects.all(), pk=positive_id(data["client_id"]))
-        for field, limit in (("room_ids", 20), ("host_ids", 5)):
-            if not isinstance(data[field], list) or not 1 <= len(data[field]) <= limit:
+        data.setdefault("host_ids", [])
+        data.setdefault("leader_id", None)
+        for field, minimum, limit in (("room_ids", 1, 20), ("host_ids", 0, 5)):
+            if not isinstance(data[field], list) or not minimum <= len(data[field]) <= limit:
                 raise ValidationError("项目人员或直播间数量无效。")
         for rid in data["room_ids"]:
             related(context, "pm.room", LiveRoom.objects.all(), pk=positive_id(rid))
-        for eid in [data["leader_id"], *data["host_ids"]]:
+        if data["leader_id"] is not None:
+            employee(context, data["leader_id"])
+        for eid in data["host_ids"]:
             employee(context, eid)
         data["starts_on"] = day(data["starts_on"])
         data["target_month"] = day(data["target_month"])
@@ -225,6 +237,7 @@ class MonthResults(PMList):
 
 
 urlpatterns = [
+    path("", include("apps.pm.project_team_api")),
     path("", include("apps.pm.live_workbench")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),

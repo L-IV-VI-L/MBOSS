@@ -4,6 +4,12 @@
 
 ## 响应与兼容性
 
+项目建档 `POST /api/pm/projects/` 可省略 `leader_id`、`host_ids`。沿用 204 空响应；拥有新项目读取权时，响应头 `Location` 提供可直接打开的项目详情。重复提交使用相同的 Idempotency-Key。
+
+`GET /api/pm/projects/{id}/` 返回 `project`、`rooms`、`members`、`plans` 和当前项目的 `member_fields`、`plan_fields`。项目名单的 `project_room_id` 为空，直播间人员引用项目房间绑定。姓名、房间名、方案分别按来源资源投影。调用方须容忍未获授权的字段缺省。
+
+在详情关联人员沿用 `POST /api/pm/members/`，首次创建方案沿用 `POST /api/hr/roi-plans/`。复用方案调用 `POST /api/hr/roi-plans/{来源绑定编号}/bind/`，提交 `project_room_id`、`role_code`、`valid_from` 和可选的 `valid_to`。服务端复核来源明文字段、目标发布权限和版本有效期，复算留存样例。相同目标、角色、期间和版本重复提交返回 204。
+
 除私有文件附件下载外，成功使用 JSON 对象，保持已有登录、本人身份、菜单和健康响应，不追加包裹层。详情返回白名单字段；列表固定为 count、next、previous、results，分页链接在无对应页时为 null。金额继续输出 Decimal 字符串。
 
 - GET 返回 200；创建返回 201 及新对象的允许字段。

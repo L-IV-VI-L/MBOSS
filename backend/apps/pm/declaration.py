@@ -13,6 +13,8 @@ ROOM_WRITE = ("room_code", "name")
 PROJECT_WRITE = ("client_id", "department_id", "name", "starts_on", "room_ids", "leader_id", "host_ids",
                  "target_month", "target_gsv", "target_settlement", "target_roi", "base_service_fee", "commission_rate")
 MEMBER_WRITE = ("project_room_id", "employee_id", "role_code", "valid_from", "valid_to")
+PROJECT_READ = {key: key for key in ("id", "project_code", "name", "client_id", "department_id", "starts_on", "status_code")}
+PROJECT_READ["expected_revision_no"] = "current_revision_no"
 SHIFT_WRITE = ("project_room_id", "shift_code", "business_date", "planned_start_at", "planned_end_at", "host_id")
 READING_MONEY = ("gmv", "ad_spend", "gsv")
 READING_WRITE = ("project_room_id", "business_date", "captured_at", *READING_MONEY)

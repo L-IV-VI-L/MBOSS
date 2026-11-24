@@ -57,6 +57,13 @@ async function send(path: string, method: string, body?: BodyInit, binary = fals
   return response
 }
 
+/** 项目建档保留 204 契约，仅消费服务端为可读新记录返回的同源详情位置。 */
+export async function createProject(data:unknown, key:string) {
+  const response = await send('/api/pm/projects/', 'POST', JSON.stringify(data), false, key)
+  const match = /^\/api\/pm\/projects\/(\d+)\/$/.exec(response.headers.get('Location') ?? '')
+  return match && Number.isSafeInteger(Number(match[1])) ? Number(match[1]) : undefined
+}
+
 export async function request<T>(path: string, method = 'GET', data?: unknown, idempotencyKey?: string): Promise<T> {
   const response = await send(path, method, data === undefined ? undefined : JSON.stringify(data), false, idempotencyKey)
   if (response.status === 204) return undefined as T

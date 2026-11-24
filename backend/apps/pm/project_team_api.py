@@ -1,0 +1,122 @@
+"""项目档案详情。每个关联区块沿用来源资源的范围和字段授权。"""
+from django.urls import path
+from rest_framework.response import Response
+
+from apps.hr.roi_plan_declaration import REQUIRED, RESOURCE, WRITE_FIELDS
+from apps.hr.services.roi_plans import room_plan_rows
+from apps.hr.workbench_actions import roster_rows
+from apps.infra.api.pagination import validate_query
+from apps.org.models import Department
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import related
+from apps.rbac.services.declarations import Ownership
+from apps.rbac.services.policy import PolicyDenied
+from .declaration import MEMBER_WRITE, PROJECT_READ
+from .models import Client, LiveRoom, Project, ProjectMember, ProjectRoom
+
+
+def visible(policy, resource, query):
+    """相关模块关闭或没有读权时只省略该区块。"""
+    try:
+        return policy.scope(resource, "view").filter(query)
+    except PolicyDenied as exc:
+        if exc.reason not in {"module", "action"}:
+            raise
+        return query.none()
+
+
+def writable(policy, resource, project, fields, required):
+    """按钮只采用当前项目归属内实际获准的新增字段。"""
+    try:
+        target = policy.require_create(resource, {"ownership": Ownership(department_id=project.department_id)})
+        allowed = policy.object_write_fields(resource, "create", target, fields)
+        return allowed if set(required).issubset(allowed) else []
+    except PolicyDenied:
+        return []
+
+
+def names(policy, resource, query):
+    """仅通过可见的关联编号及来源名称拼接显示文本。"""
+    values = {}
+    for row in visible(policy, resource, query):
+        data = policy.project(resource, "view", row, {"id": row.pk, "name": row.name})
+        if data.get("id") == row.pk and "name" in data:
+            values[row.pk] = data["name"]
+    return values
+
+
+class ProjectDetail(ResourceAPIView):
+    """读取建档名单、实际直播间成员及角色方案，数据均可回到各来源台账。"""
+    resource_code = "pm.project"
+    action_map = {"get": "view"}
+
+    def get(self, request, pk):
+        validate_query(request)
+        policy = self.policy
+        project = related(policy, self.resource_code, Project.objects.all(), pk=pk)
+        info = policy.project(self.resource_code, "view", project, {
+            key: getattr(project, attr) for key, attr in PROJECT_READ.items()
+        })
+        project_fields = policy.read_fields(self.resource_code, "view", project)
+        for field, resource, model in (("client_id", "pm.client", Client), ("department_id", "hr.department", Department)):
+            reference = info.get(field)
+            if type(reference) is int:
+                found = names(policy, resource, model.objects.filter(pk=reference))
+                if reference in found:
+                    info[field[:-3] + "_name"] = found[reference]
+
+        links = []
+        for link in visible(policy, "pm.project_room", ProjectRoom.objects.select_related("project").filter(
+                project=project, status_code="CONFIRMED")).order_by("pk"):
+            data = policy.project("pm.project_room", "view", link, {key: getattr(link, key) for key in
+                ("id", "project_id", "room_id", "valid_from", "valid_to")})
+            if data.get("project_id") == pk:
+                links.append(data)
+        room_names = names(policy, "pm.room", LiveRoom.objects.filter(pk__in=[
+            row["room_id"] for row in links if type(row.get("room_id")) is int]))
+        for row in links:
+            if row.get("room_id") in room_names:
+                row["room_name"] = room_names[row["room_id"]]
+        room_ids = {row["id"] for row in links if type(row.get("id")) is int}
+
+        members = []
+        query = ProjectMember.objects.select_related("project").filter(project=project, status_code="CONFIRMED")
+        for member in visible(policy, "pm.member", query).order_by("valid_from", "pk"):
+            # 建档成员的关联由项目负责人/主播字段授权；实际房间关系还须可见对应绑定。
+            if member.project_room_id is None:
+                source = {"PROJECT_LEAD": "leader_id", "HOST": "host_ids"}.get(member.role_code)
+                if source and project_fields.get(source) != "PLAIN":
+                    continue
+            elif member.project_room_id not in room_ids:
+                continue
+            data = policy.project("pm.member", "view", member, {key: getattr(member, key) for key in ("id", *MEMBER_WRITE)})
+            if "project_room_id" in data and data["project_room_id"] == member.project_room_id:
+                members.append(data)
+        employee_ids = {row["employee_id"] for row in members if type(row.get("employee_id")) is int}
+        employee_names = {}
+        for state in ("left", "current"):
+            for job in visible(policy, "hr.employee", roster_rows(state).filter(employment__employee_id__in=employee_ids)):
+                data = policy.project("hr.employee", "view", job, {
+                    "employee_id": job.employment.employee_id, "full_name": job.employment.employee.full_name})
+                if type(data.get("employee_id")) is int and "full_name" in data:
+                    employee_names[data["employee_id"]] = data["full_name"]
+        for row in members:
+            if row.get("employee_id") in employee_names:
+                row["employee_name"] = employee_names[row["employee_id"]]
+
+        plans = []
+        plan_query = room_plan_rows().filter(project_room_id__in=room_ids)
+        for binding in visible(policy, RESOURCE, plan_query).order_by("valid_from", "pk"):
+            data = policy.project(RESOURCE, "view", binding, {
+                "id": binding.pk, "project_room_id": binding.project_room_id, "role_code": binding.role_code,
+                "plan_name": binding.plan.name, "plan_version_id": binding.plan_version_id,
+                "valid_from": binding.valid_from, "valid_to": binding.valid_to,
+                "status_code": "SUPERSEDED" if binding.is_replaced else binding.status_code})
+            if data.get("project_room_id") == binding.project_room_id:
+                plans.append(data)
+        return Response({"project": info, "rooms": links, "members": members, "plans": plans,
+            "member_fields": writable(policy, "pm.member", project, MEMBER_WRITE, set(MEMBER_WRITE) - {"valid_to"}),
+            "plan_fields": writable(policy, RESOURCE, project, WRITE_FIELDS, REQUIRED)})
+
+
+urlpatterns = [path("projects/<int:pk>/", ProjectDetail.as_view())]

@@ -78,6 +78,7 @@ class WorkbenchBusinessTests(TestCase):
         def create(url, data):
             response = self.post("/api/" + url + "/", data, key=url.replace("/", "-"))
             self.assertEqual(response.status_code, 204, response.content)
+            return response
 
         def first(url):
             response = self.client.get("/api/" + url + "/")
@@ -97,11 +98,17 @@ class WorkbenchBusinessTests(TestCase):
                    "room_ids":[first("pm/rooms")["id"]], "leader_id":employee, "host_ids":[employee],
                    "starts_on":month.isoformat(), "target_month":month.isoformat(), "target_gsv":"10000",
                    "target_settlement":"1000", "target_roi":"2", "base_service_fee":"50", "commission_rate":"0.1"}
-        create("pm/projects", project)
+        project_url = create("pm/projects", project)["Location"]
         create("pm/projects", project)
         self.assertEqual(Project.objects.count(), 1)
         room = first("pm/project-rooms")["id"]
         create("pm/members", {"project_room_id":room, "employee_id":employee, "valid_from":current, "role_code":"HOST"})
+        detail = self.client.get(project_url).json()
+        self.assertEqual(detail["project"]["client_name"], "测试客户")
+        self.assertEqual(detail["rooms"][0]["room_name"], "一号直播间")
+        self.assertCountEqual([(r["employee_name"], r["role_code"], r["project_room_id"]) for r in detail["members"]],
+            [("测试主播", "PROJECT_LEAD", None), ("测试主播", "HOST", None), ("测试主播", "HOST", room)])
+        self.assertFalse(detail["plan_fields"])
         shift = {"project_room_id":room, "shift_code":"A", "business_date":current, "host_id":employee,
                  "planned_start_at":current+"T10:00:00+08:00", "planned_end_at":current+"T12:00:00+08:00"}
         create("pm/shifts", shift)

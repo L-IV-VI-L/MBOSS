@@ -28,7 +28,7 @@ export const businessResources: Resource[] = [
   entry('hr','monthly_roi','monthly-roi','整月绩效核对','employee_name room_name role_name',''),
   entry('pm','client','clients','客户档案','name client_code short_name status_code','name short_name','short_name','新建客户'),
   entry('pm','room','rooms','直播间','name room_code is_active','room_code name','','新建直播间'),
-  entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code','name client_id department_id starts_on room_ids leader_id host_ids target_month target_gsv target_settlement target_roi base_service_fee commission_rate','','创建项目'),
+  entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code','name client_id department_id starts_on room_ids leader_id host_ids target_month target_gsv target_settlement target_roi base_service_fee commission_rate','leader_id host_ids','创建项目'),
   entry('pm','project_room','project-rooms','项目直播间','id project_id room_id valid_from valid_to',''),
   entry('pm','member','members','直播间成员','id project_room_id employee_id role_code valid_from valid_to','project_room_id employee_id role_code valid_from valid_to','valid_to','绑定成员'),
   entry('pm','shift','shifts','排班','business_date shift_code project_room_id planned_start_at planned_end_at status_code','project_room_id shift_code business_date planned_start_at planned_end_at host_id','','创建排班'),
@@ -97,7 +97,7 @@ export const options: Record<string, Record<string,string>> = {
     ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',OTHER:'其他费用' },
 }
 // 方案可绑定到已登记的五种直播间角色；其他业务表单仍使用其本身的角色集合。
-export const roiPlanRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营', PM:'PM'}
+export const roiPlanRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营', PM:'项目经理'}
 export const relations: Record<string,string> = {
   assignment_id:'/hr/employees',payroll_record_ids:'/hr/payroll-runs',cost_id:'/hr/employee-costs',prior_cost_id:'/hr/employee-costs',remainder_project_id:'/pm/projects',
   planned_shift_id:'/pm/shifts',session_id:'/pm/live-sessions',member_id:'/pm/members',

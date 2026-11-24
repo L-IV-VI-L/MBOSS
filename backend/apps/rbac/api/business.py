@@ -50,6 +50,10 @@ class BusinessListView(ResourceAPIView):
         values = {key: attrgetter(path)(row) for key, path in self.read_fields.items()}
         return self.policy.project(self.resource_code, "view", row, values)
 
+    def created_headers(self, context, record):
+        """允许模块返回可读新记录的位置，默认保持原有空响应。"""
+        return {}
+
     def get(self, request):
         scope = self.policy.scope(self.resource_code, "view")
         pagination = self.pagination_class()
@@ -74,4 +78,5 @@ class BusinessListView(ResourceAPIView):
             record = self.create(context, dict(data))
             record_change(actor=context.current_user(), resource=f"{self.resource_code}.action.create",
                           action="policy.write", target=record)
-        return Response(status=204)
+            headers = self.created_headers(context, record)
+        return Response(status=204, headers=headers)
