@@ -1,12 +1,13 @@
 """独立方案与项目人员选择的权限和写入边界。"""
 
+from uuid import uuid4
 from django.test import Client, TestCase, override_settings
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
-from apps.hr.models import CommissionScheme, ProjectSchemeOption, PersonalSchemeChoice
+from apps.hr.models import CommissionScheme, ProjectSchemeOption, PersonalSchemeChoice, Position
 from apps.hr.tests import test_performance_inputs as fx
 from apps.hr.services.commission_schemes import normalize_rule
 from django.core.exceptions import ValidationError
@@ -96,4 +97,25 @@ class CommissionSchemeTests(TestCase):
             ).status_code,
             403,
         )
+        self.assertFalse(ProjectSchemeOption.objects.exists())
+
+    def test_net_settlement_position_scheme_retries_keep_one_record(self):
+        """岗位方案可在无项目时创建，重复保存使用同一请求编号。"""
+        position = Position.objects.create(
+            code="host", name="主播", department=self.managed_members[0].project.department
+        )
+        payload = self.data | {
+            "basis": "NET_SETTLEMENT",
+            "rule": {"kind": "POSITION", "rate": "4.5", "position_id": position.pk},
+        }
+        self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+        for _ in range(2):
+            self.assertEqual(submit(self.client, self.api, payload).status_code, 204)
+        self.assertEqual(CommissionScheme.objects.count(), 1)
+        self.assertEqual(CommissionScheme.objects.get().rule, payload["rule"])
+        self.assertEqual(submit(self.client, self.api, payload | {"plan_name": "另一个方案"}).status_code, 400)
+        position.is_active = False
+        position.save(update_fields=["is_active"])
+        self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())
+        self.assertEqual(submit(self.client, self.api, payload).status_code, 403)
         self.assertFalse(ProjectSchemeOption.objects.exists())
