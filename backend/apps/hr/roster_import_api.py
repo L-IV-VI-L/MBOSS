@@ -1,0 +1,110 @@
+"""正式花名册的空模板、只读预检和整批导入接口。"""
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.http import HttpResponse
+from django.urls import path
+from django.utils import timezone
+from rest_framework.response import Response
+
+from apps.infra.api.pagination import validate_query
+from apps.infra.services.authorization_audit import record_change
+from apps.org.models import Department
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import related
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.declarations import Ownership
+from apps.rbac.services.policy import PolicyDenied, for_user
+from kit.workbook_import import WORKBOOK_JSON_BYTES
+from .declaration import EMPLOYEE_REQUIRED
+from .models import Position
+from .services.roster_import import (
+    build_roster_import_template, commit_roster_import, preflight_roster_import,
+)
+from .workbench_actions import roster_rows
+
+RESOURCE = "hr.employee"
+
+
+class ImportAccess:
+    """导入只解析授权目录的编码，逐个目标验证导入权和必填字段写权。"""
+    def __init__(self, policy):
+        self.policy = policy
+        policy.require_query_fields("hr.department", "view", ("code", "is_active"))
+        policy.require_query_fields("hr.position", "view", ("code", "department_id", "is_active"))
+        self.departments = policy.scope("hr.department", "view").filter(Department.objects.all())
+        self.positions = policy.scope("hr.position", "view").filter(Position.objects.all())
+
+    def require_target(self, department_id, profile):
+        target = self.policy.require_create(RESOURCE, {"ownership": Ownership(department_id=department_id)}, action="import")
+        self.policy.require_write_fields(RESOURCE, "import", target, (*EMPLOYEE_REQUIRED, *profile))
+
+    def require_prior(self, source, profile):
+        job = source.employment
+        rows = roster_rows("current") | roster_rows("left")
+        if job.hired_on > timezone.localdate():
+            rows = job.assignments.filter(valid_from=job.hired_on)
+        prior = related(self.policy, RESOURCE, rows, employment_id=job.pk)
+        fields = self.policy.read_fields(RESOURCE, "view", prior)
+        # 他人台账的内容比对也须有相应读取权，原经办人可重送自己的同一份输入。
+        checks = EMPLOYEE_REQUIRED if source.created_by_id == self.policy.current_user().pk else (*EMPLOYEE_REQUIRED, *profile)
+        if any(fields[key] != "PLAIN" for key in checks):
+            raise PolicyDenied("field")
+
+
+def can_import(policy):
+    """菜单展示能力提示，写入时重新按本次工作簿内各部门判定。"""
+    try:
+        ImportAccess(policy)
+        caps = policy.create_capabilities(RESOURCE, EMPLOYEE_REQUIRED, action="import")
+        return set(EMPLOYEE_REQUIRED).issubset(caps["create_fields"])
+    except PolicyDenied:
+        return False
+
+
+class RosterImport(ResourceAPIView):
+    resource_code = RESOURCE
+    action_map = {"post": "import"}
+    commit = False
+
+    def post(self, request):
+        validate_query(request)
+        if int(request.META.get("CONTENT_LENGTH") or 0) > WORKBOOK_JSON_BYTES:
+            raise ValidationError("文件过大。")
+        expected = {"source_record_key", "workbook_data"}
+        if self.commit:
+            expected.add("preview_token")
+        if not isinstance(request.data, dict) or set(request.data) != expected:
+            raise ValidationError("导入字段无效。")
+        if self.commit:
+            with transaction.atomic(durable=True), control_transaction():
+                policy = for_user(request.user)
+                policy.require_action(RESOURCE, "import")
+                report = commit_roster_import(**request.data, access=ImportAccess(policy), actor_id=request.user.pk)
+                if report["committed"]:
+                    count = sum(row["status"] == "READY" for row in report["rows"])
+                    record_change(actor=request.user, action="policy.write", resource="hr.employee.action.import", count=count)
+        else:
+            report = preflight_roster_import(**request.data, access=ImportAccess(self.policy))
+        # 只返回上传行号、经办人提供的姓名和处理结果。历史身份及自动工号通过授权花名册查阅。
+        report["rows"] = [{k: row[k] for k in ("line", "full_name", "status", "messages") if k in row} for row in report["rows"]]
+        return Response(report, headers={"Cache-Control": "private, no-store"})
+
+
+class RosterTemplate(ResourceAPIView):
+    resource_code = RESOURCE
+    action_map = {"get": "import"}
+
+    def get(self, request):
+        validate_query(request)
+        return HttpResponse(
+            build_roster_import_template(with_profile=True),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="mboss-roster-v2.xlsx"', "Cache-Control": "private, no-store"},
+        )
+
+
+urlpatterns = [
+    path("employees/import/template/", RosterTemplate.as_view()),
+    path("employees/import/preflight/", RosterImport.as_view()),
+    path("employees/import/commit/", RosterImport.as_view(commit=True)),
+]

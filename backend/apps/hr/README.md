@@ -1,5 +1,7 @@
 # 人力资源
 
+[roster_import_api.py](roster_import_api.py) 提供正式花名册模板、预检和确认接口，逐行验证目标部门、岗位与各字段的导入权。
+
 [payroll_filters.py](payroll_filters.py) 按确认工资的历史任职、工号及部门查询。[payroll_api.py](payroll_api.py) 独立投影工资详情金额。
 
 本目录维护员工、任用、任职和绩效方案。员工 ID 跨任用周期稳定，每次入职的工号保存在任用记录中。

@@ -29,6 +29,7 @@ from .workbench_actions import check_roster_manager
 from .models import Position
 from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, filter_roster
 from .roster_projects import RosterProjects, can_read_projects
+from .roster_import_api import can_import, urlpatterns as roster_import_urls
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
 from .services.employment import AssignmentDetails, hire_employee
@@ -106,6 +107,11 @@ class Employees(BusinessListView):
         "position_id": "position_id", "position_name": "position_name", "employment_type_code": "employment_type_code",
         "left_on": "employment.left_on",
     }
+
+    def get(self, request):
+        response = super().get(request)
+        response.data["capabilities"]["can_import"] = can_import(self.policy)
+        return response
 
     def queryset(self):
         validate_query(self.request, self.pagination_class.allowed_query_params)
@@ -207,3 +213,4 @@ for prefix, resource, handler, specs in (
 
 urlpatterns += processing_urls
 urlpatterns += scheme_urls
+urlpatterns += roster_import_urls

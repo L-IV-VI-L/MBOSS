@@ -34,6 +34,22 @@ async function openEntry(page: Page, system: string, name: string) {
   await mainNav(page).getByRole('link', { name, exact: true }).click()
 }
 
+/** 从实际分页中选择角色，其他业务新增测试岗位时角色可能落在下一页。 */
+async function configureRole(page: Page, name: string) {
+  await expect(page.getByRole('dialog')).toBeHidden()
+  const row = page.getByRole('row').filter({hasText:name})
+  const table = page.locator('.table-panel')
+  for (let current = 1; ; current++) {
+    await expect(table.locator('tbody tr[data-row-key]').first()).toBeVisible()
+    if (await row.count()) break
+    const next = table.locator('.ant-pagination-next')
+    if (!await next.count() || await next.getAttribute('aria-disabled') === 'true') break
+    await next.click()
+    await expect(table.locator('.ant-pagination-item-active')).toHaveText(String(current+1))
+  }
+  await row.getByRole('button',{name:'配置角色'}).click()
+}
+
 async function logout(page: Page) {
   await page.getByRole('button', { name: '账号菜单', exact: true }).click()
   await expect(page.getByRole('link', { name: '修改密码', exact: true })).toHaveAttribute('href', '/password')
@@ -191,7 +207,7 @@ test('部门与账号创建、错误反馈、角色成员及完整授权往返',
   await page.getByLabel('角色名称', { exact: true }).fill('浏览器管理角色')
   await page.getByLabel('角色编码', { exact: true }).fill('browser_manager')
   await page.getByRole('button', { name: '创建角色', exact: true }).click()
-  await page.getByRole('row').filter({ hasText: '浏览器管理角色' }).getByRole('button', { name: '配置角色' }).click()
+  await configureRole(page, '浏览器管理角色')
   await page.getByRole('tab', { name: '动作与字段' }).click()
   await page.getByRole('button', { name: '＋ 添加动作授权' }).click()
   await page.getByRole('combobox', { name: '授权动作 1' }).fill('维护普通角色元信息')
@@ -253,7 +269,7 @@ test('管理委派的配置、读取和回收', async ({ page }) => {
   await page.getByLabel('角色编码', { exact: true }).fill('browser_ordinary')
   await page.getByRole('checkbox', { name: '受保护角色（用于承载敏感权限）' }).uncheck()
   await page.getByRole('button', { name: '创建角色', exact: true }).click()
-  await page.getByRole('row').filter({ hasText: '浏览器管理角色' }).getByRole('button', { name: '配置角色' }).click()
+  await configureRole(page, '浏览器管理角色')
   await page.getByRole('tab', { name: '动作与字段' }).click()
   await expect(page.getByLabel('名称允许写入 1', { exact: true })).toBeChecked()
   await page.getByRole('tab', { name: '管理委派' }).click()

@@ -78,7 +78,8 @@ MODULE = ModuleSpec("hr", "人力资源", (
         "emergency_contact_name":"紧急联系人", "emergency_contact_phone":"紧急联系电话",
         "identity_type_code":"证件类型", "identity_number":"证件号码", "age":"年龄（周岁）", "sex":"性别",
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
-        extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no", *PRIVATE_PROFILE, "age", "sex"))),
+        extra_actions=(*commands(EMPLOYEE_ACTIONS), ActionSpec("import", "批量导入花名册", allows_write=True)),
+        masked=("full_name", "employee_no", *PRIVATE_PROFILE, "age", "sex"))),
     ATTENDANCE, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE,
     RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

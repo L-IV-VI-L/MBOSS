@@ -223,10 +223,10 @@ class PolicyContext:
         if not self._resolve(resource, action).grants:
             raise PolicyDenied("action")
 
-    def create_capabilities(self, resource, field_names):
+    def create_capabilities(self, resource, field_names, *, action="create"):
         """返回当前账号至少在某个有效范围可申请写入的字段；提交时再次核验目标及字段。"""
         try:
-            resolved = self._resolve(resource, "create")
+            resolved = self._resolve(resource, action)
         except PolicyDenied as error:
             if error.reason in {"module", "action"}:
                 return {"can_create": False, "create_fields": []}

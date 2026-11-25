@@ -10,6 +10,10 @@
 - `POST /api/pm/monthly-targets/{id}/confirm/` 使用空对象确认当前草稿，确认前复查项目期间与分解明细。`POST /api/pm/monthly-targets/{id}/revise/` 基于最新登记版本提交三项目标及 `change_reason`，携带新的幂等键。成功的写入返回 204。
 - 列表 `is_effective` 表示该项目该月当前采用的确认版本。新草稿可与原有效版本同时出现。旧授权、重复键异文或项目月份不相交时按现行错误规范返回。
 
+## 花名册批量导入
+
+`GET /api/hr/employees/import/template/` 下载空白 XLSX。向同目录 `preflight/` POST JSON，提交 `source_record_key` 及 base64 的 `workbook_data`。返回 `ok`、`file_error`、按 Excel 行号的 `rows`，预检成功时返回 `preview_token`。向 `commit/` POST 原输入并附上该令牌，重新核对权限、目录、证件和来源记录，整批成功才返回 `committed=true`。业务预检错误在 200 报告内，权限不足按平台规范返回 403。行状态为 READY、REUSE、ERROR，确认成功时 READY 表示该次建档。受限资料和历史工号均从单人授权详情查阅；证件原号只写入。
+
 ## 花名册入职与补录
 
 `POST /api/hr/employees/` 必填姓名、入职日、部门、岗位、用工类型。职务、职级、岗级、直属上级、试用计划、联系方式和证件可选。直属上级使用可见在职人员的员工编号。选定岗位后由系统取号。登记失败回滚员工、任用、任职、受限档案及工号序号。

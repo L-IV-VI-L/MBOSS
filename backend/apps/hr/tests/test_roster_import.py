@@ -47,6 +47,82 @@ class RosterImportTests(TestCase):
         workbook.close()
         return {"source_record_key": key, "workbook_data": b64encode(output.getvalue()).decode()}
 
+    def test_workbench_import_checks_scope_fields_replay_and_revocation(self):
+        """普通经办可导入本部门；未知岗位整批回退，撤权后的预检不能提交。"""
+        from django.test import Client
+        from apps.core.models import User
+        from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.rbac.services.catalog import synchronize_catalog
+        from apps.rbac.services.registry import get_catalog
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            admin = User.objects.create_superuser("batchadmin", PASSWORD, must_change_password=False)
+            catalog = get_catalog()
+            synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+            user = create_operator(admin=admin, catalog=catalog, username="batchhr", password=PASSWORD,
+                department=self.department, department_ids=(self.department.pk,),
+                rights={"hr.employee": "view import", "hr.department": "view", "hr.position": "view"},
+                menus=("hr.employee",))
+            client = Client(enforce_csrf_checks=True)
+            self.assertEqual(sign_in(client, username=user.username).status_code, 200)
+            path = "/api/hr/employees/import/"
+            inputs = self._inputs(self._row("001"))
+            bad = self._inputs(self._row("001"), self._row("002", department_code="SUP", position_code="CONTROL"))
+            self.assertFalse(submit(client, path+"preflight/", bad).json()["ok"])
+            preview = submit(client, path+"preflight/", inputs).json()
+            self.assertTrue(preview["ok"], preview)
+            self.assertFalse(Employment.objects.exists())
+            body = dict(inputs, preview_token=preview["preview_token"])
+            for expected in ("READY", "REUSE"):
+                report = submit(client, path+"commit/", body).json()
+                self.assertTrue(report["committed"], report)
+                self.assertEqual(report["rows"][0]["status"], expected)
+                self.assertNotIn("employee_no", report["rows"][0])
+            from apps.hr.services.employee_profiles import read_employee_contacts
+            from apps.hr.workbench_specs import PRIVATE_PROFILE
+            columns = (*ROSTER_IMPORT_COLUMNS, *PRIVATE_PROFILE)
+            extended = self._row("002") + ["90000000001", "样例住址", "样例联系人", "90000000002", "OTHER", "ID-SAMPLE-002"]
+            duplicate_id = self._inputs(extended, ["003", *extended[1:]], columns=columns)
+            duplicates = submit(client, path+"preflight/", duplicate_id).json()
+            self.assertEqual([r["status"] for r in duplicates["rows"]], ["ERROR", "ERROR"])
+            malformed = self._inputs([*extended[:-2], "CN_ID", "1234"], columns=columns)
+            self.assertFalse(submit(client, path+"preflight/", malformed).json()["ok"])
+            numeric = self._inputs([*extended[:-1], 123456789012345678], columns=columns)
+            self.assertIn("文本", str(submit(client, path+"preflight/", numeric).json()["rows"][0]["messages"]))
+            v2 = self._inputs(extended, columns=columns)
+            preflight = submit(client, path+"preflight/", v2).json()
+            self.assertTrue(preflight["ok"], preflight)
+            saved = submit(client, path+"commit/", dict(v2, preview_token=preflight["preview_token"])).json()
+            self.assertTrue(saved["committed"], saved)
+            for value in extended[-6:]:
+                self.assertNotIn(value, str(saved))
+            employee = RosterImportSource.objects.get(source_line_key="002").employment.employee
+            self.assertEqual(read_employee_contacts(employee.pk)["home_address"], "样例住址")
+            self.assertEqual(employee.private_record.identity_type_code, "OTHER")
+            conflict = self._inputs(self._row("003"), ["004", *extended[1:]], columns=columns)
+            report = submit(client, path+"preflight/", conflict).json()
+            self.assertEqual([r["status"] for r in report["rows"]], ["READY", "ERROR"])
+            from apps.rbac.models import Role
+            from apps.rbac.services.authorization import replace_authorizations
+            from apps.hr.declaration import EMPLOYEE_REQUIRED
+            from apps.rbac.services.authorization import GrantRule, FieldRule
+            role = Role.objects.get(code=user.username)
+            grants = [
+                GrantRule("hr.employee.action.import", "DEPT", fields=tuple(
+                    FieldRule("hr.employee.field."+key, can_write=True) for key in EMPLOYEE_REQUIRED)),
+                GrantRule("hr.department.action.view", "DEPT", fields=tuple(
+                    FieldRule("hr.department.field."+key, "PLAIN") for key in ("code", "is_active"))),
+                GrantRule("hr.position.action.view", "DEPT", fields=tuple(
+                    FieldRule("hr.position.field."+key, "PLAIN") for key in ("code", "department_id", "is_active"))),
+            ]
+            replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=(), grants=tuple(grants))
+            mixed = self._inputs(self._row("005"), ["006", *extended[1:]], columns=columns)
+            self.assertEqual(submit(client, path+"preflight/", mixed).status_code, 403)
+            self.assertEqual(submit(client, path+"commit/", dict(v2, preview_token=preflight["preview_token"])).status_code, 403)
+            replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=(), grants=())
+            self.assertEqual(submit(client, path+"commit/", body).status_code, 403)
+            self.assertEqual(Employment.objects.count(), 2)
+
     def _submit(self, params):
         preview = preflight_roster_import(**params)
         self.assertTrue(preview["ok"], preview)

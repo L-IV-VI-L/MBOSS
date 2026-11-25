@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[roster-import.spec.ts](roster-import.spec.ts) 使用普通 HR 导入岗位下载模板、修正重复人员行、导入两名员工并从花名册查回。
+
 [project-budget.spec.ts](project-budget.spec.ts) 从项目详情填报月预算，核对首日、最后一日、确认采用与更正后的金额。[project-team.spec.ts](project-team.spec.ts) 覆盖 HR 建绩效方案、项目关联及个人改选，并从项目详情进入排班。
 
 [workspace.spec.ts](workspace.spec.ts) 通过 Playwright 和真实 Edge 浏览器访问构建产物；覆盖 Session/CSRF 登录、强制改密、普通账号拒绝、部门/账号/角色配置、模块启停、旧会话失效和窄屏布局。不 mock API，不向开发库写数据。

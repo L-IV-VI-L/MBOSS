@@ -1,5 +1,6 @@
 """预检固定 XLSX 花名册，以原台账人员行批量办理首次入职。"""
 
+import hmac
 import json
 import re
 from collections import Counter, defaultdict
@@ -12,9 +13,12 @@ from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
 from openpyxl import Workbook
 from openpyxl.styles import Font
+from openpyxl.comments import Comment
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from apps.hr.models import Assignment, Position, RosterImportSource
+from apps.hr.models import Assignment, EmployeePrivate, Position, RosterImportSource
+from apps.hr.services.employee_profiles import CONTACT_LIMITS, _contacts, _identity, _lookup_key, update_employee_profile
+from apps.hr.workbench_specs import PRIVATE_PROFILE
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
 from kit.workbook_import import MAX_PHYSICAL_ROWS, _cell_text, _nonblank, _open_workbook, _selected_sheet
@@ -34,17 +38,22 @@ class _RejectedRow(Exception):
         self.messages = messages
 
 
-def build_roster_import_template():
+def build_roster_import_template(*, with_profile=False):
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = ROSTER_IMPORT_SHEET
-    sheet.append(ROSTER_IMPORT_COLUMNS)
+    columns = (*ROSTER_IMPORT_COLUMNS, *PRIVATE_PROFILE) if with_profile else ROSTER_IMPORT_COLUMNS
+    sheet.append(columns)
     sheet.freeze_panes = "A2"
     for header in sheet[1]:
         header.font = Font(bold=True)
-    for column, width in zip("ABCDEF", (24, 24, 24, 24, 24, 16), strict=True):
+    labels = ("原人员行标识", "姓名", "部门编码", "岗位编码", "用工类型", "入职日期",
+              "本人手机号", "家庭住址", "紧急联系人姓名", "紧急联系人电话", "证件类型（居民身份证用 CN_ID）", "证件号码")
+    for header, label in zip(sheet[1], labels):
+        header.comment = Comment(label, "MBOSS")
+    for column in (cell.column_letter for cell in sheet[1]):
         dimension = sheet.column_dimensions[column]
-        dimension.width = width
+        dimension.width = 28 if column in ("I", "J", "K") else 24
         dimension.number_format = "yyyy-mm-dd" if column == "F" else "@"
     types = DataValidation(type="list", formula1='"' + ",".join(Assignment.EmploymentType.values) + '"', showErrorMessage=True)
     types.add(f"E2:E{MAX_ROWS + 1}")
@@ -93,7 +102,21 @@ def _parse_hire(values, result):
     return facts
 
 
-def _read_workbook(workbook_data):
+def _read_profile(cells, values):
+    """联系方式、证件走单人建档的校验。号码须为文本，避免 Excel 舍入或丢失前导零。"""
+    profile = {key: value for key, value in zip(PRIVATE_PROFILE, values) if value}
+    for key, cell in zip(PRIVATE_PROFILE, cells):
+        if key in ("mobile", "emergency_contact_phone", "identity_number") and key in profile and not isinstance(cell.value, str):
+            raise ValidationError("手机号和证件号请使用文本格式后重新填写。")
+    _contacts({key: profile.get(key) for key in CONTACT_LIMITS})
+    digest = None
+    if "identity_type_code" in profile or "identity_number" in profile:
+        code, number, digest = _identity(profile.get("identity_type_code"), profile.get("identity_number"))
+        profile.update(identity_type_code=code, identity_number=number)
+    return profile, digest
+
+
+def _read_workbook(workbook_data, *, with_profile):
     with _open_workbook(workbook_data) as (book, content):
         sheet = _selected_sheet(book, ROSTER_IMPORT_SHEET, 1)
         if sheet.sheet_state != "visible":
@@ -101,7 +124,11 @@ def _read_workbook(workbook_data):
         rows = enumerate(sheet.iter_rows(), 1)
         _, header = next(rows, (1, ()))
         columns = tuple(_cell_text(cell, 1, index).strip() for index, cell in enumerate(header, 1))
-        if columns[:len(ROSTER_IMPORT_COLUMNS)] != ROSTER_IMPORT_COLUMNS or any(columns[len(ROSTER_IMPORT_COLUMNS):]):
+        expected = ROSTER_IMPORT_COLUMNS
+        extended = (*expected, *PRIVATE_PROFILE)
+        if with_profile and columns[:len(extended)] == extended:
+            expected = extended
+        if columns[:len(expected)] != expected or any(columns[len(expected):]):
             raise ValidationError("第 1 行表头须与 MBOSS 首次入职模板一致。")
 
         parsed = []
@@ -114,13 +141,19 @@ def _read_workbook(workbook_data):
                 raise ValidationError(f"每批最多导入 {MAX_ROWS} 条，请拆分工作表。")
             result = {"line": line, "source_line_key": None, "messages": []}
             try:
-                if any(_nonblank(cell) for cell in cells[len(ROSTER_IMPORT_COLUMNS):]):
+                if any(_nonblank(cell) for cell in cells[len(expected):]):
                     raise ValidationError("该行含模板列以外的内容，请只保留首次入职字段。")
-                values = [_cell_text(cell, line, index).strip() for index, cell in enumerate(cells[:len(ROSTER_IMPORT_COLUMNS)], 1)]
+                values = [_cell_text(cell, line, index).strip() for index, cell in enumerate(cells[:len(expected)], 1)]
                 if cells and cells[0].value is not None and not isinstance(cells[0].value, str):
                     raise ValidationError("原人员行标识须使用文本单元格，以保留前导零。")
-                values.extend([""] * (len(ROSTER_IMPORT_COLUMNS) - len(values)))
-                facts = _parse_hire(values, result)
+                values.extend([""] * (len(expected) - len(values)))
+                n = len(ROSTER_IMPORT_COLUMNS)
+                facts = _parse_hire(values[:n], result)
+                if expected == extended:
+                    profile, identity_digest = _read_profile(cells[n:], values[n:])
+                    if profile:
+                        facts["profile"] = profile
+                        facts["identity_digest"] = identity_digest
             except ValidationError as error:
                 result.update(status="ERROR", messages=error.messages)
                 facts = None
@@ -140,15 +173,17 @@ def _sha256(values):
     return sha256(json.dumps(values, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
 
 
-def _catalog(parsed, *, lock):
+def _catalog(parsed, *, lock, access):
     department_codes = {facts["department_code"].lower() for _, facts in parsed if facts is not None}
     position_codes = {facts["position_code"].lower() for _, facts in parsed if facts is not None}
     departments = defaultdict(list)
-    for row in Department.objects.alias(import_code=Lower("code")).filter(import_code__in=department_codes):
+    department_rows = access.departments if access else Department.objects.all()
+    for row in department_rows.alias(import_code=Lower("code")).filter(import_code__in=department_codes):
         departments[row.code.upper()].append(row)
     department_ids = [row.pk for matches in departments.values() for row in matches]
     positions = defaultdict(list)
-    rows = Position.objects.alias(import_code=Lower("code")).filter(department_id__in=department_ids, import_code__in=position_codes)
+    positions_in_scope = access.positions if access else Position.objects.all()
+    rows = positions_in_scope.alias(import_code=Lower("code")).filter(department_id__in=department_ids, import_code__in=position_codes)
     if lock:
         rows = rows.select_for_update()
     for row in rows.order_by("pk"):
@@ -171,31 +206,48 @@ def _employment_result(employment):
     return {"employee_id": employment.employee_id, "employment_id": employment.pk, "employee_no": employment.employee_no}
 
 
-def _validate_rows(parsed, source_key, *, lock_catalog=False):
+def _validate_rows(parsed, source_key, *, lock_catalog=False, access=None):
     # 按主键锁定岗位后读取来源，沿用常规入职的岗位取号锁。
-    departments, positions = _catalog(parsed, lock=lock_catalog)
+    departments, positions = _catalog(parsed, lock=lock_catalog, access=access)
     counts = Counter(result["source_line_key"] for result, _ in parsed if result["source_line_key"] is not None)
     existing = {
         row.source_line_key: row
         for row in RosterImportSource.objects.filter(source_record_key=source_key, source_line_key__in=counts)
         .select_related("employment")
     }
+    identity_counts = Counter(facts["identity_digest"] for _, facts in parsed if facts and facts.get("identity_digest"))
+    registered = set(EmployeePrivate.objects.filter(identity_lookup_digest__in=identity_counts)
+                     .values_list("identity_lookup_digest", flat=True))
     pending = []
     for result, facts in parsed:
         if facts is None:
             continue
         line_key = result["source_line_key"]
         digest = _sha256(["roster-first-hire-v1", source_key, line_key, facts])
+        if facts.get("profile"):
+            # 低熵的手机号、地址等不能留可离线猜测的明文摘要。
+            digest = hmac.new(_lookup_key(), ("roster-profile:"+digest).encode("ascii"), sha256).hexdigest()
         prior = existing.get(line_key)
         try:
             if counts[line_key] > 1:
                 raise ValidationError("同一原人员行标识在本文件中只能出现一次。")
+            # 正式导入逐行核对目标部门及字段；比对历史摘要前，先验证原任用仍可查阅。
+            if access:
+                target = _assignment(facts, departments, positions)
+                access.require_target(target.department_id, facts.get("profile", {}))
+                if prior is not None:
+                    access.require_prior(prior, facts.get("profile", {}))
+            identity = facts.get("identity_digest")
+            if identity and identity_counts[identity] > 1:
+                raise ValidationError("同一证件在工作簿中出现多次。")
             if prior is not None:
                 if digest != prior.payload_sha256:
                     raise ValidationError("该台账人员行已建立员工身份，事实不一致。请核对原任用并使用现有编辑或再入职流程。")
                 result.update(status="REUSE", **_employment_result(prior.employment))
                 continue
-            assignment = _assignment(facts, departments, positions)
+            if identity and identity in registered:
+                raise ValidationError("该行不能办理首次入职，请核对原员工档案。")
+            assignment = target if access else _assignment(facts, departments, positions)
             result.update(status="READY")
             pending.append((result, facts, assignment, digest))
         except ValidationError as error:
@@ -203,19 +255,19 @@ def _validate_rows(parsed, source_key, *, lock_catalog=False):
     return pending
 
 
-def _prepare_import(source_record_key, workbook_data):
+def _prepare_import(source_record_key, workbook_data, *, access):
     source_key = _source_key(source_record_key, label="原台账标识", maximum=128)
-    parsed, file_digest = _read_workbook(workbook_data)
+    parsed, file_digest = _read_workbook(workbook_data, with_profile=access is not None)
     return parsed, source_key, _sha256(["roster-import-preview-v1", source_key, file_digest])
 
 
-def preflight_roster_import(*, source_record_key, workbook_data):
+def preflight_roster_import(*, source_record_key, workbook_data, access=None):
     """只读核对固定工作表、稳定原人员行和当前部门岗位。"""
     try:
-        parsed, source_key, token = _prepare_import(source_record_key, workbook_data)
+        parsed, source_key, token = _prepare_import(source_record_key, workbook_data, access=access)
     except ValidationError as error:
         return _report(file_error=" ".join(error.messages))
-    _validate_rows(parsed, source_key)
+    _validate_rows(parsed, source_key, access=access)
     return _report(parsed, token=token)
 
 
@@ -223,6 +275,11 @@ def _register_hire(result, facts, assignment, digest, *, source_key, actor_id):
     employment = hire_employee(
         full_name=facts["full_name"], hired_on=date.fromisoformat(facts["hired_on"]), assignment=assignment, actor_id=actor_id,
     )
+    profile = facts.get("profile", {})
+    if profile:
+        contacts = {key: profile.get(key) for key in CONTACT_LIMITS} if CONTACT_LIMITS.keys() & profile.keys() else None
+        update_employee_profile(employee_id=employment.employee_id, contacts=contacts, identity_type_code=profile.get("identity_type_code"),
+                                identity_number=profile.get("identity_number"), actor_id=actor_id)
     RosterImportSource.objects.create(
         source_record_key=source_key, source_line_key=result["source_line_key"], payload_sha256=digest,
         first_row_number=result["line"], employment=employment, created_by_id=actor_id, updated_by_id=actor_id,
@@ -230,17 +287,17 @@ def _register_hire(result, facts, assignment, digest, *, source_key, actor_id):
     return employment
 
 
-def commit_roster_import(*, source_record_key, workbook_data, preview_token, actor_id=None):
+def commit_roster_import(*, source_record_key, workbook_data, preview_token, actor_id=None, access=None):
     """重验后原子办理首次入职，原台账同一人员行精确重放。"""
     try:
-        parsed, source_key, token = _prepare_import(source_record_key, workbook_data)
+        parsed, source_key, token = _prepare_import(source_record_key, workbook_data, access=access)
     except ValidationError as error:
         return _report(file_error=" ".join(error.messages))
     if token != preview_token:
         return _report(file_error="导入文件或原台账标识已变化，请重新预检。")
     try:
         with transaction.atomic():
-            pending = _validate_rows(parsed, source_key, lock_catalog=True)
+            pending = _validate_rows(parsed, source_key, lock_catalog=True, access=access)
             report = _report(parsed, token=token)
             if not report["ok"]:
                 return report

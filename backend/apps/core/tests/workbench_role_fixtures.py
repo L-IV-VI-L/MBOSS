@@ -69,4 +69,6 @@ def seed_month_browser_roles(admin, catalog):
                     "pm.project_room":{"project_id","room_id","valid_from","valid_to"},
                     "pm.member":{"project_room_id","role_code","status_code","valid_from","valid_to"}})
     credentials["MBOSS_E2E_ROI_HR_PASSWORD"] = roi_password
+    from apps.hr.tests.roster_browser_data import seed_roster_import
+    credentials.update(seed_roster_import(admin, catalog, payroll))
     return credentials

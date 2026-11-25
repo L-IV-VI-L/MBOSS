@@ -9,6 +9,7 @@ import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../rei
 import { budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
+import RosterImport from '../RosterImport.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
 import ShiftHostField from '../ShiftHostField.vue'
@@ -47,7 +48,7 @@ const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
-  capabilities?:{ can_create:boolean; create_fields:string[] }
+  capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean }
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
   max_range_months?:number
@@ -81,6 +82,7 @@ function applyRosterFilter(values:Record<string,string>) {
   void load(1)
 }
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
+const rosterImportAllowed = ref(false)
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
 const isInvoice = props.resource.menu === 'finance.invoice.menu.list'
@@ -357,6 +359,7 @@ async function load(target = page.value, background = false) {
     }
     error.value = ''
     total.value = isPosition ? rows.value.length : result.count; page.value = target
+    rosterImportAllowed.value = result.capabilities?.can_import === true
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
   } catch (reason) {
     if (token === generation) {
@@ -373,6 +376,7 @@ async function load(target = page.value, background = false) {
         maxIncomeMonths.value = 0; endMonth.value = ''
         incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
       }
+      rosterImportAllowed.value = false
       allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
     }
   }
@@ -753,7 +757,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 </script>
 <template>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
-    <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
+    <a-space><RosterImport v-if="isEmployee && rosterImportAllowed" @saved="load(1)" />
+      <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
