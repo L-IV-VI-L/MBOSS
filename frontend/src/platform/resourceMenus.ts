@@ -20,12 +20,6 @@ const controlMenus = [
   { path: '/departments', name: '部门管理', icon: 'departments' },
   { path: '/modules', name: '模块管理', icon: 'modules' },
 ]
-// 项目绩效入口复用项目列表与既有计薪、ROI 菜单，详情仍按本项目返回的字段决定能否办理。
-export const projectPerformancePath = '/pm/project-performance'
-export function canAccessProjectPerformance() {
-  const menus = new Set(session.menus.map(menu => menu.code))
-  return menus.has('pm.project.menu.manage') && (menus.has('hr.project_plan.menu.manage') || menus.has('hr.roi_plan.menu.manage'))
-}
 export function systemLinks(key: string) {
   const menus = new Set(session.menus.map(m => m.code))
   if (key === 'platform') return [
@@ -35,7 +29,6 @@ export function systemLinks(key: string) {
   const links = businessResources.filter(item => item.system === key && menus.has(item.menu)).map(item => ({
     path: item.path, name: item.name, icon: systems.find(s => s.key === key)!.icon,
   }))
-  if (key==='pm' && canAccessProjectPerformance()) links.push({path:projectPerformancePath,name:'项目绩效方案',icon:'departments'})
   return links
 }
 export function visibleSystems() {
@@ -45,7 +38,7 @@ export function visibleSystems() {
 /** 组内次序按业务办理顺序排列，未授权功能和空组由本次会话过滤。 */
 const workflows: Record<string, {name:string; paths:string[]}[]> = {
   pm: [
-    {name:'项目与团队', paths:['projects','project-performance','project-rooms','members']},
+    {name:'项目与团队', paths:['projects','project-rooms','members']},
     {name:'客户与直播间', paths:['clients','rooms']},
     {name:'排班与实播', paths:['shifts','live-sessions','participants']},
     {name:'经营数据与业绩', paths:['readings','live-intervals','attributions','monthly-metrics']},
@@ -53,7 +46,7 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
   ],
   hr: [
     {name:'组织与人员', paths:['departments','positions','employees']},
-    {name:'出勤与绩效', paths:['attendance-months','project-plans','roi-plans','monthly-roi']},
+    {name:'出勤与绩效', paths:['attendance-months','performance-schemes']},
     {name:'工资与成本', paths:['payroll-runs','payroll','employee-costs']},
   ],
   finance: [

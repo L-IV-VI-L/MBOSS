@@ -613,7 +613,7 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
     await expect(reader.getByRole('button',{name:'新建部门'})).toHaveCount(0)
     await expect(nav.getByRole('link', { name: '工资结果', exact: true })).toHaveCount(0)
     for (const name of ['项目管理','财务管理','平台设置']) await expect(nav.getByRole('button',{name,exact:true})).toHaveCount(0)
-    await reader.goto('/pm/project-performance')
+    await reader.goto('/hr/performance-schemes')
     await expect(reader).toHaveURL(/\/$/)
     await reader.goto('/finance/receivables')
     await expect(reader).toHaveURL(/\/$/)

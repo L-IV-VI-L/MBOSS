@@ -9,6 +9,7 @@ from .attendance_declaration import ATTENDANCE
 from .processing_declaration import COST, RUN, employee_self_scope
 from .monthly_roi_declaration import MONTHLY_ROI
 from .roi_plan_declaration import ROI_PLAN
+from .scheme_declaration import SCHEME_RESOURCE, CHOICE_RESOURCE
 from .project_plan_declaration import PROJECT_PLAN
 from .models import Assignment, Position
 from .payroll_models import PayrollRecord
@@ -59,6 +60,6 @@ MODULE = ModuleSpec("hr", "人力资源", (
         "account_id":"登录账号", "expected_account_id":"原绑定账号",
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
         extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no")),
-    ATTENDANCE, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN,
+    ATTENDANCE, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE,
     RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

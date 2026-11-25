@@ -37,8 +37,7 @@ const vTableScroll:ObjectDirective<HTMLElement,string>={
   updated:(element,binding)=>labelScrollRegion(element,binding.value),
 }
 
-import { canAccessProjectPerformance, projectPerformancePath } from '../resourceMenus'
-const props = defineProps<{ resource:Resource; choosePerformance?:boolean }>()
+const props = defineProps<{ resource:Resource }>()
 const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
@@ -194,7 +193,6 @@ const title = computed(() => action.value === 'create' ? props.resource.createLa
 const objectLabel = (row:Row) => row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
 function rowButtons(row:Row) {
   if (!Number.isSafeInteger(row.id)) return []
-  if (props.choosePerformance) return [{key:'project_plans',label:'查看绩效方案',danger:false}]
   const buttons = (row.actions as string[] ?? []).flatMap(key => {
     if (key === 'start_invoice' && !session.menus.some(m=>m.code==='finance.invoice.menu.list')) return []
     const label = actions[key]?.label ?? commandNames[key]
@@ -212,7 +210,6 @@ function ledgerRowKey(row:Row) {
   return row.id ?? rows.value.indexOf(row)
 }
 async function selectAction(cmd:string,row:Row) {
-  if (props.choosePerformance && cmd==='project_plans') { openProject(row.id,'plans'); return }
   if (isProject && cmd==='detail') { openProject(row.id,'overview'); return }
   if (cmd==='start_invoice') {
     await router.push({path:'/finance/invoices', query:{settlement_feedback_id:String(row.id),
@@ -669,8 +666,7 @@ onMounted(()=>{
 onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration; window.removeEventListener('focus',refreshOnFocus) })
 </script>
 <template>
-  <div class="page-heading"><div><h1>{{ choosePerformance ? '项目绩效方案' : resource.name }}</h1><p v-if="choosePerformance">选择项目，查看、创建或绑定角色绩效方案。</p></div>
-    <router-link v-if="resource.menu==='hr.project_plan.menu.manage' && canAccessProjectPerformance()" class="text-link" :to="projectPerformancePath">按项目配置方案</router-link>
+  <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
@@ -703,9 +699,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
-        <div v-else-if="isProject && !choosePerformance && column.key==='name' && Number.isSafeInteger(record.id)" class="project-cell">
+        <div v-else-if="isProject && column.key==='name' && Number.isSafeInteger(record.id)" class="project-cell">
           <button type="button" class="project-name" @click="openProject(record.id,'overview')">{{ displayedValue('name',record.name) }}</button>
-          <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="canAccessProjectPerformance()" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
+          <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="session.menus.some(m=>m.code==='hr.commission_scheme.menu.manage')" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
         </div>
         <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
           <span v-if="Object.hasOwn(record,'payment_status')" class="payment-state">{{ display('payment_status',record.payment_status) }}</span>

@@ -148,3 +148,9 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 审计列表除 page/page_size 外接受 action、resource_code、start、end 单值参数，时间为 ISO 8601，start ≤ end；详情不接受查询参数。筛选字段必须在授权范围内明文，query_fields 返回允许筛选的字段名；id/created_at 公开，其余外部字段受控。原始 detail、actor_id、request_id 永不返回，actor_label 的 MASKED 由服务端输出固定遮蔽值。默认按 id 倒序；列表计数是本次查询时的快照，不包含随后写入的本次读取事件。
 
 审计每次成功读取在输出前追加一条安全事件，记录失败则返回 503；不递归查询新事件内容。没有修改、删除、导出下载接口，保留策略为持续保留、不自动清理。所有列表仍采用统一有界分页，未知、重复或任意排序参数拒绝。
+
+### HR 绩效方案及项目关联（2026-11-25）
+
+`GET/POST /api/hr/performance-schemes/` 使用 hr.commission_scheme。创建需 plan_name、basis、rule、manual_adjustment。basis 为 GSV、NET_SETTLEMENT 或 NET_PROFIT。RANK 使用 rates 百分数文本数组，按同项目主播 GSV 名次从第一名依次录入。EQUAL 使用 rate，POSITION 使用可读有效岗位的 position_id 及 rate。
+
+`GET/POST /api/hr/scheme-bindings/<项目主键>/` 使用 hr.scheme_choice 的项目部门范围。POST 提交 scheme_id、audience。PROJECT 只登记备选，PERSON 另传 employee_id，ALL 为当前成员逐人设置。个人在同项目的选择唯一。GET 返回授权的 options、choices 和 write_fields。写入在事务内核验来源方案和目标范围。新方案当前不产生工资金额。

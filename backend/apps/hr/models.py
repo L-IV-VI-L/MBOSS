@@ -549,3 +549,32 @@ from apps.hr.payroll_models import PaymentFeedback, PayrollAdjustment, PayrollBa
 from apps.hr.performance_result_models import PerformanceItem, PerformanceItemComponent, PerformanceItemSource  # noqa: E402,F401
 from apps.hr.employee_cost_models import EmployeeMonthCost, EmployeeMonthCostLine  # noqa: E402,F401
 from apps.hr.roster_import_models import RosterImportSource  # noqa: E402,F401
+
+class CommissionScheme(HrRecord):
+    """HR 独立建档，主档和规则在同一事务保存，不要求先有项目或成员。"""
+
+    plan = models.OneToOneField(PerformancePlan, on_delete=models.PROTECT)
+    basis = models.CharField(max_length=24)
+    rule = models.JSONField()
+    manual_adjustment = models.BooleanField(default=False)
+
+
+class ProjectSchemeOption(HrRecord):
+    """项目可选方案，同一方案可被多个项目引用。"""
+
+    project = models.ForeignKey("pm.Project", on_delete=models.PROTECT)
+    scheme = models.ForeignKey(CommissionScheme, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["project", "scheme"], name="hr_project_scheme_option")]
+
+
+class PersonalSchemeChoice(HrRecord):
+    """每项目每人仅有一个当前选择，同一人在多个岗位仍只保存一次。"""
+
+    project = models.ForeignKey("pm.Project", on_delete=models.PROTECT)
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT)
+    option = models.ForeignKey(ProjectSchemeOption, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["project", "employee"], name="hr_project_person_choice")]

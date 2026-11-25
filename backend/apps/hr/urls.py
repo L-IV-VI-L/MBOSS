@@ -5,6 +5,7 @@ from datetime import date
 from django.core.exceptions import ValidationError
 from django.urls import path
 
+from .commission_scheme_api import urlpatterns as scheme_urls
 from .attendance_api import urlpatterns as attendance_urls
 from .monthly_roi_api import urlpatterns as monthly_roi_urls
 from .roi_plan_api import urlpatterns as roi_plan_urls
@@ -140,3 +141,4 @@ for prefix, resource, handler, specs in (
             resource_code=resource, action_map={"post": command})))
 
 urlpatterns += processing_urls
+urlpatterns += scheme_urls

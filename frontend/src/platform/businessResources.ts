@@ -13,10 +13,9 @@ function entry(system: string, key: string, slug: string, name: string, columns:
     fields: fields.split(' ').filter(Boolean), optional: optional.split(' ').filter(Boolean), createLabel, identity }
 }
 export const businessResources: Resource[] = [
+  entry('hr','commission_scheme','performance-schemes','绩效方案','plan_name basis rule',''),
   { ...entry('hr','attendance_month','attendance-months','月度出勤','id period_month employee_name employee_no unit_code required_units credited_units rest_units status_code revision_no source_reference supersedes_id adjustment_reason',
     'period_month assignment_id unit_code required_units credited_units rest_units source_reference','credited_units rest_units','登记月度出勤'), supportsPeriodFilter:true },
-  entry('hr','roi_plan','roi-plans','整月 ROI 方案','plan_name project_name room_name role_code valid_from valid_to payout_mode sample_gsv sample_spend expected_roi plan_version_id status_code',
-    'plan_name valid_from valid_to project_room_id role_code payout_mode sample_gsv sample_spend expected_roi','valid_to','发布并绑定方案'),
   entry('hr','payroll_run','payroll-runs','工资核算','id period_month employee_name department_name batch_code batch_revision status_code attendance_id wage_sources performance_ids adjustment_ids gross_amount gross_confirmed_at social_input_id tax_input_id net_amount confirmed_at','assignment_id period_month performance_ids adjustment_ids performance_merge_basis','performance_ids adjustment_ids performance_merge_basis','试算工资'),
   entry('hr','employee_cost','employee-costs','人员月成本','id period_month employee_name revision_no status_code cost_amount payroll_record_ids social_input_id incomplete_reason','payroll_record_ids social_input_id prior_cost_id change_reason','prior_cost_id change_reason','核算人员成本'),
   { ...entry('pm','close_review','close-reviews','项目月结核对','period_month project_name income_basis labor_basis expense_basis source_issue base_result_id',''), supportsPeriodFilter:true },
@@ -25,8 +24,6 @@ export const businessResources: Resource[] = [
   entry('hr','position','positions','岗位管理','name code department_id is_active','department_id code name','','新建岗位'),
   entry('hr','employee','employees','员工花名册','full_name employee_no account_id hired_on left_on department_id position_name employment_type_code','full_name employee_no hired_on department_id position_id employment_type_code','employee_no','登记入职','employee_id'),
   { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },
-  entry('hr','monthly_roi','monthly-roi','整月绩效核对','employee_name room_name role_name',''),
-  entry('hr','project_plan','project-plans','项目角色计薪方案','plan_name project_id project_room_id role_code valid_from valid_to expected plan_version_id',''),
   entry('pm','client','clients','客户档案','name client_code short_name status_code','name short_name','short_name','新建客户'),
   entry('pm','room','rooms','直播间','name room_code is_active','room_code name','','新建直播间'),
   entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code',
