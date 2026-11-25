@@ -46,6 +46,73 @@ class ProjectActionTests(TestCase):
                                  status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
         return project, link
 
+    def test_calendar_budget_versions_keep_daily_tails_and_effective_month(self):
+        from datetime import date
+        from apps.finance.services.project_income_sources import get_project_sources
+        project, _ = self.project()
+        # 闰年二月，只覆盖周五至周日，最后一天为二月二十九日。
+        project.starts_on, project.ends_on = date(2032, 2, 27), date(2032, 2, 29)
+        project.save(update_fields=["starts_on", "ends_on"])
+        self.authorize("pm.monthly_target", "pm.project")
+        base = "/api/pm/monthly-targets/"
+        data = {"project_id":project.pk, "period_month":"2032-02", "target_gsv":"100", "target_settlement":"10", "target_roi":"2"}
+        self.assertEqual(self.post(base,data).status_code, 204)
+        self.assertEqual(self.post(base,data).status_code, 204)
+        for replacement in ({"target_roi":None},{"target_gsv":"101"},{"period_month":"2032-03-01"}):
+            self.assertEqual(self.post(base, {**data, **replacement}).status_code,400)
+        self.assertEqual(self.post(base, {**data,"period_month":"2032-03-01"},key="outside").status_code,400)
+        month = date(2032, 2, 1)
+        def adopted():
+            return get_project_sources(list(project.versions.all()),month)[project.pk]["planned_settlement"]
+        self.assertIsNone(adopted())
+        first = project.monthly_targets.get()
+        url = f"{base}{first.pk}/"
+        def days():
+            return self.client.get(url).json()["sections"][0]["rows"]
+        self.assertEqual(days(), [
+            {"business_date":"2032-02-27","target_gsv":"33.333333","target_settlement":"3.33"},
+            {"business_date":"2032-02-28","target_gsv":"33.333333","target_settlement":"3.33"},
+            {"business_date":"2032-02-29","target_gsv":"33.333334","target_settlement":"3.34"}])
+        self.assertEqual(self.post(url+"confirm/",{}).status_code,204)
+        self.assertEqual(self.post(url+"confirm/",{}).status_code,204)
+        self.assertEqual(adopted(),"10.00")
+        revised = {"target_gsv":"60","target_settlement":"15","target_roi":"1.5","change_reason":"品牌调整"}
+        for _ in range(2):
+            self.assertEqual(self.post(url+"revise/", revised, key="correction").status_code,204)
+        latest = project.monthly_targets.latest("revision_no")
+        self.assertEqual(latest.revision_no,2)
+        self.assertEqual(adopted(),"10.00")
+        self.assertEqual(self.post(url+"revise/", revised, key="stale").status_code,400)
+        self.assertEqual(self.post(f"{base}{latest.pk}/confirm/",{}).status_code,204)
+        self.assertEqual(adopted(),"15.00")
+        listing = self.client.get(base,{"period_month":"2032-02","project_id":project.pk}).json()
+        self.assertEqual([(r["revision_no"],r["is_effective"]) for r in listing["results"]], [(2,True),(1,False)])
+        self.assertEqual(days()[2]["target_settlement"],"3.34")
+        self.assertNotIn("target_gsv",self.client.get(f"/api/pm/projects/{project.pk}/").json()["project"])
+
+    def test_budget_requires_visible_fields_and_department_before_confirming(self):
+        from apps.pm.services.project_lifecycle import record_monthly_target
+        project, _ = self.project()
+        row = record_monthly_target(project_id=project.pk, period_month=project.starts_on, request_key="calendar-test",
+                                    target_gsv="5",target_settlement="10",target_roi="1",split_by_calendar=True)
+        base="/api/pm/monthly-targets/"
+        detail=f"{base}{row.pk}/"
+        resource="pm.monthly_target"
+        read = GrantRule(resource+".action.view","DEPT",fields=tuple(FieldRule(resource+".field."+key,"PLAIN")
+            for key in ("daily_breakdown","budget_rule","target_settlement","period_month")))
+        self.rules((read,GrantRule(resource+".action.confirm","DEPT")))
+        result=self.client.get(detail).json()
+        self.assertNotIn("project_name",result)
+        self.assertTrue(all(set(line)=={"business_date","target_settlement"} for line in result["sections"][0]["rows"]))
+        self.assertEqual(self.post(detail+"confirm/",{}).status_code,403)
+        self.assertEqual(self.client.get(base,{"project_id":project.pk}).status_code,403)
+        project.department=self.other
+        project.save(update_fields=["department"])
+        self.assertEqual(self.client.get(base).json()["count"],0)
+        self.assertEqual(self.client.get(detail).status_code,403)
+        self.rules()
+        self.assertEqual(self.client.get(base).status_code,403)
+
     def test_catalog_state_and_referenced_delete(self):
         self.authorize("pm.client", "pm.room")
         project, link = self.project()

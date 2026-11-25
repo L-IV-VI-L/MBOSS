@@ -25,6 +25,7 @@ CONFIRMED = ConfirmationStatus.CONFIRMED
 VOID = ConfirmationStatus.VOID
 UNCHANGED = object()
 DAY_WEIGHT_VERSION = "PM_DAY_WEIGHT_V1"
+CALENDAR_RULE = "EFFECTIVE_CALENDAR_DAYS_V1"
 SCOPE_WEIGHT_VERSION = "PM_SCOPE_WEIGHT_V1"
 SPLIT_METRICS = (("GSV", "target_gsv", 6), ("SETTLEMENT", "target_settlement", 2))
 WEIGHT_SCOPES = (TargetBreakdown.Scope.ROOM, TargetBreakdown.Scope.EMPLOYEE)
@@ -648,8 +649,8 @@ def _scope_weight_request(project, month, values, supersedes_id, manual, day_ado
 @transaction.atomic
 def record_monthly_target(*, project_id, period_month, request_key, target_gsv=None, target_settlement=None, target_roi=None,
                           breakdowns=None, day_weight_suggestion=None, scope_weight_suggestions=None,
-                          supersedes_id=None, change_reason=None, actor_id=None):
-    """登记月度预算，固定手工明细或明确采用的权重建议。"""
+                          supersedes_id=None, change_reason=None, actor_id=None, split_by_calendar=False):
+    """登记月度预算，固定原始输入与分解规则。正式工作台按月内有效自然日均分。"""
 
     project = _project_lock(project_id)
     month = _day(period_month, "period_month")
@@ -662,6 +663,17 @@ def record_monthly_target(*, project_id, period_month, request_key, target_gsv=N
     scope_adoptions = _normalize_scope_adoptions(scope_weight_suggestions)
     scope_request = _scope_weight_request(project, month, values, supersedes_id, manual, day_weight_suggestion, scope_adoptions) if scope_adoptions else None
     prior_request = project.monthly_targets.filter(original_budget_payload__request_key=key).first()
+    if split_by_calendar:
+        if manual or day_weight_suggestion is not None or scope_adoptions or any(v is None for v in values.values()):
+            raise ValidationError("自然日预算须提供 GSV、结款及 ROI 三项目标。")
+        # 同键重送返回已经冻结的日期和金额，即使项目期间后来变更。
+        if prior_request is not None:
+            saved = prior_request.original_budget_payload
+            if (saved.get("calendar_rule") != CALENDAR_RULE or saved["values"] != _budget_value_snapshot(values)
+                    or prior_request.period_month != month or prior_request.supersedes_id != supersedes_id
+                    or prior_request.change_reason != reason):
+                raise ValidationError("该提交标识已经用于另一份预算。")
+            return prior_request
     if prior_request is not None and "scope_weight_request" in prior_request.original_budget_payload:
         if (prior_request.period_month != month or prior_request.original_budget_payload["scope_weight_request"] != scope_request
                 or prior_request.change_reason != reason):
@@ -672,7 +684,17 @@ def record_monthly_target(*, project_id, period_month, request_key, target_gsv=N
     if any(entry["target_scope_code"] == TargetBreakdown.Scope.ROOM for entry in entries):
         raise ValidationError("直播间目标须采用已预览的权重建议。")
     adopted, adopted_scopes, generated = None, [], []
-    if day_weight_suggestion is not None:
+    if split_by_calendar:
+        first = max(month, project.starts_on)
+        last = month.replace(day=monthrange(month.year, month.month)[1])
+        last = min(last, project.ends_on or last)
+        basis = {"tail_day": last.isoformat(), "day_weights": [
+            {"business_date": (first + timedelta(days=offset)).isoformat(), "weight": "1"}
+            for offset in range((last - first).days + 1)
+        ]}
+        result, evidence, generated = _day_weight_result(project, month, values, supersedes_id, basis)
+        adopted = {"digest": result["digest"], "evidence": evidence}
+    elif day_weight_suggestion is not None:
         adopted, generated = _adopt_day_weight(project, month, values, supersedes_id, day_weight_suggestion)
     for adoption in scope_adoptions:
         scope, rows = _adopt_scope_weight(project, month, values, supersedes_id, adoption)
@@ -690,6 +712,8 @@ def record_monthly_target(*, project_id, period_month, request_key, target_gsv=N
     payload = {"source": "SCOPE_WEIGHT" if adopted_scopes else "DAY_WEIGHT" if adopted else "MANUAL",
                "request_key": key, "supersedes_id": supersedes_id, "values": _budget_value_snapshot(values),
                "breakdowns": _breakdown_payload(entries)}
+    if split_by_calendar:
+        payload["calendar_rule"] = CALENDAR_RULE
     if adopted:
         payload["day_weight_suggestion"] = adopted
     if adopted_scopes:

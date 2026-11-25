@@ -39,6 +39,11 @@ const actions: ActionCatalog = {
     disable: { label: '停用直播间', danger: true, confirm: '停用后无法为项目选择该房间。' },
     delete: { label: '删除误建直播间', danger: true, confirm: '仅可删除未被使用的房间。删除后无法恢复。' },
   },
+  'pm.monthly_target.menu.manage': {
+    detail:{label:'查看预算分解', detail:true},
+    confirm:{label:'确认月预算',confirm:'确认后，本版月目标用于该项目当月的经营和收入查询。'},
+    revise:{label:'更正月预算',fields:['target_gsv','target_settlement','target_roi','change_reason'],prefill:true},
+  },
   'pm.project.menu.manage': {
     edit: { label: '变更项目名称', fields: ['name', 'expected_revision_no', 'effective_at', 'change_reason'], labels, prefill: true },
     roster: { label: '调整负责人和主播', fields: ['effective_on', 'leader_id', 'host_ids', 'change_reason'], labels },

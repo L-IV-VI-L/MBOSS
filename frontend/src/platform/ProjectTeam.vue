@@ -14,16 +14,16 @@ import { session } from './session'
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]}>()
 type Row = Record<string, any>
-type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]}
+type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean}
 const router = useRouter()
 const tab = ref(props.initialTab)
 const selectedEmployee = ref<number>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
-const workLinks=[['pm.shift','创建排班'],['pm.reading','经营录数与每日审核'],['hr.payroll_run','月底工资初审']]
+const workLinks=[['pm.monthly_target','查看项目月预算'],['pm.shift','创建排班'],['pm.reading','经营录数与每日审核'],['hr.payroll_run','月底工资初审']]
 function navigate(code:string){
   const menu=session.menus.find(m=>m.code===code+'.menu.manage')
-  if(menu){emit('close');void router.push({path:menu.path,query:code==='pm.shift' ? {from_project:String(props.projectId)} : {}})}
+  if(menu){emit('close');void router.push({path:menu.path,query:['pm.shift','pm.monthly_target'].includes(code) ? {from_project:String(props.projectId)} : {}})}
 }
 type Mode = 'member'
 type Choice = {value:number; label:string}
@@ -142,7 +142,7 @@ async function save() {
       <dl class="project-info"><template v-for="key in headerKeys" :key="key">
         <div v-if="key!=='name'"><dt>{{ headerLabels[key] }}</dt><dd>{{ display(key,detail.project[key]) }}</dd></div>
       </template><div v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></div></dl>
-      <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code)" @click="navigate(code)">{{ text }}</a-button></template></div>
+      <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code) && (code!=='pm.monthly_target' || detail.budget_link)" @click="navigate(code)">{{ text }}</a-button></template></div>
       </a-tab-pane>
       <a-tab-pane key="people" tab="项目人员">
       <div class="team-heading"><h3>项目人员</h3>

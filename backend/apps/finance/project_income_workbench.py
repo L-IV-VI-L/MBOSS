@@ -128,6 +128,7 @@ class IncomeRow:
         self.output = policy.read_fields(RESOURCE, "view", version)
         current_dept = version.project.department_id
         self.pm = source_states("pm.project", current_dept)
+        self.budget = source_states("pm.monthly_target", current_dept) if project["calendar_budget"] else None
         metric_dept = project["metric_department_id"] or version.department_id
         self.metric = source_states("pm.month_metric", metric_dept)
         self.income = source_states("finance.income", current_dept)
@@ -146,7 +147,9 @@ class IncomeRow:
         for field, source in (("department_name", "department_id"), ("project_name", "name"), ("project_code", "project_code")):
             self.expose(field, self.project[field], plain(self.pm, source))
         for field, source in (("planned_gsv", "target_gsv"), ("planned_settlement", "target_settlement")):
-            self.expose(field, self.project[field], plain(self.pm, "target_month", source))
+            permitted = (plain(self.pm, "target_month", source) if self.budget is None
+                         else plain(self.budget, "project_id", "period_month", "is_effective", source))
+            self.expose(field, self.project[field], permitted)
         self.expose("actual_gsv", self.project["actual_gsv"], plain(self.metric, "period_month", "final_gsv"))
         self.expose("penalty_amount", self.project["penalty_amount"])
         financial = settlement_values(self.settlements)
@@ -191,6 +194,8 @@ class IncomeRow:
                 continue
             line = rows.setdefault((source["source_type"], source["source_id"]), dict(source))
             line[field] = self.values[field]
+            if self.budget is not None and field in ("planned_gsv", "planned_settlement") and not plain(self.budget, "revision_no"):
+                line.pop("revision_no", None)
             if field == "actual_gsv":
                 for column, permission in (("source_reference", "source_summary"), ("document_no", "source_record_key"),
                                            ("source_line", "source_line_key"), ("source_version", "source_version"),

@@ -62,7 +62,8 @@ class ProjectDetail(ResourceAPIView):
             key: getattr(project, attr) for key, attr in PROJECT_READ.items()
         })
         # 展示建档时录入的目标和条款，两者各自保留原始版本。
-        target = project.monthly_targets.filter(status_code="CONFIRMED").order_by("pk").first()
+        target = project.monthly_targets.filter(status_code="CONFIRMED").exclude(
+            original_budget_payload__has_key="calendar_rule").order_by("pk").first()
         terms = project.terms_versions.filter(status_code="CONFIRMED").order_by("pk").first()
         opening = {}
         if target:
@@ -135,7 +136,14 @@ class ProjectDetail(ResourceAPIView):
             row = paid_projection(policy, binding)
             if row.get("project_id") == pk and "project_room_id" in row:
                 paid.append(row)
+        try:
+            policy.require_query_fields("pm.monthly_target", "view", ("project_id",))
+            policy.require_object("pm.monthly_target", "view", Ownership(department_id=project.department_id))
+            budget_link = True
+        except PolicyDenied:
+            budget_link = False
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
+            "budget_link": budget_link,
             "paid_fields": writable(policy, PAID_RESOURCE, project, PAID_WRITE, PAID_REQUIRED),
             "member_fields": writable(policy, "pm.member", project, MEMBER_WRITE, ("employee_id", "role_code", "valid_from")),
             "plan_fields": writable(policy, RESOURCE, project, WRITE_FIELDS, REQUIRED)})

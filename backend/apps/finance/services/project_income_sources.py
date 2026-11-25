@@ -1,5 +1,6 @@
 """为项目月收入台账批量读取同月已确认的项目来源及版本。"""
 
+from django.db.models import BooleanField, Case, Value, When
 from apps.pm.models import ConfirmationStatus, MonthlyFinanceInput, MonthlyMetric, MonthlyTarget
 from apps.pm.services.project_overview import latest_project_rows
 
@@ -30,8 +31,11 @@ def get_project_sources(versions, month, *, detail=False):
                "period_month": month, "status_code": ConfirmationStatus.CONFIRMED}
     identity = ("id", "project_id", "revision_no")
     external = ("source_record_key", "source_version_key", "source_line_key", "source_reference") if detail else ()
-    targets = latest_project_rows(MonthlyTarget.objects.filter(**filters).only(
-        *identity, "target_gsv", "target_settlement"))
+    # 只取来源标记，避免月收入列表载入每份预算的逐日快照。
+    targets = latest_project_rows(MonthlyTarget.objects.filter(**filters).annotate(
+        calendar_budget=Case(When(original_budget_payload__has_key="calendar_rule", then=Value(True)),
+                             default=Value(False), output_field=BooleanField()),
+    ).only(*identity, "target_gsv", "target_settlement"))
     metrics = latest_project_rows(MonthlyMetric.objects.filter(**filters).select_related("project_version").only(
         *identity, "project_version__department_id", "final_gsv", *external))
     penalties = latest_project_rows(MonthlyFinanceInput.objects.filter(**filters).only(
@@ -45,6 +49,7 @@ def get_project_sources(versions, month, *, detail=False):
             "project_code": version.project.project_code, "planned_gsv": _amount(target, "target_gsv"),
             "planned_settlement": _amount(target, "target_settlement"), "actual_gsv": _amount(metric, "final_gsv"),
             "penalty_amount": _amount(penalty, "project_penalty"),
+            "calendar_budget": bool(target and target.calendar_budget),
             "metric_department_id": metric.project_version.department_id if metric else None,
         }
         if detail:

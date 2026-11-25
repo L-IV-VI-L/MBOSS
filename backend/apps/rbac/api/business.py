@@ -39,6 +39,7 @@ class BusinessListView(ResourceAPIView):
 
     action_map = {"get": "view", "post": "create"}
     pagination_class = APIPagination
+    ordering = ("pk",)
     read_fields = {}
     writable_fields = ()
     required_fields = ()
@@ -57,7 +58,7 @@ class BusinessListView(ResourceAPIView):
     def get(self, request):
         scope = self.policy.scope(self.resource_code, "view")
         pagination = self.pagination_class()
-        rows = pagination.paginate_queryset(scope.filter(self.queryset()).order_by("pk"), request)
+        rows = pagination.paginate_queryset(scope.filter(self.queryset()).order_by(*self.ordering), request)
         self.prepare_page(rows)
         result = pagination.get_paginated_response([self.present(row) for row in rows])
         if self.writable_fields:

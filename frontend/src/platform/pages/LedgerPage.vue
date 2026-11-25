@@ -6,7 +6,7 @@ import { message } from 'ant-design-vue'
 import { allPages, ApiError, createProject, errorMessage, request } from '../api'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
-import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
+import { budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
 import PayrollFilters from '../PayrollFilters.vue'
@@ -92,6 +92,12 @@ const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
+const isBudget = props.resource.menu === 'pm.monthly_target.menu.manage'
+const budgetMonthFilter = ref(false)
+const budgetProject = computed(() => {
+  const id = Number(route.query.from_project)
+  return isBudget && Number.isSafeInteger(id) && id > 0 ? id : undefined
+})
 const isShift = props.resource.menu === 'pm.shift.menu.manage'
 const isMember = props.resource.menu === 'pm.member.menu.manage'
 const teamProject = ref<number>()
@@ -187,6 +193,7 @@ const openingHeadings:Record<string,string> = {name:'基础信息',leader_id:'�
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
+  ?? (isBudget ? budgetLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
 const projectIncomeLabels:Record<string,string> = {
@@ -217,7 +224,7 @@ function visibleColumn(key:string) {
 const listedFields = computed(() => isProjectIncome && endMonth.value ? ['period_month', ...props.resource.columns] : props.resource.columns)
 const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
   title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
-  align:isProjectIncome && projectIncomeAmounts.has(k) ? 'right' as const : undefined,
+  align:(isProjectIncome && projectIncomeAmounts.has(k)) || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
 const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
@@ -227,7 +234,9 @@ const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.
   width:isRoom ? '1%' : compact.value ? 84 : undefined,
 }] : columns.value)
 const title = computed(() => action.value === 'create' ? props.resource.createLabel : activeSpec.value?.label ?? commandNames[action.value] ?? '')
-const objectLabel = (row:Row) => row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
+const objectLabel = (row:Row) => isBudget
+  ? [row.project_name ?? ('项目 #'+row.project_id), display('period_month', row.period_month), '版本 '+row.revision_no].join(' · ')
+  : row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
 function rowButtons(row:Row) {
   if (!Number.isSafeInteger(row.id)) return []
   const buttons = (row.actions as string[] ?? []).flatMap(key => {
@@ -291,6 +300,7 @@ async function load(target = page.value, background = false) {
     }
     const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
     if (pendingOnly.value) query.set('pending_approval','1')
+    if (budgetProject.value) query.set('project_id', String(budgetProject.value))
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
     if ((isReceivable || isProjectIncome) && asOf.value) query.set('as_of', asOf.value)
     if (isProjectIncome) {
@@ -302,6 +312,7 @@ async function load(target = page.value, background = false) {
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
+    if (isBudget) budgetMonthFilter.value = result.filter_fields?.includes('period_month') === true
     if (isProjectIncome) {
       maxIncomeMonths.value = result.max_range_months ?? 0
       incomeOptions.value = result.filter_options
@@ -350,6 +361,10 @@ async function load(target = page.value, background = false) {
   } catch (reason) {
     if (token === generation) {
       error.value = errorMessage(reason)
+      if (isBudget && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        budgetMonthFilter.value=false
+        periodMonth.value=''
+      }
       if (isPayroll && reason instanceof ApiError && [401,403].includes(reason.status)) {
         payrollFields.value=[]; payrollFilter.value={}; page.value=1
       }
@@ -401,6 +416,7 @@ async function loadChoices() {
               && row.project_id!==current.value?.project_id) return []
           const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
+          if (budgetProject.value && path===relations.project_id && id!==budgetProject.value) return []
           if (isEmployee && [relations.position_id,relations.department_id].includes(path) && row.is_active === false) return []
           seen.add(id); return [{ value:id, label:choiceLabel(row,id), department:row.department_id }]
         })
@@ -417,6 +433,12 @@ async function loadChoices() {
 
 async function open(kind:string, row?:Row) {
   current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}; rosterOriginal.value = {}
+  if (isBudget && kind === 'create') {
+    const currentMonth = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit'}).format(new Date())
+    const [year, month] = currentMonth.split('-').map(Number)
+    form.value.period_month = periodMonth.value || new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7)
+    if (budgetProject.value) form.value.project_id = budgetProject.value
+  }
   if (openingProject.value) {
     openingStep.value=1
     commissionField.value=commissionKinds.find(k=>fields.value.includes(k)) ?? ''
@@ -438,6 +460,7 @@ async function open(kind:string, row?:Row) {
     if (rosterForm.value) rosterOriginal.value = values
     for (const field of fields.value) {
       if (rosterForm.value && field==='identity_type_code') continue
+      if (isBudget && field==='change_reason') continue
       const val=values[field]
       if (val==null || val==='***') continue
       if(field==='lines' && Array.isArray(val)) form.value.lines=val.map(line=>({...line,uiKey:crypto.randomUUID()}))
@@ -548,6 +571,7 @@ async function submit() {
     } else {
       await request(url, 'POST', data, props.resource.system === 'pm' ? key : undefined)
     }
+    if (isBudget && action.value==='create' && periodMonth.value) periodMonth.value=String(data.period_month).slice(0,7)
     close(); message.success('已保存')
     if (isReimbursement) void refreshApprovalCount()
     await load(isProjectIncome ? page.value : 1)
@@ -717,6 +741,7 @@ async function loadLanding() {
   void open('create')
   Object.assign(form.value,{project_id:projectId,business_period_month:from.period_month,settlement_feedback_id:sourceId})
 }
+watch(budgetProject, () => { if (isBudget && route.path === props.resource.path) void load(1) })
 onMounted(()=>{
   // 同样的浏览器宽度下，侧栏收起/展开会改变台账可用空间。
   panelObserver=new ResizeObserver(([entry])=>{compact.value=entry.contentRect.width<=720})
@@ -733,7 +758,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
-      <label v-if="resource.supportsPeriodFilter && !isPayroll">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
+      <label v-if="resource.supportsPeriodFilter && !isPayroll && (!isBudget || budgetMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
@@ -782,6 +808,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
+    <p v-if="isBudget && (action==='create' || action==='revise')">GSV 和结款按项目当月有效自然日均分，尾差计入最后一天。ROI 按整月填写。</p>
+    <dl v-if="isBudget && current && action==='confirm'" class="record-fields">
+      <template v-for="field in ['target_gsv','target_settlement','target_roi']" :key="field">
+        <dt>{{ budgetLabels[field] }}</dt><dd>{{ display(field,current[field]) }}</dd>
+      </template>
+    </dl>
     <p v-if="isInvoice && current && (action==='confirm' || action==='update') && comparableAmount(current.suggested_gross_amount) !== null">
       <template v-if="current.settlement_no">结算原单 {{ current.settlement_no }} · </template>建议开票金额 {{ current.suggested_gross_amount }} 元
       <template v-if="action==='confirm' && comparableAmount(current.gross_amount) !== null"> · 本次价税合计 {{ current.gross_amount }} 元</template>

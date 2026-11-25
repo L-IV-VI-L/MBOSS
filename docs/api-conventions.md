@@ -2,6 +2,14 @@
 
 本文记录 2026-11-09 的 `/api/` 规范，统一 HTTP 表达及已实现的管理入口。权限行为遵守[统一权限契约 v1](authorization-contract.md)。最小前端的隔离浏览器联验见[前端实施记录](plans/frontend-foundation-implementation.md)。
 
+## 项目月预算与每日分解
+
+`/api/pm/monthly-targets/` 在当前账号的项目部门范围内分页。GET 可按 `period_month`、`project_id` 查询，各条件检查对应字段在查询范围内的明文权。`filter_fields` 指示月份控件是否可用。POST 接受项目、目标月、`target_gsv`、`target_settlement`、`target_roi`，使用请求头 `Idempotency-Key`。重复提交相同内容沿用同一草稿。
+
+- `GET /api/pm/monthly-targets/{id}/` 查询指定版本。每日结果取该版本保存的分解行，ROI 取整月目标。
+- `POST /api/pm/monthly-targets/{id}/confirm/` 使用空对象确认当前草稿，确认前复查项目期间与分解明细。`POST /api/pm/monthly-targets/{id}/revise/` 基于最新登记版本提交三项目标及 `change_reason`，携带新的幂等键。成功的写入返回 204。
+- 列表 `is_effective` 表示该项目该月当前采用的确认版本。新草稿可与原有效版本同时出现。旧授权、重复键异文或项目月份不相交时按现行错误规范返回。
+
 ## 花名册入职与补录
 
 `POST /api/hr/employees/` 必填姓名、入职日、部门、岗位、用工类型。职务、职级、岗级、直属上级、试用计划、联系方式和证件可选。直属上级使用可见在职人员的员工编号。选定岗位后由系统取号。登记失败回滚员工、任用、任职、受限档案及工号序号。

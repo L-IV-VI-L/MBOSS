@@ -76,6 +76,31 @@ class ProjectIncomeLedgerTests(TestCase):
             menus={report}, read_fields={report:{"period_month", *report_fields}, "pm.project":set(project_fields)})
         self.assertEqual(sign_in(self.client, viewer.username).status_code, 200)
 
+    def test_calendar_budget_amounts_require_new_source_fields(self):
+        from apps.pm.services.project_lifecycle import confirm_monthly_target, record_monthly_target
+        budget = record_monthly_target(project_id=self.p.pk, period_month=date(2026,8,1), request_key="formal-budget",
+            split_by_calendar=True, target_gsv="100",target_settlement="10",target_roi="2")
+        confirm_monthly_target(budget.pk)
+        self.assertEqual(self.detail()["planned_settlement"], "10.00")
+        self.filter_reader("opening_only", {"planned_gsv","planned_settlement","evidence"},
+                           {"name","target_month","target_gsv","target_settlement"})
+        self.assertNotIn("planned_settlement",self.detail())
+        resource = "pm.monthly_target"
+        viewer = create_operator(admin=self.admin,catalog=get_catalog(),username="budget_gsv_fin",password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,),
+            rights={"finance.project_income":"view",resource:"view"},menus={"finance.project_income"},
+            read_fields={"finance.project_income":{"planned_gsv","planned_settlement","evidence","period_month"},
+                         resource:{"project_id","period_month","is_effective","target_gsv"}})
+        self.assertEqual(sign_in(self.client,viewer.username).status_code,200)
+        detail = self.detail()
+        self.assertEqual(detail["planned_gsv"],"100.000000")
+        self.assertNotIn("planned_settlement",detail)
+        for section in detail.get("sections", []):
+            for item in section["rows"]:
+                if item.get("source_type") == "项目月目标":
+                    self.assertNotIn("revision_no",item)
+                    self.assertNotIn("planned_settlement",item)
+
     def test_name_and_department_filters_intersect_before_pagination(self):
         """跨部门存在同名项目。先筛选再分页，两页均可取回命中项目。"""
         self.projects[1].versions.update(project_name_snapshot="同名 Aster 店")

@@ -13,7 +13,15 @@ function entry(system: string, key: string, slug: string, name: string, columns:
     path: '/' + system + '/' + slug, api: '/api/' + system + '/' + slug + '/', columns: columns.split(' '),
     fields: fields.split(' ').filter(Boolean), optional: optional.split(' ').filter(Boolean), createLabel, identity }
 }
+export const budgetLabels:Record<string,string> = {
+  period_month:'目标月份', target_gsv:'GSV 目标（元）', target_settlement:'结款目标（元）', target_roi:'ROI 目标（倍）',
+  submitted_on:'登记日期', revision_no:'预算版本', supersedes_id:'上一版编号', is_effective:'当月采用',
+  budget_rule:'分解方式', change_reason:'更正原因', business_date:'有效自然日',
+}
 export const businessResources: Resource[] = [
+  {...entry('pm','monthly_target','monthly-targets','项目月预算',
+    'project_name project_id period_month revision_no status_code is_effective target_gsv target_settlement target_roi',
+    'project_id period_month target_gsv target_settlement target_roi','','填报月预算'), supportsPeriodFilter:true},
   entry('hr','commission_scheme','performance-schemes','绩效方案','plan_name basis rule',''),
   { ...entry('hr','attendance_month','attendance-months','月度出勤','id period_month employee_name employee_no unit_code required_units credited_units rest_units status_code revision_no source_reference supersedes_id adjustment_reason',
     'period_month assignment_id unit_code required_units credited_units rest_units source_reference','credited_units rest_units','登记月度出勤'), supportsPeriodFilter:true },
@@ -120,6 +128,7 @@ export function display(key: string, value: unknown) {
   if (value === null || value === undefined || value === '') return '—'
   // 保留授权服务给出的脱敏标记，按字段口径区分时刻和月首日期。
   if (value === '***') return value
+  if (key === 'is_effective' && typeof value === 'boolean') return value ? '已采用' : '未采用'
   if (key.endsWith('_at')) return formatDateTime(value)
   if (key.endsWith('_month') && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(0, 7)
   if ((key === 'requires_source_review' || key === 'needs_review') && typeof value === 'boolean') return value ? '待复核' : '有效'

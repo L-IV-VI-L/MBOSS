@@ -142,6 +142,27 @@ class ProjectLifecycleTests(TestCase):
         original.refresh_from_db()
         self.assertEqual(original.business_date, original_start.date())
 
+    def test_calendar_budget_keeps_frozen_days_and_zero_amount_on_retry(self):
+        # 月中立项，首版含三个自然日。项目缩期后原请求重送返回原稿，确认须重新分解。
+        self.project.starts_on = date(2026,10,30)
+        self.project.ends_on = date(2026,11,3)
+        self.project.save(update_fields=["starts_on","ends_on"])
+        inputs = dict(project_id=self.project.pk,period_month=date(2026,11,1),split_by_calendar=True,
+                      target_gsv="0",target_settlement="0.02",target_roi="0")
+        first = record_monthly_target(request_key="first",**inputs)
+        self.assertEqual(list(first.breakdowns.filter(metric_code="SETTLEMENT").order_by("business_date")
+                              .values_list("target_value",flat=True)),[Decimal("0"),Decimal("0"),Decimal("0.02")])
+        self.project.ends_on = date(2026,11,1)
+        self.project.save(update_fields=["ends_on"])
+        self.assertEqual(record_monthly_target(request_key="first",**inputs).pk,first.pk)
+        with self.assertRaises(StaleBudgetSuggestion):
+            confirm_monthly_target(first.pk)
+        current=record_monthly_target(request_key="one-day",supersedes_id=first.pk,change_reason="项目缩期",**inputs)
+        confirm_monthly_target(current.pk)
+        self.assertEqual(current.breakdowns.count(),2)
+        self.assertEqual(current.breakdowns.get(metric_code="GSV").target_value,Decimal("0"))
+        self.assertEqual(current.breakdowns.get(metric_code="SETTLEMENT").target_value,Decimal("0.02"))
+
     def _weights(self):
         return [{"business_date": "2026-10-01", "weight": "1"}, {"business_date": "2026-10-02", "weight": "2"}]
 

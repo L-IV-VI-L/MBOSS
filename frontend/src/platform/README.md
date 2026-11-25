@@ -1,5 +1,7 @@
 # 平台前端
 
+项目月预算复用正式台账、详情抽屉和录入表单。从项目详情进入时带入该项目，金额和每日明细直接使用接口保存的十进制结果。
+
 [PayrollFilters.vue](PayrollFilters.vue) 在工资结果中按服务端授权显示月份区间和人员查询条件。
 
 [ShiftHostField.vue](ShiftHostField.vue) 根据项目直播间和完整计划时间读取候选主播，条件变化后清除失效选择。

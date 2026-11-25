@@ -1,5 +1,7 @@
 # 项目管理测试
 
+`test_project_lifecycle.py` 和 `test_workbench_changes.py` 核对有效自然日分解、尾差、确认后更正、来源采用及字段权限。
+
 - `test_schema.py` 检查隔离 MySQL 库迁移后的项目表、列、外键和约束，并验证项目接口在权限统一接入前未挂载。
 - `test_projects.py` 检查建档、重试防重、事务回滚及并发取号。
 - `test_operations.py` 检查人员角色、实播参与及月度经营来源版本。
