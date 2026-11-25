@@ -142,6 +142,19 @@ def filter_demographics(rows, params, policy):
     return rows.filter(employment__employee_id__in=matched)
 
 
+def filter_inclusive_range(rows, params, lower, upper, path, parser):
+    """对已经授权的花名册字段或工资快照执行含两端的范围查询。"""
+    first = parser(params[lower]) if lower in params else None
+    last = parser(params[upper]) if upper in params else None
+    if first is not None and last is not None and first > last:
+        raise ValidationError("范围起点不能晚于或大于终点。")
+    if first is not None:
+        rows = rows.filter(**{path+"__gte":first})
+    if last is not None:
+        rows = rows.filter(**{path+"__lte":last})
+    return rows
+
+
 def filter_roster(rows, params, state, policy):
     """在分页前取各条件交集，离职记录使用最后在职日匹配项目。"""
     term = params.get("search", "").strip()
@@ -162,14 +175,7 @@ def filter_roster(rows, params, state, policy):
         if lower not in params and upper not in params:
             continue
         policy.require_query_fields(RESOURCE, "view", (field,))
-        first = parser(params[lower]) if lower in params else None
-        last = parser(params[upper]) if upper in params else None
-        if first is not None and last is not None and first > last:
-            raise ValidationError("范围起点不能晚于或大于终点。")
-        if first is not None:
-            rows = rows.filter(**{path+"__gte":first})
-        if last is not None:
-            rows = rows.filter(**{path+"__lte":last})
+        rows = filter_inclusive_range(rows, params, lower, upper, path, parser)
     for key, (resource, model) in CATALOGS.items():
         if key not in params:
             continue

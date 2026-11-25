@@ -1,23 +1,21 @@
 """正式工作台查询有效实发版本，按历史计薪归属及独立金额授权读取。"""
 
-from datetime import date
-import re
+from functools import partial
 
-from django.core.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.row_commands import command_projection
+from .payroll_filters import PayrollPagination, filter_payroll, query_fields
 from .payroll_models import PayrollAdjustment
-from .services.payroll import confirmed_net_amount, payroll_adjustment_amount
+from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import read_confirmed_payroll_amounts
 from .workbench_actions import net_rows
 from .workbench_specs import PAYROLL_ACTIONS
 
 
-class PayrollPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "period_month")
+DETAIL_AMOUNTS = ("gross_amount", "personal_social_amount", "tax_amount")
 
 
 def read_lines(row):
@@ -50,16 +48,9 @@ class ConfirmedPayroll(ResourceAPIView):
         """按任用查询每个批次的有效实发，包括尚有后继草稿的旧版。"""
         # 普通工资在计薪开始日固定归属。独立补差沿用原工资的任职和部门。
         scoped = self.policy.scope(self.resource_code, self.action).filter(net_rows())
-        month = request.query_params.get("period_month")
-        if month is not None:
-            self.policy.require_query_fields(self.resource_code, self.action, ("period_month",))
-            if not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", month):
-                raise ValidationError("请选择工资所属月。")
-            try:
-                selected_month = date.fromisoformat(month + "-01")
-            except ValueError as error:
-                raise ValidationError("请选择有效的工资所属月。") from error
-            scoped = scoped.filter(batch__period_month=selected_month)
+        validate_query(request, PayrollPagination.allowed_query_params)
+        fields = query_fields(self.policy)
+        scoped = filter_payroll(scoped, request.query_params, self.policy, fields)
         pagination = PayrollPagination()
         page = pagination.paginate_queryset(scoped.order_by("pk"), request)
         results = []
@@ -71,12 +62,13 @@ class ConfirmedPayroll(ResourceAPIView):
             commands = command_projection(self.policy, self.resource_code, row, PAYROLL_ACTIONS)
             states = self.policy.read_fields(self.resource_code, "view", row)
             if any(states.get(key) == "PLAIN" for key in ("business_period_start", "business_period_end", "batch_kind_code",
-                                                          "payroll_lines", "supplements")):
+                                                          "payroll_lines", "supplements", *DETAIL_AMOUNTS)):
                 commands["actions"].insert(0, "detail")
             if commands["actions"]:
                 values.update(commands)
             results.append(values)
         response = pagination.get_paginated_response(results)
+        response.data["filter_fields"] = sorted(fields)
         response.data["capabilities"] = {"can_create": False, "create_fields": []}
         return response
 
@@ -91,7 +83,11 @@ class PayrollDetail(ResourceAPIView):
         values = {**salary_values(row), "business_period_start": row.batch.business_period_start,
                   "business_period_end": row.batch.business_period_end, "batch_kind_code": row.batch.batch_kind_code,
                   "payroll_lines": True, "supplements": True}
-        detail = self.policy.project(self.resource_code, "view", row, values, plain_loaders={"net_amount": confirmed_net_amount})
+        values.update(dict.fromkeys(DETAIL_AMOUNTS, "***"))
+        # 各金额独立投影和审计，隐藏或脱敏字段不会触发对应的解密器。
+        loaders = {key: partial(confirmed_payroll_amount, field=key) for key in DETAIL_AMOUNTS}
+        detail = self.policy.project(self.resource_code, "view", row, values,
+                                     plain_loaders={"net_amount": confirmed_net_amount, **loaders})
         # 两组明细分别由独立的敏感字段授权，标记通过投影及审计后才展开该行明细。
         for field, load in (("payroll_lines", read_lines), ("supplements", read_supplements)):
             if detail.get(field) is True:

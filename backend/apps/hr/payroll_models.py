@@ -64,6 +64,7 @@ class PayrollRecord(EncryptedPayrollAmounts, ReviewableRecord):
     employee_no_snapshot = models.CharField(max_length=128, null=True, blank=True)
     employee_name_snapshot = models.CharField(max_length=64)
     department_name_snapshot = models.CharField(max_length=128, blank=True)
+    position_grade_level_snapshot = models.IntegerField(null=True, blank=True)
     currency_code = models.CharField(max_length=3, default="CNY")
     incomplete_reason = models.TextField(blank=True)
     gross_fingerprint = models.CharField(max_length=64, blank=True)

@@ -40,12 +40,15 @@ _payroll = form_resource("payroll", "已确认工资", PayrollRecord, "/hr/payro
     "id": "结果编号", "period_month": "工资所属月", "batch_code": "工资批次", "batch_revision": "批次版本",
     "employee_no": "工号", "employee_name": "姓名", "department_name": "计薪部门", "currency_code": "币种",
     "net_amount": "确认实发金额", "confirmed_at": "实发确认时间",
+    "gross_amount": "确认应发金额", "personal_social_amount": "本笔实扣个人社保", "tax_amount": "本笔采用个税",
     "business_period_start": "计薪开始日", "business_period_end": "计薪结束日（不含）", "batch_kind_code": "批次类型",
     "payroll_lines": "工资明细及来源", "supplements": "已登记补差", "supplement_month": "补差入账月", "adjustment_amount": "补差金额",
     "reason": "补差依据", "source_record_key": "补差原单号",
-}, department_path="department_id", masked=("employee_name", "employee_no", "net_amount"), extra_actions=commands(PAYROLL_ACTIONS))
+}, department_path="department_id", masked=("employee_name", "employee_no", "net_amount", "gross_amount",
+                                          "personal_social_amount", "tax_amount"), extra_actions=commands(PAYROLL_ACTIONS))
 PAYROLL = replace(_payroll, fields=tuple(
-    replace(field, is_sensitive=field.key in {"net_amount", "payroll_lines", "supplements", "adjustment_amount"},
+    replace(field, is_sensitive=field.key in {"net_amount", "gross_amount", "personal_social_amount", "tax_amount",
+                                              "payroll_lines", "supplements", "adjustment_amount"},
             writable=field.key in PAYROLL_ACTIONS["supplement"][0]) for field in _payroll.fields
 ))
 

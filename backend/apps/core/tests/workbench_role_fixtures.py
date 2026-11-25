@@ -37,15 +37,15 @@ def seed_month_browser_roles(admin, catalog):
     """工资属一个部门，项目负责人覆盖本样本的两个部门。只把一次性密码传给本轮 Edge 进程。"""
     payroll = Department.objects.get(code="BROWSER-PAY")
     operations = Department.objects.get(code="BROWSER-OPS")
-    hr = {"hr.employee": "view", "hr.payroll_run": "view create confirm_gross register_tax confirm_net",
+    hr = {"hr.employee": "view", "hr.payroll": "view", "hr.payroll_run": "view create confirm_gross register_tax confirm_net",
           "hr.employee_cost": "view create confirm_cost", "hr.attendance_month": "view create confirm"}
     finance = {"pm.project": "view", "finance.income": "view create confirm"}
     pm = {"pm.project": "view", "hr.employee_cost": "view", "pm.labor_share": "view create",
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
     projects = {"name", "project_code"}
     roles = (
-        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month"},
-         {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "hired_on", "left_on", "effective_on"}}),
+        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month"},
+         {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "position_name", "hired_on", "left_on", "effective_on"}}),
         ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.labor_share", "pm.close_review", "pm.month_result"},
          {"pm.project": projects, "hr.employee_cost": {"status_code", "revision_no"},

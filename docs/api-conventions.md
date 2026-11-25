@@ -17,6 +17,15 @@
 - 有派生字段查询权时，花名册可按 `age_min`、`age_max`（非负整数周岁，含两端）及 `sex`（`M` 或 `F`）筛选。条件与其他筛选取交集，再计算总数。详情可返回 `age`、`sex`，缺少可校验的居民身份证时为 null。字段不授权时按权限策略省略或脱敏。
 - 登记或更换 `CN_ID` 时检查 18 位结构、实际出生日期及末位校验码，错误返回 400 并回滚登记。护照及其他证件沿用各自登记入口。
 
+## 已确认工资查询和详情
+
+`GET /api/hr/payroll/` 先限定可见的有效实发版本，再筛选和分页。响应中的 `filter_fields` 列出当前账号可以使用的条件。
+
+- `period_month` 按工资所属月查询。可加 `end_month` 查含首尾月的区间。仅填结束月份或月份倒序返回 400。
+- `employee_name`、`employee_no`、`department_name` 分别模糊匹配工资单上留存的姓名、工号、计薪部门。每项需对应工资字段在查询范围内可明文读取。
+- `position_name` 按采用的任职岗位匹配，`grade_min/max` 按确认应发时的岗级快照匹配，`hired_from/to` 按该次任用匹配。`sex` 沿用花名册双重范围校验及查询审计。这些条件均需工资工号、HR 员工标识及相应人事字段的明文权，越权条件返回 403。
+- `GET /api/hr/payroll/{id}/` 按字段权限返回 `gross_amount`、`personal_social_amount`、`tax_amount`、`net_amount`。各值取自该笔工资确认版本。应发、实扣社保、采用个税三个字段在详情请求中提供。
+
 ## 项目排班主播候选
 
 `GET /api/pm/shifts/host-options/` 接收 `project_room_id`、`business_date`、带时区的 `planned_start_at` 和 `planned_end_at`，支持 `page`、`page_size`。校验目标直播间建班权限、班次边界和筛选字段读取权。分页返回员工编号及可读的姓名、工号；同一员工最多一项。`POST /api/pm/shifts/` 沿用 `host_id`，提交时按同一班次时段复核人员来源，并执行现有冲突检查。

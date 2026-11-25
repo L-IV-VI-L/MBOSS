@@ -9,6 +9,7 @@ import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../rei
 import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
+import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
 import ShiftHostField from '../ShiftHostField.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
@@ -48,6 +49,7 @@ type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:s
 interface Page extends ApiPage<Row> {
   capabilities?:{ can_create:boolean; create_fields:string[] }
   filter_options?:IncomeFilterOptions
+  filter_fields?:string[]
   max_range_months?:number
 }
 type Choice = {value:number;label:string;department?:number}
@@ -67,6 +69,12 @@ const incomeDepartments = computed(() => {
   for (const dept of choices) names.set(dept.name, (names.get(dept.name) ?? 0) + 1)
   return choices.map(dept => ({value:String(dept.id), label:names.get(dept.name)! > 1 ? dept.name+'（#'+dept.id+'）' : dept.name}))
 })
+const payrollFields = ref<string[]>([]), payrollFilter = ref<Record<string,string>>({})
+const isPayroll = props.resource.menu === 'hr.payroll.menu.manage'
+function applyPayrollFilter(values:Record<string,string>) {
+  payrollFilter.value=values
+  void load(1)
+}
 const rosterFilter = ref<Record<string,string>>({})
 function applyRosterFilter(values:Record<string,string>) {
   rosterFilter.value=values
@@ -290,9 +298,10 @@ async function load(target = page.value, background = false) {
       if (incomeFilter.value.projectName) query.set('project_name',incomeFilter.value.projectName)
       if (incomeFilter.value.department) query.set('department_id',incomeFilter.value.department)
     }
-    if (isEmployee) for (const [field,value] of Object.entries(rosterFilter.value)) query.set(field,value)
+    if (isEmployee || isPayroll) for (const [field,value] of Object.entries(isPayroll ? payrollFilter.value : rosterFilter.value)) query.set(field,value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
+    if (isPayroll) payrollFields.value = result.filter_fields ?? []
     if (isProjectIncome) {
       maxIncomeMonths.value = result.max_range_months ?? 0
       incomeOptions.value = result.filter_options
@@ -341,6 +350,9 @@ async function load(target = page.value, background = false) {
   } catch (reason) {
     if (token === generation) {
       error.value = errorMessage(reason)
+      if (isPayroll && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        payrollFields.value=[]; payrollFilter.value={}; page.value=1
+      }
       if (isProjectIncome && reason instanceof ApiError && [401,403].includes(reason.status)) {
         incomeOptions.value = undefined
         maxIncomeMonths.value = 0; endMonth.value = ''
@@ -721,7 +733,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
-      <label v-if="resource.supportsPeriodFilter">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <label v-if="resource.supportsPeriodFilter && !isPayroll">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
@@ -730,6 +742,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
+    <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="payrollFields" @apply="applyPayrollFilter" />
     <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
       aria-label="项目收入筛选" @submit.prevent="searchIncome()">
       <label v-if="incomeOptions?.project_name">项目名称 <input v-model="incomeDraft.projectName" type="search" maxlength="128" placeholder="输入全部或部分名称"></label>

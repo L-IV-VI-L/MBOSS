@@ -11,6 +11,7 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in,
 from apps.hr.models import Assignment, PayrollBatch
 from apps.hr.services.attendance import AttendanceSource, confirm_attendance_month, record_attendance_month
 from apps.hr.services.employment import AssignmentDetails, hire_employee, transfer_assignment
+from apps.hr.services.employee_profiles import update_employee_profile
 from apps.hr.services.payroll import (
     FeedbackSource, confirm_payroll_gross, confirm_payroll_net, confirmed_net_amount, create_payroll_batch,
     prepare_payroll, record_tax_feedback,
@@ -49,7 +50,8 @@ class WorkbenchPayrollTests(TestCase):
 
     def payroll(self, code, dept):
         job = hire_employee(full_name="测试人员" + code, employee_no=code, hired_on=self.month,
-                            assignment=AssignmentDetails(dept.pk, "运营", Assignment.EmploymentType.REGULAR))
+                            assignment=AssignmentDetails(dept.pk, "运营", Assignment.EmploymentType.REGULAR,
+                                                         position_grade_level=0))
         confirm_wage_standard(record_wage_standard(
             employee_id=job.employee_id, employment_id=job.pk, valid_from=self.month,
             items=[{"item_code": "BASIC", "item_name_snapshot": "底薪", "amount": "650.00", "attendance_policy_code": "PRORATE"}],
@@ -124,6 +126,75 @@ class WorkbenchPayrollTests(TestCase):
         self.assertEqual(self.client.get(self.path, {"period_month": "2026-13"}).status_code, 400)
         self.assertEqual(self.client.get(self.path, {"net_amount": "600.00"}).status_code, 400)
 
+    def test_filters_follow_adopted_job_snapshot_and_only_use_visible_identity(self):
+        self.assertEqual(sign_in(self.client, username=self.root.username).status_code, 200)
+        # 即使旧任职的岗级后来补改，确认时的零级仍应查得到。
+        old_job = Assignment.objects.get(pk=self.row.assignment_id)
+        old_job.position_grade_level = 6
+        old_job.save(update_fields=["position_grade_level", "updated_at"])
+        update_employee_profile(employee_id=self.job.employee_id, identity_type_code="CN_ID",
+                                identity_number="990000200003010024")
+        transfer_assignment(employment_id=self.job.pk, effective_on=self.end, change_reason="转到新部门",
+                            assignment=AssignmentDetails(self.other.pk, "经理", Assignment.EmploymentType.REGULAR,
+                                                         position_grade_level=8))
+        filters = {"period_month":"2026-09", "end_month":"2026-10", "employee_name":"人员", "employee_no":"101",
+                   "department_name":"原计薪", "position_name":"运营", "grade_min":"0", "grade_max":"0",
+                   "hired_from":"2026-10-01", "hired_to":"2026-10-01", "sex":"F", "page_size":"1"}
+        page = self.client.get(self.path, filters)
+        self.assertEqual(page.status_code, 200, page.content)
+        self.assertEqual(page.json()["count"], 1)
+        self.assertEqual(page.json()["results"][0]["id"], self.row.pk)
+        for key, value in (("position_name","经理"), ("department_name","其他"), ("grade_max","-1"),
+                           ("sex","M"), ("end_month","2026-09"), ("hired_from","2026-10-02")):
+            conditions = {**filters, key:value}
+            if key == "grade_max": conditions.pop("grade_min")
+            if key == "hired_from": conditions.pop("hired_to")
+            self.assertEqual(self.client.get(self.path, conditions).json()["count"], 0, key)
+        for bad in ({"end_month":"2026-11"}, {"period_month":"2026-11","end_month":"2026-10"},
+                    {"hired_to":"2026-02-30"}, {"grade_min":"2","grade_max":"1"}, {"employee_name":"  "}):
+            self.assertEqual(self.client.get(self.path,bad).status_code, 400, bad)
+        role = create_role(actor=self.root, catalog=self.catalog, code="pay_filter_reader", name="工资查询")
+        self.grant(role, self.dept, "MASKED", month=True)
+        self.assertEqual(sign_in(self.client, username=self.reader.username).status_code, 200)
+        with patch("apps.hr.roster_filters.read_demographics", side_effect=AssertionError("未获证件派生权")):
+            allowed = self.client.get(self.path).json()["filter_fields"]
+            self.assertEqual(allowed, ["end_month","period_month"])
+            for key in ("employee_name","employee_no","department_name","position_name","grade_min","hired_from","sex"):
+                self.assertEqual(self.client.get(self.path,{key: filters[key]}).status_code, 403, key)
+
+    def test_historical_grade_intersects_payroll_and_hr_department_scopes(self):
+        role = create_role(actor=self.root,catalog=self.catalog,code="grade_reader",name="历史岗级查询")
+        grants = (
+            GrantRule("hr.payroll.action.view","ALL",fields=(FieldRule("hr.payroll.field.employee_no","PLAIN"),)),
+            GrantRule("hr.employee.action.view","CUSTOM",(self.dept.pk,),fields=(
+                FieldRule("hr.employee.field.employee_id","PLAIN"), FieldRule("hr.employee.field.position_grade_level","PLAIN"))),
+        )
+        replace_authorizations(actor=self.root,catalog=self.catalog,role_id=role.pk,grants=grants)
+        assign_role(actor=self.root,catalog=self.catalog,role_id=role.pk,user_id=self.reader.pk)
+        self.assertEqual(self.client.get(self.path).json()["count"],2)
+        filtered = self.client.get(self.path,{"grade_min":"0","grade_max":"0"}).json()
+        self.assertEqual(filtered["results"],[{"id": self.row.pk, "employee_no":self.job.employee_no}])
+        self.assertEqual(self.client.get(self.path,{"position_name":"运营"}).status_code,403)
+
+    def test_grade_backfill_preserves_unknown_when_assignment_changed(self):
+        from importlib import import_module
+        from types import SimpleNamespace
+        from django.apps import apps
+        from django.db import connection
+        from apps.hr.models import PayrollRecord
+        # 模拟升级前两份已确认工资。最近更正过的任职无法证明当初岗级。
+        ids = [self.row.pk, self.outside.pk]
+        PayrollRecord.objects.filter(pk__in=ids).update(position_grade_level_snapshot=None)
+        old_job = Assignment.objects.get(pk=self.row.assignment_id)
+        old_job.position_grade_level = 7
+        old_job.save(update_fields=["position_grade_level", "updated_at"])
+        migrate = import_module("apps.hr.migrations.0015_payroll_grade_snapshot").backfill_known_grades
+        migrate(apps, SimpleNamespace(connection=connection))
+        self.row.refresh_from_db()
+        self.outside.refresh_from_db()
+        self.assertIsNone(self.row.position_grade_level_snapshot)
+        self.assertEqual(self.outside.position_grade_level_snapshot, 0)
+
     def test_supplement_keeps_frozen_amount_and_deduplicates_source(self):
         detail_url = f"{self.path}{self.row.pk}/"
         command = detail_url + "supplement/"
@@ -134,12 +205,25 @@ class WorkbenchPayrollTests(TestCase):
         self.grant(role, self.dept, "MASKED")
         self.assertEqual(self.client.get(detail_url).json(), {"id": self.row.pk, "net_amount": "***"})
         self.assertEqual(submit(self.client, command, data).status_code, 403)
+        # 个人社保可单独授明文；其他被掩码或隐藏的工资字段不能借详情复原。
+        masked_gross = FieldRule("hr.payroll.field.gross_amount", "MASKED")
+        protected = create_role(actor=self.root, catalog=self.catalog, code="socialreader", name="社保扣款查询")
+        social_only = GrantRule("hr.payroll.action.view", "CUSTOM", (self.dept.pk,),
+                                (masked_gross, FieldRule("hr.payroll.field.personal_social_amount", "PLAIN")))
+        replace_authorizations(actor=self.root,catalog=self.catalog,role_id=protected.pk,grants=(social_only,))
+        assign_role(actor=self.root,catalog=self.catalog,role_id=protected.pk,user_id=self.reader.pk)
+        from apps.hr.services.payroll import confirmed_payroll_amount
+        with patch("apps.hr.payroll_api.confirmed_payroll_amount", wraps=confirmed_payroll_amount) as load:
+            limited = self.client.get(detail_url).json()
+        self.assertEqual(limited, {"id":self.row.pk,"net_amount":"***","gross_amount":"***","personal_social_amount":"30.00"})
+        self.assertEqual([call.kwargs["field"] for call in load.call_args_list], ["personal_social_amount"])
 
         self.assertEqual(sign_in(self.client, username=self.root.username).status_code, 200)
         self.assertEqual(submit(self.client, command, data).status_code, 204)
         self.assertEqual(submit(self.client, command, data).status_code, 204)
         self.assertEqual(submit(self.client, command, {**data, "adjustment_amount": "-11.00"}).status_code, 400)
         detail = self.client.get(detail_url).json()
-        self.assertEqual(detail["net_amount"], "600.00")
+        self.assertEqual([detail[key] for key in ("gross_amount","personal_social_amount","tax_amount","net_amount")],
+                         ["650.00","30.00","20.00","600.00"])
         self.assertTrue(any(line["wage_standard_id"] for line in detail["payroll_lines"]))
         self.assertEqual([(r["status_code"], r["adjustment_amount"]) for r in detail["supplements"]], [("DRAFT", "-10.00")])

@@ -31,6 +31,7 @@ const hrActions:ActionCatalog = {
   'hr.payroll.menu.manage': {
     detail:{ label:'明细与来源', detail:true, labels:{
       business_period_start:'计薪开始日',business_period_end:'计薪结束日（不含）',batch_kind_code:'批次类型',
+      gross_amount:'确认应发（元）',personal_social_amount:'本笔实扣个人社保（元）',tax_amount:'本笔采用个税（元）',net_amount:'确认实发（元）',
       payroll_lines:'工资明细及来源',supplements:'已登记补差',line_no:'行号',category_code:'工资项目',amount:'金额（元）',
       wage_standard_id:'工资标准来源',performance_item_id:'绩效结果来源',adjustment_id:'调整记录来源',
       supplement_month:'补差入账月份',adjustment_amount:'补差金额（元）',reason:'补差依据',source_record_key:'补差原单号',

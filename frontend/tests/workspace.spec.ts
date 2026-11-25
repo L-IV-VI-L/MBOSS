@@ -560,6 +560,12 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
     await expect(page.getByRole('heading',{name,level:1,exact:true})).toBeVisible()
   }
   await openEntry(page, '人力资源', '工资结果')
+  const payrollFilters = page.getByRole('form', { name: '工资结果筛选' })
+  const sexFilter = payrollFilters.getByRole('combobox', { name: '性别', exact: true })
+  await expect(sexFilter.locator('option:checked')).toHaveText('全部')
+  await sexFilter.selectOption('F')
+  await payrollFilters.getByRole('button', { name: '清除筛选' }).click()
+  await expect(sexFilter.locator('option:checked')).toHaveText('全部')
   await page.getByLabel('所属月份').fill('2026-09')
   await expect(page.getByRole('alert')).toHaveCount(0)
   for (const name of ['项目经营读数','月度经营指标','项目月结']) {

@@ -1,5 +1,7 @@
 # 平台前端
 
+[PayrollFilters.vue](PayrollFilters.vue) 在工资结果中按服务端授权显示月份区间和人员查询条件。
+
 [ShiftHostField.vue](ShiftHostField.vue) 根据项目直播间和完整计划时间读取候选主播，条件变化后清除失效选择。
 
 [ProjectTeam.vue](ProjectTeam.vue) 按当前项目的授权显示房间、成员角色及本项目已选的个人方案。它与 [SchemeBinding.vue](SchemeBinding.vue) 通过 [schemeBindings.ts](schemeBindings.ts) 共用 HR 绑定查询。方案创建在 HR 办理，工作台步骤见[使用指南](../../../docs/platform-user-guide.md)。

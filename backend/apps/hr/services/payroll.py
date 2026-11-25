@@ -163,14 +163,21 @@ def payroll_amounts(record):
     return {**_open(record), **_open(record, net=True)}
 
 
-def confirmed_net_amount(record):
-    """供已取得字段明文授权的报表读取冻结实发，仅打开实发信封。"""
+def confirmed_payroll_amount(record, *, field):
+    """仅打开指定金额所在的确认信封。个人社保采用本笔工资实际扣额，可与整月账单不同。"""
+    if field not in ("gross_amount", "personal_social_amount", "tax_amount", "net_amount"):
+        raise ValueError("未知的工资金额字段。")
     if record.status_code != CONFIRMED or not record.gross_confirmed_at or not record.confirmed_at:
         raise ValidationError("请选择已确认的工资结果。")
-    payload = _open(record, net=True)
-    if payload.get("net_amount") is None:
-        raise ValidationError("冻结实发金额缺失。")
-    return _amount(payload["net_amount"])
+    payload = _open(record, net=field != "gross_amount")
+    if payload.get(field) is None:
+        raise ValidationError("冻结工资金额缺失。")
+    return _amount(payload[field])
+
+
+def confirmed_net_amount(record):
+    """读取获准展示的实发金额，列表沿用原字段入口。"""
+    return confirmed_payroll_amount(record, field="net_amount")
 
 
 def payroll_line_amount(line):
@@ -870,11 +877,15 @@ def confirm_payroll_gross(payroll_id, *, actor_id=None):
     Employee.objects.select_for_update().get(pk=row.employee_id)
     _validate_payroll_gross_sources(batch, row, payload, groups)
     # 指纹绑定身份和原应发密文，实发回填只写独立密文，不会变更本指纹。
+    # 常规补录可以更正任职的岗级，确认工资时另存当时采用值供历史查询。
+    row.position_grade_level_snapshot = Assignment.objects.select_for_update().filter(pk=row.assignment_id).values_list(
+        "position_grade_level", flat=True).first()
     row.gross_fingerprint = _gross_fingerprint(row, batch, row.lines.all())
     row.gross_confirmed_at = timezone.now()
     row.gross_confirmed_by_id = actor_id
     row.updated_by_id = actor_id
-    row.save(update_fields=["gross_fingerprint", "gross_confirmed_at", "gross_confirmed_by", "updated_by", "updated_at"])
+    row.save(update_fields=["position_grade_level_snapshot", "gross_fingerprint", "gross_confirmed_at",
+                            "gross_confirmed_by", "updated_by", "updated_at"])
     return row
 
 
