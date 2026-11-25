@@ -1,8 +1,7 @@
 /** 普通 HR 通过正式工作台对两人的工资标准和实际社保账单进行导入、复核及回查。 */
 import { expect, test } from '@playwright/test'
 
-test('两人工资与社保导入、错误行修正、重送及分项确认', async ({page})=>{
-  test.setTimeout(105000)
+test.beforeEach(async ({page})=>{
   await page.goto('/login')
   await page.getByRole('textbox',{name:'登录名',exact:true}).fill('browser_round_hr')
   await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_ROUND_HR_PASSWORD!)
@@ -10,6 +9,56 @@ test('两人工资与社保导入、错误行修正、重送及分项确认', as
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
   await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+})
+
+test('员工详情手工登记、更正并确认所属月社保账单', async ({page})=>{
+  const name='薪保录入甲'
+  await page.getByLabel('姓名或工号').fill(name)
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  await page.getByRole('row').filter({hasText:name}).getByRole('button',{name:'查看详情'}).click()
+  await page.getByRole('button',{name:'查看社保账单'}).click()
+  const bill=page.getByRole('dialog',{name:name+' · 社保账单'})
+  await bill.getByLabel('账单所属月').fill('2026-12')
+  await bill.getByRole('button',{name:'登记社保账单'}).click()
+  const form=bill.getByRole('form',{name:'社保账单录入'})
+  await form.getByLabel('账单依据').fill('十二月账单')
+  await form.getByLabel('缴费基数').fill('5000')
+  await form.getByRole('button',{name:'保存草稿'}).click()
+  await expect(form.getByRole('alert')).toContainText('个人养老')
+  for(const [label,value] of Object.entries({'个人养老':'100.01','个人医疗':'15.02','个人失业':'0',
+                                              '单位养老':'210','单位医疗':'40','单位失业':'5'}))
+    await form.getByLabel(label,{exact:true}).fill(value)
+  await expect(form.getByRole('alert')).toHaveCount(0)
+  const total=form.getByRole('row',{name:/合计/})
+  await expect(total).toContainText('115.03')
+  await expect(total).toContainText('255.00')
+  await page.setViewportSize({width:390,height:844})
+  const fits=await form.locator('table').evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth)
+  expect(fits).toBeTruthy()
+  await form.getByRole('button',{name:'保存草稿'}).click()
+  await expect(bill.getByRole('heading',{name:'版本 1 · 草稿'})).toBeVisible()
+  await bill.getByRole('button',{name:'核对并确认'}).click()
+  await bill.getByRole('button',{name:'确认账单'}).click()
+  await bill.getByRole('button',{name:'更正账单'}).click()
+  await expect(form.getByLabel('个人失业',{exact:true})).toHaveValue('0.00')
+  await form.getByLabel('单位养老',{exact:true}).fill('215')
+  await form.getByRole('button',{name:'保存草稿'}).click()
+  await expect(form.getByRole('alert')).toContainText('更正原因')
+  await form.getByLabel('更正原因').fill('补记单位养老 5 元')
+  await expect(form.getByRole('alert')).toHaveCount(0)
+  await form.getByRole('button',{name:'保存草稿'}).click()
+  await expect(bill.getByRole('heading',{name:'版本 1 · 已确认'})).toBeVisible()
+  await expect(bill.locator('article').filter({hasText:'版本 1 · 已确认'})).toContainText('当前有效账单')
+  const second=bill.locator('article').filter({has:page.getByRole('heading',{name:'版本 2 · 草稿'})})
+  await expect(second).toContainText('260.00 元')
+  await second.getByRole('button',{name:'核对并确认'}).click()
+  await bill.getByRole('button',{name:'确认账单'}).click()
+  await expect(bill.getByRole('heading',{name:'版本 2 · 已确认'})).toBeVisible()
+  await expect(bill.locator('article').filter({hasText:'当前有效账单'})).toContainText('版本 2 · 已确认')
+})
+
+test('两人工资与社保导入、错误行修正、重送及分项确认', async ({page})=>{
+  test.setTimeout(105000)
   const form=page.getByRole('dialog',{name:'工资社保导入'})
   async function preview(doc:string, env:string) {
     await form.getByLabel(doc+'工作簿').setInputFiles({name:'批量.xlsx',

@@ -6,6 +6,8 @@
 
 `GET /api/hr/employees/{任职ID}/social-bills/?month=YYYY-MM` 分页返回可见的人月账单。`POST .../social-bills/{版本ID}/confirm/` 以空对象确认，经办人可以按月核回版本、账单依据、缴费基数、分项及合计。
 
+同一人月路径接受 `POST` 手工登记，成功返回 204。请求使用 `Idempotency-Key`，必填 `month`、`reference` 及 `amounts`。后者按 `PERSONAL`、`EMPLOYER` 各传 `PENSION`、`MEDICAL`、`UNEMPLOYMENT` 三个实际金额，金额以十进制字符串表示。可选 `contribution_base`。更正时传当前版本 ID `predecessor` 和非空 `reason`。GET 的 `can_create` 及每行 `can_replace` 决定该月可用的登记或更正入口。 `effective` 标识该月当前已确认版本，在更新的草稿确认前仍指向前版。
+
 ## 员工工资标准
 
 `GET /api/hr/employees/{任职ID}/wage-standards/` 分页返回可见版本、指定任用当前（离职时为离职日）的有效标准及各版可办理动作。`POST` 同一路径用 `Idempotency-Key` 登记完整草稿。必填 `start`、`amounts`，可选 `end`（不含）、`predecessor` 和 `reason`。`amounts` 按项目代码传金额，折算规则由服务端确定。`POST .../{版本ID}/confirm/` 提交空对象进行确认。两项写入成功均返回 204。[九项口径](system-planning/05-薪资核算规则.md)

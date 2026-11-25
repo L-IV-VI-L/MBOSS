@@ -18,6 +18,8 @@
 
 批量薪保录入按原图 2.3、工资标准 C-30、实际账单 C-31 和薪资权限契约开发。先核对两种模板的字段，再验空值、分项合计、任职范围、重复上传和确认后取数。[工作台验收](plans/stability-and-next-iteration.md#hr-payroll-workbook)
 
+逐人办理社保时，同步核对 C-31、账单月份的部门权限、并行更正和确认后取数。手工与 Excel 应能继续更正对方登记的版本。[单人社保验收](plans/stability-and-next-iteration.md#hr-social-entry)
+
 ## 后端和前端分别依据什么
 
 | 工作 | 开发时要落实的规则 | 阅读入口 |

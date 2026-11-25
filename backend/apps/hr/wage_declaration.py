@@ -15,7 +15,7 @@ _spec = form_resource("wage_standard", "个人工资标准", Assignment, "/hr/em
 WAGES = replace(_spec, menus=(), actions=tuple(replace(a, is_sensitive=True) for a in _spec.actions),
                 fields=tuple(replace(f, is_sensitive=True) if f.key == "standard" else f for f in _spec.fields))
 
-# 两类薪资输入独立授权，社保账单通过受限 Excel 导入登记。
+# 单人登记与批量导入分别授权，均需保护账单金额。
 SOCIAL_RESOURCE = "hr.social_bill"
 _social = form_resource("social_bill", "个人社保账单", Assignment, "/hr/employees",
     {"id": "任职编号", "bill": "社保基数、分项和账单依据"}, department_path="department_id", writable=("bill",),
@@ -23,5 +23,5 @@ _social = form_resource("social_bill", "个人社保账单", Assignment, "/hr/em
         ActionSpec("import", "批量导入社保账单", is_sensitive=True, allows_write=True, state_rule="预检通过且具备当月部门范围。"),
         ActionSpec("confirm", "确认社保账单", is_sensitive=True, state_rule="依据及合计齐全的当前版本可确认。"),
     ))
-SOCIAL = replace(_social, menus=(), actions=tuple(replace(a, is_sensitive=True) for a in _social.actions if a.key != "create"),
+SOCIAL = replace(_social, menus=(), actions=tuple(replace(a, is_sensitive=True) for a in _social.actions),
                  fields=tuple(replace(f, is_sensitive=True) if f.key == "bill" else f for f in _social.fields))

@@ -12,18 +12,16 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
-from apps.hr.models import Employee, RecordStatus, SocialInput, WageStandard
-from kit.money import sum_money
+from apps.hr.models import Employee, RecordStatus, WageStandard
 from kit.workbook_import import MAX_PHYSICAL_ROWS, _cell_text, _nonblank, _open_workbook, _selected_sheet
 from .payroll_inputs import (
-    _check_wage_standard_windows, _confirmed_standards, _prepare_social_input, _prepare_wage_standard,
+    _check_wage_standard_windows, _confirmed_standards, _prepare_wage_standard,
     _save_prepared_social_input, _save_prepared_wage_standard,
 )
 from .payroll_wage_import import MAX_ROWS, _AMOUNT_TEXT, _clean_text, _date, _optional_replacement
+from .social_entry import INSURANCES, PAYERS, prepare_social_bill
 from .wage_entry import ITEMS
 
-INSURANCES = {"PENSION": "养老", "MEDICAL": "医疗", "UNEMPLOYMENT": "失业"}
-PAYERS = {"PERSONAL": "个人", "EMPLOYER": "单位"}
 BOOKS = {
     "wage": ("工资标准", ("任用工号", "生效日", "截止日（不含）", *(name for name, _ in ITEMS.values()), "前版版本号", "更正原因")),
     "social": ("社保账单", ("任用工号", "所属月", "缴费基数",
@@ -52,7 +50,7 @@ def template(kind):
 
 def bill_month(value):
     """月份按账单所属月，内部使用月初日期。"""
-    if not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", value or ""):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", value):
         raise ValidationError("所属月请填写 YYYY-MM。")
     return _date(value + "-01", "所属月")
 
@@ -194,13 +192,12 @@ def process(kind, *, source_record_key, workbook_data, access, preview_token=Non
                 entry = _prepare_wage_standard(**scope, employment_id=job.pk, valid_from=start, valid_to=end, items=items)
                 wage_groups[job.employee_id].append((row, entry))
             else:
-                items = [{"insurance_code": ins, "payer_code": payer, "amount": amounts[label+name]}
-                         for payer, label in PAYERS.items() for ins, name in INSURANCES.items()]
-                totals = {payer: sum_money(line["amount"] for line in items if line["payer_code"] == payer) for payer in PAYERS}
-                entry = _prepare_social_input(**scope, period_month=start, source_reference=source,
-                    detail_level_code=SocialInput.DetailLevel.ITEMIZED, contribution_base=amounts.get("缴费基数"),
-                    personal_amount=totals["PERSONAL"], employer_amount=totals["EMPLOYER"], items=items)
-                row.update(personal_amount=format(totals["PERSONAL"], ".2f"), employer_amount=format(totals["EMPLOYER"], ".2f"))
+                values = {payer: {ins: amounts[label+name] for ins, name in INSURANCES.items()}
+                          for payer, label in PAYERS.items()}
+                entry = prepare_social_bill(**scope, period_month=start, source_reference=source,
+                    contribution_base=amounts.get("缴费基数"), amounts=values)
+                row.update(personal_amount=format(entry.totals.personal_amount, ".2f"),
+                           employer_amount=format(entry.totals.employer_amount, ".2f"))
             row["status"] = "REUSE" if entry.existing else "READY"
             prepared.append(entry)
         except ValidationError as exc:

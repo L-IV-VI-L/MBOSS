@@ -151,6 +151,97 @@ class PayrollWorkbookTests(TestCase):
         cost, = self.client.get(costs).json()["results"]
         self.assertEqual(Decimal(cost["cost_amount"]), Decimal("3105.00"))
 
+    def manual_actor(self, actions="view create confirm"):
+        """单独授予手工办理，用原有仅导入角色检查权限边界。"""
+        create_operator(admin=User.objects.get(username="batchAdmin"), catalog=get_catalog(),
+            username="manualhr", password=PASSWORD, department=self.dept, department_ids=(self.dept.pk,),
+            rights={"hr.employee": "view", "hr.social_bill": actions}, menus=("hr.employee",))
+        sign_in(self.client, "manualhr")
+        self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = "manual-first"
+        return f"/api/hr/employees/{self.job.assignments.get().pk}/social-bills/"
+
+    def manual_bill(self):
+        return {"month": "2026-01", "reference": "一月核签原单", "contribution_base": "5000",
+                "amounts": {"PERSONAL": {"PENSION": "100.01", "MEDICAL": "15.02", "UNEMPLOYMENT": "0"},
+                            "EMPLOYER": {"PENSION": "210", "MEDICAL": "40", "UNEMPLOYMENT": "5"}}}
+
+    def test_manual_and_import_share_versions_and_confirmation(self):
+        # Excel 来源已确认，手工更正与后续 Excel 更正仍在同一个人月中排版本。
+        url, payload, preview = self.preview("social", [["0001","2026-01",5000,100,15,2,210,40,5]])
+        self.assertTrue(submit(self.client,url,{**payload,"preview_token":preview["preview_token"]}).json()["committed"])
+        first = SocialInput.objects.get()
+        path = self.manual_actor()
+        self.assertEqual(submit(self.client, f"{path}{first.pk}/confirm/", {}).status_code, 204)
+        body = {**self.manual_bill(), "predecessor": first.pk, "reason": "核签账单个人金额更正"}
+        for _ in range(2):
+            self.assertEqual(submit(self.client, path, body).status_code, 204)
+        bill = SocialInput.objects.latest("revision_no")
+        self.assertEqual((SocialInput.objects.count(), bill.items.count()), (2, 6))
+        self.assertEqual(get_confirmed_social_input(employee_id=self.job.employee_id, period_month=self.month), first)
+        self.assertEqual(submit(self.client,path,{**body,"reference":"改变同一提交内容"}).status_code,400)
+        self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = "other-correction"
+        self.assertEqual(submit(self.client, path, body).status_code, 400)
+        current, prior = self.client.get(path+"?month=2026-01").json()["results"]
+        self.assertEqual((current["personal"],current["employer"],current["can_replace"]), ("115.03","255.00", True))
+        self.assertFalse(prior["can_replace"])
+        self.assertTrue(prior["effective"])
+        self.assertFalse(current["effective"])
+        self.assertEqual(submit(self.client, f"{path}{bill.pk}/confirm/", {}).status_code, 204)
+        self.assertEqual(get_confirmed_social_input(employee_id=self.job.employee_id, period_month=self.month), bill)
+        sign_in(self.client, "bookhr")
+        url, payload, preview = self.preview("social", [["0001","2026-01",5000,100,15,2,210,45,5,2,"单位补缴"]],"补缴批次")
+        self.assertTrue(submit(self.client,url,{**payload,"preview_token":preview["preview_token"]}).json()["committed"])
+        self.assertEqual(SocialInput.objects.latest("revision_no").supersedes_id,bill.pk)
+
+    def test_manual_new_bill_zero_missing_values_and_scope(self):
+        path = self.manual_actor()
+        body = self.manual_bill()
+        self.assertTrue(self.client.get(path+"?month=2026-01").json()["can_create"])
+        for invalid in ({"reference":" "},{"personal":"999"},{"month":[]},{"contribution_base":"-1"},
+                        {"amounts":{}}, {"amounts":{**body["amounts"], "PERSONAL":{"PENSION":"0"}}}):
+            self.assertEqual(submit(self.client, path, {**body, **invalid}).status_code,400)
+        for value in (None, True, "-1", "0.002"):
+            amounts = {**body["amounts"],"PERSONAL":{**body["amounts"]["PERSONAL"],"PENSION":value}}
+            self.assertEqual(submit(self.client,path,{**body,"amounts":amounts}).status_code,400)
+        self.assertFalse(SocialInput.objects.exists())
+        for _ in range(2):
+            self.assertEqual(submit(self.client,path,body).status_code,204)
+        self.assertEqual(SocialInput.objects.count(),1)
+        self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = "scope-check"
+        first = SocialInput.objects.get()
+        self.assertEqual(submit(self.client,path,{**body,"predecessor":first.pk}).status_code,400)
+        transfer_assignment(employment_id=self.job.pk,effective_on=date(2026,1,15),
+                            assignment=AssignmentDetails(self.other.pk,"运营","REGULAR"))
+        transfer_assignment(employment_id=self.job.pk,effective_on=date(2026,2,1),
+                            assignment=AssignmentDetails(self.dept.pk,"运营","REGULAR"))
+        current = self.job.assignments.latest("valid_from")
+        moved_path = f"/api/hr/employees/{current.pk}/social-bills/"
+        self.assertEqual(submit(self.client,moved_path,{**body,"predecessor":first.pk,"reason":"更正"}).status_code,403)
+        sign_in(self.client, "bookhr")
+        self.assertFalse(self.client.get(moved_path+"?month=2026-02").json()["can_create"])
+        self.assertEqual(submit(self.client,moved_path,{**body,"month":"2026-02"}).status_code,403)
+        self.assertEqual(SocialInput.objects.count(),1)
+
+    def test_manual_rechecks_sensitive_field_and_revocation(self):
+        from apps.rbac.models import Role
+        from apps.rbac.services.authorization import replace_authorizations
+
+        path = self.manual_actor()
+        detail = path + "?month=2026-01"
+        body = self.manual_bill()
+        self.assertTrue(self.client.get(detail).json()["can_create"])
+        admin = User.objects.get(username="batchAdmin")
+        replace_authorizations(actor=admin, catalog=get_catalog(), role_id=Role.objects.get(code="manualhr").pk,
+                               menus=(), grants=())
+        self.assertEqual(submit(self.client,path,body).status_code,403)
+        create_operator(admin=admin, catalog=get_catalog(), username="hiddenhr", password=PASSWORD,
+            department=self.dept, department_ids=(self.dept.pk,), menus=("hr.employee",),
+            rights={"hr.employee":"view","hr.social_bill":"view create"}, read_fields={"hr.social_bill":set()})
+        sign_in(self.client, "hiddenhr")
+        self.assertEqual(self.client.get(detail).status_code,403)
+        self.assertEqual(submit(self.client,path,body).status_code,403)
+        self.assertFalse(SocialInput.objects.exists())
+
     def test_errors_unknown_and_outside_share_no_write(self):
         rows = [[n,"2026-01",5000,100,15,2,210,40,5] for n in ("0001","0003","UNKNOWN")]
         url, body, result = self.preview("social",rows)

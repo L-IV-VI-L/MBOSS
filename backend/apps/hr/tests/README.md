@@ -1,5 +1,7 @@
 # 人力资源测试
 
+`test_payroll_workbook.py` 同时复核手工逐人登记、个人与单位金额、两种来源互相更正、版本重送和跨部门调动。
+
 `test_payroll_workbook.py` 检查正式导入、重复请求、错行、版本更正和跨部门权限。`payroll_workbook_data.py` 为隔离 Edge 联验提供两人的虚构工作簿。
 
 `test_wage_entry.py` 覆盖员工工资标准的重复登记、有效期、换版、跨部门历史、独立确认权及撤权。
