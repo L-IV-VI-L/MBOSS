@@ -8,7 +8,15 @@ from apps.hr.models import Position
 from apps.org.models import Department
 
 
-def create_position(*, department_id: int, code: str, name: str, actor_id: int | None = None) -> Position:
+def validate_grade_level(value, field):
+    """个人岗级和岗位默认值沿用数据库可容纳的有符号整数。"""
+    if value is not None and (type(value) is not int or not -(2**31) <= value <= 2**31 - 1):
+        raise ValidationError({field: "岗级须填写整数或留空。"})
+    return value
+
+
+def create_position(*, department_id: int, code: str, name: str, default_grade_level=None,
+                    actor_id: int | None = None) -> Position:
     """为启用部门创建岗位，同一部门的岗位编码唯一。"""
 
     if type(department_id) is not int or department_id <= 0:
@@ -30,6 +38,7 @@ def create_position(*, department_id: int, code: str, name: str, actor_id: int |
         department=department,
         code=code.upper(),
         name=name.strip(),
+        default_grade_level=validate_grade_level(default_grade_level, "default_grade_level"),
         created_by_id=actor_id,
         updated_by_id=actor_id,
     )

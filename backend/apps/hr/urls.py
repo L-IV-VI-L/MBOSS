@@ -22,13 +22,13 @@ from apps.rbac.api.business import BusinessListView, check_target, positive_id, 
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.api.base import ResourceAPIView
 from apps.infra.api.pagination import validate_query
-from .declaration import DEPARTMENT_WRITE, EMPLOYEE_REQUIRED, EMPLOYEE_WRITE, POSITION_WRITE
+from .declaration import DEPARTMENT_WRITE, EMPLOYEE_REQUIRED, EMPLOYEE_WRITE, POSITION_REQUIRED, POSITION_WRITE
 from .workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, EMPLOYEE_PROFILE
 from .services.roster_profile import save_roster_profile
 from .services.employee_profiles import read_employee_contacts
 from .workbench_actions import check_roster_manager
-from .models import Position
-from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, filter_roster
+from .models import Position, RecordStatus
+from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, filter_roster, readable
 from .roster_projects import RosterProjects, can_read_projects
 from .roster_import_api import can_import, urlpatterns as roster_import_urls
 from .wage_api import permitted as wage_permitted, urlpatterns as wage_urls
@@ -40,7 +40,7 @@ from .account_binding_api import AccountBindingOptions
 from .services.employment import AssignmentDetails, hire_employee
 from .services.positions import create_position
 from .workbench_actions import CatalogCommand, DepartmentCommand, EmployeeCommand, SupplementCommand, catalog_available, employee_available, roster_rows
-from .workbench_specs import CATALOG_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
+from .workbench_specs import POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
 
 
 def active_assignments():
@@ -50,7 +50,7 @@ def active_assignments():
 class CatalogRows(BusinessListView):
     def present(self, row):
         values = super().present(row)
-        specs = DEPARTMENT_ACTIONS if self.resource_code == "hr.department" else CATALOG_ACTIONS
+        specs = DEPARTMENT_ACTIONS if self.resource_code == "hr.department" else POSITION_ACTIONS
         commands = command_projection(self.policy, self.resource_code, row, specs,
                                       available=lambda action: catalog_available(self.policy, self.resource_code, row, action))
         if commands["actions"]:
@@ -84,8 +84,9 @@ class Departments(CatalogRows):
 
 class Positions(CatalogRows):
     resource_code = "hr.position"
-    writable_fields = required_fields = POSITION_WRITE
-    read_fields = {field: field for field in ("id", "department_id", "code", "name", "is_active")}
+    writable_fields = POSITION_WRITE
+    required_fields = POSITION_REQUIRED
+    read_fields = {field: field for field in ("id", *POSITION_WRITE, "is_active")}
 
     def queryset(self):
         return Position.objects.all()
@@ -110,7 +111,7 @@ class Employees(BusinessListView):
         "id": "pk", "employee_id": "employment.employee_id", "full_name": "employment.employee.full_name",
         "hired_on": "employment.hired_on", "employee_no": "employment.employee_no", "department_id": "department_id",
         "position_id": "position_id", "position_name": "position_name", "employment_type_code": "employment_type_code",
-        "left_on": "employment.left_on",
+        "left_on": "employment.left_on", "position_grade_level": "position_grade_level",
     }
 
     def get(self, request):
@@ -153,14 +154,40 @@ class Employees(BusinessListView):
         except (TypeError, ValueError) as exc:
             raise ValidationError("用工日期无效。") from exc
         check_roster_manager(context, data)
+        grade = {"position_grade_level": data["position_grade_level"]} if "position_grade_level" in data else {}
         job = hire_employee(full_name=data["full_name"], employee_no=data.get("employee_no"),
                              hired_on=hired, actor_id=context.current_user().pk,
                              assignment=AssignmentDetails(department_id=dept.pk, position_id=position.pk,
-                                                          employment_type_code=data["employment_type_code"]))
-        profile = {key: data[key] for key in EMPLOYEE_PROFILE if key in data}
+                                                          employment_type_code=data["employment_type_code"], **grade))
+        profile = {key: data[key] for key in EMPLOYEE_PROFILE if key in data and key != "position_grade_level"}
         if profile:
             save_roster_profile(job.assignments.get(), profile, context.current_user().pk)
         return job
+
+
+GRADE_HISTORY_FIELDS = ("id", "employee_id", "effective_on", "position_grade_level")
+
+
+class AssignmentGradeHistory(ResourceAPIView):
+    """从本次任用读取允许查看的已确认任职段，按当时岗级展示。"""
+    resource_code = "hr.employee"
+    action_map = {"get": "view"}
+
+    def get(self, request, pk):
+        policy = self.policy
+        policy.require_query_fields(self.resource_code, "view", GRADE_HISTORY_FIELDS)
+        current = related(policy, self.resource_code, roster_rows("current") | roster_rows("left"), pk=pk)
+        segments = current.employment.assignments.filter(status_code=RecordStatus.CONFIRMED, valid_from__lte=current.valid_from)
+        rows = policy.scope(self.resource_code, "view").filter(segments).order_by("-valid_from", "-pk")
+        pagination = APIPagination()
+        page = pagination.paginate_queryset(rows, request)
+        result = [policy.project(self.resource_code, "view", row, {
+            "effective_on": row.valid_from, "position_name": row.position_name,
+            "position_grade_level": row.position_grade_level,
+        }) for row in page]
+        response = pagination.get_paginated_response(result)
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class EmployeeDetail(ResourceAPIView):
@@ -201,6 +228,8 @@ class EmployeeDetail(ResourceAPIView):
                     values[key] = True
                     loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if readable(self.policy, self.resource_code, *GRADE_HISTORY_FIELDS):
+            result["grade_history_for_assignment"] = row.pk
         if can_see_social(self.policy, row):
             result["social_for_assignment"] = row.pk
         if wage_permitted(self.policy, row, "view"):
@@ -219,13 +248,14 @@ urlpatterns = [
     path("employees/<int:pk>/bind_account/options/", AccountBindingOptions.as_view(action_map={"get":"bind_account"})),
     path("employees/<int:pk>/unbind_account/options/", AccountBindingOptions.as_view(action_map={"get":"unbind_account"})),
     path("employees/<int:pk>/projects/", RosterProjects.as_view()),
+    path("employees/<int:pk>/grade-history/", AssignmentGradeHistory.as_view()),
     path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),
 ]
 
 for prefix, resource, handler, specs in (
     ("departments", "hr.department", DepartmentCommand, DEPARTMENT_ACTIONS),
-    ("positions", "hr.position", CatalogCommand, CATALOG_ACTIONS), ("employees", "hr.employee", EmployeeCommand, EMPLOYEE_ACTIONS),
+    ("positions", "hr.position", CatalogCommand, POSITION_ACTIONS), ("employees", "hr.employee", EmployeeCommand, EMPLOYEE_ACTIONS),
     ("payroll", "hr.payroll", SupplementCommand, PAYROLL_ACTIONS),
 ):
     for command in specs:

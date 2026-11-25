@@ -46,6 +46,14 @@
 
 `GET /api/hr/employees/import/template/` 下载空白 XLSX。向同目录 `preflight/` POST JSON，提交 `source_record_key` 及 base64 的 `workbook_data`。返回 `ok`、`file_error`、按 Excel 行号的 `rows`，预检成功时返回 `preview_token`。向 `commit/` POST 原输入并附上该令牌，重新核对权限、目录、证件和来源记录，整批成功才返回 `committed=true`。业务预检错误在 200 报告内，权限不足按平台规范返回 403。行状态为 READY、REUSE、ERROR，确认成功时 READY 表示该次建档。受限资料和历史工号均从单人授权详情查阅；证件原号只写入。
 
+## 岗位默认和任职岗级
+
+- 岗位 `POST /api/hr/positions/` 可填 `default_grade_level`，明细行操作 `POST /api/hr/positions/{id}/edit/` 可单独修改名称或默认岗级。默认岗级为可空整数，传 null 清空，省略保留。
+- 首次入职、再入职和调岗可传 `position_grade_level`，显式整数覆盖默认，0 有效，null 表示本次任职岗级为空。首次或再入职省略时取岗位默认。调岗省略时优先取新岗位默认，同一岗位或目标岗位无默认则保留生效日个人岗级。更改岗位默认仅影响后续办理。
+- 首次入职工作簿 v3 在 v2 后增加一列个人岗级，六列 v1、十二列 v2 继续受理。空单元格按默认规则办理，填写个人值须有导入动作对应字段写权。重放相同来源及事实沿用原已保存任职。
+
+`GET /api/hr/employees/{任职编号}/grade-history/` 从所选在职或离职任用分页读取该次任用截至所选任职的各段生效日期、授权岗位名称及个人岗级，最近生效的在前。计数和排序均限授权范围，员工标识、生效日及岗级需要明文读取权。工作台依据详情的 `grade_history_for_assignment` 展示入口。
+
 ## 花名册入职与补录
 
 `POST /api/hr/employees/` 必填姓名、入职日、部门、岗位、用工类型。职务、职级、岗级、直属上级、试用计划、联系方式和证件可选。直属上级使用可见在职人员的员工编号。选定岗位后由系统取号。登记失败回滚员工、任用、任职、受限档案及工号序号。

@@ -17,16 +17,17 @@ const hrActions:ActionCatalog = {
   'hr.department.menu.manage': { ...catalog, reparent:{
     label:'调整上级', fields:['parent_id'], optional:['parent_id'], prefill:true, labels:{parent_id:'上级部门（留空为顶级部门）'},
   }},
-  'hr.position.menu.manage': catalog,
+  'hr.position.menu.manage': { ...catalog, edit: { label:'编辑', fields:['name','default_grade_level'],
+    optional:['name','default_grade_level'], clearable:['default_grade_level'], prefill:true } },
   'hr.employee.menu.manage': {
     bind_account:{label:'绑定登录账号',fields:['account_id','expected_account_id'],optional:['expected_account_id']},
     unbind_account:{label:'解除账号绑定',fields:['expected_account_id'],danger:true},
     edit:{ label:'编辑档案', fields:['full_name',...rosterExtras], optional:['full_name',...rosterExtras], detailPrefill:true },
-    transfer:{ label:'调岗', fields:['department_id','position_id','effective_on','change_reason'],
-      optional:['change_reason'], labels:{department_id:'调入部门',position_id:'调入岗位',change_reason:'调岗说明'} },
+    transfer:{ label:'调岗', fields:['department_id','position_id','position_grade_level','effective_on','change_reason'],
+      optional:['position_grade_level','change_reason'], labels:{department_id:'调入部门',position_id:'调入岗位',change_reason:'调岗说明'} },
     regularize:{ label:'转正', fields:['effective_on','change_reason'], optional:['change_reason'], labels:{change_reason:'转正说明'} },
     leave:{ label:'办理离职', fields:['left_on','change_reason'], optional:['change_reason'], labels:{left_on:'最后在职日',change_reason:'离职原因'} },
-    rehire:{ label:'再入职', fields:['department_id','position_id','hired_on','employment_type_code'] },
+    rehire:{ label:'再入职', fields:['department_id','position_id','position_grade_level','hired_on','employment_type_code'], optional:['position_grade_level'] },
   },
   'hr.payroll.menu.manage': {
     detail:{ label:'明细与来源', detail:true, labels:{

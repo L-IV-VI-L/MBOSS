@@ -10,20 +10,21 @@ from apps.hr.services.roster_import import build_roster_import_template
 
 
 def seed_roster_import(admin, catalog, dept):
-    position = Position.objects.create(department=dept, code="BATCH", name="入职导入样例岗位")
+    position = Position.objects.create(department=dept, code="BATCH", name="入职导入样例岗位", default_grade_level=5)
     password = secrets.token_urlsafe(24) + "Aa1!"
     rights = {"hr.employee": "view import", "hr.department": "view", "hr.position": "view"}
     create_operator(admin=admin, catalog=catalog, username="browser_roster_import", password=password,
                     department=dept, department_ids=(dept.pk,), rights=rights, menus=("hr.employee",),
                     read_fields={"hr.employee": {"full_name", "employee_no", "department_id", "position_id",
                                                  "employment_type_code", "hired_on", "left_on", "mobile", "home_address",
-                                                 "identity_type_code"}})
+                                                 "identity_type_code", "position_grade_level"}})
     outputs = {"MBOSS_E2E_ROSTER_PASSWORD": password}
     for suffix, second in (("VALID", "002"), ("INVALID", "001")):
-        book = load_workbook(BytesIO(build_roster_import_template(with_profile=True)))
+        book = load_workbook(BytesIO(build_roster_import_template(with_profile=True, with_grade=True)))
         for key, name in (("001", "批量入职甲"), (second, "批量入职乙")):
             book.active.append((key, name, dept.code, position.code, "REGULAR", "2024-01-10",
-                                "90000000001", "样例地址", "样例联系人", "90000000002", "OTHER", "SAMPLE-"+name[-1:].encode().hex()))
+                                "90000000001", "样例地址", "样例联系人", "90000000002", "OTHER",
+                                "SAMPLE-"+name[-1:].encode().hex(), None if key == "001" else 0))
         data = BytesIO()
         book.save(data)
         book.close()

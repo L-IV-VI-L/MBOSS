@@ -20,6 +20,7 @@ from apps.hr.models import Assignment, EmployeePrivate, Position, RosterImportSo
 from apps.hr.services.employee_profiles import CONTACT_LIMITS, _contacts, _identity, _lookup_key, update_employee_profile
 from apps.hr.workbench_specs import PRIVATE_PROFILE
 from apps.hr.services.employment import AssignmentDetails, hire_employee
+from apps.hr.services.positions import validate_grade_level
 from apps.org.models import Department
 from kit.workbook_import import MAX_PHYSICAL_ROWS, _cell_text, _nonblank, _open_workbook, _selected_sheet
 
@@ -38,17 +39,24 @@ class _RejectedRow(Exception):
         self.messages = messages
 
 
-def build_roster_import_template(*, with_profile=False):
+def build_roster_import_template(*, with_profile=False, with_grade=False):
+    with_profile = with_profile or with_grade
     workbook = Workbook()
     sheet = workbook.active
     sheet.title = ROSTER_IMPORT_SHEET
     columns = (*ROSTER_IMPORT_COLUMNS, *PRIVATE_PROFILE) if with_profile else ROSTER_IMPORT_COLUMNS
+    if with_grade:
+        columns = (*columns, "position_grade_level")
     sheet.append(columns)
     sheet.freeze_panes = "A2"
     for header in sheet[1]:
         header.font = Font(bold=True)
     labels = ("原人员行标识", "姓名", "部门编码", "岗位编码", "用工类型", "入职日期",
               "本人手机号", "家庭住址", "紧急联系人姓名", "紧急联系人电话", "证件类型（居民身份证用 CN_ID）", "证件号码")
+    if not with_profile:
+        labels = labels[:len(ROSTER_IMPORT_COLUMNS)]
+    if with_grade:
+        labels = (*labels, "个人任职岗级（选填整数，留空采用岗位默认值）")
     for header, label in zip(sheet[1], labels):
         header.comment = Comment(label, "MBOSS")
     for column in (cell.column_letter for cell in sheet[1]):
@@ -128,6 +136,10 @@ def _read_workbook(workbook_data, *, with_profile):
         extended = (*expected, *PRIVATE_PROFILE)
         if with_profile and columns[:len(extended)] == extended:
             expected = extended
+        private_columns = expected == extended
+        has_grade = private_columns and columns[len(expected):len(expected)+1] == ("position_grade_level",)
+        if has_grade:
+            expected = (*expected, "position_grade_level")
         if columns[:len(expected)] != expected or any(columns[len(expected):]):
             raise ValidationError("第 1 行表头须与 MBOSS 首次入职模板一致。")
 
@@ -149,8 +161,12 @@ def _read_workbook(workbook_data, *, with_profile):
                 values.extend([""] * (len(expected) - len(values)))
                 n = len(ROSTER_IMPORT_COLUMNS)
                 facts = _parse_hire(values[:n], result)
-                if expected == extended:
-                    profile, identity_digest = _read_profile(cells[n:], values[n:])
+                if has_grade and values[-1]:
+                    if not re.fullmatch(r"[+-]?[0-9]{1,10}", values[-1]):
+                        raise ValidationError("个人任职岗级须为整数。")
+                    facts["position_grade_level"] = validate_grade_level(int(values[-1]), "position_grade_level")
+                if private_columns:
+                    profile, identity_digest = _read_profile(cells[n:n+len(PRIVATE_PROFILE)], values[n:n+len(PRIVATE_PROFILE)])
                     if profile:
                         facts["profile"] = profile
                         facts["identity_digest"] = identity_digest
@@ -199,7 +215,9 @@ def _assignment(facts, departments, positions):
     position = positions.get((department_id, facts["position_code"]), [])
     if len(position) != 1 or not position[0].is_active:
         raise ValidationError("请选择该部门下唯一且启用的岗位编码。")
-    return AssignmentDetails(department_id=department_id, position_id=position[0].pk, employment_type_code=facts["employment_type_code"])
+    grade = {"position_grade_level": facts["position_grade_level"]} if "position_grade_level" in facts else {}
+    return AssignmentDetails(department_id=department_id, position_id=position[0].pk,
+                             employment_type_code=facts["employment_type_code"], **grade)
 
 
 def _employment_result(employment):
@@ -234,9 +252,12 @@ def _validate_rows(parsed, source_key, *, lock_catalog=False, access=None):
             # 正式导入逐行核对目标部门及字段；比对历史摘要前，先验证原任用仍可查阅。
             if access:
                 target = _assignment(facts, departments, positions)
-                access.require_target(target.department_id, facts.get("profile", {}))
+                fields = list(facts.get("profile", {}))
+                if "position_grade_level" in facts:
+                    fields.append("position_grade_level")
+                access.require_target(target.department_id, fields)
                 if prior is not None:
-                    access.require_prior(prior, facts.get("profile", {}))
+                    access.require_prior(prior, fields)
             identity = facts.get("identity_digest")
             if identity and identity_counts[identity] > 1:
                 raise ValidationError("同一证件在工作簿中出现多次。")

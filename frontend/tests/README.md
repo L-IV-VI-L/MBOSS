@@ -1,5 +1,7 @@
 # 浏览器联验
 
+`roster-profile.spec.ts` 从岗位管理创建默认岗级，办理个人入职和调岗并回查。`roster-import.spec.ts` 通过普通经办账号核对模板、重复导入和两名员工的实际岗级。
+
 [project-income-plan.spec.ts](project-income-plan.spec.ts) 从正式项目详情登记两档税率和跨月预计回款日，重新打开后按历史日期核对。
 
 [payroll-self.spec.ts](payroll-self.spec.ts) 从管理员绑定登录账号开始，以同部门两名员工核对本人历史工资、解除和更换关联。

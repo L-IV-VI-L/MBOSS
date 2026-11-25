@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.hr.models import Assignment, Employee, Employment, Position, RecordStatus
 from apps.org.models import Department
+from .positions import validate_grade_level
 
 
 class _GradeInput(Enum):
@@ -55,9 +56,7 @@ def _position_grade_level(value: int | None | _GradeInput) -> int | None:
     """允许空值或字段可容纳的整数，避免隐式转换小数、文本和布尔值。"""
     if value is _GradeInput.OMITTED:
         return None
-    if value is not None and (type(value) is not int or not -(2**31) <= value <= 2**31 - 1):
-        raise ValidationError({"position_grade_level": "岗级须填写整数或留空。"})
-    return value
+    return validate_grade_level(value, "position_grade_level")
 
 
 def _effective_assignments(as_of: date):
@@ -164,6 +163,9 @@ def _new_assignment(
     change_reason: str | None,
     actor_id: int | None,
 ) -> Assignment:
+    grade = details.position_grade_level
+    if grade is _GradeInput.OMITTED and position is not None:
+        grade = position.default_grade_level
     assignment = Assignment(
         employment=employment,
         valid_from=valid_from,
@@ -174,7 +176,7 @@ def _new_assignment(
         position_name=position.name if position is not None else details.position_name,
         job_title=details.job_title,
         grade_code=details.grade_code,
-        position_grade_level=_position_grade_level(details.position_grade_level),
+        position_grade_level=_position_grade_level(grade),
         employment_type_code=details.employment_type_code,
         manager_employee_id=details.manager_employee_id,
         change_type_code=change_type_code,
@@ -357,10 +359,12 @@ def transfer_assignment(
         raise ValidationError({"employment_type_code": "试用转为正式请使用转正登记。"})
     if current.valid_from == effective_on:
         raise ValidationError({"effective_on": "该日已有任职起点，请核对任职记录。"})
-    if assignment.position_grade_level is _GradeInput.OMITTED:
-        # 依据实际生效日的已确认任职快照，而不是浏览时看到的任职。
+    department, position = _assignment_position(assignment, lock=True)
+    if assignment.position_grade_level is _GradeInput.OMITTED and (
+        position is None or position.pk == current.position_id or position.default_grade_level is None
+    ):
+        # 同岗和没有默认值的旧岗位沿用生效日的个人岗级。
         assignment = replace(assignment, position_grade_level=current.position_grade_level)
-    department, position = _assignment_position(assignment)
     previous_end = current.valid_to
     if employment.left_on is not None and employment.left_on < date.max:
         employment_end = employment.left_on + timedelta(days=1)

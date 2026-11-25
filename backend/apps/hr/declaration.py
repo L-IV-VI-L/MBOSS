@@ -14,10 +14,11 @@ from .scheme_declaration import SCHEME_RESOURCE, CHOICE_RESOURCE
 from .project_plan_declaration import PROJECT_PLAN
 from .models import Assignment, Position
 from .payroll_models import PayrollRecord
-from .workbench_specs import ACTION_LABELS, CATALOG_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
+from .workbench_specs import ACTION_LABELS, POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
 
 DEPARTMENT_WRITE = ("code", "name", "parent_id")
-POSITION_WRITE = ("department_id", "code", "name")
+POSITION_REQUIRED = ("department_id", "code", "name")
+POSITION_WRITE = (*POSITION_REQUIRED, "default_grade_level")
 from .workbench_specs import EMPLOYEE_PROFILE, PRIVATE_PROFILE
 
 EMPLOYEE_REQUIRED = ("full_name", "hired_on", "department_id", "position_id", "employment_type_code")
@@ -67,7 +68,8 @@ MODULE = ModuleSpec("hr", "人力资源", (
     }, department_path="pk", writable=DEPARTMENT_WRITE, extra_actions=commands(DEPARTMENT_ACTIONS)),
     form_resource("position", "岗位", Position, "/hr/positions", {
         "id": "编号", "code": "岗位编码", "name": "岗位名称", "department_id": "所属部门", "is_active": "有效",
-    }, department_path="department_id", writable=POSITION_WRITE, extra_actions=commands(CATALOG_ACTIONS)),
+        "default_grade_level": "默认岗级",
+    }, department_path="department_id", writable=POSITION_WRITE, extra_actions=commands(POSITION_ACTIONS)),
     roster_resource(form_resource("employee", "员工花名册", Assignment, "/hr/employees", {
         "id": "任职编号", "employee_id": "员工编号", "employee_no": "工号", "full_name": "姓名",
         "hired_on": "入职日期", "department_id": "所属部门", "position_id": "岗位", "position_name": "岗位名称",

@@ -183,6 +183,7 @@ class Position(HrRecord):
     code = models.SlugField(max_length=32)
     name = models.CharField(max_length=64)
     is_active = models.BooleanField(default=True)
+    default_grade_level = models.IntegerField(null=True, blank=True)
     last_employee_sequence = models.PositiveBigIntegerField(default=0)
 
     class Meta:

@@ -13,6 +13,7 @@ export const rosterDetailGroups = [
   rosterGroups[2], {name:'证件登记',fields:['identity_type_code','age','sex']},
 ]
 export const rosterLabels = {
+  default_grade_level:'默认岗级',
   job_title:'职务', grade_code:'职级', position_grade_level:'岗级', manager_employee_id:'直属上级',
   probation_months:'试用期（月）', probation_ends_on:'预计试用结束日', regularized_on:'实际转正日', leave_reason:'离职原因',
   mobile:'手机号码', home_address:'家庭住址', emergency_contact_name:'紧急联系人', emergency_contact_phone:'紧急联系电话',

@@ -8,7 +8,8 @@ type Position = Record<string, any>
 type Group = { id:number | null; title:string; positions:Position[] }
 const props = defineProps<{ rows:Position[]; names:Map<number,string>; loading:boolean; failed:boolean }>()
 const fields = [
-  { key:'name', title:'岗位名称' }, { key:'code', title:'岗位编码' }, { key:'is_active', title:'启用状态' },
+  { key:'name', title:'岗位名称' }, { key:'code', title:'岗位编码' }, { key:'default_grade_level', title:'默认岗级' },
+  { key:'is_active', title:'启用状态' },
 ]
 const groups = computed(() => {
   const byId = new Map<number | null, Group>()

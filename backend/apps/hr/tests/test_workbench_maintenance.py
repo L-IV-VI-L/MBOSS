@@ -25,6 +25,102 @@ class WorkbenchMaintenanceTests(TestCase):
         self.dept = Department.objects.create(code="TDEP", name="测试部门")
         self.pos = Position.objects.create(department=self.dept, code="TPOS", name="测试岗位")
 
+    def test_position_grade_is_personal_from_hire_transfer_and_rehire(self):
+        base = "/api/hr/positions/"
+        fields = {"department_id":self.dept.pk, "code":"GRADE", "name":"可调整岗级", "default_grade_level":5}
+        self.assertEqual(submit(self.client,base,dict(fields,default_grade_level=True)).status_code,400)
+        self.assertEqual(submit(self.client,base,fields).status_code,204)
+        position = Position.objects.get(code="GRADE")
+        first = timezone.localdate()-timedelta(days=30)
+        employee = {"department_id":self.dept.pk, "position_id":position.pk, "employment_type_code":"REGULAR",
+                    "hired_on":first.isoformat(), "full_name":"默认岗级甲"}
+        self.assertEqual(submit(self.client,"/api/hr/employees/",employee).status_code,204)
+        self.assertEqual(submit(self.client,"/api/hr/employees/",dict(employee,full_name="个人零级",position_grade_level=0)).status_code,204)
+        assigned = Assignment.objects.get(employment__employee__full_name="默认岗级甲")
+        override = Assignment.objects.get(employment__employee__full_name="个人零级")
+        self.assertEqual((assigned.position_grade_level,override.position_grade_level),(5,0))
+        self.assertEqual(self.command("positions",position.pk,"edit",{"default_grade_level":7}),204)
+        self.assertEqual(self.command("positions",self.pos.pk,"edit",{"default_grade_level":9}),204)
+        position.refresh_from_db()
+        self.assertEqual(position.name,fields["name"])
+        new_job = {"department_id":self.dept.pk, "position_id":self.pos.pk, "effective_on":(first+timedelta(days=5)).isoformat()}
+        self.assertEqual(self.command("employees",assigned.pk,"transfer",new_job),204)
+        self.assertEqual(self.command("employees",override.pk,"transfer",dict(new_job,position_grade_level=2)),204)
+        self.assertEqual(list(assigned.employment.assignments.order_by("valid_from").values_list("position_grade_level",flat=True)),[5,9])
+        self.assertEqual(list(override.employment.assignments.order_by("valid_from").values_list("position_grade_level",flat=True)),[0,2])
+        last = override.employment.assignments.latest("valid_from")
+        self.assertEqual(self.command("employees",last.pk,"leave",{"left_on":(first+timedelta(days=10)).isoformat()}),204)
+        returning = {"department_id":self.dept.pk,"position_id":position.pk,"hired_on":(first+timedelta(days=15)).isoformat(),
+                     "employment_type_code":"REGULAR"}
+        self.assertEqual(self.command("employees",last.pk,"rehire",returning),204)
+        current = Assignment.objects.get(employment__employee=override.employment.employee, employment__episode_no=2)
+        self.assertEqual(current.position_grade_level,7)
+        self.assertEqual(self.command("positions",position.pk,"edit",{"default_grade_level":None}),204)
+        current.refresh_from_db()
+        self.assertEqual(current.position_grade_level,7)
+
+        for row, grades in ((last, [2, 0]), (current, [7])):
+            history = self.client.get(f"/api/hr/employees/{row.pk}/grade-history/")
+            self.assertEqual(history.status_code, 200)
+            self.assertEqual([item["position_grade_level"] for item in history.json()["results"]], grades)
+
+    def test_grade_history_only_returns_permitted_assignment_segments(self):
+        old_dept = Department.objects.create(code="OLD", name="旧部门")
+        old_pos = Position.objects.create(department=old_dept, code="PAST", name="旧岗位", default_grade_level=2)
+        first = timezone.localdate() - timedelta(days=4)
+        job = hire_employee(full_name="跨部门岗级", hired_on=first,
+                            assignment=AssignmentDetails(old_dept.pk, position_id=old_pos.pk, employment_type_code="REGULAR"))
+        old = job.assignments.get()
+        self.assertEqual(self.command("employees", old.pk, "transfer", {
+            "effective_on": (first+timedelta(days=1)).isoformat(), "position_id": self.pos.pk,
+            "department_id": self.dept.pk, "position_grade_level": 3,
+        }), 204)
+        current = job.assignments.latest("valid_from")
+        catalog = get_catalog()
+        reader = User.objects.create_user("grade_view", PASSWORD, must_change_password=False)
+        role = create_role(actor=self.actor, catalog=catalog, code="grade_view", name="本部门岗级")
+        visible = ["employee_id", "effective_on", "position_grade_level"]
+        def allow(fields):
+            grant = GrantRule("hr.employee.action.view", "CUSTOM", (self.dept.pk,),
+                              tuple(FieldRule("hr.employee.field."+field,"PLAIN") for field in fields))
+            replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, grants=(grant,))
+        allow(visible)
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=reader.pk)
+        self.assertEqual(sign_in(self.client, username=reader.username).status_code, 200)
+        url = f"/api/hr/employees/{current.pk}/grade-history/"
+        data = self.client.get(url).json()
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["results"][0]["position_grade_level"], 3)
+        self.assertNotIn("position_name", data["results"][0])
+        allow(visible[:-1])
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_position_grade_workbook_adopts_or_overrides_once(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from apps.hr.models import RosterImportSource
+        self.command("positions",self.pos.pk,"edit",{"default_grade_level":5})
+        path = "/api/hr/employees/import/"
+        template = self.client.get(path+"template/")
+        self.assertIn("mboss-roster-v3.xlsx",template["Content-Disposition"])
+        book = load_workbook(BytesIO(template.content))
+        self.assertEqual(book.active[1][-1].value,"position_grade_level")
+        for key, grade in (("01", None),("02", 0)):
+            book.active.append([key,"岗级导入"+key,self.dept.code,self.pos.code,"REGULAR","2026-10-01", *([None]*6),grade])
+        out = BytesIO()
+        book.save(out)
+        book.close()
+        params = {"source_record_key":"grade-book","workbook_data":b64encode(out.getvalue()).decode()}
+        preview = submit(self.client,path+"preflight/",params).json()
+        self.assertTrue(preview["ok"], preview)
+        params["preview_token"] = preview["preview_token"]
+        self.assertTrue(submit(self.client,path+"commit/",params).json()["committed"])
+        self.command("positions",self.pos.pk,"edit",{"default_grade_level":8})
+        replay = submit(self.client,path+"commit/",params).json()
+        self.assertEqual([row["status"] for row in replay["rows"]],["REUSE","REUSE"])
+        self.assertEqual([source.employment.assignments.get().position_grade_level for source in
+                          RosterImportSource.objects.order_by("source_line_key")],[5,0])
+
     def command(self, resource, pk, action, data=None):
         return submit(self.client, f"/api/hr/{resource}/{pk}/{action}/", data or {}).status_code
 

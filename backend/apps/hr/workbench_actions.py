@@ -15,10 +15,11 @@ from .account_binding import bind_employee_account
 from .models import Assignment, Position, RecordStatus
 from .payroll_models import PayrollRecord
 from .services.roster_profile import save_roster_profile
+from .services.positions import validate_grade_level
 from .services.employment import AssignmentDetails, leave_employment, regularize_employment, rehire_employee, transfer_assignment
 from .services.payroll import FeedbackSource, record_payroll_adjustment
 from .services.payroll_versions import effective_payroll_records
-from .workbench_specs import CATALOG_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
+from .workbench_specs import POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
 
 
 def business_date(value):
@@ -54,7 +55,7 @@ def catalog_available(context, resource, row, action):
 
 
 class CatalogCommand(RowCommand):
-    specs = CATALOG_ACTIONS
+    specs = POSITION_ACTIONS
     model = Position
 
     def get_queryset(self):
@@ -73,9 +74,14 @@ class CatalogCommand(RowCommand):
                 raise ValidationError("主档已被引用。") from error
             return row
         if self.action == "edit":
-            if not isinstance(data["name"], str) or not data["name"].strip():
-                raise ValidationError("请填写名称。")
-            row.name = data["name"].strip()
+            if not data:
+                raise ValidationError("请填写要修改的主档资料。")
+            if "name" in data:
+                if not isinstance(data["name"], str) or not data["name"].strip():
+                    raise ValidationError("请填写名称。")
+                row.name = data["name"].strip()
+            if "default_grade_level" in data:
+                row.default_grade_level = validate_grade_level(data["default_grade_level"], "default_grade_level")
         elif self.action == "reparent":
             context.require_write_fields(self.resource_code, self.action, row, ("parent_id",))
             parent_id = data.get("parent_id")
@@ -196,12 +202,14 @@ class EmployeeCommand(RowCommand):
             destination = Ownership(department_id=dept.pk)
             context.require_object(self.resource_code, self.action, destination)
             context.require_write_fields(self.resource_code, self.action, destination, data.keys())
+            grade = {"position_grade_level": data["position_grade_level"]} if "position_grade_level" in data else {}
             if self.action == "rehire":
-                details = AssignmentDetails(dept.pk, position_id=position.pk, employment_type_code=data["employment_type_code"])
+                details = AssignmentDetails(dept.pk, position_id=position.pk, employment_type_code=data["employment_type_code"], **grade)
                 rehire_employee(employee_id=job.employee_id, hired_on=day, assignment=details, actor_id=actor)
             else:
                 details = AssignmentDetails(dept.pk, position_id=position.pk, employment_type_code=row.employment_type_code,
-                                            grade_code=row.grade_code, job_title=row.job_title, manager_employee_id=row.manager_employee_id)
+                                            grade_code=row.grade_code, job_title=row.job_title,
+                                            manager_employee_id=row.manager_employee_id, **grade)
                 transfer_assignment(employment_id=job.pk, effective_on=day, assignment=details, change_reason=reason, actor_id=actor)
         return row
 

@@ -4,6 +4,7 @@ CATALOG_ACTIONS = {
     "edit": (("name",), ()), "disable": ((), ()), "enable": ((), ()), "delete": ((), ()),
 }
 DEPARTMENT_ACTIONS = {**CATALOG_ACTIONS, "reparent": ((), ("parent_id",))}
+POSITION_ACTIONS = {**CATALOG_ACTIONS, "edit": ((), ("name", "default_grade_level"))}
 # 登记入职和后续补录共用同一组业务字段，证件号码只接受替换写入。
 ASSIGNMENT_PROFILE = ("job_title", "grade_code", "position_grade_level", "manager_employee_id")
 PROBATION_PROFILE = ("probation_months", "probation_ends_on")
@@ -15,10 +16,10 @@ EMPLOYEE_ACTIONS = {
     "bind_account": (("account_id",), ("expected_account_id",)),
     "unbind_account": (("expected_account_id",), ()),
     "edit": ((), ("full_name", *EMPLOYEE_PROFILE)),
-    "transfer": (("department_id", "position_id", "effective_on"), ("change_reason",)),
+    "transfer": (("department_id", "position_id", "effective_on"), ("position_grade_level", "change_reason")),
     "regularize": (("effective_on",), ("change_reason",)),
     "leave": (("left_on",), ("change_reason",)),
-    "rehire": (("department_id", "position_id", "hired_on", "employment_type_code"), ()),
+    "rehire": (("department_id", "position_id", "hired_on", "employment_type_code"), ("position_grade_level",)),
 }
 PAYROLL_ACTIONS = {"supplement": (("supplement_month", "adjustment_amount", "reason", "source_record_key"), ())}
 

@@ -97,9 +97,9 @@ class RosterTemplate(ResourceAPIView):
     def get(self, request):
         validate_query(request)
         return HttpResponse(
-            build_roster_import_template(with_profile=True),
+            build_roster_import_template(with_profile=True, with_grade=True),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": 'attachment; filename="mboss-roster-v2.xlsx"', "Cache-Control": "private, no-store"},
+            headers={"Content-Disposition": 'attachment; filename="mboss-roster-v3.xlsx"', "Cache-Control": "private, no-store"},
         )
 
 

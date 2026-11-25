@@ -16,6 +16,7 @@ import PayrollSocialSource from '../PayrollSocialSource.vue'
 import PayrollWageSource from '../PayrollWageSource.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
+import RosterGradeHistory from '../RosterGradeHistory.vue'
 import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
@@ -58,7 +59,7 @@ interface Page extends ApiPage<Row> {
   filter_fields?:string[]
   max_range_months?:number
 }
-type Choice = {value:number;label:string;department?:number}
+type Choice = {value:number;label:string;department?:number;defaultGrade?:number|null}
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
@@ -187,6 +188,22 @@ const rosterHeadings = computed(() => Object.fromEntries(rosterGroups.flatMap(gr
 })))
 watch(() => form.value.department_id, (next, before) => {
   if (isEmployee && next !== before && before != null) delete form.value.position_id
+})
+const personalGradeEdited = ref(false)
+function updateField(field:string, value:unknown) {
+  form.value[field] = value
+  if (field === 'position_grade_level') personalGradeEdited.value = true
+}
+watch(() => form.value.position_id, (positionId) => {
+  personalGradeEdited.value = false
+  if(!isEmployee || !['create','rehire','transfer'].includes(action.value) || !fields.value.includes('position_grade_level')) return
+  const position = choices.value[relations.position_id]?.find(item => item.value === positionId)
+  const originalGrade = current.value?.position_grade_level
+  const transferGrade = action.value === 'transfer' && Number.isInteger(originalGrade) ? originalGrade : undefined
+  if(!position) { delete form.value.position_grade_level; return }
+  const samePosition = action.value === 'transfer' && current.value?.position_id === positionId
+  form.value.position_grade_level = samePosition ? transferGrade : position.defaultGrade ??
+    (position.defaultGrade === null ? transferGrade : undefined)
 })
 function fieldChoices(field:string) {
   const items = choices.value[relations[field]]
@@ -440,7 +457,9 @@ async function loadChoices() {
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
           if (budgetProject.value && path===relations.project_id && id!==budgetProject.value) return []
           if (isEmployee && [relations.position_id,relations.department_id].includes(path) && row.is_active === false) return []
-          seen.add(id); return [{ value:id, label:choiceLabel(row,id), department:row.department_id }]
+          const defaultGrade = path === relations.position_id && (Number.isInteger(row.default_grade_level) || row.default_grade_level === null)
+            ? row.default_grade_level : undefined
+          seen.add(id); return [{ value:id, label:choiceLabel(row,id), department:row.department_id, defaultGrade }]
         })
       } catch (reason) { if (!(reason instanceof ApiError && reason.status === 403)) throw reason }
     }))
@@ -565,6 +584,16 @@ async function submit() {
       openingStep.value=2; formError.value=''; return
     }
     data=payload(rosterForm.value ? visibleFields.value : fields.value)
+    if (isEmployee && ['create','transfer','rehire'].includes(action.value) && !personalGradeEdited.value) {
+      // 由服务端按任职生效日和提交时岗位取默认值，只有人工选定的岗级作为覆盖值。
+      delete data.position_grade_level
+    }
+    if (isPosition && action.value === 'edit') {
+      for (const key of ['name','default_grade_level']) {
+        if (data[key] === current.value?.[key]) delete data[key]
+      }
+      if (!Object.keys(data).length) { close(); return }
+    }
     if (rosterForm.value) {
       if (!!data.identity_type_code !== !!data.identity_number) throw new Error('登记或更换证件时请同时填写证件类型和号码。')
       if (action.value==='edit') {
@@ -877,7 +906,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roiPlanRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roiPlanRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
       <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
@@ -901,6 +930,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd>
           </template></dl>
         </section>
+        <RosterGradeHistory v-if="detailOpen && detail.grade_history_for_assignment" :key="'grade-'+detail.grade_history_for_assignment" :assignment="detail.grade_history_for_assignment" />
         <RosterWages v-if="detailOpen && detail.wages_for_assignment" :key="detail.wages_for_assignment" :assignment="detail.wages_for_assignment" :employee="detail.full_name || '本次任用'" />
         <RosterSocialBills v-if="detailOpen && detail.social_for_assignment" :key="'social-'+detail.social_for_assignment" :assignment="detail.social_for_assignment" :last-day="detail.left_on" :employee="detail.full_name || '本次任用'" />
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />

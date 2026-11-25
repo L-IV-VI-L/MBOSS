@@ -116,6 +116,10 @@ class RosterImportTests(TestCase):
                     FieldRule("hr.position.field."+key, "PLAIN") for key in ("code", "department_id", "is_active"))),
             ]
             replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=(), grants=tuple(grants))
+            personal = self._inputs(self._row("007") + [None]*6 + [0], columns=(*columns, "position_grade_level"))
+            self.assertEqual(submit(client, path+"preflight/", personal).status_code, 403)
+            blank = self._inputs(self._row("007") + [None]*7, columns=(*columns, "position_grade_level"))
+            self.assertTrue(submit(client, path+"preflight/", blank).json()["ok"])
             mixed = self._inputs(self._row("005"), ["006", *extended[1:]], columns=columns)
             self.assertEqual(submit(client, path+"preflight/", mixed).status_code, 403)
             self.assertEqual(submit(client, path+"commit/", dict(v2, preview_token=preflight["preview_token"])).status_code, 403)
