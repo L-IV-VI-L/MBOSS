@@ -1,0 +1,20 @@
+/** 花名册的表单分组；实际可见字段由接口逐字段授权决定。 */
+const rosterAdditionalJobFields = ['job_title','grade_code','position_grade_level','manager_employee_id']
+export const rosterGroups = [
+  {name:'入职与任职', fields:['full_name','hired_on','department_id','position_id','employment_type_code',...rosterAdditionalJobFields]},
+  {name:'试用安排', fields:['probation_months','probation_ends_on']},
+  {name:'联系方式', fields:['mobile','home_address','emergency_contact_name','emergency_contact_phone']},
+  {name:'证件登记', fields:['identity_type_code','identity_number']},
+]
+export const rosterExtras = [...rosterAdditionalJobFields,...rosterGroups.slice(1).flatMap(group => group.fields)]
+export const rosterDetailGroups = [
+  {name:'入职与任职',fields:['full_name','employee_no','hired_on','department_id','position_name','employment_type_code',...rosterAdditionalJobFields]},
+  {name:'任用日期',fields:['probation_months','probation_ends_on','regularized_on','left_on','leave_reason']},
+  rosterGroups[2], rosterGroups[3],
+]
+export const rosterLabels = {
+  job_title:'职务', grade_code:'职级', position_grade_level:'岗级', manager_employee_id:'直属上级',
+  probation_months:'试用期（月）', probation_ends_on:'预计试用结束日', regularized_on:'实际转正日', leave_reason:'离职原因',
+  mobile:'手机号码', home_address:'家庭住址', emergency_contact_name:'紧急联系人', emergency_contact_phone:'紧急联系电话',
+  identity_type_code:'证件类型', identity_number:'证件号码',
+}

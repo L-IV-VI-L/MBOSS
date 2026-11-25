@@ -8,6 +8,7 @@ import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
 import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
+import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
@@ -46,7 +47,7 @@ interface Page extends ApiPage<Row> {
   filter_options?:IncomeFilterOptions
   max_range_months?:number
 }
-type Choice = {value:number;label:string}
+type Choice = {value:number;label:string;department?:number}
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
@@ -143,9 +144,29 @@ const optional = computed(() => action.value==='create' ? props.resource.optiona
 const writable = computed<string[]>(() => action.value==='create' ? allowed.value : current.value?.action_fields?.[action.value] ?? [])
 const fields = computed(() => action.value === 'create' ? props.resource.fields.filter(k=>allowed.value.includes(k)) :
   (activeSpec.value?.fields ?? commandFields[action.value] ?? []).filter(k => writable.value.includes(k)))
+const rosterForm = computed(() => isEmployee && ['create','edit'].includes(action.value))
+const rosterOriginal = ref<Row>({})
+const rosterVisible = computed(() => fields.value.filter(key => {
+  if (rosterGroups[1].fields.includes(key)) return (form.value.employment_type_code ?? current.value?.employment_type_code) === 'PROBATION'
+  if (rosterGroups[3].fields.includes(key)) return rosterGroups[3].fields.every(k => fields.value.includes(k))
+  return true
+}))
+const rosterHeadings = computed(() => Object.fromEntries(rosterGroups.flatMap(group => {
+  const first = group.fields.find(field => rosterVisible.value.includes(field))
+  return first ? [[first,group.name]] : []
+})))
+watch(() => form.value.department_id, (next, before) => {
+  if (isEmployee && next !== before && before != null) delete form.value.position_id
+})
+function fieldChoices(field:string) {
+  const items = choices.value[relations[field]]
+  if (isEmployee && field === 'position_id') return items?.filter(item => item.department == null || item.department === form.value.department_id)
+  if (isEmployee && field === 'manager_employee_id') return items?.filter(item => item.value !== current.value?.employee_id)
+  return items
+}
 const openingProject = computed(() => isProject && action.value==='create')
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
-  key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : fields.value)
+  key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value : fields.value)
 const openingHeadings:Record<string,string> = {name:'基础信息',leader_id:'项目人员',starts_on:'周期与考核',base_service_fee:'收费约定'}
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
@@ -182,7 +203,7 @@ const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>(
   title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
   align:isProjectIncome && projectIncomeAmounts.has(k) ? 'right' as const : undefined,
 })))
-const hasDetail = props.resource.system === 'finance' || isProject
+const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
 const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.value,{
   key:'operation',title:'操作',dataIndex:'operation',className:'ledger-operation',
@@ -360,7 +381,8 @@ async function loadChoices() {
               && row.project_id!==current.value?.project_id) return []
           const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
-          seen.add(id); return [{ value:id, label:choiceLabel(row,id) }]
+          if (isEmployee && [relations.position_id,relations.department_id].includes(path) && row.is_active === false) return []
+          seen.add(id); return [{ value:id, label:choiceLabel(row,id), department:row.department_id }]
         })
       } catch (reason) { if (!(reason instanceof ApiError && reason.status === 403)) throw reason }
     }))
@@ -374,7 +396,7 @@ async function loadChoices() {
 }
 
 async function open(kind:string, row?:Row) {
-  current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}
+  current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}; rosterOriginal.value = {}
   if (openingProject.value) {
     openingStep.value=1
     commissionField.value=commissionKinds.find(k=>fields.value.includes(k)) ?? ''
@@ -393,7 +415,9 @@ async function open(kind:string, row?:Row) {
   try {
     const values=activeSpec.value.detailPrefill ? await request<Row>(props.resource.api+row.id+'/') : row
     if (token!==formGeneration) return
+    if (rosterForm.value) rosterOriginal.value = values
     for (const field of fields.value) {
+      if (rosterForm.value && field==='identity_type_code') continue
       const val=values[field]
       if (val==null || val==='***') continue
       if(field==='lines' && Array.isArray(val)) form.value.lines=val.map(line=>({...line,uiKey:crypto.randomUUID()}))
@@ -405,7 +429,7 @@ async function open(kind:string, row?:Row) {
   } catch(reason) { if(token===formGeneration) { prefillFailed.value=true; formError.value=errorMessage(reason) } }
   finally { if(token===formGeneration) prefillBusy.value=false }
 }
-function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; choices.value = {}; shiftProject.value=undefined }
+function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; rosterOriginal.value = {}; choices.value = {}; shiftProject.value=undefined }
 
 function openIncomeAllocation(receivable:Row) {
   pickingProject.value = undefined
@@ -475,7 +499,20 @@ async function submit() {
       if (form.value.ends_on && form.value.ends_on<form.value.starts_on) throw new Error('结束日期不能早于开始日期。')
       openingStep.value=2; formError.value=''; return
     }
-    data=payload()
+    data=payload(rosterForm.value ? visibleFields.value : fields.value)
+    if (rosterForm.value) {
+      if (!!data.identity_type_code !== !!data.identity_number) throw new Error('登记或更换证件时请同时填写证件类型和号码。')
+      if (action.value==='edit') {
+        // 只提交实际修改，保留未读、脱敏及其他同事已补录的字段。
+        for (const field of visibleFields.value) {
+          if (rosterGroups[3].fields.includes(field)) continue
+          const previous = rosterOriginal.value[field]
+          if (data[field] === previous) delete data[field]
+          else if (!(field in data) && previous != null && previous !== '***') data[field] = null
+        }
+        if (!Object.keys(data).length) { close(); return }
+      }
+    }
   } catch (reason) { formError.value = reason instanceof Error ? reason.message : '请核对表单。'; return }
   saving.value=true; formError.value=''
   try {
@@ -734,7 +771,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
         <p v-if="openingStep===2">保存后可关联直播间人员并排班，角色绩效方案可后补。 <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
       </template>
-      <div class="form-grid" :class="{'opening-fields':openingProject}"><template v-for="field in visibleFields" :key="field">
+      <p v-if="rosterForm && action==='create'">工号在保存后按部门和岗位自动生成。</p>
+      <div class="form-grid" :class="{'opening-fields':openingProject || rosterForm}"><template v-for="field in visibleFields" :key="field">
+        <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}</h4>
         <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
         <AttendanceAssignment v-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
@@ -752,7 +791,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roiPlanRoles : activeSpec?.options?.[field]" :choices="choices[relations[field]]" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" v-model="form[field]" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roiPlanRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
       <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
@@ -769,7 +808,15 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <p v-if="financeSource?.asOf">截至 {{ financeSource.asOf }}</p>
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
-      <dl class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <template v-if="isEmployee">
+        <section v-for="group in rosterDetailGroups.filter(g=>g.fields.some(field=>detailKeys.includes(field)))" :key="group.name">
+          <h3>{{ group.name }}</h3>
+          <dl class="record-fields"><template v-for="field in group.fields.filter(f=>detailKeys.includes(f))" :key="field">
+            <dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd>
+          </template></dl>
+        </section>
+      </template>
+      <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
       <section v-for="section in detailTables" :key="section.title">
         <h3>{{ section.title }}</h3>
         <a-table v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">

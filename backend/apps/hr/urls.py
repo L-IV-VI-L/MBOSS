@@ -4,6 +4,8 @@ from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.urls import path
+from functools import lru_cache
+from rest_framework.response import Response
 
 from .commission_scheme_api import urlpatterns as scheme_urls
 from .attendance_api import urlpatterns as attendance_urls
@@ -15,7 +17,13 @@ from apps.org.models import Department
 from apps.infra.api.pagination import APIPagination
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import command_projection
-from .declaration import DEPARTMENT_WRITE, EMPLOYEE_WRITE, POSITION_WRITE
+from apps.rbac.api.base import ResourceAPIView
+from apps.infra.api.pagination import validate_query
+from .declaration import DEPARTMENT_WRITE, EMPLOYEE_REQUIRED, EMPLOYEE_WRITE, POSITION_WRITE
+from .workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, EMPLOYEE_PROFILE
+from .services.roster_profile import save_roster_profile
+from .services.employee_profiles import read_employee_contacts
+from .workbench_actions import check_roster_manager
 from .models import Position
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
@@ -86,7 +94,7 @@ class Employees(BusinessListView):
     resource_code = "hr.employee"
     pagination_class = RosterPagination
     writable_fields = EMPLOYEE_WRITE
-    required_fields = tuple(field for field in EMPLOYEE_WRITE if field != "employee_no")
+    required_fields = EMPLOYEE_REQUIRED
     read_fields = {
         "account_id": "employment.employee.account_id",
         "id": "pk", "employee_id": "employment.employee_id", "full_name": "employment.employee.full_name",
@@ -118,16 +126,48 @@ class Employees(BusinessListView):
             hired = date.fromisoformat(data["hired_on"])
         except (TypeError, ValueError) as exc:
             raise ValidationError("用工日期无效。") from exc
-        return hire_employee(full_name=data["full_name"], employee_no=data.get("employee_no"),
+        check_roster_manager(context, data)
+        job = hire_employee(full_name=data["full_name"], employee_no=data.get("employee_no"),
                              hired_on=hired, actor_id=context.current_user().pk,
                              assignment=AssignmentDetails(department_id=dept.pk, position_id=position.pk,
                                                           employment_type_code=data["employment_type_code"]))
+        profile = {key: data[key] for key in EMPLOYEE_PROFILE if key in data}
+        if profile:
+            save_roster_profile(job.assignments.get(), profile, context.current_user().pk)
+        return job
+
+
+class EmployeeDetail(ResourceAPIView):
+    """查看单份任职档案。联系方式按字段延迟解密，证件号码只写不读。"""
+    resource_code = "hr.employee"
+    action_map = {"get": "view"}
+
+    def get(self, request, pk):
+        validate_query(request)
+        row = related(self.policy, self.resource_code, roster_rows("current") | roster_rows("left"), pk=pk)
+        job = row.employment
+        values = {field: getattr(row, field) for field in ASSIGNMENT_PROFILE}
+        values.update(full_name=job.employee.full_name, employee_no=job.employee_no, hired_on=job.hired_on,
+                      department_id=row.department_id, position_name=row.position_name, employment_type_code=row.employment_type_code,
+                      probation_months=job.probation_months, probation_ends_on=job.probation_ends_on,
+                      regularized_on=job.regularized_on, left_on=job.left_on, leave_reason=job.leave_reason)
+        loaders = {}
+        # 旧任用不能用于读取员工在新部门维护的受限资料。
+        if job.employee.latest_employment_id == job.pk:
+            contacts = lru_cache(maxsize=1)(read_employee_contacts)
+            for field in CONTACT_PROFILE:
+                values[field] = True
+                loaders[field] = lambda record, key=field: contacts(job.employee_id)[key]
+            values["identity_type_code"] = True
+            loaders["identity_type_code"] = lambda record: getattr(getattr(job.employee, "private_record", None), "identity_type_code", None)
+        return Response(self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders))
 
 
 urlpatterns = [
     *attendance_urls, *roi_plan_urls, *monthly_roi_urls, *project_plan_urls,
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),
-    path("employees/", Employees.as_view()), path("payroll/", ConfirmedPayroll.as_view()),
+    path("employees/", Employees.as_view()), path("employees/<int:pk>/", EmployeeDetail.as_view()),
+    path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),
 ]
 

@@ -17,7 +17,10 @@ from .workbench_specs import ACTION_LABELS, CATALOG_ACTIONS, DEPARTMENT_ACTIONS,
 
 DEPARTMENT_WRITE = ("code", "name", "parent_id")
 POSITION_WRITE = ("department_id", "code", "name")
-EMPLOYEE_WRITE = ("full_name", "hired_on", "department_id", "position_id", "employment_type_code", "employee_no")
+from .workbench_specs import EMPLOYEE_PROFILE, PRIVATE_PROFILE
+
+EMPLOYEE_REQUIRED = ("full_name", "hired_on", "department_id", "position_id", "employment_type_code")
+EMPLOYEE_WRITE = (*EMPLOYEE_REQUIRED, "employee_no", *EMPLOYEE_PROFILE)
 
 
 def commands(specs):
@@ -46,6 +49,14 @@ PAYROLL = replace(_payroll, fields=tuple(
             writable=field.key in PAYROLL_ACTIONS["supplement"][0]) for field in _payroll.fields
 ))
 
+def roster_resource(resource):
+    """受限资料的明文和写入仅向受保护角色开放，明文读取经平台审计。"""
+    return replace(resource, fields=tuple(
+        replace(field, is_sensitive=True) if field.key in PRIVATE_PROFILE else field
+        for field in resource.fields
+    ))
+
+
 MODULE = ModuleSpec("hr", "人力资源", (
     form_resource("department", "组织部门", Department, "/hr/departments", {
         "id": "编号", "code": "部门编码", "name": "部门名称", "parent_id": "上级部门", "is_active": "有效",
@@ -53,13 +64,18 @@ MODULE = ModuleSpec("hr", "人力资源", (
     form_resource("position", "岗位", Position, "/hr/positions", {
         "id": "编号", "code": "岗位编码", "name": "岗位名称", "department_id": "所属部门", "is_active": "有效",
     }, department_path="department_id", writable=POSITION_WRITE, extra_actions=commands(CATALOG_ACTIONS)),
-    form_resource("employee", "员工花名册", Assignment, "/hr/employees", {
+    roster_resource(form_resource("employee", "员工花名册", Assignment, "/hr/employees", {
         "id": "任职编号", "employee_id": "员工编号", "employee_no": "工号", "full_name": "姓名",
         "hired_on": "入职日期", "department_id": "所属部门", "position_id": "岗位", "position_name": "岗位名称",
         "employment_type_code": "用工类型", "left_on": "最后在职日", "effective_on": "生效日期", "change_reason": "变更原因",
         "account_id":"登录账号", "expected_account_id":"原绑定账号",
+        "job_title":"职务", "grade_code":"职级", "position_grade_level":"岗级", "manager_employee_id":"直属上级",
+        "probation_months":"试用期（月）", "probation_ends_on":"预计试用结束日", "regularized_on":"实际转正日",
+        "leave_reason":"离职原因", "mobile":"手机号码", "home_address":"家庭住址",
+        "emergency_contact_name":"紧急联系人", "emergency_contact_phone":"紧急联系电话",
+        "identity_type_code":"证件类型", "identity_number":"证件号码",
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
-        extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no")),
+        extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no", *PRIVATE_PROFILE))),
     ATTENDANCE, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE,
     RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

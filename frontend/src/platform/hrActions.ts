@@ -1,5 +1,6 @@
 /** 岗位和组织使用稳定编码；员工业务变更沿用生效日期，已确认工资通过补差追溯。 */
 import type { ActionCatalog } from './rowActions'
+import { rosterExtras } from './rosterFields'
 
 const catalog = {
   edit: { label:'编辑', fields:['name'], prefill:true },
@@ -20,7 +21,7 @@ const hrActions:ActionCatalog = {
   'hr.employee.menu.manage': {
     bind_account:{label:'绑定登录账号',fields:['account_id','expected_account_id'],optional:['expected_account_id']},
     unbind_account:{label:'解除账号绑定',fields:['expected_account_id'],danger:true},
-    edit:{ label:'编辑档案', fields:['full_name'], prefill:true },
+    edit:{ label:'编辑档案', fields:['full_name',...rosterExtras], optional:['full_name',...rosterExtras], detailPrefill:true },
     transfer:{ label:'调岗', fields:['department_id','position_id','effective_on','change_reason'],
       optional:['change_reason'], labels:{department_id:'调入部门',position_id:'调入岗位',change_reason:'调岗说明'} },
     regularize:{ label:'转正', fields:['effective_on','change_reason'], optional:['change_reason'], labels:{change_reason:'转正说明'} },

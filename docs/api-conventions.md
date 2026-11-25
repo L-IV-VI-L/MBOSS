@@ -2,6 +2,12 @@
 
 本文记录 2026-11-09 的 `/api/` 规范，统一 HTTP 表达及已实现的管理入口。权限行为遵守[统一权限契约 v1](authorization-contract.md)。最小前端的隔离浏览器联验见[前端实施记录](plans/frontend-foundation-implementation.md)。
 
+## 花名册入职与补录
+
+`POST /api/hr/employees/` 必填姓名、入职日、部门、岗位、用工类型。职务、职级、岗级、直属上级、试用计划、联系方式和证件可选。直属上级使用可见在职人员的员工编号。选定岗位后由系统取号。登记失败回滚员工、任用、任职、受限档案及工号序号。
+
+`GET /api/hr/employees/{任职编号}/` 按目标任职和字段权限返回详情。联系方式只在读取单份最新任用详情时按授权解密，证件号码仅写入。`POST /api/hr/employees/{任职编号}/edit/` 只更新提交字段，清空已知可选值用 null。登记或更换证件须成对提交类型和号码。转正、调岗和离职日期仍经各自的行操作确认。
+
 ## 响应与兼容性
 
 项目建档 `POST /api/pm/projects/` 使用同一次提交保存主档、名单、条款和本月目标。新请求必填 `leader_id` 和 1–5 个 `host_ids`，已有项目可继续读取。允许填写 `ends_on`、`opening_status`（ONGOING / ENDED）、`assessment_note`。佣金在 `commission_rate`、`commission_amount`、`commission_note` 中选择一项。成功返回 204，有读取权时返回 Location，重复提交沿用同一 Idempotency-Key。

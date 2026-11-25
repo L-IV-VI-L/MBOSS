@@ -1,4 +1,5 @@
 /** 正式业务路由和表单字段。每个页面只使用服务端返回的可读字段、可写字段和动作。 */
+import { rosterExtras, rosterLabels } from './rosterFields'
 import { closeReviewLabels } from './closeReviewActions'
 import { payrollProcessingLabels } from './payrollProcessingActions'
 import { formatDateTime } from '../shared/dateTime'
@@ -22,7 +23,8 @@ export const businessResources: Resource[] = [
   entry('pm','labor_share','labor-shares','项目人工分摊','project_id period_month employee_name numerator denominator allocated_amount allocation_batch_id revision_no cost_id cost_version payroll_versions social_versions needs_review','cost_id remainder_project_id prior_batch_id change_reason','remainder_project_id prior_batch_id change_reason','按实播确认分摊'),
   entry('hr','department','departments','组织部门','name code parent_id is_active','code name parent_id','parent_id','新建部门'),
   entry('hr','position','positions','岗位管理','name code department_id is_active','department_id code name','','新建岗位'),
-  entry('hr','employee','employees','员工花名册','full_name employee_no account_id hired_on left_on department_id position_name employment_type_code','full_name employee_no hired_on department_id position_id employment_type_code','employee_no','登记入职','employee_id'),
+  entry('hr','employee','employees','员工花名册','full_name employee_no account_id hired_on left_on department_id position_name employment_type_code',
+    ['full_name','hired_on','department_id','position_id','employment_type_code',...rosterExtras].join(' '),rosterExtras.join(' '),'登记入职','employee_id'),
   { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },
   entry('pm','client','clients','客户档案','name client_code short_name status_code','name short_name','short_name','新建客户'),
   entry('pm','room','rooms','直播间','name room_code is_active','room_code name','','新建直播间'),
@@ -48,7 +50,7 @@ export const businessResources: Resource[] = [
   entry('finance','invoice','invoices','开票台账','invoice_no project_id buyer_name issued_on gross_amount status_code revision_no original_file','project_id business_period_month settlement_feedback_id settlement_period_month issued_on subject_code issuer_name invoice_type invoice_code invoice_no net_amount tax_amount gross_amount initial_adjustment_reason source_record_key','settlement_feedback_id initial_adjustment_reason invoice_code net_amount tax_amount','登记开票'),
 ]
 export const labels: Record<string,string> = {
-  ...payrollProcessingLabels, ...closeReviewLabels,
+  ...payrollProcessingLabels, ...closeReviewLabels, ...rosterLabels,
   unit_code:'出勤单位',required_units:'应出勤量',credited_units:'计薪实际出勤量',rest_units:'休息量',adjustment_reason:'出勤更正原因',
   plan_name:'方案名称',room_name:'直播间名称',payout_mode:'计薪方式',plan_version_id:'方案版本编号',
   sample_gsv:'试算个人 GSV（元）',sample_spend:'试算个人消耗（元）',expected_roi:'预期 ROI',
@@ -89,6 +91,7 @@ export const labels: Record<string,string> = {
 
 export const options: Record<string, Record<string,string>> = {
   opening_status:{ONGOING:'存续',ENDED:'结束'},
+  identity_type_code:{CN_ID:'居民身份证',PASSPORT:'护照',OTHER:'其他证件'},
   unit_code:{DAY:'天',HOUR:'小时',SESSION:'场次'},
   payout_mode:{METRIC_ONLY:'仅核对 ROI，计薪贡献 0 元'},
   aging_bucket:{CURRENT:'未逾期',DAYS_01_30:'逾期 1～30 天',DAYS_31_60:'逾期 31～60 天',DAYS_61_90:'逾期 61～90 天',DAYS_91_PLUS:'逾期 91 天及以上',SETTLED:'已结清'},
@@ -102,6 +105,7 @@ export const options: Record<string, Record<string,string>> = {
 // 方案可绑定到已登记的五种直播间角色；其他业务表单仍使用其本身的角色集合。
 export const roiPlanRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营', PM:'项目经理'}
 export const relations: Record<string,string> = {
+  manager_employee_id:'/hr/employees',
   assignment_id:'/hr/employees',payroll_record_ids:'/hr/payroll-runs',cost_id:'/hr/employee-costs',prior_cost_id:'/hr/employee-costs',remainder_project_id:'/pm/projects',
   planned_shift_id:'/pm/shifts',session_id:'/pm/live-sessions',member_id:'/pm/members',
   settlement_feedback_id:'/finance/income',

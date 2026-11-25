@@ -23,23 +23,28 @@ const inputType = computed(() => {
   if (props.field.endsWith('_at')) return 'datetime-local'
   if (props.field.endsWith('_month')) return 'month'
   if (props.field.endsWith('_on') || ['valid_from','valid_to','business_date','reimbursement_date'].includes(props.field)) return 'date'
+  if (props.field === 'identity_number') return 'password'
+  if (['mobile','emergency_contact_phone'].includes(props.field)) return 'tel'
   return 'text'
 })
-const numeric = computed(() => props.field.endsWith('_id') || ['attachment_count','invoice_count'].includes(props.field))
+const numeric = computed(() => props.field.endsWith('_id') || ['attachment_count','invoice_count','position_grade_level','probation_months'].includes(props.field))
+const minimum = computed(() => props.field === 'position_grade_level' ? undefined : props.field.endsWith('_id') || props.field === 'probation_months' ? 1 : 0)
 // 挂到弹窗的定位层，费用明细正文滚动时选项仍在焦点范围内，靠近边缘也能展开。
 function popupRoot(node:HTMLElement) { return node.closest<HTMLElement>('.ant-modal-content') ?? document.body }
 </script>
 <template>
   <a-form-item :label="label ?? labels[field] ?? field" :html-for="inputId" :required="required">
-    <a-select v-if="selectOptions.length" :id="inputId" v-model:value="value" :open="dropdownOpen"
+    <a-select v-if="selectOptions.length" :id="inputId" v-model:value="value" :open="dropdownOpen" :allow-clear="!required"
       @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey" :options="selectOptions" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-select v-else-if="field in relations && choices" :id="inputId" v-model:value="value" :mode="multi ? 'multiple' : undefined"
       :open="dropdownOpen" @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey"
       :options="choices" show-search option-filter-prop="label" :allow-clear="!required" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-input v-else-if="multi" :id="inputId" :value="Array.isArray(value) ? value.join(',') : value" placeholder="填写编号，用逗号分隔" :disabled="disabled" @update:value="(v: string) => value = v" />
-    <a-input-number v-else-if="numeric" :id="inputId" v-model:value="value" :min="field.endsWith('_id') ? 1 : 0" :precision="0"
+    <a-input-number v-else-if="numeric" :id="inputId" v-model:value="value" :min="minimum" :precision="0"
       :placeholder="field.endsWith('_id') ? '填写记录编号' : undefined" :disabled="disabled" style="width:100%" />
-    <a-input v-else :id="inputId" v-model:value="value" :type="inputType" :step="inputType === 'datetime-local' ? 1 : undefined" :disabled="disabled" />
+
+    <a-input v-else :id="inputId" v-model:value="value" :type="inputType" :step="inputType === 'datetime-local' ? 1 : undefined"
+      :autocomplete="field==='identity_number' ? 'off' : undefined" :disabled="disabled" />
   </a-form-item>
 </template>
 <style scoped>

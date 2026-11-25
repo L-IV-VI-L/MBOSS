@@ -4,10 +4,17 @@ CATALOG_ACTIONS = {
     "edit": (("name",), ()), "disable": ((), ()), "enable": ((), ()), "delete": ((), ()),
 }
 DEPARTMENT_ACTIONS = {**CATALOG_ACTIONS, "reparent": ((), ("parent_id",))}
+# 登记入职和后续补录共用同一组业务字段，证件号码只接受替换写入。
+ASSIGNMENT_PROFILE = ("job_title", "grade_code", "position_grade_level", "manager_employee_id")
+PROBATION_PROFILE = ("probation_months", "probation_ends_on")
+CONTACT_PROFILE = ("mobile", "home_address", "emergency_contact_name", "emergency_contact_phone")
+PRIVATE_PROFILE = (*CONTACT_PROFILE, "identity_type_code", "identity_number")
+EMPLOYEE_PROFILE = (*ASSIGNMENT_PROFILE, *PROBATION_PROFILE, *PRIVATE_PROFILE)
+
 EMPLOYEE_ACTIONS = {
     "bind_account": (("account_id",), ("expected_account_id",)),
     "unbind_account": (("expected_account_id",), ()),
-    "edit": (("full_name",), ()),
+    "edit": ((), ("full_name", *EMPLOYEE_PROFILE)),
     "transfer": (("department_id", "position_id", "effective_on"), ("change_reason",)),
     "regularize": (("effective_on",), ("change_reason",)),
     "leave": (("left_on",), ("change_reason",)),

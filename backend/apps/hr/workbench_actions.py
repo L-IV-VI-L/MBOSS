@@ -10,10 +10,11 @@ from apps.org.models import Department
 from apps.rbac.api.business import positive_id, related
 from apps.rbac.api.row_commands import RowCommand
 from apps.rbac.services.declarations import Ownership
+from apps.rbac.services.policy import PolicyDenied
 from .account_binding import bind_employee_account
 from .models import Assignment, Position, RecordStatus
 from .payroll_models import PayrollRecord
-from .services.employee_profiles import update_employee_profile
+from .services.roster_profile import save_roster_profile
 from .services.employment import AssignmentDetails, leave_employment, regularize_employment, rehire_employee, transfer_assignment
 from .services.payroll import FeedbackSource, record_payroll_adjustment
 from .services.payroll_versions import effective_payroll_records
@@ -110,6 +111,15 @@ def roster_rows(state):
     raise ValidationError("请选择在职或离职。")
 
 
+def check_roster_manager(context, data):
+    """直属上级来自当前账号可查看员工编号的在职花名册。"""
+    if data.get("manager_employee_id") is not None:
+        manager = related(context, "hr.employee", roster_rows("current"),
+                          employment__employee_id=positive_id(data["manager_employee_id"]))
+        if context.read_fields("hr.employee", "view", manager).get("employee_id") != "PLAIN":
+            raise PolicyDenied("field")
+
+
 def employee_available(context, resource, row, action):
     job = row.employment
     if job.employee.latest_employment_id != job.pk:
@@ -152,9 +162,10 @@ class EmployeeCommand(RowCommand):
         if reason is not None and (not isinstance(reason, str) or len(reason) > 4000):
             raise ValidationError("请填写有效的变更原因。")
         if self.action == "edit":
-            if not isinstance(data["full_name"], str) or not data["full_name"].strip():
-                raise ValidationError("请填写姓名。")
-            update_employee_profile(employee_id=job.employee_id, full_name=data["full_name"], actor_id=actor)
+            if not data:
+                raise ValidationError("请至少填写一项档案资料。")
+            check_roster_manager(context, data)
+            save_roster_profile(row, data, actor)
             return row
         if self.action == "rehire":
             day = business_date(data["hired_on"])
