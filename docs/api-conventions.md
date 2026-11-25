@@ -17,6 +17,10 @@
 - 有派生字段查询权时，花名册可按 `age_min`、`age_max`（非负整数周岁，含两端）及 `sex`（`M` 或 `F`）筛选。条件与其他筛选取交集，再计算总数。详情可返回 `age`、`sex`，缺少可校验的居民身份证时为 null。字段不授权时按权限策略省略或脱敏。
 - 登记或更换 `CN_ID` 时检查 18 位结构、实际出生日期及末位校验码，错误返回 400 并回滚登记。护照及其他证件沿用各自登记入口。
 
+## 项目排班主播候选
+
+`GET /api/pm/shifts/host-options/` 接收 `project_room_id`、`business_date`、带时区的 `planned_start_at` 和 `planned_end_at`，支持 `page`、`page_size`。校验目标直播间建班权限、班次边界和筛选字段读取权。分页返回员工编号及可读的姓名、工号；同一员工最多一项。`POST /api/pm/shifts/` 沿用 `host_id`，提交时按同一班次时段复核人员来源，并执行现有冲突检查。
+
 ## 响应与兼容性
 
 项目建档 `POST /api/pm/projects/` 使用同一次提交保存主档、名单、条款和本月目标。新请求必填 `leader_id` 和 1–5 个 `host_ids`，已有项目可继续读取。允许填写 `ends_on`、`opening_status`（ONGOING / ENDED）、`assessment_note`。佣金在 `commission_rate`、`commission_amount`、`commission_note` 中选择一项。成功返回 204，有读取权时返回 Location，重复提交沿用同一 Idempotency-Key。

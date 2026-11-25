@@ -10,6 +10,7 @@ import { businessResources, commandFields, commandNames, display, labels, lineFi
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
+import ShiftHostField from '../ShiftHostField.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
@@ -83,6 +84,7 @@ const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
+const isShift = props.resource.menu === 'pm.shift.menu.manage'
 const isMember = props.resource.menu === 'pm.member.menu.manage'
 const teamProject = ref<number>()
 const projectTab = ref<'overview' | 'people' | 'plans'>('overview')
@@ -365,7 +367,7 @@ async function loadChoices() {
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
   const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !(isAttendance && k==='assignment_id')
-    && !(isInvoice && k==='settlement_feedback_id'))
+    && !(isShift && action.value==='create' && k==='host_id') && !(isInvoice && k==='settlement_feedback_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
@@ -787,7 +789,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}</h4>
         <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
-        <AttendanceAssignment v-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
+        <ShiftHostField v-if="isShift && field==='host_id' && action==='create'" v-model="form.host_id" :room-id="form.project_room_id"
+          :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
+        <AttendanceAssignment v-else-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
           :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"
           @select="selectInvoiceSource" />

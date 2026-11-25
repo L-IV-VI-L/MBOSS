@@ -26,7 +26,8 @@ from .services.month_results import _latest_confirmed, month_result_review_paylo
 from .services.operating_rollups import stale_rollup_session_ids
 from .services.operations import record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
-from .services.scheduling import create_shift
+from .services.scheduling import _period, create_shift
+from .shift_candidates import ShiftHostOptions, covered_staff
 from .workbench_params import day, instant, request_key, room_link
 from .workbench_commands import PMList, annotated, command_routes
 
@@ -153,13 +154,17 @@ class Shifts(PMList):
     def create(self, context, data):
         link = room_link(context, data["project_room_id"])
         check_target(context, self.resource_code, link.project.department_id, data)
-        employee_id = employee(context, data.pop("host_id"))
-        related(context, "pm.member", ProjectMember.objects.select_related("project"),
-                project_room=link, employee_id=employee_id, role_code="HOST", status_code=ConfirmationStatus.CONFIRMED)
+        employee_id = positive_id(data["host_id"])
+        starts, ends = instant(data["planned_start_at"]), instant(data["planned_end_at"])
+        business_date = day(data["business_date"])
+        _period(link, business_date, starts, ends)
+        # 未来入职或历史离职的员工都以班次实际期间确定归属。
+        if not covered_staff(context, link, starts, ends, role="HOST", employee_id=employee_id):
+            raise PolicyDenied()
         return create_shift(
             project_room_id=link.pk, shift_key=request_key(self.request, self.resource_code),
-            shift_code=data["shift_code"], business_date=day(data["business_date"]),
-            planned_start_at=instant(data["planned_start_at"]), planned_end_at=instant(data["planned_end_at"]),
+            shift_code=data["shift_code"], business_date=business_date,
+            planned_start_at=starts, planned_end_at=ends,
             participants=[{"employee_id": employee_id, "role_code": "HOST"}], actor_id=context.current_user().pk,
         )
 
@@ -249,6 +254,7 @@ urlpatterns = [
     path("", include("apps.pm.live_workbench")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
+    path("shifts/host-options/", ShiftHostOptions.as_view()),
     path("readings/", Readings.as_view()), path("readings/<int:pk>/confirm/", ConfirmReading.as_view()),
     path("monthly-metrics/", MonthlyMetrics.as_view()), path("month-results/", MonthResults.as_view()),
 ]

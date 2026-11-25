@@ -1,5 +1,7 @@
 """在正式 Session、生产路由和统一授权路径下验证人事到排班的完整写入链路。"""
 
+from dataclasses import replace
+from datetime import timedelta
 import json
 
 from django.test import Client as HttpClient, TestCase, override_settings
@@ -8,7 +10,7 @@ from django.utils import timezone
 from apps.core.models import User
 from apps.core.tests.test_authentication import PASSWORD, sign_in
 from apps.org.models import Department
-from apps.pm.models import MonthlyMetric, MonthResult, Project, ProjectVersion, Shift
+from apps.pm.models import MonthlyMetric, MonthResult, Project, ProjectMember, ProjectVersion, Shift
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.catalog import set_module_enabled, synchronize_catalog
 from apps.rbac.services.registry import get_catalog
@@ -119,6 +121,23 @@ class WorkbenchBusinessTests(TestCase):
         self.assertFalse(detail["plan_fields"])
         shift = {"project_room_id":room, "shift_code":"A", "business_date":current, "host_id":employee,
                  "planned_start_at":current+"T10:00:00+08:00", "planned_end_at":current+"T12:00:00+08:00"}
+        # 确认班次跨到午夜的最后占用日，过零点一分钟已超出末日角色关系。
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        host = ProjectMember.objects.get(project_room_id=room, employee_id=employee, role_code="HOST")
+        host.valid_to = tomorrow
+        host.save(update_fields=["valid_to"])
+        options = "/api/pm/shifts/host-options/"
+        query = {key:shift[key] for key in ("project_room_id","business_date","planned_start_at","planned_end_at")}
+        available = self.client.get(options,{**query,"planned_end_at":tomorrow.isoformat()+"T00:00:00+08:00"})
+        self.assertEqual(available.status_code,200,available.content)
+        self.assertEqual([item["employee_id"] for item in available.json()["results"]],[employee])
+        unavailable = self.client.get(options,{**query,"planned_end_at":tomorrow.isoformat()+"T00:01:00+08:00"})
+        self.assertEqual(unavailable.status_code, 200, unavailable.content)
+        self.assertEqual(unavailable.json()["count"], 0)
+        expired = {**shift, "planned_end_at": tomorrow.isoformat()+"T00:01:00+08:00"}
+        self.assertEqual(self.post("/api/pm/shifts/", expired).status_code, 403)
+        self.assertFalse(Shift.objects.exists())
+        self.assertEqual(self.client.get(options,{**query,"project_room_id":"0"}).status_code,400)
         create("pm/shifts", shift)
         self.assertEqual(first("pm/shifts")["project_room_id"], room)
         self.assertEqual(Shift.objects.get().created_by_id, self.user.pk)
@@ -179,3 +198,20 @@ class WorkbenchBusinessTests(TestCase):
         self.assertEqual(self.post(confirm, {}).status_code, 403)
         self.rules((GrantRule("pm.month_result.action.view", "DEPT"),))
         self.assertEqual(self.client.get("/api/pm/month-results/").json()["count"], 0)
+
+        # 同一普通账号仅能按有明文权的字段筛选，候选的姓名也独立裁剪。
+        needed = {"pm.shift.action.create", "pm.member.action.view", "pm.project_room.action.view", "pm.project.action.view"}
+        common = [grant for grant in grants if grant.action in needed]
+        person_view = next(grant for grant in grants if grant.action == "hr.employee.action.view")
+        anonymous = replace(person_view, fields=tuple(field for field in person_view.fields
+                                                      if field.code != "hr.employee.field.full_name"))
+        self.rules([*common, anonymous])
+        choices = self.client.get(options, query)
+        self.assertEqual(choices.status_code, 200, choices.content)
+        self.assertEqual([item["employee_id"] for item in choices.json()["results"]], [employee])
+        self.assertNotIn("full_name", choices.json()["results"][0])
+        self.rules([*common, replace(anonymous, scope="DEPT")])
+        self.assertEqual(self.client.get(options, query).json()["count"], 0)
+        self.rules([*common, replace(anonymous, fields=tuple(field for field in anonymous.fields
+                                                             if field.code != "hr.employee.field.left_on"))])
+        self.assertEqual(self.client.get(options, query).status_code, 403)

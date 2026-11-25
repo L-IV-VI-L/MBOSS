@@ -1,5 +1,7 @@
 # 平台前端
 
+[ShiftHostField.vue](ShiftHostField.vue) 根据项目直播间和完整计划时间读取候选主播，条件变化后清除失效选择。
+
 [ProjectTeam.vue](ProjectTeam.vue) 按当前项目的授权显示房间、成员角色及本项目已选的个人方案。它与 [SchemeBinding.vue](SchemeBinding.vue) 通过 [schemeBindings.ts](schemeBindings.ts) 共用 HR 绑定查询。方案创建在 HR 办理，工作台步骤见[使用指南](../../../docs/platform-user-guide.md)。
 
 [RosterFilters.vue](RosterFilters.vue) 按字段授权加载花名册条件和分页目录；[RosterProjects.vue](RosterProjects.vue) 在所选任用详情中分页显示项目经历，并可打开项目档案。
