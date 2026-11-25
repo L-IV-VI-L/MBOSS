@@ -83,4 +83,8 @@ test('花名册登记试用员工，查看并补改受限资料', async ({page})
   await page.getByRole('button',{name:'登记入职'}).click()
   await expect(form.getByRole('heading',{name:'联系方式'})).toBeVisible()
   expect(await form.evaluate(node => node.scrollWidth <= node.clientWidth+1)).toBe(true)
+  // 核对窄屏表单的目录已经可选，再正常取消，避免销毁测试库时仍在加载候选。
+  await pick('department_id',dept.name)
+  await form.getByRole('button',{name:'取消'}).click()
+  await expect(form).toBeHidden()
 })

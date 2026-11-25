@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /** 从当前项目办理人员及角色方案；来源菜单、字段与目标写权分别控制入口。 */
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
-import { allPages, errorMessage, request } from './api'
+import { allPages, ApiError, errorMessage, request } from './api'
+import { readProjectBindings } from './schemeBindings'
 import { display, roiPlanRoles } from './businessResources'
 import LedgerField from './LedgerField.vue'
 import SchemeBinding from './SchemeBinding.vue'
@@ -46,6 +47,30 @@ const roomLabel = (id:number) => rooms.value.find(room => room.value===id)?.labe
 const period = (row:Row) => ('valid_from' in row ? display('valid_from',row.valid_from) : '—') + ' 至 '
   + (row.valid_to === null ? '长期' : display('valid_to',row.valid_to))
 const team = computed(() => detail.value?.members ?? [])
+const personalPlans = ref(new Map<number,string>())
+const personalPlansError = ref('')
+let planRevision = 0
+async function refreshPersonalPlans() {
+  const token = ++planRevision
+  personalPlans.value=new Map(); personalPlansError.value=''
+  if(tab.value!=='people' || !canSee('hr.commission_scheme')) return
+  try {
+    const bindings=await readProjectBindings(props.projectId)
+    if(token!==planRevision) return
+    const names=new Map(bindings.options.map(option=>[option.scheme_id,option.plan_name]))
+    const byEmployee=new Map<number,string>()
+    for(const choice of bindings.choices) {
+      const name=names.get(choice.scheme_id)
+      if(name) byEmployee.set(choice.employee_id,name)
+    }
+    personalPlans.value=byEmployee
+  } catch(error) {
+    if(token===planRevision && !(error instanceof ApiError && error.status===403)) personalPlansError.value=errorMessage(error)
+  }
+}
+watch(()=>[props.projectId,tab.value,canSee('hr.commission_scheme')],refreshPersonalPlans,{immediate:true})
+onMounted(()=>window.addEventListener('focus',refreshPersonalPlans))
+onBeforeUnmount(()=>{++planRevision;window.removeEventListener('focus',refreshPersonalPlans)})
 function knownPeriod(row:Row) {
   const date = /^\d{4}-\d{2}-\d{2}$/
   return date.test(row.valid_from) && (row.valid_to===null || date.test(row.valid_to))
@@ -123,11 +148,15 @@ async function save() {
       <div class="team-heading"><h3>项目人员</h3>
         <a-button v-if="canAdd" type="primary" @click="open('member')">关联人员</a-button>
       </div>
+      <a-alert v-if="personalPlansError" :message="personalPlansError" type="error" show-icon>
+        <template #action><a-button size="small" @click="refreshPersonalPlans">重新读取个人方案</a-button></template>
+      </a-alert>
       <p v-if="!team.length">暂无可见的项目人员。</p>
       <ul v-else class="team-list"><li v-for="row in team" :key="row.id">
         <div><strong>{{ row.employee_name ?? (row.employee_id ? '员工 #'+row.employee_id : '—') }}</strong>
           · {{ roleNames[row.role_code] ?? display('role_code',row.role_code) }}
           <div>{{ row.project_room_id===null ? '项目名单' : roomLabel(row.project_room_id) }} · {{ period(row) }}</div>
+          <div v-if="personalPlans.has(row.employee_id)">本项目当前个人方案 · {{personalPlans.get(row.employee_id)}}</div>
           <div v-for="plan in paidFor(row)" :key="'pay'+plan.id">历史计薪方案 · {{ plan.plan_name }}（{{ period(plan) }}）
             <a-button v-if="plan.month_fields?.length" size="small" @click="payReview={member:row,plan}">核对月度绩效</a-button></div>
         </div>

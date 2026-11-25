@@ -4,12 +4,10 @@ import { computed, onMounted, ref } from 'vue'
 import { allPages, errorMessage, request } from './api'
 import { message } from 'ant-design-vue'
 type Scheme = {id:number;plan_name:string;basis?:string;rule?:unknown}
-type Choice = {scheme_id:number;employee_id:number}
-type Option = {scheme_id:number;plan_name:string}
-type State = {options:Option[];choices:Choice[];write_fields:string[]}
+import { readProjectBindings, type ProjectBindings } from './schemeBindings'
 const props=defineProps<{projectId:number;scheme?:Scheme;initialEmployee?:number;members?:Record<string,any>[]}>()
 const busy=ref(false), error=ref(''), loaded=ref(false), schemes=ref<Scheme[]>([])
-const state=ref<State>({options:[],choices:[],write_fields:[]})
+const state=ref<ProjectBindings>({options:[],choices:[],write_fields:[]})
 const schemeId=ref(props.scheme?.id), employeeId=ref(props.initialEmployee)
 const audience=ref(props.initialEmployee ? 'PERSON' : 'PROJECT')
 const people=ref<{value:number;label:string}[]>([])
@@ -21,7 +19,7 @@ async function load() {
   error.value=''; loaded.value=false
   try {
     const [bindings,available,detail]=await Promise.all([
-      request<State>(api),props.scheme ? [props.scheme] : allPages<Scheme>('/api/hr/performance-schemes/'),
+      readProjectBindings(props.projectId),props.scheme ? [props.scheme] : allPages<Scheme>('/api/hr/performance-schemes/'),
       props.members ? {members:props.members} : request<{members:Record<string,any>[]}>('/api/pm/projects/'+props.projectId+'/'),
     ])
     state.value=bindings

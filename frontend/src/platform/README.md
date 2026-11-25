@@ -1,6 +1,8 @@
 # 平台前端
 
-[ProjectTeam.vue](ProjectTeam.vue) 是项目详情抽屉，按当前项目的授权显示房间、人员、角色方案及关联入口。表单复用台账字段组件与同源请求层。
+[ProjectTeam.vue](ProjectTeam.vue) 按当前项目的授权显示房间、成员角色及本项目已选的个人方案。它与 [SchemeBinding.vue](SchemeBinding.vue) 通过 [schemeBindings.ts](schemeBindings.ts) 共用 HR 绑定查询。方案创建在 HR 办理，工作台步骤见[使用指南](../../../docs/platform-user-guide.md)。
+
+[RosterFilters.vue](RosterFilters.vue) 按字段授权加载花名册条件和分页目录；[RosterProjects.vue](RosterProjects.vue) 在所选任用详情中分页显示项目经历，并可打开项目档案。
 
 布局、页面与组件交互遵循[统一 UI 设计规范](../../../docs/ui-design-spec.md)，复用共享主题，不按模块建立独立视觉规则。
 
@@ -24,4 +26,4 @@
 
 payrollProcessingActions.ts 定义工资、成本及分摊的表单与字段标签，动作由后端按行授权返回。
 
-月度出勤使用 LedgerPage 的登记、确认和更正表单。AttendanceAssignment.vue 按所属月选择当时有效的任职。整月 ROI 方案在台账试算、发布并绑定，RoiPlanScope.vue 按可读项目直播间和有效期提供适用范围。
+月度出勤使用 LedgerPage 的登记、确认和更正表单。AttendanceAssignment.vue 按所属月选择当时有效的任职。RoiPlanScope.vue 属于历史方案实现。现行方案入口及个人绑定按 C-26 维护。[决策记录](../../../docs/system-planning/03-待确认事项与决策记录.md)

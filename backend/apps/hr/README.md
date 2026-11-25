@@ -7,6 +7,7 @@
 - `performance_result_models.py`、`payroll_input_models.py`、`payroll_models.py` 和 `employee_cost_models.py` 保存绩效结果、工资与社保版本、应发及实发、财务回执和人员月成本。
 - [migrations/](migrations/README.md) 保存本应用的 Django 迁移。绩效适用关系引用项目管理的品牌项目和项目直播间，迁移先建立双方的主档再添加跨应用关系。
 - [services/](services/README.md) 实现按日期查询花名册、入离职和转岗、绩效方案登记、试算及范围确认。
+- [roster_filters.py](roster_filters.py) 核对正式花名册的字段授权、候选目录和组合条件；[roster_projects.py](roster_projects.py) 按任用和项目关系的共同期间返回可见经历。
 - [tests/](tests/README.md) 验证实际迁移和业务服务。
 - `attendance_api.py` 和 `roi_plan_api.py` 提供月度出勤及直播间 ROI 方案的正式工作台接口。前者按月登记、确认或更正计薪出勤，后者试算并发布所选房间角色的指标方案。两个入口分别通过同目录对应的声明发布权限。
 
