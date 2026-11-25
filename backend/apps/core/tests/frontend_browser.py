@@ -32,6 +32,15 @@ class FrontendBrowserTests(LiveServerTestCase):
     host = '127.0.0.1'
 
     def test_browser_workflows(self):
+        # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
+        self.run_workflows(['--grep-invert', r'workspace\.spec\.ts'])
+
+    def test_platform_workflows(self):
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览已由业务联验入口启动。')
+        self.run_workflows(['workspace.spec.ts'])
+
+    def run_workflows(self, selectors):
         self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
         root = Path(__file__).resolve().parents[4]
         # 文件同数据库一起隔离，不把浏览器样例留在真实运行资料目录。
@@ -176,7 +185,7 @@ class FrontendBrowserTests(LiveServerTestCase):
                 result = subprocess.run([str(node), 'tests/preview.mjs'], cwd=root / 'frontend',
                                         env=environment, timeout=4 * 60 * 60 + 60)
             else:
-                result = subprocess.run([str(node), 'node_modules/@playwright/test/cli.js', 'test'],
+                result = subprocess.run([str(node), 'node_modules/@playwright/test/cli.js', 'test', *selectors],
                                         cwd=root / 'frontend', env=environment, timeout=600)
         finally:
             server.terminate()

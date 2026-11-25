@@ -1,5 +1,7 @@
 # 人力资源服务
 
+`wage_entry.py` 定义 C-30 九项标准及各自出勤策略，调用 `payroll_inputs.py` 的工资版本与加密金额服务。
+
 - [identity_demographics.py](identity_demographics.py) 校验居民身份证的出生日期与校验位，从授权解密的载荷派生年龄、性别。号码与出生日期不随派生结果返回。
 
 - `attendance_workbench.py` 把正式台账的登记、补录与更正交给出勤版本服务，`attendance_ownership.py` 按历史任职区间确定归属部门。`roi_plans.py` 复用绩效计算引擎试算个人 GSV 与消耗，并在同一事务发布方案和直播间角色绑定。

@@ -12,6 +12,7 @@ import RosterFilters from '../RosterFilters.vue'
 import RosterImport from '../RosterImport.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
+import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
@@ -880,6 +881,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd>
           </template></dl>
         </section>
+        <RosterWages v-if="detailOpen && detail.wages_for_assignment" :key="detail.wages_for_assignment" :assignment="detail.wages_for_assignment" :employee="detail.full_name || '本次任用'" />
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>

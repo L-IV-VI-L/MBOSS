@@ -318,16 +318,19 @@ def _save_prepared_wage_standard(prepared, *, actor_id=None):
 def record_wage_standard(
     *, employee_id, employment_id=None, valid_from, valid_to=None, items, source_system_code, source_record_key,
     source_version_key, source_line_key="ROOT", source_reference=None, source_file_id=None,
-    supersedes_id=None, change_reason=None, actor_id=None,
+    supersedes_id=None, change_reason=None, actor_id=None, check_windows_on_create=False,
 ):
-    """登记完整标准草稿，来源相同且业务内容相同的重送复用原版。"""
+    """登记完整标准草稿。交互登记提前检查有效期，同一来源重送仍返回原版。"""
     prepared = _prepare_wage_standard(
         employee_id=employee_id, employment_id=employment_id, valid_from=valid_from, valid_to=valid_to,
         items=items, source_system_code=source_system_code, source_record_key=source_record_key,
         source_version_key=source_version_key, source_line_key=source_line_key, source_reference=source_reference,
         source_file_id=source_file_id, supersedes_id=supersedes_id, change_reason=change_reason, lock_employee=True,
     )
-    return _save_prepared_wage_standard(prepared, actor_id=actor_id)
+    standard = _save_prepared_wage_standard(prepared, actor_id=actor_id)
+    if check_windows_on_create and prepared.existing is None:
+        _check_wage_standard_windows(standard, _confirmed_standards(employee_id))
+    return standard
 
 
 def _check_wage_standard_windows(standard, records):

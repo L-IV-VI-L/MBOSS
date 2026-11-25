@@ -1,5 +1,7 @@
 # 人力资源
 
+`wage_api.py` 在员工详情提供工资标准历史、草稿登记和确认。工资核算按生效区间引用同一套标准。
+
 [roster_import_api.py](roster_import_api.py) 提供正式花名册模板、预检和确认接口，逐行验证目标部门、岗位与各字段的导入权。
 
 [payroll_filters.py](payroll_filters.py) 按确认工资的历史任职、工号及部门查询。[payroll_api.py](payroll_api.py) 独立投影工资详情金额。

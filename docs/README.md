@@ -14,6 +14,8 @@
 
 首次入职批量导入按 C-29 核对花名册、受限资料和任用取号。预检、提交与台账查回的证据在[HR-02 验收记录](plans/stability-and-next-iteration.md#hr-roster-import)。
 
+个人工资标准按 C-30 核对系统需求、工资规则、任用有效期及薪资权限。登记和换版调用同一套版本服务。三项工资的折算与六类全额补贴用同一名员工的工资试算验收。[工资规则](system-planning/05-薪资核算规则.md) · [HR-16 验收记录](plans/stability-and-next-iteration.md#hr-wage-entry)
+
 ## 后端和前端分别依据什么
 
 | 工作 | 开发时要落实的规则 | 阅读入口 |

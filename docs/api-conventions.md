@@ -1,5 +1,9 @@
 # 后端 API 规范
 
+## 员工工资标准
+
+`GET /api/hr/employees/{任职ID}/wage-standards/` 分页返回可见版本、指定任用当前（离职时为离职日）的有效标准及各版可办理动作。`POST` 同一路径用 `Idempotency-Key` 登记完整草稿。必填 `start`、`amounts`，可选 `end`（不含）、`predecessor` 和 `reason`。`amounts` 按项目代码传金额，折算规则由服务端确定。`POST .../{版本ID}/confirm/` 提交空对象进行确认。两项写入成功均返回 204。[九项口径](system-planning/05-薪资核算规则.md)
+
 本文记录 2026-11-09 的 `/api/` 规范，统一 HTTP 表达及已实现的管理入口。权限行为遵守[统一权限契约 v1](authorization-contract.md)。最小前端的隔离浏览器联验见[前端实施记录](plans/frontend-foundation-implementation.md)。
 
 ## 项目月预算与每日分解

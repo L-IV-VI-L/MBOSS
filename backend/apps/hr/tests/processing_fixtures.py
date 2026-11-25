@@ -67,6 +67,12 @@ def seed_processing_browser():
     """提供工资标准、社保及实播，由岗位账号在浏览器办理出勤、工资与分摊。"""
     department = Department.objects.create(code="BROWSER-PAY", name="浏览器计薪部门")
     other = Department.objects.create(code="BROWSER-OPS", name="浏览器分摊部门")
+    # 单独的工资标准实操样本：工资构成由普通 HR 在浏览器填写。
+    wages = hire_employee(full_name="分项薪标样本", employee_no="WAGE-EDGE", hired_on=MONTH,
+        assignment=AssignmentDetails(department.pk, "专员", Assignment.EmploymentType.REGULAR))
+    confirm_attendance_month(record_attendance_month(employee_id=wages.employee_id, employment_id=wages.pk,
+        period_month=MONTH, unit_code="DAY", required_units="20", credited_units="18",
+        source=AttendanceSource("MANUAL", "EDGE-WAGE-ATT", "1")).pk)
     job, _, social = create_employee("WEBPAY", department, with_attendance=False)
     first, _ = create_projects(job, department, other)
     from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
