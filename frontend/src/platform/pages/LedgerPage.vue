@@ -8,6 +8,8 @@ import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
 import { businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
+import RosterFilters from '../RosterFilters.vue'
+import RosterProjects from '../RosterProjects.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
@@ -64,7 +66,11 @@ const incomeDepartments = computed(() => {
   for (const dept of choices) names.set(dept.name, (names.get(dept.name) ?? 0) + 1)
   return choices.map(dept => ({value:String(dept.id), label:names.get(dept.name)! > 1 ? dept.name+'（#'+dept.id+'）' : dept.name}))
 })
-const employmentState = ref('current')
+const rosterFilter = ref<Record<string,string>>({})
+function applyRosterFilter(values:Record<string,string>) {
+  rosterFilter.value=values
+  void load(1)
+}
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
@@ -282,7 +288,7 @@ async function load(target = page.value, background = false) {
       if (incomeFilter.value.projectName) query.set('project_name',incomeFilter.value.projectName)
       if (incomeFilter.value.department) query.set('department_id',incomeFilter.value.department)
     }
-    if (isEmployee && employmentState.value!=='current') query.set('employment_state',employmentState.value)
+    if (isEmployee) for (const [field,value] of Object.entries(rosterFilter.value)) query.set(field,value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     if (isProjectIncome) {
@@ -675,6 +681,10 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 async function loadLanding() {
   const from = route.query
   await load()
+  if (isProject && typeof from.view_project==='string' && route.path===props.resource.path) {
+    const id = Number(from.view_project)
+    if (Number.isSafeInteger(id) && id>0) openProject(id,'overview')
+  }
   if (props.resource.menu==='pm.shift.menu.manage' && from.from_project && route.path===props.resource.path) {
     const project=Number(from.from_project)
     await router.replace({path:route.path})
@@ -715,8 +725,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
       </label>
       <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
-      <label v-if="isEmployee">任职状态 <select v-model="employmentState" @change="load(1)"><option value="current">在职</option><option value="left">已离职</option></select></label>
+
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
+    <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
     <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
       aria-label="项目收入筛选" @submit.prevent="searchIncome()">
       <label v-if="incomeOptions?.project_name">项目名称 <input v-model="incomeDraft.projectName" type="search" maxlength="128" placeholder="输入全部或部分名称"></label>
@@ -815,6 +826,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd>
           </template></dl>
         </section>
+        <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
       <section v-for="section in detailTables" :key="section.title">

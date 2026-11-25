@@ -25,6 +25,8 @@ from .services.roster_profile import save_roster_profile
 from .services.employee_profiles import read_employee_contacts
 from .workbench_actions import check_roster_manager
 from .models import Position
+from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, filter_roster
+from .roster_projects import RosterProjects, can_read_projects
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
 from .services.employment import AssignmentDetails, hire_employee
@@ -87,7 +89,7 @@ class Positions(CatalogRows):
 
 
 class RosterPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "employment_state")
+    allowed_query_params = (*APIPagination.allowed_query_params, "employment_state", *QUERY_KEYS)
 
 
 class Employees(BusinessListView):
@@ -107,7 +109,7 @@ class Employees(BusinessListView):
         state = self.request.query_params.get("employment_state", "current")
         if state != "current":
             self.policy.require_query_fields(self.resource_code, "view", ("left_on",))
-        return roster_rows(state)
+        return filter_roster(roster_rows(state), self.request.query_params, state, self.policy)
 
     def present(self, row):
         values = super().present(row)
@@ -160,13 +162,19 @@ class EmployeeDetail(ResourceAPIView):
                 loaders[field] = lambda record, key=field: contacts(job.employee_id)[key]
             values["identity_type_code"] = True
             loaders["identity_type_code"] = lambda record: getattr(getattr(job.employee, "private_record", None), "identity_type_code", None)
-        return Response(self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders))
+        result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if can_read_projects(self.policy, row):
+            result["projects_for_assignment"] = row.pk
+        return Response(result)
 
 
 urlpatterns = [
     *attendance_urls, *roi_plan_urls, *monthly_roi_urls, *project_plan_urls,
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),
-    path("employees/", Employees.as_view()), path("employees/<int:pk>/", EmployeeDetail.as_view()),
+    path("employees/", Employees.as_view()), path("employees/filter-options/", RosterFilterOptions.as_view()),
+    path("employees/filter-options/<str:kind>/", RosterCatalogOptions.as_view()),
+    path("employees/<int:pk>/", EmployeeDetail.as_view()),
+    path("employees/<int:pk>/projects/", RosterProjects.as_view()),
     path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),
 ]

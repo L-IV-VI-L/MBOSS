@@ -79,6 +79,94 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertNotIn("identity_type_code", limited)
         self.assertEqual(self.command("employees", row.pk, "edit", {"mobile":"90000000003"}), 403)
 
+    def test_roster_filters_use_the_selected_employment_and_reject_invalid_ranges(self):
+        """同一员工再入职后，旧工号和旧岗级只命中离职任用。"""
+        today = timezone.localdate()
+        hired = today - timedelta(days=40)
+        job = hire_employee(full_name="组合查询样例", hired_on=hired,
+                            assignment=AssignmentDetails(self.dept.pk, position_id=self.pos.pk,
+                                                         position_grade_level=3, employment_type_code="REGULAR"))
+        row = job.assignments.get()
+        left = today - timedelta(days=5)
+        self.assertEqual(self.command("employees", row.pk, "leave", {"left_on":left.isoformat()}), 204)
+        self.assertEqual(self.command("employees", row.pk, "rehire", {"hired_on":today.isoformat(),
+            "department_id":self.dept.pk, "position_id":self.pos.pk, "employment_type_code":"REGULAR"}), 204)
+        path = "/api/hr/employees/"
+        params = {"employment_state":"left", "search":job.employee_no, "department_id":self.dept.pk,
+                  "position_id":self.pos.pk, "grade_min":3, "grade_max":3,
+                  "hired_from":hired.isoformat(), "hired_to":hired.isoformat()}
+        options = self.client.get(path+"filter-options/").json()
+        for key in ("department_id", "position_id", "project_id"):
+            self.assertTrue(options.get(key), (key, options))
+        self.assertIn(self.dept.pk, [r["id"] for r in self.client.get(path+"filter-options/department_id/").json()["results"]])
+        old = self.client.get(path, params)
+        self.assertEqual(old.status_code, 200, old.content)
+        self.assertEqual([item["id"] for item in old.json()["results"]], [row.pk])
+        self.assertEqual(self.client.get(path, {**params, "employment_state":"current"}).json()["count"], 0)
+        self.assertEqual(self.client.get(path, {"search":"组合查询"}).json()["count"], 1)
+        for query in ({"grade_min":4,"grade_max":3}, {"hired_from":"2026-02-30"}, {"department_id":"0"}, {"sort_by":"name"}):
+            self.assertEqual(self.client.get(path, query).status_code, 400, query)
+        self.assertEqual(self.client.get(path + "?grade_min=1&grade_min=2").status_code, 400)
+
+    def test_project_history_and_filter_respect_rehire_and_membership_end_dates(self):
+        """项目筛选按最后在职日，详情按任用与项目的交集；另一段任用不串入。"""
+        from apps.pm.models import Client as BrandClient, Project, ProjectMember
+        today = timezone.localdate()
+        first = today - timedelta(days=20)
+        left = today - timedelta(days=5)
+        job = hire_employee(full_name="两次任用项目样例", hired_on=first,
+                            assignment=AssignmentDetails(self.dept.pk, position_id=self.pos.pk, employment_type_code="REGULAR"))
+        old = job.assignments.get()
+        self.assertEqual(self.command("employees", old.pk, "leave", {"left_on":left.isoformat()}), 204)
+        self.assertEqual(self.command("employees", old.pk, "rehire", {"hired_on":today.isoformat(),
+            "department_id":self.dept.pk, "position_id":self.pos.pk, "employment_type_code":"REGULAR"}), 204)
+        new = Assignment.objects.exclude(employment=job).get()
+        client = BrandClient.objects.create(name="项目查询客户", client_code="C2026010001", code_month=first.replace(day=1),
+                                             sequence_no=1, create_request_key="roster-client", create_request_fingerprint="a"*64)
+        def project(number, start, end=None):
+            row = Project.objects.create(project_code=f"P202601{number:04}", code_month=first.replace(day=1), sequence_no=number,
+                client=client, department=self.dept, name=f"品牌{number}", starts_on=start,
+                create_request_key=f"roster-project-{number}", create_request_fingerprint="a"*64)
+            ProjectMember.objects.create(project=row, employee_id=job.employee_id, role_code="MANAGER",
+                role_name_snapshot="部门经理", valid_from=start, valid_to=end,
+                status_code="CONFIRMED", confirmed_at=timezone.now())
+            return row
+        project_a = project(1, first-timedelta(days=1), left+timedelta(days=1))
+        project_b = project(2, today)
+        url = "/api/hr/employees/"
+        params = {"employment_state":"left", "project_id":project_a.pk}
+        self.assertEqual([r["id"] for r in self.client.get(url, params).json()["results"]], [old.pk])
+        self.assertEqual(self.client.get(url, {"project_id":project_a.pk}).json()["count"], 0)
+        self.assertEqual(self.client.get(url, {**params,"project_id":project_b.pk}).json()["count"], 0)
+        old_items = self.client.get(f"{url}{old.pk}/projects/").json()["results"]
+        self.assertEqual([(r["project_id"],r["starts_on"],r["ends_on"]) for r in old_items],
+                         [(project_a.pk,first.isoformat(),left.isoformat())])
+        self.assertEqual([r["project_id"] for r in self.client.get(f"{url}{new.pk}/projects/").json()["results"]], [project_b.pk])
+
+    def test_roster_filter_permissions_protect_options_counts_and_project_history(self):
+        """仅获姓名读取权时可查姓名，不能借岗级或项目选项反推数据。"""
+        job = hire_employee(full_name="查询权限样例", hired_on=timezone.localdate(),
+                            assignment=AssignmentDetails(self.dept.pk, position_id=self.pos.pk, employment_type_code="REGULAR"))
+        reader = User.objects.create_user("roster_filter_reader", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        role = create_role(actor=self.actor, catalog=catalog, code="roster_filter_read", name="姓名查询")
+        grants = (GrantRule("hr.employee.action.view", "ALL", fields=(FieldRule("hr.employee.field.full_name", "PLAIN"),)),)
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, grants=grants)
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=reader.pk)
+        self.assertEqual(sign_in(self.client, username=reader.username).status_code, 200)
+        path = "/api/hr/employees/"
+        options = self.client.get(path+"filter-options/").json()
+        self.assertTrue(options["search"])
+        self.assertFalse(options["grade"])
+        self.assertNotIn("project_id", options)
+        self.assertEqual(self.client.get(path+"filter-options/project_id/").status_code, 403)
+        self.assertEqual(self.client.get(path, {"search":job.employee_no}).json()["count"], 0)
+        for query in ({"grade_min":"0"}, {"department_id":self.dept.pk}, {"project_id":1}):
+            self.assertEqual(self.client.get(path, query).status_code, 403)
+        detail = path + str(job.assignments.get().pk) + "/"
+        self.assertNotIn("projects_for_assignment", self.client.get(detail).json())
+        self.assertEqual(self.client.get(detail+"projects/").status_code, 403)
+
     def test_catalog_mutations_keep_used_records_and_reject_cycles(self):
         self.assertEqual(self.command("departments", self.dept.pk, "edit", {"name":"修改部门"}), 204)
         self.assertEqual(self.command("departments", self.dept.pk, "delete"), 400)

@@ -7,17 +7,17 @@ from apps.hr.models import Assignment, Employment, RecordStatus
 from apps.hr.services.achievement_sources import OPTION_LIMIT, list_achievement_options
 from apps.hr.services.employment import _business_date, _effective_assignments, get_roster
 from apps.org.models import Department
-from apps.pm.models import ConfirmationStatus, ProjectMember
+from apps.pm.models import ConfirmationStatus, Project, ProjectMember
 
 
 PAGE_SIZE = 20
 
 
-def _dated_project_membership(project_id, as_of):
+def dated_project_membership(project_id, as_of, *, employee_key="employee_id"):
     """通过当日确认的项目级或直播间成员关系识别品牌关联。"""
     rows = ProjectMember.objects.filter(
         project_id=project_id,
-        employee_id=OuterRef("employee_id"),
+        employee_id=OuterRef(employee_key),
         status_code=ConfirmationStatus.CONFIRMED,
         valid_from__lte=as_of,
         project__starts_on__lte=as_of,
@@ -31,7 +31,9 @@ def _dated_project_membership(project_id, as_of):
         project_room__status_code=ConfirmationStatus.CONFIRMED,
         project_room__valid_from__lte=as_of,
     ) & (Q(project_room__valid_to__isnull=True) | Q(project_room__valid_to__gt=as_of))
-    return rows.filter(Q(project_room__isnull=True) | room_scope)
+    return rows.exclude(project__status_code=Project.Status.ENDED, project__ends_on__isnull=True).filter(
+        Q(project_room__isnull=True) | room_scope
+    )
 
 
 def search_roster(
@@ -80,7 +82,7 @@ def search_roster(
         # 所有任职条件来自同一个有效快照，有歧义时不能用筛选项替代正式更正。
         records = records.filter(Exists(assignments.filter(**assignment_filters)), ~Exists(assignments[1:2]))
     if project_id is not None:
-        records = records.filter(Exists(_dated_project_membership(project_id, effective_day)))
+        records = records.filter(Exists(dated_project_membership(project_id, effective_day)))
 
     total = records.count()
     page = min(page, max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE))
