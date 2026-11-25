@@ -1,5 +1,7 @@
 # 平台前端
 
+[PayrollWageSource.vue](PayrollWageSource.vue) 在工资详情按计薪段展示月标准各项、出勤折算和本段计入应发。
+
 [PayrollSocialSource.vue](PayrollSocialSource.vue) 在已确认工资详情对照原账单险种、两方月合计及本笔实扣。仅登记合计的旧账单直接展示合计。
 
 [SocialBillEntry.vue](SocialBillEntry.vue) 在个人社保账单中登记或更正六项实际缴费，实时核对两方合计，保存后回到所属月的版本列表。

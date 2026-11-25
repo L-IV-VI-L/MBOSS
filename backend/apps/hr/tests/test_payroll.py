@@ -120,6 +120,23 @@ class PayrollTests(TestCase):
         self.assertEqual([payroll_line_details(line)["amount"] for line in lines], ["2500.01", "3900.00"])
         self.assertEqual(payroll_line_details(lines[1])["allocation_reference"], "后段核定单")
         self.assertNotIn(b"4500.00", bytes(lines[1].amount_ciphertext))
+        # 工资详情的分段核定额取当时工资行，不能用月标准 9000 元替代后段的 4500 元。
+        tax = record_tax_feedback(payroll_id=confirmed.pk, gross_fingerprint=confirmed.gross_fingerprint,
+                                  tax_amount="0", source=FeedbackSource("FINANCE","wage-segments","1"))
+        confirm_payroll_net(confirmed.pk, social_input_id=self.social.pk, tax_input_id=tax.pk)
+        from apps.core.models import User
+        from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
+        from apps.rbac.services.catalog import synchronize_catalog
+        from apps.rbac.services.registry import get_catalog
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            admin = User.objects.create_superuser("wage_segments_reader", PASSWORD, must_change_password=False)
+            synchronize_catalog(get_catalog(), publish_workbench=True, enable_workbench=True)
+            sign_in(self.client,admin.username)
+        data = self.client.get(f"/api/hr/payroll/{confirmed.pk}/").json()
+        first, second = data["adopted_wages"]
+        self.assertEqual((first["amount"],first["end"],second["start"]), ("2500.01",pivot.isoformat(),pivot.isoformat()))
+        self.assertEqual((second["prorated_base"],second["fixed_amount"],second["amount"]), ("4500.00","150.00","3900.00"))
+        self.assertEqual({item["amount"] for item in second["items"]}, {"9000.00","300.00"})
 
     def test_confirmation_rejects_stale_wage_segments_without_touching_trial(self):
         trial = self._prepare()
@@ -280,6 +297,7 @@ class PayrollTests(TestCase):
             sign_in(self.client, admin.username)
         with patch("apps.hr.workbench_actions.timezone.localdate", return_value=supplement_month):
             detail = self.client.get(f"/api/hr/payroll/{row.pk}/").json()
+        self.assertNotIn("adopted_wages", detail)
         self.assertEqual(detail["adopted_social_bill"]["personal"], "0.00")
         self.assertIsNone(detail["adopted_social_bill"]["employer"])
         close_payroll_batch(correction.pk)

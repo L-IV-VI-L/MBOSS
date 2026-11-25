@@ -1,5 +1,7 @@
 # 人力资源测试
 
+工资构成回归覆盖月中调薪的分段核定额、导入标准、工资换版、出勤字段受限和薪资来源撤权。
+
 工资详情的账单来源回归覆盖分项与仅合计原单、更正确认、同月多任用、离职补差、脱敏和跨部门读取，见 `test_payroll_workbook.py`、`test_processing_workbench.py`、`test_payroll_employee_summary.py` 与 `test_payroll.py`。
 
 `test_payroll_workbook.py` 同时复核手工逐人登记、个人与单位金额、两种来源互相更正、版本重送和跨部门调动。

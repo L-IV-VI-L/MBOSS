@@ -50,7 +50,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await choose('assignment_id','合成WEBPAY')
   await choose('unit_code','天')
   await dialog.getByLabel('应出勤量',{exact:true}).fill('20')
-  await dialog.getByLabel('计薪实际出勤量').fill('20')
+  await dialog.getByLabel('计薪实际出勤量').fill('18')
   await dialog.getByLabel('原始来源依据').fill('WEBPAY-ATTEND-01')
   await save()
   const attendance = page.getByRole('row').filter({hasText:'WEBPAY-ATTEND-01'})
@@ -96,6 +96,15 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
       ['本笔采用个税（元）','20.00'],['确认实发（元）','880.00']]) {
     await expect(detail.getByText(label,{exact:true}).locator('+ dd')).toHaveText(amount)
   }
+  const composition = detail.getByRole('region',{name:'薪资构成'})
+  await expect(composition.getByRole('row')).toHaveCount(10)
+  for (const name of ['基本工资 按出勤 700.00','岗位工资 按出勤 200.00','考核工资 按出勤 100.00',
+    '交通补贴 全额 30.00','餐费补贴 全额 20.00','学历补贴 全额 10.00','通信补贴 全额 15.00','保密补贴 全额 20.00','其他补贴 全额 5.00']) {
+    await expect(composition.getByRole('row',{name,exact:true})).toBeVisible()
+  }
+  await expect(composition).toContainText('计薪日期 2026-11-01 至 2026-11-30')
+  await expect(composition).toContainText('按出勤 1000.00 元 × 18 日 ÷ 20 日，加全额 100.00 元。')
+  await expect(composition).toContainText('本段计入应发 1000.00 元')
   const source = detail.getByRole('region',{name:'本笔工资采用的社保账单'})
   await expect(source).toContainText('2026-11 · 版本 1 · WEBPAY-社保原账单')
   await expect(source.getByRole('row',{name:'养老 80.00 160.00'})).toBeVisible()
@@ -196,5 +205,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await expect(source.getByRole('row',{name:'账单合计 100.00 200.00'})).toBeVisible()
   await expect(detail.getByText('确认实发（元）',{exact:true}).locator('+ dd')).toHaveText('880.00')
   await page.setViewportSize({width:390,height:844})
+  await expect(composition.getByRole('row',{name:'餐费补贴 全额 20.00'})).toBeVisible()
+  expect(await composition.locator('table').evaluate(table=>table.getBoundingClientRect().right<=window.innerWidth)).toBeTruthy()
   expect(await source.locator('table').evaluate(table=>table.getBoundingClientRect().right<=window.innerWidth)).toBeTruthy()
 })

@@ -17,13 +17,13 @@ ZONE = ZoneInfo("Asia/Shanghai")
 
 
 
-def create_employee(key, dept, *, with_attendance=True, social_details=None):
+def create_employee(key, dept, *, with_attendance=True, social_details=None, wage_items=None):
     """准备计薪主档；从工作台办理出勤的用例只预置工资标准和社保。"""
     job = hire_employee(full_name=f"合成{key}", employee_no=key, hired_on=MONTH,
                         assignment=AssignmentDetails(dept.pk, "主播", Assignment.EmploymentType.REGULAR))
     confirm_wage_standard(record_wage_standard(
         employee_id=job.employee_id, employment_id=job.pk, valid_from=MONTH, source_system_code="MANUAL",
-        source_record_key=f"WAGE-{key}", source_version_key="1", items=[{"item_code":"BASIC","item_name_snapshot":"基本工资",
+        source_record_key=f"WAGE-{key}", source_version_key="1", items=wage_items or [{"item_code":"BASIC","item_name_snapshot":"基本工资",
             "amount":"1000","attendance_policy_code":"PRORATE"}],
     ).pk)
     if with_attendance:
@@ -76,7 +76,13 @@ def seed_processing_browser():
     source_items = [{"insurance_code": code, "payer_code": payer, "amount": amount}
                     for code, personal, employer in (("PENSION","80","160"),("MEDICAL","20","35"),("UNEMPLOYMENT","0","5"))
                     for payer, amount in (("PERSONAL",personal),("EMPLOYER",employer))]
-    job, _, social = create_employee("WEBPAY", department, with_attendance=False, social_details={
+    # 三项月工资合计 1000 元，六项补贴合计 100 元；18/20 天的出勤对应应发 1000 元。
+    from apps.hr.services.wage_entry import ITEMS
+    wage_items = [{"item_code":code, "item_name_snapshot":label, "attendance_policy_code":policy,
+                   "amount":amount, "display_order":index}
+                  for index, ((code, (label, policy)), amount) in enumerate(zip(
+                      ITEMS.items(), ("700","200","100","30","20","10","15","20","5"), strict=True), 1)]
+    job, _, social = create_employee("WEBPAY", department, with_attendance=False, wage_items=wage_items, social_details={
         "source_reference": "WEBPAY-社保原账单", "contribution_base": "5000", "detail_level_code": "ITEMIZED",
         "items": source_items})
     first, _ = create_projects(job, department, other)

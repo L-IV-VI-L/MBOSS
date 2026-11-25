@@ -545,7 +545,7 @@
 
 #### HR-22 查询薪资、绩效及综合收入 · 部分实现
 
-2026-11-25 本地工资结果已支持姓名、工号、计薪部门、岗位、岗级、入职日、性别及工资月份区间。详情可核对工资采用的原社保账单、险种分项及两方合计。项目条件和综合收入定义仍待落实。下列现场描述保留 11 月 21 日盘点基线。[查询验收](stability-and-next-iteration.md#hr-payroll-filters) · [账单验收](stability-and-next-iteration.md#hr-payroll-social-source)
+2026-11-25 本地工资结果已支持姓名、工号、计薪部门、岗位、岗级、入职日、性别及工资月份区间。详情可核对工资采用的原社保账单、险种分项及两方合计。每段工资还可核对原工资标准、补贴和当时计入的金额。项目条件和综合收入定义仍待落实。下列现场描述保留 11 月 21 日盘点基线。[查询验收](stability-and-next-iteration.md#hr-payroll-filters) · [账单验收](stability-and-next-iteration.md#hr-payroll-social-source) · [薪资构成验收](stability-and-next-iteration.md#hr-payroll-wage-source)
 
 - **原图要求**　绩效及收入查询按部门、岗级区间、岗位、项目、入职日期区间、性别筛选。详情展示薪资构成、社保信息、可按日历查询的综合收入。薪资设置页可按部门、岗位、岗级区间、员工姓名查薪资列表。
 - **工程口径**　C-16 按任用核算、稳定员工汇总。C-20 要求历史归属和当前权限共同限制薪资、证件、税额读取。

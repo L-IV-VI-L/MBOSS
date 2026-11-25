@@ -12,6 +12,7 @@ import RosterFilters from '../RosterFilters.vue'
 import RosterImport from '../RosterImport.vue'
 import RosterSocialBills from '../RosterSocialBills.vue'
 import PayrollSocialSource from '../PayrollSocialSource.vue'
+import PayrollWageSource from '../PayrollWageSource.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
 import RosterWages from '../RosterWages.vue'
@@ -650,7 +651,7 @@ function tableColumns(entries:Row[]) {
   }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource','can_allocate'])
+const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource','can_allocate','adopted_wages'])
 const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
@@ -892,6 +893,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />
       <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"
         :deducted="detail.personal_social_amount" />
       <section v-for="section in detailTables" :key="section.title">

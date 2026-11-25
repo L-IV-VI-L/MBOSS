@@ -87,6 +87,68 @@ class ProcessingWorkbenchTests(TestCase):
         assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.user.pk)
         return role
 
+    def test_payslip_wage_source_permissions_and_frozen_version(self):
+        result_id = self.payroll(self.job, self.assignment, self.social)
+        url = f"/api/hr/payroll/{result_id}/"
+        original, = self.client.get(url).json()["adopted_wages"]
+        self.assertEqual(original["attendance"]["unit"], "日")
+        self.assertEqual(original["start"], "2026-11-01")
+        # 确认的新工资标准可用于后续核算，旧工资仍回查采用的 1000 元原标准。
+        from apps.hr.services.payroll_inputs import confirm_wage_standard, record_wage_standard
+        confirm_wage_standard(record_wage_standard(employee_id=self.job.employee_id, employment_id=self.job.pk,
+            valid_from=MONTH, source_system_code="MANUAL", source_record_key="WAGE-A", source_version_key="2",
+            supersedes_id=original["source_id"], change_reason="复核个人标准",
+            items=[{"item_code":"BASIC","item_name_snapshot":"基本工资","attendance_policy_code":"PRORATE","amount":"1500"}]).pk)
+        self.assertEqual(self.client.get(url).json()["adopted_wages"], [original])
+        pay = GrantRule("hr.payroll.action.view", "DEPT", fields=tuple(
+            FieldRule("hr.payroll.field."+key, "PLAIN") for key in ("employee_no","period_month","payroll_lines")))
+        roster = GrantRule("hr.employee.action.view", "DEPT", fields=(FieldRule("hr.employee.field.employee_id","PLAIN"),))
+        wage = GrantRule("hr.wage_standard.action.view","DEPT", fields=(FieldRule("hr.wage_standard.field.standard","PLAIN"),))
+        role = self.role("wage-source-reader", (pay,roster,wage), protected=True)
+        sign_in(self.client,self.user.username)
+        narrow, = self.client.get(url).json()["adopted_wages"]
+        self.assertEqual(narrow["items"], original["items"])
+        self.assertNotIn("attendance",narrow)
+        self.assertIsNone(narrow["start"])
+        for rules in ((pay,roster), (pay,wage), (roster,wage,GrantRule("hr.payroll.action.view","DEPT"))):
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=rules)
+            with patch("apps.hr.wage_api.get_wage_standard_item_amount") as decrypt:
+                self.assertNotIn("adopted_wages",self.client.get(url).json())
+                decrypt.assert_not_called()
+
+    def test_wage_origin_remains_scoped_after_employee_moves_into_department(self):
+        from apps.hr.services.attendance import AttendanceSource, record_attendance_month
+        from apps.hr.services.employment import hire_employee
+        from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
+        october = date(2026,10,1)
+        job = hire_employee(full_name="调入员工", employee_no="TR-WAGE", hired_on=october,
+                            assignment=AssignmentDetails(self.other.pk,"专员","REGULAR"))
+        confirm_wage_standard(record_wage_standard(employee_id=job.employee_id, employment_id=job.pk,
+            valid_from=october, items=[{"item_code":"BASIC","item_name_snapshot":"基本工资",
+                "attendance_policy_code":"PRORATE","amount":"1000"}],
+            source_system_code="MANUAL",source_record_key="TR-WAGE",source_version_key="1").pk)
+        transfer_assignment(employment_id=job.pk,effective_on=MONTH,assignment=AssignmentDetails(self.dept.pk,"运营","REGULAR"))
+        assignment = job.assignments.get(valid_from=MONTH)
+        record_attendance_month(employee_id=job.employee_id,employment_id=job.pk,period_month=MONTH,unit_code="DAY",
+            required_units="20",credited_units="20",source=AttendanceSource("MANUAL","TR-ATT","1"),confirm=True)
+        social = confirm_social_input(record_social_input(employee_id=job.employee_id,period_month=MONTH,
+            personal_amount="100",employer_amount="200",source_system_code="MANUAL",source_record_key="TR-SOC",
+            source_version_key="1",source_reference="调入样本实际社保账单").pk)
+        result_id = self.payroll(job,assignment,social)
+        url = f"/api/hr/payroll/{result_id}/"
+        self.assertIn("adopted_wages",self.client.get(url).json())
+        pay = GrantRule("hr.payroll.action.view","DEPT",fields=tuple(FieldRule("hr.payroll.field."+key,"PLAIN")
+                        for key in ("employee_no","period_month","payroll_lines")))
+        roster = GrantRule("hr.employee.action.view","DEPT",fields=(FieldRule("hr.employee.field.employee_id","PLAIN"),))
+        wage = GrantRule("hr.wage_standard.action.view","DEPT",fields=(FieldRule("hr.wage_standard.field.standard","PLAIN"),))
+        self.role("origin-restricted",(pay,roster,wage),protected=True)
+        sign_in(self.client,self.user.username)
+        with patch("apps.hr.wage_api.get_wage_standard_item_amount") as decrypt:
+            detail = self.client.get(url).json()
+            self.assertEqual(detail["payroll_lines"][0]["amount"],"1000.00")
+            self.assertNotIn("adopted_wages",detail)
+            decrypt.assert_not_called()
+
     def test_adopted_social_bill_requires_pay_and_source_access(self):
         result_id = self.payroll(self.job, self.assignment, self.social)
         url = f"/api/hr/payroll/{result_id}/"

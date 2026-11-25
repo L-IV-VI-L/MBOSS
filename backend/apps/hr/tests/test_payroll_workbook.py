@@ -160,6 +160,10 @@ class PayrollWorkbookTests(TestCase):
         result = self.client.get(f"/api/hr/payroll/{paid['id']}/")
         self.assertEqual(result.status_code, 200, result.content)
         self.assertIn("no-store",result.headers["Cache-Control"])
+        segment, = result.json()["adopted_wages"]
+        self.assertEqual((segment["prorated_base"],segment["fixed_amount"],segment["amount"]),("2800.00","50.00","2850.00"))
+        self.assertEqual([(item["name"],item["amount"]) for item in segment["items"]],
+                         [("基本工资","2800.00"),("交通补贴","50.00")])
         source = result.json()["adopted_social_bill"]
         self.assertEqual((source["id"],source["version"],source["month"],source["personal"],source["employer"]),
                          (bill.pk,1,"2026-01","117.00","255.00"))

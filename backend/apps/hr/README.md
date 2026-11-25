@@ -1,5 +1,7 @@
 # 人力资源
 
+[payroll_wage_source.py](payroll_wage_source.py) 在确认实发详情复核各段采用的工资标准及核算时保存的出勤折算值。
+
 [social_bill_access.py](social_bill_access.py) 在花名册与工资详情复核社保账单归属及读取权限。工资详情按已确认工资保存的账单版本查回原始金额。
 
 `payroll_workbook_api.py` 提供工资与社保工作簿导入、员工详情的月度社保账单查询、手工登记、更正及确认。

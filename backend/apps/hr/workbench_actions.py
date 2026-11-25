@@ -111,6 +111,17 @@ def roster_rows(state):
     raise ValidationError("请选择在职或离职。")
 
 
+def payroll_roster_assignment(policy, payroll):
+    """读取工资来源前，复核计薪任职与当前或离职任职的员工标识权限。"""
+    if policy.read_fields("hr.employee", "view", payroll.assignment)["employee_id"] != "PLAIN":
+        raise PolicyDenied("field")
+    rows = (roster_rows("current") | roster_rows("left")).filter(employment_id=payroll.employment_id)
+    current = policy.scope("hr.employee", "view").filter(rows).first()
+    if current is None or policy.read_fields("hr.employee", "view", current)["employee_id"] != "PLAIN":
+        raise PolicyDenied("field")
+    return current
+
+
 def check_roster_manager(context, data):
     """直属上级来自当前账号可查看员工编号的在职花名册。"""
     if data.get("manager_employee_id") is not None:

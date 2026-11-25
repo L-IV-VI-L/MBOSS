@@ -9,6 +9,7 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.row_commands import command_projection
 from .payroll_filters import PayrollPagination, filter_payroll, query_fields
 from .payroll_models import PayrollAdjustment
+from .payroll_wage_source import adopted_wages
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import read_confirmed_payroll_amounts
 from .social_bill_access import payroll_social_bill
@@ -19,9 +20,8 @@ from .workbench_specs import PAYROLL_ACTIONS
 DETAIL_AMOUNTS = ("gross_amount", "personal_social_amount", "tax_amount")
 
 
-def read_lines(row):
+def read_lines(row, lines):
     """只在工资明细字段获明文权限时解密，逐行保留实际采用的工资、绩效或奖扣来源。"""
-    lines = list(row.lines.order_by("line_no"))
     amounts = read_confirmed_payroll_amounts(row, lines)["lines"]
     return [{**item, "wage_standard_id": line.wage_standard_id, "performance_item_id": line.performance_item_id,
              "adjustment_id": line.adjustment_id} for line, item in zip(lines, amounts, strict=True)]
@@ -90,11 +90,17 @@ class PayrollDetail(ResourceAPIView):
         detail = self.policy.project(self.resource_code, "view", row, values,
                                      plain_loaders={"net_amount": confirmed_net_amount, **loaders})
         # 两组明细分别由独立的敏感字段授权，标记通过投影及审计后才展开该行明细。
-        for field, load in (("payroll_lines", read_lines), ("supplements", read_supplements)):
-            if detail.get(field) is True:
-                detail[field] = load(row)
-        # 工资仅授予脱敏金额时，不能由账单的个人月合计间接反推实扣。
         states = self.policy.read_fields(self.resource_code, "view", row)
+        if detail.get("payroll_lines") is True:
+            lines = list(row.lines.order_by("line_no"))
+            detail["payroll_lines"] = read_lines(row, lines)
+            if all(states.get(key) == "PLAIN" for key in ("employee_no", "period_month")):
+                wages = adopted_wages(self.policy, row, lines)
+                if wages:
+                    detail["adopted_wages"] = wages
+        if detail.get("supplements") is True:
+            detail["supplements"] = read_supplements(row)
+        # 工资仅授予脱敏金额时，不能由账单的个人月合计间接反推实扣。
         if all(states.get(key) == "PLAIN" for key in ("employee_no", "period_month", "personal_social_amount")):
             bill = payroll_social_bill(self.policy, row)
             if bill is not None:

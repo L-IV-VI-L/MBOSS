@@ -7,7 +7,7 @@ from .models import Assignment, PayrollBatch, RecordStatus, SocialInput
 from .services.payroll_workbook import month_last
 from .services.social_entry import describe_social_bill
 from .wage_declaration import SOCIAL_RESOURCE
-from .workbench_actions import roster_rows
+from .workbench_actions import payroll_roster_assignment
 
 
 def social_access(policy, row, action):
@@ -59,13 +59,8 @@ def payroll_social_bill(policy, payroll):
     if not payroll.social_input_id:
         return None
     try:
-        if policy.read_fields("hr.employee", "view", payroll.assignment)["employee_id"] != "PLAIN":
-            return None
+        current = payroll_roster_assignment(policy, payroll)
         social_access(policy, payroll.assignment, "view")
-        roster = (roster_rows("current") | roster_rows("left")).filter(employment_id=payroll.employment_id)
-        current = policy.scope("hr.employee", "view").filter(roster).first()
-        if current is None or policy.read_fields("hr.employee", "view", current)["employee_id"] != "PLAIN":
-            return None
         month = payroll.batch.period_month
         left = current.employment.left_on
         if payroll.batch.batch_kind_code == PayrollBatch.Kind.SUPPLEMENT and left and left < month:
