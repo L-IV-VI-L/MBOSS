@@ -1,5 +1,7 @@
 # 人力资源测试
 
+`test_payroll_workbook.py` 检查正式导入、重复请求、错行、版本更正和跨部门权限。`payroll_workbook_data.py` 为隔离 Edge 联验提供两人的虚构工作簿。
+
 `test_wage_entry.py` 覆盖员工工资标准的重复登记、有效期、换版、跨部门历史、独立确认权及撤权。
 
 [roster_browser_data.py](roster_browser_data.py) 为隔离 Edge 联验建立导入岗位、普通经办人及两份合成工作簿。[test_roster_import.py](test_roster_import.py) 核对旧模板、扩展受限字段、来源重放、字段撤权与整批事务。

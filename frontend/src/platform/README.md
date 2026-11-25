@@ -1,5 +1,7 @@
 # 平台前端
 
+`RosterImport.vue` 承载首次入职、工资及社保 Excel 的模板下载和整批预检。`RosterSocialBills.vue` 在员工详情按所属月展示可见账单，可核对实缴分项、两方合计及确认状态。
+
 `RosterWages.vue` 从员工详情读取获准的个人工资标准，可登记九项金额、复核草稿和基于已确认版调薪。
 
 [RosterImport.vue](RosterImport.vue) 在员工花名册提供首次入职 Excel 导入。文件或来源标识变动会清除上一次预检结果。

@@ -134,6 +134,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         environment = os.environ.copy()
         from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
         environment.update(seed_month_browser_roles(admin, catalog))
+        from apps.hr.tests.payroll_workbook_data import seed_workbooks
+        environment.update(seed_workbooks())
         from apps.finance.tests.project_income_browser_data import seed_income_project
         environment.update(seed_income_project(admin, catalog))
         from apps.finance.tests.project_collection_browser_data import seed_project_collection

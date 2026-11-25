@@ -8,7 +8,20 @@ from .models import Assignment
 RESOURCE = "hr.wage_standard"
 _spec = form_resource("wage_standard", "个人工资标准", Assignment, "/hr/employees",
     {"id": "任职编号", "standard": "工资标准及分项金额"}, department_path="department_id",
-    writable=("standard",), extra_actions=(ActionSpec("confirm", "确认工资标准", is_sensitive=True,
-        state_rule="符合现行工资构成和区间规则的草稿可确认，已确认版本重复请求返回同一结果。"),))
+    writable=("standard",), extra_actions=(
+        ActionSpec("confirm", "确认工资标准", is_sensitive=True, state_rule="符合现行规则的工资草稿可确认。"),
+        ActionSpec("import", "批量导入工资标准", is_sensitive=True, allows_write=True, state_rule="预检通过后登记完整工资草稿。"),
+    ))
 WAGES = replace(_spec, menus=(), actions=tuple(replace(a, is_sensitive=True) for a in _spec.actions),
                 fields=tuple(replace(f, is_sensitive=True) if f.key == "standard" else f for f in _spec.fields))
+
+# 两类薪资输入独立授权，社保账单通过受限 Excel 导入登记。
+SOCIAL_RESOURCE = "hr.social_bill"
+_social = form_resource("social_bill", "个人社保账单", Assignment, "/hr/employees",
+    {"id": "任职编号", "bill": "社保基数、分项和账单依据"}, department_path="department_id", writable=("bill",),
+    extra_actions=(
+        ActionSpec("import", "批量导入社保账单", is_sensitive=True, allows_write=True, state_rule="预检通过且具备当月部门范围。"),
+        ActionSpec("confirm", "确认社保账单", is_sensitive=True, state_rule="依据及合计齐全的当前版本可确认。"),
+    ))
+SOCIAL = replace(_social, menus=(), actions=tuple(replace(a, is_sensitive=True) for a in _social.actions if a.key != "create"),
+                 fields=tuple(replace(f, is_sensitive=True) if f.key == "bill" else f for f in _social.fields))

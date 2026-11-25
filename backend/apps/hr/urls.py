@@ -31,6 +31,7 @@ from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOption
 from .roster_projects import RosterProjects, can_read_projects
 from .roster_import_api import can_import, urlpatterns as roster_import_urls
 from .wage_api import permitted as wage_permitted, urlpatterns as wage_urls
+from .payroll_workbook_api import available_imports, can_see_social, urlpatterns as workbook_urls
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
 from .services.employment import AssignmentDetails, hire_employee
@@ -112,6 +113,7 @@ class Employees(BusinessListView):
     def get(self, request):
         response = super().get(request)
         response.data["capabilities"]["can_import"] = can_import(self.policy)
+        response.data["capabilities"]["payroll_imports"] = available_imports(self.policy)
         return response
 
     def queryset(self):
@@ -187,6 +189,8 @@ class EmployeeDetail(ResourceAPIView):
                     values[key] = True
                     loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if can_see_social(self.policy, row):
+            result["social_for_assignment"] = row.pk
         if wage_permitted(self.policy, row, "view"):
             result["wages_for_assignment"] = row.pk
         if can_read_projects(self.policy, row):
@@ -216,5 +220,5 @@ for prefix, resource, handler, specs in (
 
 urlpatterns += processing_urls
 urlpatterns += scheme_urls
-urlpatterns += roster_import_urls
+urlpatterns += roster_import_urls + workbook_urls
 urlpatterns += wage_urls

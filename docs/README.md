@@ -16,6 +16,8 @@
 
 个人工资标准按 C-30 核对系统需求、工资规则、任用有效期及薪资权限。登记和换版调用同一套版本服务。三项工资的折算与六类全额补贴用同一名员工的工资试算验收。[工资规则](system-planning/05-薪资核算规则.md) · [HR-16 验收记录](plans/stability-and-next-iteration.md#hr-wage-entry)
 
+批量薪保录入按原图 2.3、工资标准 C-30、实际账单 C-31 和薪资权限契约开发。先核对两种模板的字段，再验空值、分项合计、任职范围、重复上传和确认后取数。[工作台验收](plans/stability-and-next-iteration.md#hr-payroll-workbook)
+
 ## 后端和前端分别依据什么
 
 | 工作 | 开发时要落实的规则 | 阅读入口 |

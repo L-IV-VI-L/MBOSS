@@ -89,13 +89,13 @@ def _date(value, label, *, optional=False):
     return parsed
 
 
-def _optional_replacement(raw_id, raw_reason):
+def _optional_replacement(raw_id, raw_reason, *, label="已确认前版工资标准 ID"):
     if bool(raw_id) != bool(raw_reason):
-        raise ValidationError("更正须同时填写已确认前版工资标准 ID 和更正原因。")
+        raise ValidationError(f"更正须同时填写{label}和更正原因。")
     if not raw_id:
         return None, None
     if not _ID_TEXT.fullmatch(raw_id) or int(raw_id) >= 2**63:
-        raise ValidationError("前版工资标准 ID 无效。")
+        raise ValidationError(f"{label}无效。")
     return int(raw_id), _clean_text(raw_reason, "更正原因", 4000)
 
 

@@ -10,6 +10,7 @@ import { budgetLabels, businessResources, commandFields, commandNames, display, 
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterImport from '../RosterImport.vue'
+import RosterSocialBills from '../RosterSocialBills.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
 import RosterWages from '../RosterWages.vue'
@@ -49,7 +50,7 @@ const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
-  capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean }
+  capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[] }
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
   max_range_months?:number
@@ -84,6 +85,7 @@ function applyRosterFilter(values:Record<string,string>) {
 }
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const rosterImportAllowed = ref(false)
+const payrollImports=ref<('wage'|'social')[]>([])
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
 const isInvoice = props.resource.menu === 'finance.invoice.menu.list'
@@ -361,6 +363,7 @@ async function load(target = page.value, background = false) {
     error.value = ''
     total.value = isPosition ? rows.value.length : result.count; page.value = target
     rosterImportAllowed.value = result.capabilities?.can_import === true
+    payrollImports.value = result.capabilities?.payroll_imports ?? []
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
   } catch (reason) {
     if (token === generation) {
@@ -378,6 +381,7 @@ async function load(target = page.value, background = false) {
         incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
       }
       rosterImportAllowed.value = false
+      payrollImports.value = []
       allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
     }
   }
@@ -758,7 +762,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 </script>
 <template>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
-    <a-space><RosterImport v-if="isEmployee && rosterImportAllowed" @saved="load(1)" />
+    <a-space wrap><RosterImport v-if="isEmployee && rosterImportAllowed" @saved="load(1)" />
+      <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
       <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
@@ -882,6 +887,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           </template></dl>
         </section>
         <RosterWages v-if="detailOpen && detail.wages_for_assignment" :key="detail.wages_for_assignment" :assignment="detail.wages_for_assignment" :employee="detail.full_name || '本次任用'" />
+        <RosterSocialBills v-if="detailOpen && detail.social_for_assignment" :key="'social-'+detail.social_for_assignment" :assignment="detail.social_for_assignment" :last-day="detail.left_on" :employee="detail.full_name || '本次任用'" />
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>

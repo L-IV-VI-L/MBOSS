@@ -1,23 +1,30 @@
 <script setup lang="ts">
-/** 首次入职整批办理。文件与预检结果只在本次窗口保留。 */
-import { ref } from 'vue'
+/** 花名册和薪资工作簿共用上传、预检和结果表。切换模板时清空本次文件与报告。 */
+import { computed, ref } from 'vue'
 import { downloadAttachment, errorMessage, request } from './api'
 
+type Kind = 'roster'|'wage'|'social'
+const props = defineProps<{kinds?:('wage'|'social')[]}>()
+const kind = ref<Kind>('roster')
+const labels = {roster:'首次入职', wage:'工资标准', social:'社保账单'}
+const payroll = computed(()=>Boolean(props.kinds?.length))
 type Report = {ok:boolean; committed:boolean; preview_token:string|null; file_error:string|null;
-  rows:{line:number; full_name?:string; status:'READY'|'REUSE'|'ERROR'; messages:string[]}[]}
+  rows:{line:number; full_name?:string; employee_no?:string; personal_amount?:string;employer_amount?:string;
+    status:'READY'|'REUSE'|'ERROR'; messages:string[]}[]}
 const emit = defineEmits<{ saved:[] }>()
 const opened = ref(false), busy = ref(false), source = ref(''), file = ref<File>(), report = ref<Report>(), error = ref('')
-const base = '/api/hr/employees/import/'
+const base = computed(()=>kind.value==='roster'?'/api/hr/employees/import/':'/api/hr/payroll-import/'+kind.value+'/')
+function select(value:Kind) {kind.value=value; source.value=''; file.value=undefined; resetPreview()}
 function resetPreview() { report.value = undefined; error.value = '' }
 function changeFile(event:Event) {
   resetPreview()
   file.value = (event.target as HTMLInputElement).files?.[0]
 }
 function open() {
-  resetPreview(); source.value = ''; file.value = undefined; opened.value = true
+  select(props.kinds?.[0]??'roster'); opened.value=true
 }
 async function download() {
-  try { await downloadAttachment(base+'template/', 'mboss-roster-v2.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') }
+  try { await downloadAttachment(base.value+'template/', 'mboss-'+kind.value+'-v2.xlsx','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') }
   catch (err) { error.value = errorMessage(err) }
 }
 async function submit(commit:boolean) {
@@ -32,7 +39,7 @@ async function submit(commit:boolean) {
       reader.onerror = () => reject(reader.error)
       reader.readAsDataURL(selected)
     })
-    const result = await request<Report>(base+(commit?'commit/':'preflight/'), 'POST', {
+    const result = await request<Report>(base.value+(commit?'commit/':'preflight/'), 'POST', {
       source_record_key:source.value.trim(), workbook_data:data, ...(commit ? {preview_token:report.value?.preview_token} : {}),
     })
     report.value = result
@@ -42,25 +49,34 @@ async function submit(commit:boolean) {
 }
 </script>
 <template>
-  <a-button @click="open">批量导入</a-button>
-  <a-modal v-model:open="opened" title="批量导入花名册" :width="680" destroy-on-close
+  <a-button @click="open">{{ payroll ? '工资社保导入' : '批量导入' }}</a-button>
+  <a-modal v-model:open="opened" :title="payroll?'工资社保导入':'批量导入花名册'" :width="680" destroy-on-close
+    @after-close="select('roster')"
     :closable="!busy" :keyboard="!busy" :mask-closable="false">
-    <p>同一份台账再次导入时，保留原台账标识和人员行标识。再次入职请在离职花名册办理「再入职」。</p>
+    <fieldset v-if="payroll" class="kinds"><legend>导入内容</legend>
+      <label v-for="k in kinds" :key="k"><input type="radio" :checked="kind===k" :disabled="busy" @change="select(k)" /> {{ labels[k] }}</label>
+    </fieldset>
+    <p v-if="!payroll">同一份台账再次导入时，保留原台账标识和人员行标识。再次入职请在离职花名册办理「再入职」。</p>
+    <p v-else>每行填写一名员工的{{labels[kind]}}。导入后，在员工详情核对并确认。</p>
     <a-button @click="download">下载 Excel 模板</a-button>
     <details class="instructions"><summary>模板填写说明</summary>
-      <p>前六列填写原人员行标识、姓名、部门编码、岗位编码、用工类型和入职日期。用工类型从模板选择，系统生成工号。每批最多 200 人。</p>
-      <p>后六列可填本人手机号、家庭地址、紧急联系人及电话、证件类型和号码。号码请用文本格式。居民身份证类型填 CN_ID。底薪在工资标准中维护。</p>
+      <template v-if="!payroll"><p>前六列填写原人员行标识、姓名、部门编码、岗位编码、用工类型和入职日期。用工类型从模板选择，系统生成工号。每批最多 200 人。</p>
+      <p>后六列可填本人手机号、家庭地址、紧急联系人及电话、证件类型和号码。号码请用文本格式。居民身份证类型填 CN_ID。底薪在工资标准中维护。</p></template>
+      <p v-else-if="kind==='wage'">工号使用文本格式。填写生效日及适用的工资和补贴，截止日可留空。调薪时填前版版本号及更正原因。每批最多 200 行。</p>
+      <p v-else>所属月填 YYYY-MM。按实际账单逐项填个人和单位的养老、医疗、失业，确认为零填 0。基数可按账单填写。更正时填写前版版本号和原因，每批最多 200 行。</p>
     </details>
     <div class="inputs">
       <label>来源台账标识<a-input v-model:value="source" maxlength="128" placeholder="例如 HR-2026" :disabled="busy || report?.committed" @input="resetPreview" /></label>
-      <label>首次入职工作簿<input type="file" accept=".xlsx" :disabled="busy || report?.committed" @change="changeFile" /></label>
+      <label :key="kind">{{labels[kind]}}工作簿<input type="file" accept=".xlsx" :disabled="busy || report?.committed" @change="changeFile" /></label>
     </div>
     <a-alert v-if="error || report?.file_error" type="error" show-icon :message="error || report?.file_error" role="alert" />
     <div v-if="report?.rows.length" class="results" aria-live="polite">
       <strong>{{ report.committed ? '导入完成' : report.ok ? '预检通过' : '请修正错误行并重新预检' }}</strong>
-      <table><thead><tr><th>Excel 行</th><th>姓名</th><th>处理结果</th></tr></thead>
-        <tbody><tr v-for="row in report.rows" :key="row.line"><td>{{ row.line }}</td><td>{{ row.full_name || '—' }}</td>
-          <td>{{ row.status==='ERROR' ? row.messages.join(' ') : row.status==='REUSE' ? '已导入，沿用原任用' : report.committed ? '已建档' : '待建档' }}</td></tr></tbody>
+      <table><thead><tr><th>Excel 行</th><th>{{payroll?'工号':'姓名'}}</th><th v-if="kind==='social'">账单合计（元）</th><th>处理结果</th></tr></thead>
+        <tbody><tr v-for="row in report.rows" :key="row.line"><td>{{ row.line }}</td><td>{{ row.employee_no || row.full_name || '—' }}</td>
+          <td v-if="kind==='social'"><template v-if="row.personal_amount">个人 {{row.personal_amount}}<br/>单位 {{row.employer_amount}}</template></td>
+          <td>{{ row.status==='ERROR' ? row.messages.join(' ') : row.status==='REUSE' ? (payroll?'沿用原版本':'已导入，沿用原任用') :
+            payroll ? (report.committed?'已登记草稿':'待登记草稿') : report.committed ? '已建档' : '待建档' }}</td></tr></tbody>
       </table>
     </div>
     <template #footer><a-button :disabled="busy" @click="opened=false">关闭</a-button>
@@ -72,4 +88,5 @@ async function submit(commit:boolean) {
 .instructions,.inputs,.results{margin-block:16px}.inputs{display:grid;gap:12px}.inputs label{display:grid;gap:4px}
 .results{max-height:38vh;overflow:auto}.results table{width:100%;border-collapse:collapse;margin-top:8px}
 .results th,.results td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.kinds{border:0;padding:0;margin:0 0 12px}.kinds legend{font-weight:600;margin-bottom:5px}.kinds label{display:inline-flex;align-items:center;gap:4px;padding:5px 12px 5px 0}
 </style>

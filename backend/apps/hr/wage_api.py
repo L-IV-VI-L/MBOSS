@@ -29,7 +29,7 @@ def check_access(policy, row, action):
     policy.require_object(RESOURCE, action, row)
     if policy.read_fields(RESOURCE, "view", row)["standard"] != "PLAIN":
         raise PolicyDenied("field")
-    if action == "create":
+    if action in {"create", "import"}:
         policy.require_write_fields(RESOURCE, action, row, ("standard",))
 
 

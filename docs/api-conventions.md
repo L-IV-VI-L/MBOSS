@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 工资与社保 Excel
+
+`/api/hr/payroll-import/{wage|social}/` 下的 `template/` 用 GET 下载空模板，`preflight/` 用 POST 提交 `source_record_key`、base64 的 `workbook_data`，`commit/` 还须提交预检返回的 `preview_token`。报告按物理行返回 `line`、工号、状态和错误消息。社保预检返回个人与单位两方合计。`committed=true` 表示整批登记完成。
+
+`GET /api/hr/employees/{任职ID}/social-bills/?month=YYYY-MM` 分页返回可见的人月账单。`POST .../social-bills/{版本ID}/confirm/` 以空对象确认，经办人可以按月核回版本、账单依据、缴费基数、分项及合计。
+
 ## 员工工资标准
 
 `GET /api/hr/employees/{任职ID}/wage-standards/` 分页返回可见版本、指定任用当前（离职时为离职日）的有效标准及各版可办理动作。`POST` 同一路径用 `Idempotency-Key` 登记完整草稿。必填 `start`、`amounts`，可选 `end`（不含）、`predecessor` 和 `reason`。`amounts` 按项目代码传金额，折算规则由服务端确定。`POST .../{版本ID}/confirm/` 提交空对象进行确认。两项写入成功均返回 204。[九项口径](system-planning/05-薪资核算规则.md)

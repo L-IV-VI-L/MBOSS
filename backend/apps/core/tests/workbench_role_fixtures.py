@@ -39,7 +39,8 @@ def seed_month_browser_roles(admin, catalog):
     operations = Department.objects.get(code="BROWSER-OPS")
     hr = {"hr.employee": "view", "hr.payroll": "view", "hr.payroll_run": "view create confirm_gross register_tax confirm_net",
           "hr.employee_cost": "view create confirm_cost", "hr.attendance_month": "view create confirm"}
-    hr["hr.wage_standard"] = "view create confirm"
+    hr["hr.wage_standard"] = "view create import confirm"
+    hr["hr.social_bill"] = "view import confirm"
     finance = {"pm.project": "view", "finance.income": "view create confirm"}
     pm = {"pm.project": "view", "pm.monthly_target": "view create revise confirm", "hr.employee_cost": "view", "pm.labor_share": "view create",
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}

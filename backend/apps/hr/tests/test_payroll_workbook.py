@@ -1,0 +1,178 @@
+"""正式批量输入的月份、金额、整批提交及部门范围。"""
+from datetime import date
+from decimal import Decimal
+
+from django.test import Client, TestCase, override_settings
+from apps.core.models import User
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.core.tests.workbench_role_fixtures import create_operator
+from apps.hr.models import SocialInput, WageStandard
+from apps.hr.services.employment import AssignmentDetails, hire_employee, transfer_assignment
+from apps.hr.services.payroll_inputs import get_confirmed_social_input, get_social_input_amounts
+from apps.hr.tests.payroll_workbook_data import encoded_book
+from apps.org.models import Department
+from apps.rbac.services.catalog import synchronize_catalog
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class PayrollWorkbookTests(TestCase):
+    def setUp(self):
+        admin = User.objects.create_superuser("batchAdmin", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        self.dept = Department.objects.create(code="A", name="本部门")
+        self.other = Department.objects.create(code="B", name="其他部门")
+        rights = {"hr.employee":"view", "hr.wage_standard":"view import confirm", "hr.social_bill":"view import confirm"}
+        create_operator(admin=admin, catalog=catalog, username="bookhr", password=PASSWORD,
+            department=self.dept, department_ids=(self.dept.pk,), rights=rights, menus=("hr.employee",))
+        self.client = Client(enforce_csrf_checks=True)
+        sign_in(self.client, "bookhr")
+        self.job = self.hire("0001", self.dept)
+        self.hire("0002", self.dept)
+        self.hire("0003", self.other)
+        self.month = date(2026, 1, 1)
+
+    def hire(self, number, department):
+        return hire_employee(full_name=number, employee_no=number, hired_on=date(2025,1,1),
+                             assignment=AssignmentDetails(department.pk, "员工", "REGULAR"))
+
+    def preview(self, kind, rows, source="核签账单"):
+        body = {"source_record_key":source, "workbook_data":encoded_book(kind, rows)}
+        url = f"/api/hr/payroll-import/{kind}/"
+        data = submit(self.client, url+"preflight/", body)
+        self.assertEqual(data.status_code,200)
+        return url+"commit/", body, data.json()
+
+    def test_wage_reuse_and_changed_document(self):
+        rows = [[n, "2026-01-01", None, "1000.01", None, None, "50.52"] for n in ("0001","0002")]
+        url, body, report = self.preview("wage", rows)
+        self.assertTrue(report["ok"],report)
+        self.assertFalse(WageStandard.objects.exists())
+        for status in ("READY","REUSE"):
+            result = submit(self.client,url,{**body,"preview_token":report["preview_token"]}).json()
+            self.assertTrue(result["committed"], result)
+            self.assertEqual([r["status"] for r in result["rows"]],[status,status])
+        self.assertEqual(WageStandard.objects.count(),2)
+        standard = WageStandard.objects.get(employment=self.job)
+        self.assertEqual(dict(standard.items.values_list("item_code","attendance_policy_code")),
+                         {"BASIC":"PRORATE","TRANSPORT":"NOT_PRORATE"})
+        rows[0][3] = "1010.01"
+        changed = {**body,"workbook_data":encoded_book("wage",rows),"preview_token":report["preview_token"]}
+        self.assertFalse(submit(self.client,url,changed).json()["committed"])
+        self.assertFalse(self.preview("wage",rows)[2]["ok"])
+
+    def test_adding_overlapping_row_to_existing_wage_draft_rejects_whole_file(self):
+        original = ["0001", "2026-01-01", "2026-04-01", "1200"]
+        url, body, report = self.preview("wage", [original])
+        self.assertTrue(submit(self.client, url, {**body, "preview_token":report["preview_token"]}).json()["committed"])
+        # 已登记的行再次出现，与本次新增行一起参与区间校验。
+        for rows in ([original, ["0001", "2026-02-01", None, "1300"]],
+                     [["0001", "2026-02-01", None, "1300"], original]):
+            self.assertFalse(self.preview("wage", rows)[2]["ok"])
+        self.assertEqual(WageStandard.objects.count(), 1)
+        self.assertTrue(self.preview("wage", [original, ["0001", "2026-04-01", None, "1300"]])[2]["ok"])
+
+    def test_replay_preserves_original_draft_after_another_source_was_confirmed(self):
+        rows = [["0001", "2026-01-01", None, "1500"]]
+        for source in ("初稿", "核定表"):
+            url, body, report = self.preview("wage", rows, source)
+            self.assertTrue(submit(self.client, url, {**body,"preview_token":report["preview_token"]}).json()["committed"])
+        chosen = WageStandard.objects.get(source_record_key="核定表")
+        confirm = f"/api/hr/employees/{self.job.assignments.get().pk}/wage-standards/{chosen.pk}/confirm/"
+        self.assertEqual(submit(self.client, confirm, {}).status_code, 204)
+        url, body, report = self.preview("wage", rows, "初稿")
+        self.assertTrue(report["ok"], report)
+        replay = submit(self.client, url, {**body,"preview_token":report["preview_token"]}).json()
+        self.assertEqual(replay["rows"][0]["status"], "REUSE")
+        self.assertEqual(WageStandard.objects.count(), 2)
+
+    def test_social_bill_confirm_correction_and_separate_totals(self):
+        rows = [[n,"2026-01","5000",100,15,2,210,40,5] for n in ("0001","0002")]
+        url, body, first = self.preview("social", rows)
+        self.assertTrue(first["ok"], first)
+        self.assertFalse(SocialInput.objects.exists())
+        for state in ("READY","REUSE"):
+            result = submit(self.client,url,{**body,"preview_token":first["preview_token"]}).json()
+            self.assertTrue(result["committed"], result)
+            self.assertEqual([r["status"] for r in result["rows"]],[state,state])
+        detail = f"/api/hr/employees/{self.job.assignments.get().pk}/social-bills/"
+        item = self.client.get(detail+"?month=2026-01").json()["results"][0]
+        self.assertEqual((item["personal"],item["employer"],item["contribution_base"]),("117.00","255.00","5000.00"))
+        self.assertEqual(len(item["items"]),6)
+        self.assertIsNone(get_confirmed_social_input(employee_id=self.job.employee_id,period_month=self.month))
+        self.assertEqual(submit(self.client,detail+str(item["id"])+"/confirm/",{}).status_code,204)
+        changed = [*rows[0],1,"单位养老更正"]
+        changed[6] = 215
+        url, body, second = self.preview("social",[changed],"补充账单")
+        self.assertTrue(second["ok"],second)
+        self.assertTrue(submit(self.client,url,{**body,"preview_token":second["preview_token"]}).json()["committed"])
+        prior = get_confirmed_social_input(employee_id=self.job.employee_id, period_month=self.month)
+        self.assertEqual(get_social_input_amounts(prior).employer_amount,Decimal("255.00"))
+        replacement = self.client.get(detail+"?month=2026-01").json()["results"][0]
+        self.assertEqual((replacement["version"],replacement["personal"],replacement["employer"]),(2,"117.00","260.00"))
+        self.assertEqual(submit(self.client,detail+str(replacement["id"])+"/confirm/",{}).status_code,204)
+        self.assertEqual(get_confirmed_social_input(employee_id=self.job.employee_id,period_month=self.month).pk,replacement["id"])
+
+    def test_confirmed_import_feeds_net_pay_and_company_cost_separately(self):
+        from apps.hr.services.attendance import AttendanceSource, record_attendance_month
+
+        def post(url, data=None):
+            response = submit(self.client, url, data or {})
+            self.assertEqual(response.status_code, 204, response.content)
+
+        for kind, rows in (
+            ("wage", [["0001","2026-01-01",None,"2800",None,None,"50"]]),
+            ("social", [["0001","2026-01","5000",100,15,2,210,40,5]]),
+        ):
+            url, body, report = self.preview(kind, rows)
+            self.assertTrue(submit(self.client, url, {**body,"preview_token":report["preview_token"]}).json()["committed"])
+        assignment = self.job.assignments.get()
+        detail = f"/api/hr/employees/{assignment.pk}/"
+        post(f"{detail}wage-standards/{WageStandard.objects.get().pk}/confirm/")
+        bill = SocialInput.objects.get()
+        post(f"{detail}social-bills/{bill.pk}/confirm/")
+        record_attendance_month(employee_id=self.job.employee_id, employment_id=self.job.pk, period_month=self.month,
+            unit_code="DAY", required_units="20", credited_units="20", source=AttendanceSource("MANUAL","账单验证","1"), confirm=True)
+        sign_in(self.client, "batchAdmin")
+        runs = "/api/hr/payroll-runs/"
+        post(runs, {"assignment_id":assignment.pk, "period_month":self.month.isoformat()})
+        run, = self.client.get(runs).json()["results"]
+        self.assertEqual(run["gross_amount"], "2850.00")
+        actions = f"{runs}{run['id']}/"
+        post(actions+"confirm_gross/")
+        post(actions+"register_tax/", {"source_record_key":"回执验证","tax_amount":"20"})
+        record, = self.client.get(runs).json()["results"]
+        post(actions+"confirm_net/", {"social_input_id":bill.pk, "tax_input_id":record["tax_input_id"]})
+        paid, = self.client.get("/api/hr/payroll/").json()["results"]
+        self.assertEqual(paid["net_amount"], "2713.00")
+        costs = "/api/hr/employee-costs/"
+        post(costs, {"payroll_record_ids":[run["id"]], "social_input_id":bill.pk})
+        cost, = self.client.get(costs).json()["results"]
+        self.assertEqual(Decimal(cost["cost_amount"]), Decimal("3105.00"))
+
+    def test_errors_unknown_and_outside_share_no_write(self):
+        rows = [[n,"2026-01",5000,100,15,2,210,40,5] for n in ("0001","0003","UNKNOWN")]
+        url, body, result = self.preview("social",rows)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["rows"][1]["messages"],result["rows"][2]["messages"])
+        self.assertFalse(submit(self.client,url,{**body,"preview_token":""}).json()["committed"])
+        self.assertFalse(SocialInput.objects.exists())
+        for bad in (rows[0][:-1], [*rows[0][:-1], "=1+1"], [*rows[0][:-1], "-1"]):
+            self.assertFalse(self.preview("social",[bad])[2]["ok"])
+        self.assertFalse(self.preview("social",[rows[0],rows[0]])[2]["ok"])
+        self.assertTrue(self.preview("social",[[*rows[0][:-1],"0"]])[2]["ok"])
+
+    def test_month_scope_is_rechecked_on_commit(self):
+        # 一月中途调出、二月调回。现职仍可见，一月全月社保需要两个部门范围。
+        rows = [["0001","2026-01",5000,100,15,2,210,40,5]]
+        url, body, report = self.preview("social",rows)
+        self.assertTrue(report["ok"],report)
+        for day, department in ((date(2026,1,20),self.other),(date(2026,2,1),self.dept)):
+            transfer_assignment(employment_id=self.job.pk,effective_on=day,
+                                assignment=AssignmentDetails(department.pk,"员工","REGULAR"))
+        result = submit(self.client,url,{**body,"preview_token":report["preview_token"]}).json()
+        self.assertFalse(result["committed"],result)
+        self.assertFalse(SocialInput.objects.exists())
+        current = self.job.assignments.order_by("-valid_from").first()
+        self.assertEqual(self.client.get(f"/api/hr/employees/{current.pk}/social-bills/?month=2026-01").status_code,403)

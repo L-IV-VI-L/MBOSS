@@ -1,5 +1,7 @@
 # 人力资源服务
 
+`payroll_workbook.py` 解析工作台的两类中文表头，按 C-30 确定工资项目折算方式，按 C-31 汇总实际缴费，调用原工资标准及社保来源版本服务。
+
 `wage_entry.py` 定义 C-30 九项标准及各自出勤策略，调用 `payroll_inputs.py` 的工资版本与加密金额服务。
 
 - [identity_demographics.py](identity_demographics.py) 校验居民身份证的出生日期与校验位，从授权解密的载荷派生年龄、性别。号码与出生日期不随派生结果返回。
