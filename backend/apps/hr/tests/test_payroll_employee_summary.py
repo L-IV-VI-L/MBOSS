@@ -74,6 +74,29 @@ class EmployeeMonthPayrollTests(TestCase):
         return confirm_payroll_net(row.pk, social_input_id=social.pk, tax_input_id=tax.pk,
                                    personal_social_amount="5.00", social_allocation_note="两次任用核定分摊")
 
+    def test_payroll_details_keep_each_employment_share_separate_from_month_bill(self):
+        from apps.core.models import User
+        from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
+        from apps.rbac.services.catalog import synchronize_catalog
+        from apps.rbac.services.registry import get_catalog
+
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            admin = User.objects.create_superuser("split_pay", PASSWORD, must_change_password=False)
+            synchronize_catalog(get_catalog(), publish_workbench=True, enable_workbench=True)
+            sign_in(self.client, admin.username)
+        social = confirm_social_input(record_social_input(employee_id=self.old.employee_id, period_month=MONTH,
+            source_system_code="FINANCE", source_record_key="monthly-share", source_version_key="1",
+            personal_amount="10", employer_amount="0").pk)
+        for job in (self.old, self.new):
+            gross = confirm_payroll_gross(self._draft(job, self._attendance(job, "100")).pk)
+            row = self._confirm_net(gross, "0", social)
+            response = self.client.get(f"/api/hr/payroll/{row.pk}/")
+            self.assertEqual(response.status_code, 200, response.content)
+            result = response.json()
+            self.assertEqual(result["personal_social_amount"],"5.00")
+            self.assertEqual(result["adopted_social_bill"]["personal"],"10.00")
+            self.assertEqual(result["adopted_social_bill"]["employer"],"0.00")
+
     def test_groups_same_stable_employee_by_batch_kind_and_currency_with_frozen_amounts(self):
         old = confirm_payroll_gross(self._draft(self.old, self._attendance(self.old, "100.01")).pk)
         new = confirm_payroll_gross(self._draft(self.new, self._attendance(self.new, "200.02")).pk)

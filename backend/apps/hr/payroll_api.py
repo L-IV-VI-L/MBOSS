@@ -11,6 +11,7 @@ from .payroll_filters import PayrollPagination, filter_payroll, query_fields
 from .payroll_models import PayrollAdjustment
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import read_confirmed_payroll_amounts
+from .social_bill_access import payroll_social_bill
 from .workbench_actions import net_rows
 from .workbench_specs import PAYROLL_ACTIONS
 
@@ -92,4 +93,10 @@ class PayrollDetail(ResourceAPIView):
         for field, load in (("payroll_lines", read_lines), ("supplements", read_supplements)):
             if detail.get(field) is True:
                 detail[field] = load(row)
-        return Response(detail)
+        # 工资仅授予脱敏金额时，不能由账单的个人月合计间接反推实扣。
+        states = self.policy.read_fields(self.resource_code, "view", row)
+        if all(states.get(key) == "PLAIN" for key in ("employee_no", "period_month", "personal_social_amount")):
+            bill = payroll_social_bill(self.policy, row)
+            if bill is not None:
+                detail["adopted_social_bill"] = bill
+        return Response(detail, headers={"Cache-Control": "private, no-store"})

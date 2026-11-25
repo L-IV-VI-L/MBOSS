@@ -20,6 +20,8 @@
 
 逐人办理社保时，同步核对 C-31、账单月份的部门权限、并行更正和确认后取数。手工与 Excel 应能继续更正对方登记的版本。[单人社保验收](plans/stability-and-next-iteration.md#hr-social-entry)
 
+工资查询展示社保来源时按工资记录的实发外键核对历史账单。验证同月多任用、后续账单更正、旧合计单及来源权限收回。[HR-22 账单验收](plans/stability-and-next-iteration.md#hr-payroll-social-source)
+
 ## 后端和前端分别依据什么
 
 | 工作 | 开发时要落实的规则 | 阅读入口 |

@@ -1,5 +1,7 @@
 # 浏览器联验
 
+`payroll-processing.spec.ts` 在三岗月结后由 HR 更正社保，再打开原工资验证版本、账单合计及实发金额。
+
 `payroll-workbook.spec.ts` 还覆盖空月份手工登记、必填项、零金额、手机宽度、更正草稿和确认。
 
 `payroll-workbook.spec.ts` 经正式人力资源菜单下载工资与社保模板，对两人预检、纠错、整批导入及重送，并在各自详情分别确认工资与社保。

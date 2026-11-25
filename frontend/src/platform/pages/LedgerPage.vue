@@ -11,6 +11,7 @@ import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterImport from '../RosterImport.vue'
 import RosterSocialBills from '../RosterSocialBills.vue'
+import PayrollSocialSource from '../PayrollSocialSource.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
 import RosterWages from '../RosterWages.vue'
@@ -891,6 +892,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"
+        :deducted="detail.personal_social_amount" />
       <section v-for="section in detailTables" :key="section.title">
         <h3>{{ section.title }}</h3>
         <a-table v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">

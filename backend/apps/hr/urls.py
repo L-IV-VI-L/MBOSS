@@ -31,7 +31,8 @@ from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOption
 from .roster_projects import RosterProjects, can_read_projects
 from .roster_import_api import can_import, urlpatterns as roster_import_urls
 from .wage_api import permitted as wage_permitted, urlpatterns as wage_urls
-from .payroll_workbook_api import available_imports, can_see_social, urlpatterns as workbook_urls
+from .payroll_workbook_api import available_imports, urlpatterns as workbook_urls
+from .social_bill_access import can_see_social
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
 from .services.employment import AssignmentDetails, hire_employee

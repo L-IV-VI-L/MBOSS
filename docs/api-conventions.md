@@ -1,5 +1,9 @@
 # 后端 API 规范
 
+## 工资结果的社保来源
+
+`GET /api/hr/payroll/{工资记录ID}/` 在工资与社保两侧授权通过时附带 `adopted_social_bill`。该对象返回所用账单的 `id`、`version`、`month`、依据、缴费基数、个人和单位合计，以及原账单存在的险种行。金额为十进制字符串，未登记为 `null`。本笔实际扣款仍见 `personal_social_amount`。来源无权时省略整个对象，列表不返回来源明细。详情响应仅供本次读取。
+
 ## 工资与社保 Excel
 
 `/api/hr/payroll-import/{wage|social}/` 下的 `template/` 用 GET 下载空模板，`preflight/` 用 POST 提交 `source_record_key`、base64 的 `workbook_data`，`commit/` 还须提交预检返回的 `preview_token`。报告按物理行返回 `line`、工号、状态和错误消息。社保预检返回个人与单位两方合计。`committed=true` 表示整批登记完成。

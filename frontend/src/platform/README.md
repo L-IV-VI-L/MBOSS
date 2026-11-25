@@ -1,5 +1,7 @@
 # 平台前端
 
+[PayrollSocialSource.vue](PayrollSocialSource.vue) 在已确认工资详情对照原账单险种、两方月合计及本笔实扣。仅登记合计的旧账单直接展示合计。
+
 [SocialBillEntry.vue](SocialBillEntry.vue) 在个人社保账单中登记或更正六项实际缴费，实时核对两方合计，保存后回到所属月的版本列表。
 
 `RosterImport.vue` 承载首次入职、工资及社保 Excel 的模板下载和整批预检。`RosterSocialBills.vue` 在员工详情按所属月展示可见账单，可核对实缴分项、两方合计及确认状态。

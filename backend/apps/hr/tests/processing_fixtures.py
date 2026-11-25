@@ -17,7 +17,7 @@ ZONE = ZoneInfo("Asia/Shanghai")
 
 
 
-def create_employee(key, dept, *, with_attendance=True):
+def create_employee(key, dept, *, with_attendance=True, social_details=None):
     """准备计薪主档；从工作台办理出勤的用例只预置工资标准和社保。"""
     job = hire_employee(full_name=f"合成{key}", employee_no=key, hired_on=MONTH,
                         assignment=AssignmentDetails(dept.pk, "主播", Assignment.EmploymentType.REGULAR))
@@ -33,7 +33,7 @@ def create_employee(key, dept, *, with_attendance=True):
         ).pk)
     social = confirm_social_input(record_social_input(employee_id=job.employee_id, period_month=MONTH,
         source_system_code="FINANCE", source_record_key=f"SOC-{key}", source_version_key="1",
-        personal_amount="100", employer_amount="200").pk)
+        personal_amount="100", employer_amount="200", **(social_details or {})).pk)
     return job, Assignment.objects.get(employment=job), social
 
 
@@ -73,7 +73,12 @@ def seed_processing_browser():
     confirm_attendance_month(record_attendance_month(employee_id=wages.employee_id, employment_id=wages.pk,
         period_month=MONTH, unit_code="DAY", required_units="20", credited_units="18",
         source=AttendanceSource("MANUAL", "EDGE-WAGE-ATT", "1")).pk)
-    job, _, social = create_employee("WEBPAY", department, with_attendance=False)
+    source_items = [{"insurance_code": code, "payer_code": payer, "amount": amount}
+                    for code, personal, employer in (("PENSION","80","160"),("MEDICAL","20","35"),("UNEMPLOYMENT","0","5"))
+                    for payer, amount in (("PERSONAL",personal),("EMPLOYER",employer))]
+    job, _, social = create_employee("WEBPAY", department, with_attendance=False, social_details={
+        "source_reference": "WEBPAY-社保原账单", "contribution_base": "5000", "detail_level_code": "ITEMIZED",
+        "items": source_items})
     first, _ = create_projects(job, department, other)
     from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
     confirm_expense_input(record_expense_input(

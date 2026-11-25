@@ -1,11 +1,14 @@
 """从工作台经办入口实测工资与两个项目月成本，核对本人范围、金额字段及撤权。"""
+from datetime import date
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.hr.tests.processing_fixtures import MONTH, create_employee, create_projects
 from apps.hr.models import Assignment
+from apps.hr.services.employment import AssignmentDetails, transfer_assignment
 from apps.org.models import Department
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.catalog import synchronize_catalog
@@ -83,6 +86,45 @@ class ProcessingWorkbenchTests(TestCase):
         replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=rules)
         assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.user.pk)
         return role
+
+    def test_adopted_social_bill_requires_pay_and_source_access(self):
+        result_id = self.payroll(self.job, self.assignment, self.social)
+        url = f"/api/hr/payroll/{result_id}/"
+        def salary_rule(state, number="PLAIN"):
+            return GrantRule("hr.payroll.action.view", "DEPT", fields=(
+                FieldRule("hr.payroll.field.personal_social_amount", state),
+                FieldRule("hr.payroll.field.employee_no", number),
+                FieldRule("hr.payroll.field.period_month", "PLAIN")))
+        roster = GrantRule("hr.employee.action.view", "DEPT", fields=(
+            FieldRule("hr.employee.field.employee_id","PLAIN"),))
+        social = GrantRule("hr.social_bill.action.view", "DEPT", fields=(
+            FieldRule("hr.social_bill.field.bill", "PLAIN"),))
+        role = self.role("social-source-reader", (salary_rule("PLAIN"), roster, social), protected=True)
+        sign_in(self.client, self.user.username)
+        def read():
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()
+        # 旧来源只有合计，没有基数和险种金额；不得把缺项补为零。
+        source = read()["adopted_social_bill"]
+        self.assertEqual((source["id"],source["personal"],source["employer"],source["items"],source["contribution_base"]),
+                         (self.social.pk,"100.00","200.00",[],None))
+        for rules in ((salary_rule("MASKED"), roster, social), (salary_rule("PLAIN"), roster),
+                      (salary_rule("PLAIN"), social), (salary_rule("PLAIN","MASKED"), roster, social),
+                      (salary_rule("PLAIN"),GrantRule("hr.employee.action.view","DEPT"),social)):
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=rules)
+            with patch("apps.hr.services.social_entry.get_social_input_amounts") as decrypt:
+                self.assertNotIn("adopted_social_bill",read())
+                decrypt.assert_not_called()
+        replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk,
+                               grants=(salary_rule("PLAIN"), roster, social))
+        # 工资归属和当前任职都仍可见，但本月中途转往另一部门。
+        for day, department in ((date(2026,11,5),self.other),(date(2026,11,10),self.dept)):
+            transfer_assignment(employment_id=self.job.pk,effective_on=day,
+                                assignment=AssignmentDetails(department.pk,"运营","REGULAR"))
+        detail = read()
+        self.assertEqual(detail["personal_social_amount"],"100.00")
+        self.assertNotIn("adopted_social_bill",detail)
 
     def test_30_70_workbench_pipeline_and_department_projection(self):
         projects = create_projects(self.job, self.dept, self.other)

@@ -150,6 +150,21 @@ class PayrollWorkbookTests(TestCase):
         post(costs, {"payroll_record_ids":[run["id"]], "social_input_id":bill.pk})
         cost, = self.client.get(costs).json()["results"]
         self.assertEqual(Decimal(cost["cost_amount"]), Decimal("3105.00"))
+        # 新账单已确认后，工资明细仍须展开确认实发时引用的六笔实缴。
+        body = {**self.manual_bill(), "predecessor": bill.pk, "reason": "补记账单"}
+        current_path = self.manual_actor()
+        post(current_path, body)
+        newer = SocialInput.objects.latest("revision_no")
+        post(f"{current_path}{newer.pk}/confirm/")
+        sign_in(self.client, "batchAdmin")
+        result = self.client.get(f"/api/hr/payroll/{paid['id']}/")
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertIn("no-store",result.headers["Cache-Control"])
+        source = result.json()["adopted_social_bill"]
+        self.assertEqual((source["id"],source["version"],source["month"],source["personal"],source["employer"]),
+                         (bill.pk,1,"2026-01","117.00","255.00"))
+        self.assertEqual(len(source["items"]),6)
+        self.assertEqual(result.json()["net_amount"],"2713.00")
 
     def manual_actor(self, actions="view create confirm"):
         """单独授予手工办理，用原有仅导入角色检查权限边界。"""

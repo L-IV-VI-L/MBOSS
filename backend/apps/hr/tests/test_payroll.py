@@ -269,6 +269,19 @@ class PayrollTests(TestCase):
         row = confirm_payroll_net(row.pk, social_input_id=social.pk, tax_input_id=later_tax.pk,
                                   personal_social_amount="0", social_allocation_note="财务已确认本次个人社保为零")
         self.assertEqual(payroll_amounts(row)["net_amount"], "72.02")
+        # 离职后的补差无当月任职，仍可按冻结任职回读这张个人实缴为零的账单。
+        from apps.core.models import User
+        from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
+        from apps.rbac.services.catalog import synchronize_catalog
+        from apps.rbac.services.registry import get_catalog
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            admin = User.objects.create_superuser("supplement_reader", PASSWORD, must_change_password=False)
+            synchronize_catalog(get_catalog(), publish_workbench=True, enable_workbench=True)
+            sign_in(self.client, admin.username)
+        with patch("apps.hr.workbench_actions.timezone.localdate", return_value=supplement_month):
+            detail = self.client.get(f"/api/hr/payroll/{row.pk}/").json()
+        self.assertEqual(detail["adopted_social_bill"]["personal"], "0.00")
+        self.assertIsNone(detail["adopted_social_bill"]["employer"])
         close_payroll_batch(correction.pk)
         original.refresh_from_db()
         self.assertEqual(payroll_amounts(original), original_payload)

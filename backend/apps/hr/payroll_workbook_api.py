@@ -14,55 +14,18 @@ from apps.rbac.api.business import positive_id
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
 from kit.workbook_import import WORKBOOK_JSON_BYTES
-from kit.money import fmt
+
 from .models import Assignment, RecordStatus, SocialInput
 from .services.employment import _lock_employee
-from .services.payroll_inputs import (
-    _save_prepared_social_input, confirm_social_input, get_social_input_amounts, get_social_input_item_amounts,
-)
-from .services.payroll_workbook import bill_month, month_last, process, template
-from .services.social_entry import INSURANCES, PAYERS, prepare_social_bill
+from .services.payroll_inputs import _save_prepared_social_input, confirm_social_input
+from .services.payroll_workbook import bill_month, process, template
+from .services.social_entry import describe_social_bill, prepare_social_bill
+from .social_bill_access import check_month, month_segments, social_access
 from .wage_api import check_access, origin_on, roster_row, visible
 from .wage_declaration import RESOURCE, SOCIAL_RESOURCE
 from .workbench_actions import roster_rows
 
 TYPES = {"wage": (RESOURCE, "standard"), "social": (SOCIAL_RESOURCE, "bill")}
-
-
-def social_access(policy, row, action):
-    policy.require_object(SOCIAL_RESOURCE, action, row)
-    if policy.read_fields(SOCIAL_RESOURCE, "view", row)["bill"] != "PLAIN":
-        raise PolicyDenied("field")
-    if action in {"import", "create"}:
-        policy.require_write_fields(SOCIAL_RESOURCE, action, row, ("bill",))
-
-
-def can_see_social(policy, row):
-    try:
-        social_access(policy, row, "view")
-        return True
-    except PolicyDenied:
-        return False
-
-
-def month_segments(row, month):
-    """账单属于人月，跨部门调动或同月再入职须包含整月各段。"""
-    history = Assignment.objects.filter(employment__employee_id=row.employment.employee_id,
-        employment__status_code=RecordStatus.CONFIRMED, status_code=RecordStatus.CONFIRMED,
-        employment__hired_on__lte=month_last(month), valid_from__lte=month_last(month)).filter(
-        Q(employment__left_on__gte=month) | Q(employment__left_on__isnull=True)).filter(
-        Q(valid_to__gt=month) | Q(valid_to__isnull=True))
-    segments = list(history)
-    if not any(segment.employment_id == row.employment_id for segment in segments):
-        raise ValidationError("所选任用在该月没有有效任职。")
-    return segments
-
-
-def check_month(policy, row, month, action):
-    social_access(policy, row, action)
-    for segment in month_segments(row, month):
-        policy.require_object("hr.employee", "view", segment)
-        social_access(policy, segment, action)
 
 
 class WorkbookAccess:
@@ -188,14 +151,7 @@ class SocialBills(ResourceAPIView):
         effective = history.filter(status_code=RecordStatus.CONFIRMED).values_list("pk", flat=True).first()
         result = []
         for bill in page:
-            totals = get_social_input_amounts(bill)
-            items = [{"insurance": INSURANCES.get(i.insurance_code, i.insurance_code), "payer": PAYERS[i.payer_code],
-                      "insurance_code": i.insurance_code, "payer_code": i.payer_code,
-                      "amount": fmt(get_social_input_item_amounts(i).amount)} for i in bill.items.all()]
-            result.append({"id": bill.pk, "version": bill.revision_no, "status": bill.status_code, "items": items,
-                **{name: fmt(value) if value is not None else None for name, value in (
-                    ("contribution_base", totals.contribution_base), ("personal", totals.personal_amount), ("employer", totals.employer_amount))},
-                "reference": bill.source_reference, "reason": bill.change_reason, "effective": bill.pk == effective,
+            result.append({**describe_social_bill(bill), "effective": bill.pk == effective,
                 "can_replace": "create" in allowed and bill.pk == current,
                 "can_confirm": "confirm" in allowed and bill.pk == current
                 and bill.status_code == RecordStatus.DRAFT})

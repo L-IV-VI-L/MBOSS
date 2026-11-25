@@ -1,12 +1,24 @@
 """员工月度实际社保账单。手工登记、Excel 共用相同险种、缴费方和加总规则。"""
 from django.core.exceptions import ValidationError
 
-from kit.money import sum_money
+from kit.money import fmt, sum_money
 from ..models import SocialInput
-from .payroll_inputs import _decimal, _prepare_social_input
+from .payroll_inputs import _decimal, _prepare_social_input, get_social_input_amounts, get_social_input_item_amounts
 
 INSURANCES = {"PENSION": "养老", "MEDICAL": "医疗", "UNEMPLOYMENT": "失业"}
 PAYERS = {"PERSONAL": "个人", "EMPLOYER": "单位"}
+
+
+def describe_social_bill(bill):
+    """在调用方完成授权后读取指定版本，保留仅合计、未登记与明确零值的区别。"""
+    totals = get_social_input_amounts(bill)
+    items = [{"insurance": INSURANCES.get(i.insurance_code, i.insurance_code), "payer": PAYERS[i.payer_code],
+              "insurance_code": i.insurance_code, "payer_code": i.payer_code,
+              "amount": fmt(get_social_input_item_amounts(i).amount)} for i in bill.items.all()]
+    return {"id": bill.pk, "version": bill.revision_no, "status": bill.status_code, "detail_level": bill.detail_level_code,
+            "reference": bill.source_reference, "reason": bill.change_reason, "items": items,
+            **{name: fmt(value) if value is not None else None for name, value in (
+                ("contribution_base", totals.contribution_base), ("personal", totals.personal_amount), ("employer", totals.employer_amount))}}
 
 
 def prepare_social_bill(*, amounts, **source):
