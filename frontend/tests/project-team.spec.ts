@@ -78,7 +78,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await drawer.getByRole('button',{name:/Close|关闭/}).click()
   await page.goto('/hr/performance-schemes')
   await page.locator('article').filter({hasText:'联验排名方案'}).getByRole('button',{name:'关联项目'}).click()
-  await modal.getByLabel('项目',{exact:true}).selectOption({label:'项目详情人员联验'})
+  await modal.getByRole('combobox',{name:'项目',exact:true}).selectOption({label:'项目详情人员联验'})
   await modal.getByRole('button',{name:'保存关联'}).click()
   await expect(modal.locator('.assigned')).toContainText('联验排名方案')
   await expect(modal.locator('.assigned')).toContainText('暂无个人绑定')
@@ -92,9 +92,9 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
     await page.locator('.ant-pagination-next button').click(); await next
   }
   await row.getByRole('button',{name:'绩效方案',exact:true}).click()
-  await drawer.getByLabel('绩效方案',{exact:true}).selectOption({label:'联验平分方案'})
+  await drawer.getByRole('combobox',{name:'绩效方案',exact:true}).selectOption({label:'联验平分方案'})
   await drawer.getByLabel('关联范围').selectOption('PERSON')
-  await drawer.getByLabel('项目人员',{exact:true}).selectOption({label:'测试经理'})
+  await drawer.getByRole('combobox',{name:'项目人员',exact:true}).selectOption({label:'测试经理'})
   await drawer.getByRole('button',{name:'保存关联'}).click()
   await expect(drawer.locator('dt').filter({hasText:'测试经理'}).locator('+ dd')).toHaveText('联验平分方案')
   await expect(drawer.locator('dt').filter({hasText:'测试主播'}).locator('+ dd')).toHaveText('联验排名方案')

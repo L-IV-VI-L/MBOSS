@@ -50,9 +50,9 @@ onMounted(load)
   <p v-if="!loaded && !error" role="status">正在读取项目方案…</p>
   <template v-if="loaded">
     <form v-if="writable" class="binding-form" @submit.prevent="save">
-      <label v-if="!scheme">绩效方案<select v-model="schemeId" required :disabled="busy"><option :value="undefined" disabled>选择 HR 已创建的方案</option><option v-for="s in schemes" :key="s.id" :value="s.id">{{ s.plan_name }}</option></select></label>
-      <label>关联范围<select v-model="audience" :disabled="busy"><option value="PROJECT">仅关联项目，供人员选用</option><option v-if="state.write_fields.includes('employee_id') && people.length" value="PERSON">指定人员</option><option v-if="state.write_fields.includes('employee_id') && people.length" value="ALL">全部现有人员</option></select></label>
-      <label v-if="audience==='PERSON'">项目人员<select v-model="employeeId" :disabled="busy" required><option :value="undefined" disabled>请选择人员</option><option v-for="p in people" :key="p.value" :value="p.value">{{ p.label }}</option></select></label>
+      <label v-if="!scheme">绩效方案<select aria-label="绩效方案" v-model="schemeId" required :disabled="busy"><option :value="undefined" disabled>选择 HR 已创建的方案</option><option v-for="s in schemes" :key="s.id" :value="s.id">{{ s.plan_name }}</option></select></label>
+      <label>关联范围<select aria-label="关联范围" v-model="audience" :disabled="busy"><option value="PROJECT">仅关联项目，供人员选用</option><option v-if="state.write_fields.includes('employee_id') && people.length" value="PERSON">指定人员</option><option v-if="state.write_fields.includes('employee_id') && people.length" value="ALL">全部现有人员</option></select></label>
+      <label v-if="audience==='PERSON'">项目人员<select aria-label="项目人员" v-model="employeeId" :disabled="busy" required><option :value="undefined" disabled>请选择人员</option><option v-for="p in people" :key="p.value" :value="p.value">{{ p.label }}</option></select></label>
       <p v-if="audience==='ALL'">保存后将替换当前所有项目人员的个人方案，之后新加入的人员可单独选择。</p>
       <p v-if="audience==='PERSON' && current">当前个人方案为「{{ schemeName(current.scheme_id) }}」，保存后采用本次选择。</p>
       <div><a-button html-type="submit" type="primary" :loading="busy" :disabled="!schemeId || (audience==='PERSON' && !people.some(p=>p.value===employeeId))">保存关联</a-button></div>

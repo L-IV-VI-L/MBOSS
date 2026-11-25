@@ -6,7 +6,7 @@ import { allPages,errorMessage,request } from '../api'
 import { session } from '../session'
 import SchemeBinding from '../SchemeBinding.vue'
 type Row={id:number;plan_name:string;basis:string;rule?:{kind:string;rates?:string[];rate?:string;position_id?:number}|string;manual_adjustment?:boolean}
-type Place={id:number;name:string}
+type Place={id:number;name:string;is_active?:boolean}
 const endpoint='/api/hr/performance-schemes/'
 const bases:Record<string,string>={GSV:'GSV',NET_SETTLEMENT:'净结款',NET_PROFIT:'净利润'}
 const kinds:Record<string,string>={RANK:'同项目主播 GSV 排名',EQUAL:'平分佣金',POSITION:'按岗位自定义佣金'}
@@ -32,9 +32,13 @@ async function load(){
     canCreate.value=page.capabilities.can_create && ['plan_name','basis','rule','manual_adjustment'].every(f=>page.capabilities.create_fields.includes(f))
   }catch(reason){rows.value=[];error.value=errorMessage(reason)}finally{loading.value=false}
 }
+async function loadPositions(){
+  if(!canSee('hr.position')) return
+  positions.value=await allPages<Place>('/api/hr/positions/')
+}
 async function openCreate(){
   saveKey.value=crypto.randomUUID();dialogError.value='';name.value='';basis.value='GSV';kind.value='RANK';rates.value=[''];rate.value='';positionId.value=undefined;manual.value=false;creating.value=true
-  if(canSee('hr.position'))try{positions.value=await allPages<Place>('/api/hr/positions/')}catch(reason){dialogError.value=errorMessage(reason)}
+  try{await loadPositions()}catch(reason){dialogError.value=errorMessage(reason)}
 }
 async function save(){
   if(saving.value || !numbersOk.value)return
@@ -50,7 +54,12 @@ async function bind(row:Row){
   try{projects.value=(await allPages<Place>('/api/pm/projects/')).filter(p=>Number.isSafeInteger(p.id) && p.name)}
   catch(reason){dialogError.value=errorMessage(reason)} finally{loadingProjects.value=false}
 }
-onMounted(load)
+onMounted(async()=>{
+  await load()
+  if(rows.value.some(s=>typeof s.rule==='object' && s.rule.kind==='POSITION')){
+    try{await loadPositions()}catch(reason){error.value=errorMessage(reason)}
+  }
+})
 </script>
 <template>
   <header class="page-heading"><h1>绩效方案</h1><a-button v-if="canCreate" type="primary" @click="openCreate">创建绩效方案</a-button></header>
@@ -64,19 +73,19 @@ onMounted(load)
     :ok-button-props="{disabled:!name.trim() || !numbersOk || (kind==='POSITION' && !positionId)}" :cancel-button-props="{disabled:saving}" @ok="save" @cancel="creating=false">
     <a-alert v-if="dialogError" type="error" :message="dialogError" role="alert"/>
     <fieldset class="scheme-form" :disabled="saving"><label>方案名称<input v-model="name" maxlength="128" /></label>
-      <label>计算方式<select v-model="basis"><option v-for="(v,k) in bases" :key="k" :value="k">{{ v }}</option></select></label>
-      <label>佣金分配规则<select v-model="kind"><option v-for="(v,k) in kinds" :key="k" :value="k">{{ v }}</option></select></label>
+      <label>计算方式<select aria-label="计算方式" v-model="basis"><option v-for="(v,k) in bases" :key="k" :value="k">{{ v }}</option></select></label>
+      <label>佣金分配规则<select aria-label="佣金分配规则" v-model="kind"><option v-for="(v,k) in kinds" :key="k" :value="k">{{ v }}</option></select></label>
       <template v-if="kind==='RANK'"><p>按同一项目内主播的 GSV 排名选取对应比例。</p>
         <label v-for="(_,i) in rates" :key="i">第 {{ i+1 }} 名佣金比例（%）<input v-model="rates[i]" inputmode="decimal" /></label>
         <div><a-button v-if="rates.length<100" @click="rates.push('')">增加名次</a-button> <a-button v-if="rates.length>1" @click="rates.pop()">移除末位</a-button></div>
-      </template><template v-else><label v-if="kind==='POSITION'">适用岗位<select v-model="positionId"><option :value="undefined" disabled>选择岗位</option><option v-for="p in positions" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
+      </template><template v-else><label v-if="kind==='POSITION'">适用岗位<select aria-label="适用岗位" v-model="positionId"><option :value="undefined" disabled>选择岗位</option><option v-for="p in positions.filter(p=>p.is_active!==false && p.name && Number.isSafeInteger(p.id))" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
         <label>佣金比例（%）<input v-model="rate" inputmode="decimal" /></label></template>
       <label class="toggle"><input v-model="manual" type="checkbox" />允许手工调整绩效（加减）</label>
     </fieldset>
   </a-modal>
   <a-modal :open="!!binding" :title="'关联项目 · '+(binding?.plan_name || '')" :footer="null" @cancel="binding=undefined">
     <a-alert v-if="dialogError" type="error" :message="dialogError" role="alert"/>
-    <label class="project-select">项目<select v-model="projectId"><option :value="undefined" disabled>选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
+    <label class="project-select">项目<select aria-label="项目" v-model="projectId"><option :value="undefined" disabled>选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
     <p v-if="loadingProjects" role="status">正在读取项目…</p><p v-else-if="!projects.length && !dialogError">暂无可选择的项目。可以先保存方案，等项目建档后再关联。</p>
     <SchemeBinding v-if="projectId && binding" :key="projectId" :project-id="projectId" :scheme="binding"/>
   </a-modal>

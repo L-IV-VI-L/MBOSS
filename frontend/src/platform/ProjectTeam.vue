@@ -168,9 +168,6 @@ h3 {margin:0;font-size:1rem}
 .project-info {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:16px 0 24px}
 .project-title {margin:0;font-size:20px;overflow-wrap:anywhere}
 .project-info dt {font-size:13px;margin-bottom:4px}
-.plan-editor {display:grid;gap:12px;margin-bottom:24px;padding:16px;background:var(--canvas);border-radius:8px}
-.plan-editor select {max-width:100%;min-width:0;min-height:36px;border:1px solid var(--control-border,#a6b2c3);border-radius:8px;background:var(--surface);padding:6px 8px;font:inherit}
-.plan-kind {display:grid;gap:8px;padding-top:12px;border-top:1px solid var(--line)}
 @media(max-width:580px){.project-info{grid-template-columns:repeat(2,minmax(0,1fr))}.project-tabs :deep(.ant-tabs-tab + .ant-tabs-tab){margin-left:16px}.team-actions :deep(button){min-height:44px}}
 .project-info dt,.team-list li div div {color:var(--muted)}
 .project-info dd {margin:0;overflow-wrap:anywhere}
