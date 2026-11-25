@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 项目收入约定
+
+`GET /api/pm/projects/{id}/income-plan/` 可选 `effective_on=YYYY-MM-DD`。返回所选日适用的合同开票税率字符串、该业务月的预计回款日期及可办动作。已授权但未登记的值为 `null`。编辑者随相应动作收到 `terms_version` 或 `month_version`，首次无记录为 0。
+
+在同一项目下分别 `POST invoice_terms/`、`POST collection_plan/`。两者均传 `effective_on`、整数 `plan_version` 和 `change_reason`。前者另传字符串 `invoice_tax_rate`，可选 `0.06` 或 `0.01`。后者另传 `expected_collection_on` 日期，可跨业务月。成功返回 204。旧版本、无效税率或该月已有待办财务输入时返回 400，重新查询后按新版本办理。
+
 ## 员工登录账号绑定候选
 
 `GET /api/hr/employees/{任职ID}/bind_account/options/` 返回该员工的当前绑定及可用账号分页。传 `q` 按登录名或显示名称匹配，最多 64 个字符。无搜索词只读当前绑定。候选行只含编号、登录名和显示名称，已绑定或停用账号不进入候选。解除页面通过对应的 `unbind_account/options/` 读取原账号，原账号停用后仍可解除。

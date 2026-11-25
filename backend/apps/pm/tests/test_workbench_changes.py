@@ -46,6 +46,90 @@ class ProjectActionTests(TestCase):
                                  status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
         return project, link
 
+    def test_income_plan_preserves_contract_periods_and_monthly_finance_sources(self):
+        from decimal import Decimal
+        from apps.pm.models import SettlementFeedback
+        from apps.pm.services.finance_inputs import confirm_monthly_finance_input, record_monthly_finance_input
+        from apps.pm.services.project_lifecycle import revise_project_terms
+        project, _ = self.project()
+        self.authorize("pm.project")
+        first = project.starts_on
+        middle, later = first + timedelta(days=9), first + timedelta(days=20)
+        after = (first + timedelta(days=35)).replace(day=1)
+        expected = after + timedelta(days=11)
+        base = f"/api/pm/projects/{project.pk}/"
+
+        def read(on):
+            response = self.client.get(base+"income-plan/", {"effective_on":on.isoformat()})
+            self.assertEqual(response.status_code, 200)
+            return response.json()
+
+        def write(action, on, version, **values):
+            return self.post(base+action+"/", {"effective_on":on.isoformat(), "plan_version":version,
+                             "change_reason":"客户书面确认", **values}).status_code
+
+        opening = revise_project_terms(project_id=project.pk, effective_on=first, terms_reference="原始合同",
+                    base_service_fee="550", commission_kind_code="AMOUNT", commission_amount="25", settlement_rate="0.08")
+        future = revise_project_terms(project_id=project.pk, effective_on=later, terms_reference="新约定",
+                    base_service_fee="700", invoice_tax_rate="0.01")
+        self.assertEqual(write("invoice_terms", first, opening.revision_no, invoice_tax_rate="0.06"), 204)
+        self.assertEqual(read(first)["invoice_tax_rate"], "0.06000000")
+        self.assertEqual(write("invoice_terms", first, opening.revision_no, invoice_tax_rate="0.01"), 400)
+        current = project.terms_versions.get(status_code="CONFIRMED", valid_from=first)
+        self.assertEqual((current.base_service_fee,current.commission_amount,current.settlement_rate,current.valid_to),
+                         (Decimal("550"),Decimal("25"),Decimal("0.08"),later))
+        self.assertEqual(write("invoice_terms", middle, current.revision_no, invoice_tax_rate="0.03"),400)
+        self.assertEqual(write("invoice_terms", middle, current.revision_no, invoice_tax_rate="0.01"),204)
+        self.assertEqual(read(middle-timedelta(days=1))["invoice_tax_rate"], "0.06000000")
+        self.assertEqual(read(middle)["invoice_tax_rate"], "0.01000000")
+        self.assertEqual(read(later)["terms_version"], future.revision_no)
+        self.assertEqual(Decimal(self.client.get(base).json()["project"]["base_service_fee"]), Decimal("550"))
+
+        original = confirm_monthly_finance_input(record_monthly_finance_input(
+            project_id=project.pk, period_month=first, source_record_key="month-input", source_version_key="1",
+            base_cost="80", project_penalty="20", expense_rate="0.03", sales_expense="5", input_note="月成本依据").pk)
+        self.assertEqual(write("collection_plan", first, original.revision_no, expected_collection_on=expected.isoformat()),204)
+        self.assertEqual(read(middle)["expected_collection_on"], expected.isoformat())
+        self.assertIsNone(read(after)["expected_collection_on"])
+        adopted = project.monthly_finance_inputs.get(revision_no=2)
+        self.assertEqual((adopted.supersedes_id,adopted.status_code), (original.pk,"CONFIRMED"))
+        for key in ("base_cost","project_penalty","expense_rate","sales_expense","input_note"):
+            self.assertEqual(getattr(adopted,key),getattr(original,key))
+        self.assertFalse(SettlementFeedback.objects.filter(project=project).exists())
+        self.assertEqual(write("collection_plan", first, original.revision_no, expected_collection_on=first.isoformat()),400)
+        pending = record_monthly_finance_input(project_id=project.pk, period_month=first, source_record_key="month-input",
+            source_version_key="3", supersedes_id=adopted.pk, correction_reason="成本待核对", base_cost="90")
+        self.assertTrue(read(first)["pending_month_input"])
+        self.assertNotIn("collection_plan", read(first)["editable"])
+        self.assertEqual(write("collection_plan", first, pending.revision_no, expected_collection_on=first.isoformat()),400)
+        self.assertEqual(read(first)["expected_collection_on"], expected.isoformat())
+
+    def test_income_plan_requires_readable_fields_action_scope_and_current_access(self):
+        project, _ = self.project()
+        base = f"/api/pm/projects/{project.pk}/"
+        read = GrantRule("pm.project.action.view", "DEPT", fields=tuple(
+            FieldRule("pm.project.field."+key, "PLAIN") for key in ("effective_on", "invoice_tax_rate")))
+        self.rules((read,))
+        response = self.client.get(base+"income-plan/")
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(set(response.json()), {"effective_on","invoice_tax_rate","editable"})
+        self.assertEqual(response.json()["editable"], [])
+        data = {"effective_on":project.starts_on.isoformat(), "invoice_tax_rate":"0.01", "plan_version":0,"change_reason":"依据"}
+        self.assertEqual(self.post(base+"invoice_terms/", data).status_code,403)
+        write = GrantRule("pm.project.action.collection_plan", "DEPT", fields=tuple(
+            FieldRule("pm.project.field."+key, "HIDDEN", True) for key in
+            ("effective_on","plan_version","expected_collection_on","change_reason")))
+        self.rules((read, write))
+        proposed = {"effective_on":project.starts_on.isoformat(),"expected_collection_on":project.starts_on.isoformat(),
+                    "plan_version":0,"change_reason":"仅样本"}
+        self.assertEqual(self.post(base+"collection_plan/", proposed).status_code,403)
+        self.assertFalse(project.monthly_finance_inputs.exists())
+        project.department = self.other
+        project.save(update_fields=["department"])
+        self.assertEqual(self.client.get(base+"income-plan/").status_code,403)
+        self.rules()
+        self.assertEqual(self.client.get(base+"income-plan/").status_code,403)
+
     def test_calendar_budget_versions_keep_daily_tails_and_effective_month(self):
         from datetime import date
         from apps.finance.services.project_income_sources import get_project_sources

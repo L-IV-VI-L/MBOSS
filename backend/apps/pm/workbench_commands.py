@@ -18,6 +18,8 @@ from .services.scheduling import review_shift_change, revise_shift
 from .services.workbench_changes import catalog_change, member_change, room_change
 from .close_source_detail import adopted_project_sources
 from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources
+from .income_plan_api import PLAN_FIELDS, readable_command
+from .services.income_plan import set_collection_day, set_invoice_rate
 from .workbench_specs import specs
 
 
@@ -90,6 +92,8 @@ class PMList(BusinessListView):
         result = super().present(row)
         kind = self.resource_code.split(".")[1]
         fields = specs(kind)
+        if kind == "project":
+            fields = {key: value for key, value in fields.items() if key not in PLAN_FIELDS}
         if kind == "reading":
             fields["confirm"] = ((), ())
         states = self.policy.read_fields(self.resource_code, "view", row)
@@ -123,6 +127,12 @@ def change_project(row, action, data, context, actor):
         return end_project(**common, change_reason=reason, expected_revision_no=number(data["expected_revision_no"]),
                            ends_on=day(data["ends_on"]))
     when = day(data["effective_on"])
+    if action in PLAN_FIELDS:
+        if not readable_command(context.read_fields("pm.project", "view", row), action):
+            raise PolicyDenied("field")
+        if action == "invoice_terms":
+            return set_invoice_rate(row.pk, when, data["invoice_tax_rate"], data["plan_version"], reason, actor)
+        return set_collection_day(row.pk, when, day(data["expected_collection_on"]), data["plan_version"], reason, actor)
     if action == "roster":
         hosts = data["host_ids"]
         if not isinstance(hosts, list) or not 1 <= len(hosts) <= 5:

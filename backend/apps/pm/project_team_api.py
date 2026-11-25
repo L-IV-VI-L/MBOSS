@@ -16,6 +16,7 @@ from apps.rbac.api.business import related
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .declaration import MEMBER_WRITE, PROJECT_READ
+from .income_plan_api import ProjectIncomePlan, can_read_plan
 from .models import Client, LiveRoom, Project, ProjectMember, ProjectRoom
 
 
@@ -64,7 +65,7 @@ class ProjectDetail(ResourceAPIView):
         # 展示建档时录入的目标和条款，两者各自保留原始版本。
         target = project.monthly_targets.filter(status_code="CONFIRMED").exclude(
             original_budget_payload__has_key="calendar_rule").order_by("pk").first()
-        terms = project.terms_versions.filter(status_code="CONFIRMED").order_by("pk").first()
+        terms = project.terms_versions.filter(confirmed_at__isnull=False).order_by("revision_no", "pk").first()
         opening = {}
         if target:
             opening.update(target_month=target.period_month, target_gsv=target.target_gsv,
@@ -143,10 +144,11 @@ class ProjectDetail(ResourceAPIView):
         except PolicyDenied:
             budget_link = False
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
-            "budget_link": budget_link,
+            "budget_link": budget_link, "income_plan_link": can_read_plan(project_fields),
             "paid_fields": writable(policy, PAID_RESOURCE, project, PAID_WRITE, PAID_REQUIRED),
             "member_fields": writable(policy, "pm.member", project, MEMBER_WRITE, ("employee_id", "role_code", "valid_from")),
             "plan_fields": writable(policy, RESOURCE, project, WRITE_FIELDS, REQUIRED)})
 
 
-urlpatterns = [path("projects/<int:pk>/", ProjectDetail.as_view())]
+urlpatterns = [path("projects/<int:pk>/", ProjectDetail.as_view()),
+               path("projects/<int:pk>/income-plan/", ProjectIncomePlan.as_view())]

@@ -1,5 +1,7 @@
 # 平台前端
 
+[ProjectIncomePlan.vue](ProjectIncomePlan.vue) 在项目详情按业务日期核对、登记合同税率和该月预计回款日。
+
 [RosterAccountBinding.vue](RosterAccountBinding.vue) 从花名册行操作按登录名选择账号，核对当前关联后更换或解除。
 
 [PayrollWageSource.vue](PayrollWageSource.vue) 在工资详情按计薪段展示月标准各项、出勤折算和本段计入应发。

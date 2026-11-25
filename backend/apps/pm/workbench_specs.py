@@ -21,6 +21,8 @@ CATALOG = {
         "edit": command("变更项目资料", "name expected_revision_no effective_at change_reason"),
         "roster": command("调整项目人员", "effective_on leader_id host_ids change_reason"),
         "terms": command("变更收费条款", "effective_on base_service_fee commission_rate change_reason"),
+        "invoice_terms": command("登记合同开票税率", "effective_on invoice_tax_rate plan_version change_reason"),
+        "collection_plan": command("登记预计回款日", "effective_on expected_collection_on plan_version change_reason"),
         "end": command("结束项目", "expected_revision_no ends_on change_reason"),
     },
     "project_room": {
@@ -46,6 +48,8 @@ CATALOG = {
     "month_result": {"recalculate": command("复核并确认新版本", "change_reason")},
 }
 LABELS = {
+    "invoice_tax_rate": "合同开票税率", "expected_collection_on": "业务月预计回款日",
+    "plan_version": "收入约定基线版本",
     "source_document":"原单及行号",
     "status_code":"状态", "is_active":"启用状态", "expected_revision_no":"当前项目版本",
     "base_revision_no":"当前排班版本", "pending_change_id":"待审申请编号", "review_note":"审核说明",

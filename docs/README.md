@@ -42,6 +42,8 @@
 
 项目月预算 PM-12 的办理入口、字段与日期边界已按 C-28 落地。维护时对照月度目标版本和分解明细，同时验证财务采用的是该月最新确认版。[预算接口](api-conventions.md#项目月预算与每日分解) · [项目预算验收](plans/stability-and-next-iteration.md#pm-calendar-budget)
 
+维护 PM-14 时先核对原图的税率选项、项目条款有效期和月度财务输入版本，再用历史日期和跨月预计日期回查。[接口约定](api-conventions.md#项目收入约定) · [项目验收](plans/stability-and-next-iteration.md#pm-income-plan)
+
 ## 完成后维护什么
 
 | 发生什么变化 | 更新位置 | 记录内容 |

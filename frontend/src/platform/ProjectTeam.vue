@@ -8,15 +8,16 @@ import { display, roiPlanRoles } from './businessResources'
 import LedgerField from './LedgerField.vue'
 import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
+import ProjectIncomePlan from './ProjectIncomePlan.vue'
 import { useRouter } from 'vue-router'
 import { session } from './session'
 
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]}>()
 type Row = Record<string, any>
-type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean}
+type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean}
 const router = useRouter()
-const tab = ref(props.initialTab)
+const tab = ref<typeof props.initialTab | 'income'>(props.initialTab)
 const selectedEmployee = ref<number>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
@@ -143,6 +144,9 @@ async function save() {
         <div v-if="key!=='name'"><dt>{{ headerLabels[key] }}</dt><dd>{{ display(key,detail.project[key]) }}</dd></div>
       </template><div v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></div></dl>
       <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code) && (code!=='pm.monthly_target' || detail.budget_link)" @click="navigate(code)">{{ text }}</a-button></template></div>
+      </a-tab-pane>
+      <a-tab-pane v-if="detail.income_plan_link" key="income" tab="收入约定">
+        <ProjectIncomePlan v-if="tab==='income'" :project-id="projectId" />
       </a-tab-pane>
       <a-tab-pane key="people" tab="项目人员">
       <div class="team-heading"><h3>项目人员</h3>

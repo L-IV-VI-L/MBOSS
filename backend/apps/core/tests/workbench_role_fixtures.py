@@ -42,7 +42,7 @@ def seed_month_browser_roles(admin, catalog):
     hr["hr.wage_standard"] = "view create import confirm"
     hr["hr.social_bill"] = "view create import confirm"
     finance = {"pm.project": "view", "finance.income": "view create confirm"}
-    pm = {"pm.project": "view", "pm.monthly_target": "view create revise confirm", "hr.employee_cost": "view", "pm.labor_share": "view create",
+    pm = {"pm.project": "view invoice_terms collection_plan", "pm.monthly_target": "view create revise confirm", "hr.employee_cost": "view", "pm.labor_share": "view create",
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
     projects = {"name", "project_code"}
     roles = (
@@ -50,7 +50,8 @@ def seed_month_browser_roles(admin, catalog):
          {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "position_name", "hired_on", "left_on", "effective_on"}}),
         ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.monthly_target", "pm.labor_share", "pm.close_review", "pm.month_result"},
-         {"pm.project": projects, "hr.employee_cost": {"status_code", "revision_no"},
+         {"pm.project": projects | {"effective_on", "status_code", "plan_version", "invoice_tax_rate", "expected_collection_on"},
+          "hr.employee_cost": {"status_code", "revision_no"},
           "finance.income": {"settlement_no", "source_reference", "status_code", "recognized_income_amount",
                              "project_id", "business_period_month", "settlement_period_month", "revision_no"}}),
     )

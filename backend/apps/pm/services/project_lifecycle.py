@@ -266,8 +266,8 @@ def end_project(*, project_id, expected_revision_no, ends_on, change_reason, act
 def revise_project_terms(*, project_id, effective_on, terms_reference, base_service_fee=None,
                          cooperation_mode_code="UNRESOLVED", commission_kind_code="UNRESOLVED", settlement_rate=None,
                          commission_rate=None, commission_amount=None, commission_note=None, invoice_tax_rate=None,
-                         actor_id=None):
-    """追加一版明确的收费条款，分别保存结款率、佣金率及税率。"""
+                         actor_id=None, replace_effective_segment=False):
+    """追加收费条款。按既有期间调整单项时，保留后续确认的条款边界。"""
 
     project = _project_lock(project_id)
     _available_day(project, effective_on)
@@ -282,13 +282,19 @@ def revise_project_terms(*, project_id, effective_on, terms_reference, base_serv
     ):
         raise ValidationError("佣金值须与明确选择的类型一致。")
     active = list(_active(project.terms_versions, effective_on)[:2])
-    if len(active) > 1 or project.terms_versions.filter(status_code=CONFIRMED, valid_from__gte=effective_on).exists():
+    confirmed = project.terms_versions.filter(status_code=CONFIRMED)
+    if len(active) > 1 or (not replace_effective_segment and confirmed.filter(valid_from__gte=effective_on).exists()):
         raise ValidationError("该日期与已确认的条款起点冲突，请先核对原条款。")
+    valid_to = _exclusive_end(project)
+    if replace_effective_segment:
+        next_start = confirmed.filter(valid_from__gt=effective_on).order_by("valid_from").values_list("valid_from", flat=True).first()
+        ends = [value for value in (valid_to, active[0].valid_to if active else None, next_start) if value]
+        valid_to = min(ends) if ends else None
     if active:
         _cut_relation(active[0], effective_on, reference, actor_id)
     latest = project.terms_versions.aggregate(number=Max("revision_no"))["number"] or 0
     return project.terms_versions.create(
-        valid_from=effective_on, valid_to=_exclusive_end(project), revision_no=latest + 1,
+        valid_from=effective_on, valid_to=valid_to, revision_no=latest + 1,
         cooperation_mode_code=cooperation_mode_code, terms_reference=reference, commission_kind_code=commission_kind_code,
         base_service_fee=_amount(base_service_fee, "base_service_fee", 18, 2),
         settlement_rate=_amount(settlement_rate, "settlement_rate", 12, 8), commission_rate=commission["RATE"],

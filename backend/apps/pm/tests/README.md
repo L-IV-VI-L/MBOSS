@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_workbench_changes.py](test_workbench_changes.py) 验证收入约定在历史日期、跨月、同日更正、并发版本和受限账号下的行为。
+
 `test_project_lifecycle.py` 和 `test_workbench_changes.py` 核对有效自然日分解、尾差、确认后更正、来源采用及字段权限。
 
 - `test_schema.py` 检查隔离 MySQL 库迁移后的项目表、列、外键和约束，并验证项目接口在权限统一接入前未挂载。
