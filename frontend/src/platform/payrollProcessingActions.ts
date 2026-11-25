@@ -10,7 +10,7 @@ export const payrollProcessingLabels: Record<string,string> = {
   allocation_batch_id:'采用分摊批次', numerator:'项目实播秒数', denominator:'全月实播秒数',
   payroll_versions:'应发来源版本', social_versions:'单位社保来源版本', prior_batch_id:'被更正分摊批次编号',
   remainder_project_id:'尾差承担项目', change_reason:'更正原因', incomplete_reason:'待补原因',
-  needs_review:'来源待复核', expected_account_id:'原绑定账号编号', account_id:'登录账号编号',
+  needs_review:'来源待复核', expected_account_id:'原绑定账号编号', account_id:'登录账号',
 }
 export const payrollProcessingActions: ActionCatalog = {
   'hr.payroll_run.menu.manage': {

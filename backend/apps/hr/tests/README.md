@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[self_payroll_browser_data.py](self_payroll_browser_data.py) 提供两个同部门、显示名称相同的独立员工账号，以及两个月份的已确认与草稿工资，只用于隔离浏览器联验。
+
 工资构成回归覆盖月中调薪的分段核定额、导入标准、工资换版、出勤字段受限和薪资来源撤权。
 
 工资详情的账单来源回归覆盖分项与仅合计原单、更正确认、同月多任用、离职补差、脱敏和跨部门读取，见 `test_payroll_workbook.py`、`test_processing_workbench.py`、`test_payroll_employee_summary.py` 与 `test_payroll.py`。

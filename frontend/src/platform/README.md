@@ -1,5 +1,7 @@
 # 平台前端
 
+[RosterAccountBinding.vue](RosterAccountBinding.vue) 从花名册行操作按登录名选择账号，核对当前关联后更换或解除。
+
 [PayrollWageSource.vue](PayrollWageSource.vue) 在工资详情按计薪段展示月标准各项、出勤折算和本段计入应发。
 
 [PayrollSocialSource.vue](PayrollSocialSource.vue) 在已确认工资详情对照原账单险种、两方月合计及本笔实扣。仅登记合计的旧账单直接展示合计。

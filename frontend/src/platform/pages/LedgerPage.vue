@@ -9,6 +9,7 @@ import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../rei
 import { budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
+import RosterAccountBinding from '../RosterAccountBinding.vue'
 import RosterImport from '../RosterImport.vue'
 import RosterSocialBills from '../RosterSocialBills.vue'
 import PayrollSocialSource from '../PayrollSocialSource.vue'
@@ -262,7 +263,17 @@ function ledgerRowKey(row:Row) {
   if (isProjectIncome && endMonth.value && row.id != null) return incomeMonthOf(row) + ':' + row.id
   return row.id ?? rows.value.indexOf(row)
 }
+const accountBinding = ref<{assignment:number; employee:string; mode:'bind_account'|'unbind_account'}>()
+function bindingSaved() {
+  accountBinding.value=undefined
+  message.success('账号关联已更新')
+  refreshList()
+}
 async function selectAction(cmd:string,row:Row) {
+  if (isEmployee && (cmd==='bind_account' || cmd==='unbind_account')) {
+    accountBinding.value={assignment:row.id,employee:[row.full_name,row.employee_no].filter(Boolean).join(' · ') || objectLabel(row),mode:cmd}
+    return
+  }
   if (isProject && cmd==='detail') { openProject(row.id,'overview'); return }
   if (cmd==='start_invoice') {
     await router.push({path:'/finance/invoices', query:{settlement_feedback_id:String(row.id),
@@ -811,10 +822,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <template v-if="Object.hasOwn(record,'remaining_amount')"><dt>剩余应收</dt><dd>{{ displayedValue('remaining_amount',record.remaining_amount) }}</dd></template></dl>
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
+        <span v-else-if="isEmployee && column.key==='account_id' && record.account_login" class="ledger-cell">{{record.account_login}}</span>
         <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
   </section>
+  <RosterAccountBinding v-if="isEmployee && accountBinding" v-bind="accountBinding" @close="accountBinding=undefined" @saved="bindingSaved" />
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : '提交'" cancel-text="取消"

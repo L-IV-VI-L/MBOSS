@@ -233,10 +233,40 @@ class ProcessingWorkbenchTests(TestCase):
         self.assertEqual([Decimal(r["allocated_amount"]) for r in revised],[Decimal("436.36"),Decimal("763.64")])
         self.assertTrue(all(r["revision_no"] == 2 and not r["needs_review"] for r in revised))
 
+    def test_binding_options_current_search_pagination_and_replacement(self):
+        target = f"/api/hr/employees/{self.assignment.pk}/"
+        options = target+"bind_account/options/"
+        self.user.display_name = "同名候选"
+        self.user.save(update_fields=["display_name"])
+        users = [User.objects.create_user(f"matching-{i:02}", PASSWORD, display_name="同名候选") for i in range(21)]
+        inactive = users[-1]
+        inactive.is_active = False
+        inactive.save(update_fields=["is_active"])
+        other = create_employee("BOUND",self.other)[1]
+        self.post(f"/api/hr/employees/{other.pk}/bind_account/",{"account_id":users[0].pk})
+        self.assertEqual(self.client.get(options).json()["results"],[])
+        result = self.client.get(options,{"q":"同名候选","page_size":10,"page":2})
+        self.assertEqual(result.status_code,200)
+        self.assertIn("no-store",result.headers["Cache-Control"])
+        self.assertEqual(result.json()["count"],20)
+        self.assertEqual(len(result.json()["results"]),10)
+        self.assertEqual(set(result.json()["results"][0]),{"id","username","display_name"})
+        for user in (inactive,users[0]):
+            self.assertEqual(self.client.get(options,{"q":user.username}).json()["count"],0)
+        self.post(target+"bind_account/",{"account_id":self.user.pk})
+        current = self.client.get(target+"unbind_account/options/").json()["current"]
+        self.assertEqual(current["username"],self.user.username)
+        self.post(target+"bind_account/",{"account_id":users[1].pk,"expected_account_id":current["id"]})
+        self.post(target+"unbind_account/",{"expected_account_id":current["id"]},400)
+        self.assertEqual(self.client.get(options).json()["current"]["id"],users[1].pk)
+        self.assertEqual(self.client.get(target+"unbind_account/options/",{"q":"同名候选"}).status_code,400)
+        self.assertEqual(self.client.get(options,{"q":"x"*65}).status_code,400)
+        sign_in(self.client,self.user.username)
+        self.assertEqual(self.client.get(options,{"q":"同名候选"}).status_code,403)
+
     def test_salary_self_binding_same_department_revocation_and_no_cross_binding(self):
         a = self.payroll(self.job, self.assignment, self.social)
-        for key, dept in [("B", self.dept), ("C", self.other)]:
-            self.payroll(*create_employee(key, dept))
+        others = [self.payroll(*create_employee(key, dept)) for key, dept in (("B",self.dept),("C",self.other))]
         target = f"/api/hr/employees/{self.assignment.pk}/"
         self.post(target + "bind_account/", {"account_id":self.user.pk})
         another = Assignment.objects.exclude(pk=self.assignment.pk).first()
@@ -245,6 +275,15 @@ class ProcessingWorkbenchTests(TestCase):
         role = self.role("self-read", (rule,), protected=True)
         self.assertEqual(sign_in(self.client, self.user.username).status_code, 200)
         self.assertEqual(self.rows("/api/hr/payroll/"), [{"id":a, "net_amount":"880.00"}])
+        self.assertEqual(self.client.get(f"/api/hr/payroll/{a}/").json(),{"id":a,"net_amount":"880.00"})
+        for row_id in others:
+            self.assertEqual(self.client.get(f"/api/hr/payroll/{row_id}/").status_code,403)
+        # 另一个管理员会话解除绑定后，员工原会话下次查询即收到空列表。
+        admin_client = Client(enforce_csrf_checks=True)
+        sign_in(admin_client,self.root.username)
+        self.assertEqual(submit(admin_client,target+"unbind_account/",{"expected_account_id":self.user.pk}).status_code,204)
+        self.assertEqual(self.rows("/api/hr/payroll/"),[])
+        self.assertEqual(self.client.get(f"/api/hr/payroll/{a}/").status_code,403)
         self.assertEqual(self.client.get("/api/hr/payroll-runs/").status_code, 403)
         self.post(target + "bind_account/", {"account_id":self.root.pk}, 403)
         assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.user.pk, remove=True)

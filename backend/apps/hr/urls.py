@@ -5,6 +5,7 @@ from django.utils import timezone
 from .services.identity_demographics import read_demographics
 
 from django.core.exceptions import ValidationError
+from django.db.models import F
 from django.urls import path
 from functools import lru_cache
 from rest_framework.response import Response
@@ -35,6 +36,7 @@ from .payroll_workbook_api import available_imports, urlpatterns as workbook_url
 from .social_bill_access import can_see_social
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
+from .account_binding_api import AccountBindingOptions
 from .services.employment import AssignmentDetails, hire_employee
 from .services.positions import create_position
 from .workbench_actions import CatalogCommand, DepartmentCommand, EmployeeCommand, SupplementCommand, catalog_available, employee_available, roster_rows
@@ -122,12 +124,21 @@ class Employees(BusinessListView):
         state = self.request.query_params.get("employment_state", "current")
         if state != "current":
             self.policy.require_query_fields(self.resource_code, "view", ("left_on",))
-        return filter_roster(roster_rows(state), self.request.query_params, state, self.policy)
+        rows = filter_roster(roster_rows(state), self.request.query_params, state, self.policy)
+        if self.request.user.is_superuser and not self.request.user.must_change_password:
+            rows = rows.annotate(binding_login=F("employment__employee__account__username"))
+        return rows
 
     def present(self, row):
         values = super().present(row)
         commands = command_projection(self.policy, self.resource_code, row, EMPLOYEE_ACTIONS,
                                       available=lambda action: employee_available(self.policy, self.resource_code, row, action))
+        # 已获准办理身份映射的管理员可直接核对登录名。未绑定行不显示解除按钮。
+        if "unbind_account" in commands["actions"] and values.get("account_id") is None:
+            commands["actions"].remove("unbind_account")
+            commands["action_fields"].pop("unbind_account", None)
+        if type(values.get("account_id")) is int and {"bind_account", "unbind_account"}.intersection(commands["actions"]):
+            values["account_login"] = row.binding_login
         if commands["actions"]:
             values.update(commands)
         return values
@@ -205,6 +216,8 @@ urlpatterns = [
     path("employees/", Employees.as_view()), path("employees/filter-options/", RosterFilterOptions.as_view()),
     path("employees/filter-options/<str:kind>/", RosterCatalogOptions.as_view()),
     path("employees/<int:pk>/", EmployeeDetail.as_view()),
+    path("employees/<int:pk>/bind_account/options/", AccountBindingOptions.as_view(action_map={"get":"bind_account"})),
+    path("employees/<int:pk>/unbind_account/options/", AccountBindingOptions.as_view(action_map={"get":"unbind_account"})),
     path("employees/<int:pk>/projects/", RosterProjects.as_view()),
     path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),

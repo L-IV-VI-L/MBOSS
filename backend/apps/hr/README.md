@@ -1,5 +1,7 @@
 # 人力资源
 
+[account_binding_api.py](account_binding_api.py) 为当前任用读取可绑定账号及原关联。写入由既有行命令调用账号绑定服务，本人工资使用稳定员工的身份映射。
+
 [payroll_wage_source.py](payroll_wage_source.py) 在确认实发详情复核各段采用的工资标准及核算时保存的出勤折算值。
 
 [social_bill_access.py](social_bill_access.py) 在花名册与工资详情复核社保账单归属及读取权限。工资详情按已确认工资保存的账单版本查回原始金额。
