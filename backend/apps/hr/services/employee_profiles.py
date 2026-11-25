@@ -11,6 +11,8 @@ import unicodedata
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
+from .identity_demographics import parse_resident_id
 
 from apps.hr.models import EmployeePrivate
 from apps.hr.services.employment import _lock_employee, _record_id
@@ -60,6 +62,8 @@ def _identity(identity_type, identity_number):
     number = unicodedata.normalize("NFKC", _text(identity_number, "identity_number", 128, required=True)).upper()
     if re.fullmatch(r"[A-Z0-9_]{1,32}", code) is None or re.fullmatch(r"[A-Z0-9][A-Z0-9-]{0,127}", number) is None:
         raise ValidationError("请核对证件类型编码和证件号码格式。")
+    if code == "CN_ID" and parse_resident_id(number, timezone.localdate()) is None:
+        raise ValidationError({"identity_number": "请核对居民身份证的 18 位号码、出生日期及末位校验码。"})
     # 独立查重密钥保持稳定，使同一证件在存储密钥轮换后仍能查重。
     digest = hmac.new(_lookup_key(), ("employee-identity:" + code + ":" + number).encode("ascii"), sha256).hexdigest()
     return code, number, digest

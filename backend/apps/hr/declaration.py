@@ -52,7 +52,7 @@ PAYROLL = replace(_payroll, fields=tuple(
 def roster_resource(resource):
     """受限资料的明文和写入仅向受保护角色开放，明文读取经平台审计。"""
     return replace(resource, fields=tuple(
-        replace(field, is_sensitive=True) if field.key in PRIVATE_PROFILE else field
+        replace(field, is_sensitive=True) if field.key in (*PRIVATE_PROFILE, "age", "sex") else field
         for field in resource.fields
     ))
 
@@ -73,9 +73,9 @@ MODULE = ModuleSpec("hr", "人力资源", (
         "probation_months":"试用期（月）", "probation_ends_on":"预计试用结束日", "regularized_on":"实际转正日",
         "leave_reason":"离职原因", "mobile":"手机号码", "home_address":"家庭住址",
         "emergency_contact_name":"紧急联系人", "emergency_contact_phone":"紧急联系电话",
-        "identity_type_code":"证件类型", "identity_number":"证件号码",
+        "identity_type_code":"证件类型", "identity_number":"证件号码", "age":"年龄（周岁）", "sex":"性别",
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
-        extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no", *PRIVATE_PROFILE))),
+        extra_actions=commands(EMPLOYEE_ACTIONS), masked=("full_name", "employee_no", *PRIVATE_PROFILE, "age", "sex"))),
     ATTENDANCE, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE,
     RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

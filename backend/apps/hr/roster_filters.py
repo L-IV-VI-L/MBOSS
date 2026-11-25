@@ -3,22 +3,26 @@ from datetime import date
 import re
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework.response import Response
 
 from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.services.authorization_audit import record_read
 from apps.org.models import Department
 from apps.pm.models import Project
 from .roster_projects import visible_members, require_project_fields
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
 from apps.rbac.services.policy import PolicyDenied
-from .models import Position
+from .models import EmployeePrivate, Position
+from .services.identity_demographics import read_demographics
+from .workbench_actions import roster_rows
 from .services.roster_search import dated_project_membership
 
 RESOURCE = "hr.employee"
-QUERY_KEYS = ("search", "department_id", "position_id", "project_id", "grade_min", "grade_max", "hired_from", "hired_to")
+QUERY_KEYS = ("search", "department_id", "position_id", "project_id", "grade_min", "grade_max", "hired_from", "hired_to",
+              "age_min", "age_max", "sex")
 CATALOGS = {"department_id": ("hr.department", Department), "position_id": ("hr.position", Position),
             "project_id": ("pm.project", Project)}
 
@@ -55,6 +59,7 @@ class RosterFilterOptions(ResourceAPIView):
         policy = self.policy
         result = {"search": bool(search_fields(policy)), "grade": readable(policy, RESOURCE, "position_grade_level"),
                   "hired": readable(policy, RESOURCE, "hired_on"), "left": readable(policy, RESOURCE, "left_on")}
+        result.update(age=readable(policy, RESOURCE, "age"), sex=readable(policy, RESOURCE, "sex"))
         for key in CATALOGS:
             try:
                 require_catalog_filter(policy, key)
@@ -99,6 +104,44 @@ def business_date(text):
     raise ValidationError("入职日期格式应为 YYYY-MM-DD。")
 
 
+def filter_demographics(rows, params, policy):
+    """先取两个任用均获准且满足其余条件的员工，再分批读取加密证件，不保存出生日期。"""
+    minimum = params.get("age_min")
+    maximum = params.get("age_max")
+    sex = params.get("sex")
+    if minimum is None and maximum is None and sex is None:
+        return rows
+    if minimum is not None or maximum is not None:
+        policy.require_query_fields(RESOURCE, "view", ("age",))
+        minimum = integer(minimum) if minimum is not None else 0
+        maximum = integer(maximum) if maximum is not None else 9999
+        if not 0 <= minimum <= maximum <= 9999:
+            raise ValidationError("年龄区间须为非负周岁，起点不能超过终点。")
+    if sex is not None:
+        policy.require_query_fields(RESOURCE, "view", ("sex",))
+        if sex not in ("M", "F"):
+            raise ValidationError("请选择可查询的性别。")
+
+    scope = policy.scope(RESOURCE, "view")
+    eligible = scope.filter(rows).order_by().values("employment__employee_id")
+    latest = scope.filter(roster_rows("current") | roster_rows("left")).filter(
+        employment_id=F("employment__employee__latest_employment_id")
+    ).order_by().values("employment__employee_id")
+    records = EmployeePrivate.objects.filter(employee_id__in=eligible, identity_type_code="CN_ID").filter(employee_id__in=latest)
+    records = records.only("employee_id", "identity_type_code", "identity_ciphertext", "encryption_key_version")
+    record_read(actor=policy.current_user(), resource=RESOURCE, action="roster.demographics.filter")
+    matched = []
+    today = timezone.localdate()
+    for private in records.iterator(chunk_size=256):
+        derived = read_demographics(private, today)
+        if derived is None or (sex is not None and derived["sex"] != sex):
+            continue
+        if minimum is not None and not minimum <= derived["age"] <= maximum:
+            continue
+        matched.append(private.employee_id)
+    return rows.filter(employment__employee_id__in=matched)
+
+
 def filter_roster(rows, params, state, policy):
     """在分页前取各条件交集，离职记录使用最后在职日匹配项目。"""
     term = params.get("search", "").strip()
@@ -138,4 +181,4 @@ def filter_roster(rows, params, state, policy):
         day = OuterRef("employment__left_on") if state == "left" else timezone.localdate()
         members = dated_project_membership(selected.pk, day, employee_key="employment__employee_id")
         rows = rows.filter(Exists(visible_members(policy, members)))
-    return rows
+    return filter_demographics(rows, params, policy)

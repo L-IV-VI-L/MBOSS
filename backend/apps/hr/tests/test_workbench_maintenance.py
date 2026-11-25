@@ -79,6 +79,82 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertNotIn("identity_type_code", limited)
         self.assertEqual(self.command("employees", row.pk, "edit", {"mobile":"90000000003"}), 403)
 
+    @override_settings(MBOSS_PAYROLL_ACTIVE_KEY="test", MBOSS_PAYROLL_KEYS={"test":b64encode(b"x"*32).decode()},
+                       MBOSS_HR_IDENTITY_LOOKUP_KEY=b64encode(b"y"*32).decode())
+    def test_resident_id_derivations_queries_and_private_fields(self):
+        """只用合成身份证验证入库校验、按周岁与性别取交集，以及旧数据空值。"""
+        from unittest.mock import patch
+        from apps.hr.services.identity_demographics import parse_resident_id
+        from apps.infra.models import AuditLog
+        from datetime import date
+        number = "990000200003010024"
+        self.assertEqual(parse_resident_id(number,date(2026,2,28)), {"age":25,"sex":"F"})
+        self.assertEqual(parse_resident_id(number,date(2026,3,1)), {"age":26,"sex":"F"})
+        url = "/api/hr/employees/"
+        today = timezone.localdate()
+        data = {"full_name":"身份证筛选样例","department_id":self.dept.pk,"position_id":self.pos.pk,
+                "hired_on":today.isoformat(),"employment_type_code":"REGULAR","identity_type_code":"CN_ID"}
+        self.assertEqual(submit(self.client, url, {**data,"identity_number":number[:-1]+"0"}).status_code,400)
+        self.assertFalse(Employment.objects.exists())
+        self.assertEqual(submit(self.client, url, {**data,"identity_number":number}).status_code,204)
+        known = Assignment.objects.get()
+        self.assertEqual(submit(self.client, url, {k:v for k,v in data.items() if k!="identity_type_code"}).status_code,204)
+        unknown = Assignment.objects.exclude(pk=known.pk).get()
+        age = parse_resident_id(number,today)["age"]
+        q = {"age_min":str(age),"age_max":str(age),"sex":"F","page_size":"1"}
+        result = self.client.get(url,q)
+        self.assertEqual(result.status_code,200,result.content)
+        self.assertEqual(result.json()["count"],1)
+        self.assertEqual(result.json()["results"][0]["id"],known.pk)
+        for query in ({"sex":"M"},{"age_max":str(age-1)},{"age_min":str(age+1)}):
+            self.assertEqual(self.client.get(url,query).json()["count"],0)
+        for query in ({"sex":"?"},{"age_min":"-1"},{"age_min":30,"age_max":20}):
+            self.assertEqual(self.client.get(url,query).status_code,400)
+        detail = self.client.get(f"{url}{known.pk}/").json()
+        self.assertEqual((detail["age"],detail["sex"]), (age,"F"))
+        self.assertNotIn(number,str(detail))
+        self.assertNotIn("age",result.json()["results"][0])
+        self.assertIsNone(self.client.get(f"{url}{unknown.pk}/").json().get("age"))
+        self.assertTrue(AuditLog.objects.filter(resource_code="hr.employee",detail__operation="roster.demographics.filter").exists())
+        # 查询年龄不会解密不符合前置查询条件的员工证件。
+        with patch("apps.hr.roster_filters.read_demographics", side_effect=AssertionError):
+            self.assertEqual(self.client.get(url,{"age_min":0,"search":"无此员工"}).json()["count"],0)
+
+    @override_settings(MBOSS_PAYROLL_ACTIVE_KEY="test", MBOSS_PAYROLL_KEYS={"test":b64encode(b"x"*32).decode()},
+                       MBOSS_HR_IDENTITY_LOOKUP_KEY=b64encode(b"y"*32).decode())
+    def test_age_only_reader_loses_access_after_rehire_into_another_department(self):
+        """原部门拥有年龄明文权，返聘后仍不能从历史记录反推新部门维护的证件。"""
+        from apps.hr.services.employee_profiles import update_employee_profile
+        today = timezone.localdate()
+        job = hire_employee(full_name="跨部门身份证样例", hired_on=today-timedelta(days=10),
+                            assignment=AssignmentDetails(self.dept.pk,position_id=self.pos.pk,employment_type_code="REGULAR"))
+        old = job.assignments.get()
+        update_employee_profile(employee_id=job.employee_id, identity_type_code="CN_ID",identity_number="990000200003010024")
+        reader = User.objects.create_user("roster_age_reader",PASSWORD,must_change_password=False)
+        catalog = get_catalog()
+        role = create_role(actor=self.actor,catalog=catalog,code="roster_age",name="单部门年龄读取")
+        grants = (GrantRule("hr.employee.action.view","CUSTOM",(self.dept.pk,),tuple(
+            FieldRule(f"hr.employee.field.{key}","PLAIN") for key in ("left_on","age")
+        )),)
+        replace_authorizations(actor=self.actor,catalog=catalog,role_id=role.pk,grants=grants)
+        assign_role(actor=self.actor,catalog=catalog,role_id=role.pk,user_id=reader.pk)
+        limited = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(limited,username=reader.username).status_code,200)
+        url = "/api/hr/employees/"
+        self.assertEqual(limited.get(url,{"age_min":0}).json()["count"],1)
+        self.assertEqual(limited.get(url,{"sex":"F"}).status_code,403)
+        attrs = limited.get(f"{url}{old.pk}/").json()
+        self.assertIsInstance(attrs["age"],int)
+        self.assertNotIn("sex",attrs)
+        other = Department.objects.create(code="NEWDEPT",name="返聘部门")
+        position = Position.objects.create(department=other,code="REHIREPOS",name="返聘岗")
+        self.assertEqual(self.command("employees",old.pk,"leave",{"left_on":(today-timedelta(days=2)).isoformat()}),204)
+        self.assertEqual(self.command("employees",old.pk,"rehire",{"hired_on":today.isoformat(),"department_id":other.pk,
+            "position_id":position.pk,"employment_type_code":"REGULAR"}),204)
+        self.assertEqual(limited.get(url,{"employment_state":"left"}).json()["count"],1)
+        self.assertEqual(limited.get(url,{"employment_state":"left","age_min":0}).json()["count"],0)
+        self.assertNotIn("age",limited.get(f"{url}{old.pk}/").json())
+
     def test_roster_filters_use_the_selected_employment_and_reject_invalid_ranges(self):
         """同一员工再入职后，旧工号和旧岗级只命中离职任用。"""
         today = timezone.localdate()
@@ -158,13 +234,20 @@ class WorkbenchMaintenanceTests(TestCase):
         options = self.client.get(path+"filter-options/").json()
         self.assertTrue(options["search"])
         self.assertFalse(options["grade"])
+        self.assertFalse(options["age"])
+        self.assertFalse(options["sex"])
+        self.assertEqual(self.client.get(path, {"age_min":18}).status_code,403)
+        self.assertEqual(self.client.get(path, {"sex":"F"}).status_code,403)
         self.assertNotIn("project_id", options)
         self.assertEqual(self.client.get(path+"filter-options/project_id/").status_code, 403)
         self.assertEqual(self.client.get(path, {"search":job.employee_no}).json()["count"], 0)
         for query in ({"grade_min":"0"}, {"department_id":self.dept.pk}, {"project_id":1}):
             self.assertEqual(self.client.get(path, query).status_code, 403)
         detail = path + str(job.assignments.get().pk) + "/"
-        self.assertNotIn("projects_for_assignment", self.client.get(detail).json())
+        restricted = self.client.get(detail).json()
+        self.assertNotIn("age", restricted)
+        self.assertNotIn("sex", restricted)
+        self.assertNotIn("projects_for_assignment", restricted)
         self.assertEqual(self.client.get(detail+"projects/").status_code, 403)
 
     def test_catalog_mutations_keep_used_records_and_reject_cycles(self):

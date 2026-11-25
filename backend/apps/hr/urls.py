@@ -1,6 +1,8 @@
 """当前任职花名册和组织表单。所有入口使用正式 Session 和 RBAC 投影。"""
 
 from datetime import date
+from django.utils import timezone
+from .services.identity_demographics import read_demographics
 
 from django.core.exceptions import ValidationError
 from django.urls import path
@@ -106,6 +108,7 @@ class Employees(BusinessListView):
     }
 
     def queryset(self):
+        validate_query(self.request, self.pagination_class.allowed_query_params)
         state = self.request.query_params.get("employment_state", "current")
         if state != "current":
             self.policy.require_query_fields(self.resource_code, "view", ("left_on",))
@@ -162,6 +165,20 @@ class EmployeeDetail(ResourceAPIView):
                 loaders[field] = lambda record, key=field: contacts(job.employee_id)[key]
             values["identity_type_code"] = True
             loaders["identity_type_code"] = lambda record: getattr(getattr(job.employee, "private_record", None), "identity_type_code", None)
+        # 返聘后查看旧工号须同时有权读取最新任用中的派生字段。
+        latest = row
+        if job.employee.latest_employment_id != job.pk:
+            latest = self.policy.scope(self.resource_code, "view").filter(roster_rows("current") | roster_rows("left")).filter(
+                employment_id=job.employee.latest_employment_id).first()
+        if latest is not None:
+            current_fields = self.policy.read_fields(self.resource_code, "view", latest)
+            @lru_cache(maxsize=1)
+            def demographics():
+                return read_demographics(getattr(job.employee, "private_record", None), timezone.localdate()) or {}
+            for key in ("age", "sex"):
+                if latest is row or current_fields.get(key) == "PLAIN":
+                    values[key] = True
+                    loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
         if can_read_projects(self.policy, row):
             result["projects_for_assignment"] = row.pk

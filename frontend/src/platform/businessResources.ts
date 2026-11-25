@@ -92,6 +92,7 @@ export const labels: Record<string,string> = {
 export const options: Record<string, Record<string,string>> = {
   opening_status:{ONGOING:'存续',ENDED:'结束'},
   identity_type_code:{CN_ID:'居民身份证',PASSPORT:'护照',OTHER:'其他证件'},
+  sex:{M:'男',F:'女'},
   unit_code:{DAY:'天',HOUR:'小时',SESSION:'场次'},
   payout_mode:{METRIC_ONLY:'仅核对 ROI，计薪贡献 0 元'},
   aging_bucket:{CURRENT:'未逾期',DAYS_01_30:'逾期 1～30 天',DAYS_31_60:'逾期 31～60 天',DAYS_61_90:'逾期 61～90 天',DAYS_91_PLUS:'逾期 91 天及以上',SETTLED:'已结清'},

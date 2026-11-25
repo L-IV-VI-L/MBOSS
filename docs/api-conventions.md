@@ -14,6 +14,9 @@
 - `GET /api/hr/employees/filter-options/` 返回当前账号可用条件。`GET /api/hr/employees/filter-options/{department_id、position_id 或 project_id}/` 分页读取授权目录。隐藏字段不可用来匹配或推断记录数。
 - 员工详情返回 `projects_for_assignment` 时，可用该任职编号请求 `GET /api/hr/employees/{任职编号}/projects/`。统一分页，结果包括项目编号和名称、授权可见的直播间名、角色、本次任用内的实际适用起止日。项目结束和离职当天计入，成员关系的失效日不计入。
 
+- 有派生字段查询权时，花名册可按 `age_min`、`age_max`（非负整数周岁，含两端）及 `sex`（`M` 或 `F`）筛选。条件与其他筛选取交集，再计算总数。详情可返回 `age`、`sex`，缺少可校验的居民身份证时为 null。字段不授权时按权限策略省略或脱敏。
+- 登记或更换 `CN_ID` 时检查 18 位结构、实际出生日期及末位校验码，错误返回 400 并回滚登记。护照及其他证件沿用各自登记入口。
+
 ## 响应与兼容性
 
 项目建档 `POST /api/pm/projects/` 使用同一次提交保存主档、名单、条款和本月目标。新请求必填 `leader_id` 和 1–5 个 `host_ids`，已有项目可继续读取。允许填写 `ends_on`、`opening_status`（ONGOING / ENDED）、`assessment_note`。佣金在 `commission_rate`、`commission_amount`、`commission_note` 中选择一项。成功返回 204，有读取权时返回 Location，重复提交沿用同一 Idempotency-Key。
