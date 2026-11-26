@@ -237,9 +237,10 @@ class PMDetail(ResourceAPIView):
         view.policy = self.policy
         query = view.queryset()
         frozen = {}
-        if self.resource_code == "pm.month_result":
-            # 归属由该版本当时的项目部门决定；历史版本详情沿用相同的行级与字段授权。
-            query = MonthResult.objects.filter(status_code=ConfirmationStatus.CONFIRMED).select_related("project_version")
+        if self.resource_code in ("pm.month_result", "pm.month_metric"):
+            # 列表只显示最新确认版。由历史记录打开原版时，按该版项目归属重新检查行和字段。
+            model = MonthResult if self.resource_code == "pm.month_result" else MonthlyMetric
+            query = model.objects.filter(status_code=ConfirmationStatus.CONFIRMED).select_related("project_version")
         row = related(self.policy, self.resource_code, query, pk=pk)
         if isinstance(row, MonthResult):
             from .declaration import RESULT_MONEY

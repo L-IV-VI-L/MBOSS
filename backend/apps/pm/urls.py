@@ -26,7 +26,7 @@ from .labor_api import urlpatterns as labor_urls
 from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
 from .services.operating_rollups import stale_rollup_session_ids
 from .month_metric_filters import MetricPagination, filter_metrics, metric_filters
-from .services.operations import record_project_member
+from .services.operations import monthly_refund_rate, record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
 from .shift_candidates import ShiftHostOptions, planned_people
@@ -274,7 +274,12 @@ class MonthlyMetrics(PMList):
             row.requires_source_review = bool(row.no_live_invalidated_at or row.live_fact_invalidated_at or stale.get(row.pk))
             if row.requires_source_review:
                 # 发布失效的直播汇总时保留独立确认的 GSV，依赖实播的数据等待重算。
-                row.total_gmv = row.total_ad_spend = row.live_duration_seconds = row.implied_refund_rate = None
+                row.total_gmv = row.total_ad_spend = row.live_duration_seconds = None
+            # 列表和详情共用本页准备逻辑。不能用推算率和一项明文金额还原被隐藏的另一项。
+            fields = self.policy.read_fields(self.resource_code, "view", row)
+            row.implied_refund_rate = None
+            if all(fields[key] == GrantField.ReadState.PLAIN for key in ("total_gmv", "final_gsv")):
+                row.implied_refund_rate = monthly_refund_rate(row.total_gmv, row.final_gsv, row.gsv_confirmation_note)
 
 
 class MonthResults(PMList):

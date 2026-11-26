@@ -110,7 +110,7 @@ export const labels: Record<string,string> = {
   period_month:'所属月份', employee_name:'员工姓名', department_name:'部门名称', batch_code:'工资批次', batch_revision:'批次版本',
   net_amount:'实发金额', currency_code:'币种', confirmed_at:'确认时间（北京时间）', captured_at:'采集时间（北京时间）',
   gmv:'GMV（元）', ad_spend:'广告消耗（元）', gsv:'GSV（元）', total_gmv:'总 GMV（元）', total_ad_spend:'总广告消耗（元）',
-  final_gsv:'最终 GSV（元）', implied_refund_rate:'推算退款率', live_duration_seconds:'直播时长（秒）',
+  final_gsv:'最终 GSV（元）', implied_refund_rate:'月度退款率（推算）', live_duration_seconds:'直播时长（秒）',
   requires_source_review:'来源复核', result_basis_code:'月结口径', income_basis_code:'收入口径', selected_income_amount:'采用收入（元）', business_cost:'主营业务成本（元）',
   labor_cost:'人工成本（元）', management_cost:'管理费用（元）', sales_expense:'销售费用（元）', total_cost:'总成本（元）', profit_amount:'利润（元）',
 }
@@ -149,7 +149,14 @@ export const relations: Record<string,string> = {
   project_room_id:'/pm/project-rooms',receipt_id:'/finance/receipts',
 }
 export const healthColors: Record<string,string> = { GREEN:'绿灯 · 正常', YELLOW:'黄灯 · 数据异常', RED:'红灯 · 严重异常或亏损' }
+const monthlyRate = new Intl.NumberFormat('zh-CN', { style:'percent', maximumFractionDigits:6 })
 export function display(key: string, value: unknown) {
+  if (key === 'implied_refund_rate') {
+    if (value === '***') return value
+    // 传输使用八位小数比例，显示时移为百分数，零退款与缺少依据分别展示。
+    return typeof value === 'string' && /^(?:0(?:\.\d{1,8})?|1(?:\.0{1,8})?)$/.test(value)
+      ? monthlyRate.format(Number(value)) : '不可计算'
+  }
   if (key==='role_code' && typeof value==='string') return memberRoleNames[value] ?? value
   if (key==='health_code' && value===null) return '尚未标记'
   if ((key==='health_code' || key==='proposed_health_code') && typeof value==='string' && healthColors[value]) return healthColors[value]

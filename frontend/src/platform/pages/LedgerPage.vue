@@ -1085,6 +1085,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <p v-if="isMonthMetric && typeof detail.implied_refund_rate === 'string' && detail.implied_refund_rate !== '***'">
+        月度退款率按本版「（GMV − 最终 GSV）÷ GMV」计算。
+      </p>
+      <p v-else-if="isMonthMetric && detail.implied_refund_rate === null && typeof detail.total_gmv === 'string' && /^0(?:\.0+)?$/.test(detail.total_gmv)">
+        本版 GMV 为 0，无法作为退款率的分母。
+      </p>
       <section v-if="isLiveInterval && detail.cumulative">
         <h3>累计读数依据</h3>
         <p>{{detail.cumulative.series}} · 累计起点 {{formatDateTime(detail.cumulative.since)}}</p>
@@ -1109,8 +1115,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             </template>
             <a-button v-else-if="resource.menu==='pm.month_result.menu.manage' && column.key==='open_source' && Number.isSafeInteger(record.open_source) && detail && Number.isSafeInteger(detail.id)" type="link"
               @click="showDetail(detail,record.open_source)">打开原始依据</a-button>
-            <a-button v-else-if="resource.menu==='pm.month_result.menu.manage' && section.title==='历次确认版本' && column.key==='revision_no' && Number.isSafeInteger(record.id)" type="link"
-              :aria-label="'查看月结版本 '+record.revision_no" @click="showDetail(record)">查看版本 {{record.revision_no}}</a-button>
+            <a-button v-else-if="(isMonthMetric || resource.menu==='pm.month_result.menu.manage') && section.title==='历次确认版本' && column.key==='revision_no' && Number.isSafeInteger(record.id)" type="link"
+              :aria-label="(isMonthMetric ? '查看月报版本 ' : '查看月结版本 ')+record.revision_no" @click="showDetail(record)">查看版本 {{record.revision_no}}</a-button>
             <details v-else-if="column.key==='snapshot' && record.snapshot"><summary>查看当时单据</summary>
               <dl class="record-fields"><template v-for="(value,key) in record.snapshot" :key="key">
                 <dt v-if="key!=='lines'">{{ detailLabel(String(key)) }}</dt><dd v-if="key!=='lines'">{{ detailValue(String(key),value) }}</dd>

@@ -17,6 +17,7 @@ from apps.pm.services.operations import (
     confirm_live_session,
     confirm_monthly_metric,
     discard_live_session_revision,
+    monthly_refund_rate,
     record_live_participant,
     record_live_session,
     record_monthly_metric,
@@ -247,6 +248,33 @@ class ProjectOperationsTests(TestCase):
             confirm_live_participant(participants[1].pk)
         recorded = confirm_live_participant(participants[1].pk, performance_share="0.3")
         self.assertEqual(recorded.performance_share, Decimal("0.3"))
+
+    def test_monthly_rate_reads_the_confirmed_pair_and_preserves_legacy_retries(self):
+        for gmv, gsv, expected in (("100", "80", "0.20000000"), ("100", "0", "1.00000000"),
+                                   ("100", "100", "0.00000000"), ("3", "2", "0.33333333"),
+                                   ("200000000", "199999999", "0.00000001"),
+                                   ("1000000000000120.000001", "599999995000072.000000", "0.40000000")):
+            with self.subTest(gmv=gmv, gsv=gsv):
+                self.assertEqual(monthly_refund_rate(Decimal(gmv), Decimal(gsv), "月账单"), Decimal(expected))
+        for gmv, gsv, note in ((0, 0, "依据"), (None, 0, "依据"), (1, None, "依据"),
+                               (1, 2, "依据"), (1, -1, "依据"), (10, 2, " ")):
+            self.assertIsNone(monthly_refund_rate(gmv, gsv, note))
+        inputs = dict(project_id=self.project.pk, project_version_id=self.project_version.pk,
+                      period_month=self.month, source_system_code="MANUAL", source_record_key="statement-nov",
+                      source_version_key="1", source_line_key="ROOT", live_duration_seconds=0,
+                      total_gmv="100", final_gsv="80", gsv_confirmation_note="11 月品牌对账单", input_manifest={})
+        first = confirm_monthly_metric(record_monthly_metric(**inputs).pk)
+        self.assertEqual(first.implied_refund_rate, Decimal("0.2"))
+        type(first).objects.filter(pk=first.pk).update(implied_refund_rate=None)
+        self.assertEqual(record_monthly_metric(**inputs).pk, first.pk)
+        first.refresh_from_db()
+        self.assertIsNone(first.implied_refund_rate)
+        with self.assertRaises(ValidationError):
+            record_monthly_metric(**(inputs | {"final_gsv": "81"}))
+        with self.assertRaises(ValidationError):
+            record_monthly_metric(**(inputs | {"source_version_key": "2", "implied_refund_rate": "0.40"}))
+        revised = confirm_monthly_metric(record_monthly_metric(**(inputs | {"source_version_key": "2", "final_gsv": "60"})).pk)
+        self.assertEqual((revised.supersedes_id, revised.implied_refund_rate), (first.pk, Decimal("0.4")))
 
     def test_monthly_metric_preserves_missing_and_zero_and_rejects_stale_branch(self):
         data = {

@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_monthly_refund_query.py](test_monthly_refund_query.py) 用真实岗位账号查询项目月报，核对可见确认版本、零分母、失效来源和比例字段的授权。
+
 [test_violation_workbench.py](test_violation_workbench.py) 回查次数、人工等级、实际处理及来源授权；场控跨班范围另在经营权限用例回归。
 
 [test_live_workbench.py](test_live_workbench.py) 另验累计区间的两端原数、重试、回跳、字段裁剪及更正版本。

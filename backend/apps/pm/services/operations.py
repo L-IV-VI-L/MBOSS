@@ -2,7 +2,7 @@
 
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from hashlib import sha256
 import json
 
@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.db.models.deletion import ProtectedError
 from django.utils import timezone
+from kit import money
 
 from apps.hr.models import Employee
 from apps.pm.models import (
@@ -580,6 +581,19 @@ def _current_metric(query):
     return query.filter(status_code=ConfirmationStatus.CONFIRMED).order_by("-revision_no").first()
 
 
+def monthly_refund_rate(gmv, gsv, confirmation_note):
+    """同一版月报的确认退后销售额与支付成交额反算比例。缺依据或金额不可比时留空。"""
+    if gmv is None or gsv is None or not isinstance(confirmation_note, str) or not confirmation_note.strip():
+        return None
+    if gmv <= 0 or not 0 <= gsv <= gmv:
+        return None
+    # 两个 DECIMAL(22,6) 值相除可能极接近第九位的舍入边界，先保留足够精度再舍入一次。
+    with localcontext() as ctx:
+        ctx.prec = 48
+        rate = money.div(money.sub(gmv, gsv), gmv, quantize=False)
+        return Decimal(money.fmt(rate, 8))
+
+
 @transaction.atomic
 def record_monthly_metric(
     *, project_id, project_version_id, period_month, source_system_code, source_record_key,
@@ -587,7 +601,7 @@ def record_monthly_metric(
     total_ad_spend=None, final_gsv=None, implied_refund_rate=None, source_reference=None,
     gsv_confirmation_note=None, actor_id=None,
 ):
-    """保存有来源的品牌月度指标草稿，不在保存时推算缺失的经营数值。"""
+    """按同版 GMV 与有依据的最终 GSV 推算退款率，保留缺失金额和来源版本。"""
     if type(period_month) is not date or period_month.day != 1:
         raise ValidationError({"period_month": "业务月份须以当月第一天表示。"})
     if type(live_duration_seconds) is not int or not 0 <= live_duration_seconds <= 2147483647:
@@ -623,12 +637,21 @@ def record_monthly_metric(
         "input_manifest_digest": digest,
         "gsv_confirmation_note": gsv_confirmation_note,
     }
+    derived_rate = monthly_refund_rate(facts["total_gmv"], facts["final_gsv"], gsv_confirmation_note)
+    supplied_rate = facts["implied_refund_rate"]
+    if supplied_rate is None:
+        facts["implied_refund_rate"] = derived_rate
     revisions = MonthlyMetric.objects.filter(project=project, period_month=period_month)
     previous_submission = revisions.filter(**source).first()
     if previous_submission is not None:
+        # 旧版未自动写入推算率。相同来源重送仍返回原单，不修改历史快照。
+        if supplied_rate is None and previous_submission.implied_refund_rate is None:
+            facts["implied_refund_rate"] = None
         if all(getattr(previous_submission, name) == value for name, value in facts.items()):
             return previous_submission
         raise ValidationError({"source_version_key": "相同来源版本的月度指标内容发生冲突。"})
+    if supplied_rate is not None and derived_rate is not None and supplied_rate != derived_rate:
+        raise ValidationError({"implied_refund_rate": "退款率与本版 GMV、最终 GSV 的计算结果不一致。"})
     if version.superseded_for_attribution:
         raise ValidationError({"project_version_id": "该归属已由转部门提报更正，请选择当前有效的项目版本。"})
     latest = revisions.order_by("-revision_no").first()

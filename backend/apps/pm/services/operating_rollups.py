@@ -18,7 +18,7 @@ from apps.pm.services.live_fact_versions import with_current_live_sessions
 from apps.pm.services.metrics import _digest, with_current_session_metric
 from apps.pm.services.operating_analysis import _intervals
 from apps.pm.services.operations import (
-    _current_metric, _decimal, _project_lock, _required_text, record_monthly_metric,
+    _current_metric, _decimal, _project_lock, _required_text, monthly_refund_rate, record_monthly_metric,
 )
 from kit.money import sum_money
 
@@ -26,6 +26,7 @@ from kit.money import sum_money
 SOURCE_SYSTEM = "PM_ROLLUP"
 LEGACY_ROLLUP_METHOD = "CONFIRMED_BUSINESS_DAY_ROOM_SUM_V1"
 ROLLUP_METHOD = "CONFIRMED_BUSINESS_DAY_ROOM_SUM_V2"
+REFUND_RATE_METHOD = "GMV_MINUS_FINAL_GSV_OVER_GMV_V1"
 CONFIRMED = ConfirmationStatus.CONFIRMED
 
 
@@ -290,6 +291,7 @@ def record_operating_rollup(*, project_id, project_version_id, period_month, rol
     manifest = {
         "origin": SOURCE_SYSTEM, "method": ROLLUP_METHOD, "request": arguments, "rollup": rollup,
         "current_monthly_metric_id": current.pk if current else None, "gsv_basis": gsv,
+        "refund_rate_method": REFUND_RATE_METHOD,
     }
     return record_monthly_metric(
         project_id=project_id, project_version_id=project_version_id, period_month=period_month,
@@ -322,8 +324,14 @@ def verify_monthly_operating_rollup(project, metric, current):
     )
     expected = (rollup["live_duration_seconds"], rollup["total_gmv"], rollup["total_ad_spend"],
                 gsv["final_gsv"] if gsv else None, gsv["gsv_confirmation_note"] if gsv else None)
+    # 新汇总按清单中的公式复核，包括原比例被清空的情况。旧草稿仍可按其原始清单确认。
+    rate_method = manifest.get("refund_rate_method")
+    verify_rate = "refund_rate_method" in manifest or metric.implied_refund_rate is not None
+    expected_rate = monthly_refund_rate(metric.total_gmv, metric.final_gsv, metric.gsv_confirmation_note)
     if (
         verification_rollup is None or not rollup["is_ready"]
+        or ("refund_rate_method" in manifest and rate_method != REFUND_RATE_METHOD)
+        or (verify_rate and metric.implied_refund_rate != expected_rate)
         or manifest.get("rollup") != verification_rollup or manifest.get("gsv_basis") != gsv
         or arguments.get("rollup_token") != _rollup_token(verification_rollup, current, method)
         or arguments.get("project_version_id") != metric.project_version_id

@@ -33,6 +33,10 @@ def seed_income_project(admin, catalog):
         request_key="FIN02-TARGET", target_gsv="10000", target_settlement="8000").pk)
     confirm_monthly_metric(record_monthly_metric(project_id=project.pk, project_version_id=version.pk,
         period_month=month, source_system_code="MANUAL", source_record_key="FIN02-GSV", source_version_key="1",
+        source_line_key="ROOT", live_duration_seconds=3600, total_gmv="100000", final_gsv="80000",
+        gsv_confirmation_note="品牌初版对账单", input_manifest={}).pk)
+    confirm_monthly_metric(record_monthly_metric(project_id=project.pk, project_version_id=version.pk,
+        period_month=month, source_system_code="MANUAL", source_record_key="FIN02-GSV", source_version_key="2",
         source_line_key="ROOT", live_duration_seconds=3600, total_gmv="12345.123456", final_gsv="9250.125",
         gsv_confirmation_note="合成品牌月账单核对", input_manifest={}).pk)
     # 用相邻月的已确认零成交核对 GMV 查询；结算及收入仍取各自的原单。
@@ -67,5 +71,6 @@ def seed_income_project(admin, catalog):
     rights["finance.invoice"] = "view create update confirm"
     create_operator(admin=admin, catalog=catalog, username="browser_income_finance", password=password,
                     department=dept, department_ids=(dept.pk,), rights=rights,
-                    menus={"finance.project_income", "finance.income", "finance.invoice", "finance.reconciliation", "pm.project"})
+                    menus={"finance.project_income", "finance.income", "finance.invoice", "finance.reconciliation",
+                           "pm.project", "pm.month_metric"})
     return {"MBOSS_E2E_INCOME_FINANCE_PASSWORD": password}

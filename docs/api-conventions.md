@@ -1,5 +1,9 @@
 # 后端 API 规范
 
+## 项目月报退款率
+
+`GET /api/pm/monthly-metrics/` 每个项目月份返回最新确认版，`GET /api/pm/monthly-metrics/{id}/` 可读取获准查看的历史确认版。`implied_refund_rate` 是十进制比例字符串，八位小数，例如 `0.20000000` 表示 20%。金额与 GSV 依据齐备、来源有效、GMV 大于零且 GSV 介于零和 GMV 时才计算。无结果返回 null，脱敏值依字段契约返回。月报写入服务保留首次来源键与原确认版本。
+
 ## 排班列表查询
 
 `GET /api/pm/shifts/` 支持 `project_name`、`employee_name` 模糊匹配、`business_date` 单日、可选 `end_date` 和 `status_code`（DRAFT、PUBLISHED、CANCELLED）。日期使用 YYYY-MM-DD，区间含首尾。条件取交集，按班次去重后分页。`filter_fields` 返回当前账号可用的条件，`project_name` 仅随可见项目关系返回。无权筛选返回 403，未知、重复或非法参数返回 400。

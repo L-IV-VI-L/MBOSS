@@ -110,6 +110,12 @@ class OperatingRollupTests(TestCase):
         self.assertEqual(record_operating_rollup(**data).pk, draft.pk)
         self.assertEqual((draft.status_code, draft.final_gsv, draft.gsv_confirmation_note), ("DRAFT", manual.final_gsv, manual.gsv_confirmation_note))
         self.assertEqual(draft.input_manifest["gsv_basis"]["id"], manual.pk)
+        self.assertEqual(draft.implied_refund_rate, Decimal("0.09542815"))
+        # 新草稿的依据固定了退款率公式，中途清空比例须重新核实。
+        MonthlyMetric.objects.filter(pk=draft.pk).update(implied_refund_rate=None)
+        with self.assertRaises(ValidationError):
+            confirm_monthly_metric(draft.pk)
+        MonthlyMetric.objects.filter(pk=draft.pk).update(implied_refund_rate=draft.implied_refund_rate)
         ids = {entry["id"] for day in draft.input_manifest["rollup"]["days"] for item in day["sessions"] for entry in item["intervals"]}
         self.assertEqual(ids, {first.pk, second.pk})
         reviewed = confirm_monthly_metric(draft.pk)
