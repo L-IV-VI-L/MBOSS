@@ -71,6 +71,15 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
                         rights={"hr.commission_scheme":"view create", "hr.scheme_choice":"view create", "pm.project":"view"},
                         read_fields={"pm.project":{"name","project_code"}})
         credentials["MBOSS_E2E_SCHEME_LINK_PASSWORD"] = link_password
+
+        from apps.hr.models import Position
+        for department in (payroll, operations):
+            Position.objects.create(department=department, name="联验同名主播", code="SCHEME-HOST")
+        position_password = secrets.token_urlsafe(24) + "Aa1!"
+        create_operator(admin=admin, catalog=catalog, username="browser_scheme_position", password=position_password,
+                        department=payroll, department_ids=(payroll.pk, operations.pk), menus=("hr.commission_scheme",),
+                        rights={"hr.commission_scheme": "view create", "hr.position": "view", "hr.department": "view"})
+        credentials["MBOSS_E2E_SCHEME_POSITION_PASSWORD"] = position_password
     roi_password = secrets.token_urlsafe(24) + "Aa1!"
     roi_rights = {"hr.roi_plan":"view create", "hr.monthly_roi":"view confirm",
                   "pm.project_room":"view", "pm.project":"view", "pm.room":"view", "pm.member":"view"}

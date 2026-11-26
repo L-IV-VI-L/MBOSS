@@ -40,6 +40,59 @@ def scheme_details(policy, row):
     return item
 
 
+def readable_positions(policy, *, active_only=False):
+    """岗位权限按所在部门求交；候选还须看得到在用状态，历史方案只需可读名称。"""
+    fields = ("name", "is_active") if active_only else ("name",)
+    try:
+        departments = policy.departments_with_access("hr.position", "view", plain_fields=fields)
+        rows = policy.scope("hr.position", "view").filter(Position.objects.all())
+    except PolicyDenied:
+        return Position.objects.none()
+    rows = rows.filter(department_id__in=departments.values("pk"))
+    return rows.filter(is_active=True) if active_only else rows
+
+
+def position_labels(policy, positions):
+    positions = list(positions)
+    if not positions:
+        return {}
+    department_ids = {row.department_id for row in positions}
+
+    def permitted_departments(field):
+        rows = policy.departments_with_access("hr.position", "view", plain_fields=(field,))
+        return rows.filter(pk__in=department_ids)
+
+    codes = set(permitted_departments("code").values_list("pk", flat=True))
+    statuses = set(permitted_departments("is_active").values_list("pk", flat=True))
+    departments = policy.departments_with_access("hr.department", "view", plain_fields=("name",))
+    names = dict(departments.filter(pk__in=permitted_departments("department_id").values("pk"))
+                 .values_list("pk", "name"))
+    labels = {}
+    for row in positions:
+        label = {"id": row.pk, "name": row.name}
+        if row.department_id in codes:
+            label["code"] = row.code
+        if row.department_id in statuses:
+            label["is_active"] = row.is_active
+        if row.department_id in names:
+            label["department_name"] = names[row.department_id]
+        labels[row.pk] = label
+    return labels
+
+
+def add_position_labels(policy, items):
+    # 从本页已经投影的规则提取岗位，无权读取规则时不查询关联信息。
+    linked = [(item, rule["position_id"]) for item in items
+              if isinstance(rule := item.get("rule"), dict) and rule.get("kind") == "POSITION"
+              and type(rule.get("position_id")) is int]
+    if linked:
+        matches = readable_positions(policy).filter(pk__in={pk for _, pk in linked})
+        labels = position_labels(policy, matches)
+        for item, pk in linked:
+            if pk in labels:
+                item["position"] = labels[pk]
+
+
 def can_choose_project(policy):
     """入口提示反映办理所需的来源及目标权限，具体项目在候选和提交时复核。"""
     try:
@@ -66,6 +119,8 @@ class SchemeList(BusinessListView):
 
     def get(self, request):
         result = super().get(request)
+        add_position_labels(self.policy, result.data["results"])
+        result["Cache-Control"] = "private, no-store"
         result.data["capabilities"]["can_choose_project"] = can_choose_project(self.policy)
         return result
 
@@ -87,12 +142,9 @@ class SchemeList(BusinessListView):
         check_target(context, SCHEME, None, data)
         rule = normalize_rule(data["rule"])
         if rule["kind"] == "POSITION":
-            related(
-                context,
-                "hr.position",
-                Position.objects.filter(is_active=True),
-                pk=positive_id(rule["position_id"]),
-            )
+            pk = positive_id(rule["position_id"])
+            if not readable_positions(context, active_only=True).select_for_update().filter(pk=pk).first():
+                raise PolicyDenied()
         return create_scheme(
             data, context.current_user().pk, self.request.headers.get("Idempotency-Key")
         )
@@ -105,7 +157,24 @@ class SchemeDetail(ResourceAPIView):
     def get(self, request, pk):
         validate_query(request)
         scheme = related(self.policy, SCHEME, CommissionScheme.objects.select_related("plan"), pk=pk)
-        return Response(scheme_details(self.policy, scheme), headers={"Cache-Control": "private, no-store"})
+        item = scheme_details(self.policy, scheme)
+        add_position_labels(self.policy, [item])
+        return Response(item, headers={"Cache-Control": "private, no-store"})
+
+
+class SchemePositionOptions(ResourceAPIView):
+    """从创建方案入口选择在用岗位，不依赖组织维护菜单。"""
+    resource_code = SCHEME
+    action_map = {"get": "create"}
+
+    def get(self, request):
+        check_target(self.policy, SCHEME, None, dict.fromkeys(CONFIG))
+        rows = readable_positions(self.policy, active_only=True).order_by("name", "pk")
+        pagination = APIPagination()
+        page = pagination.paginate_queryset(rows, request)
+        result = pagination.get_paginated_response(list(position_labels(self.policy, page).values()))
+        result["Cache-Control"] = "private, no-store"
+        return result
 
 
 class SchemeProjectOptions(ResourceAPIView):
@@ -290,6 +359,7 @@ class SchemeBindings(BusinessListView):
 urlpatterns = [
     path("performance-schemes/", SchemeList.as_view()),
     path("performance-schemes/project-options/", SchemeProjectOptions.as_view()),
+    path("performance-schemes/position-options/", SchemePositionOptions.as_view()),
     path("performance-schemes/<int:pk>/", SchemeDetail.as_view()),
     path("scheme-bindings/<int:pk>/", SchemeBindings.as_view()),
 ]

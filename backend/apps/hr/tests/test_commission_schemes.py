@@ -157,6 +157,98 @@ class CommissionSchemeTests(TestCase):
         )
         self.assertFalse(ProjectSchemeOption.objects.exists())
 
+    def test_position_options_scope_labels_and_disabled_history(self):
+        from apps.org.models import Department
+
+        first = self.projects[0].department
+        second = Department.objects.create(code="hr-two", name="第二运营部")
+        outside = Department.objects.create(code="hr-out", name="其他部门")
+        positions = [Position.objects.create(department=dept, code="HOST", name="联验主播")
+                     for dept in (first, second, outside)]
+        Position.objects.create(department=first, code="OLD", name="历史主播", is_active=False)
+        operator = create_operator(
+            admin=self.admin, catalog=self.catalog, username="position_reader", password=PASSWORD,
+            department=first, department_ids=(first.pk, second.pk), menus=("hr.commission_scheme",),
+            rights={"hr.commission_scheme": "view create", "hr.position": "view", "hr.department": "view"},
+        )
+        self.client = Client(enforce_csrf_checks=True)
+        sign_in(self.client, operator.username)
+        path = self.api + "position-options/"
+        first_page = self.client.get(path, {"page_size": 1}).json()
+        self.assertEqual(first_page["count"], 2)
+        second_page = self.client.get(path, {"page_size": 1, "page": 2}).json()
+        choices = first_page["results"] + second_page["results"]
+        self.assertEqual([p["department_name"] for p in choices], [first.name, second.name])
+        self.assertEqual([p["id"] for p in choices], [p.pk for p in positions[:2]])
+        position = positions[1]
+        rule = {"kind": "POSITION", "rate": "4.5000", "position_id": position.pk}
+        saved = submit(self.client, self.api, self.data | {"rule": rule})
+        self.assertEqual(saved.status_code, 204)
+        position.is_active = False
+        position.save(update_fields=["is_active"])
+        self.assertEqual(self.client.get(path).json()["count"], 1)
+        self.assertEqual(submit(self.client, self.api, self.data | {"rule": rule}).status_code, 403)
+        self.assertEqual(CommissionScheme.objects.count(), 1)
+        detail = self.client.get(saved["Location"]).json()
+        self.assertEqual(detail["rule"], rule)
+        self.assertEqual(detail["position"], choices[1] | {"is_active": False})
+        self.assertEqual(self.client.get(self.api).json()["results"], [detail])
+
+    def test_position_grant_withdrawn_after_opening_selector(self):
+        from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+
+        dept = self.projects[0].department
+        position = Position.objects.create(department=dept, code="HOST", name="主播")
+        rule = {"kind": "POSITION", "position_id": position.pk, "rate": "5"}
+        saved = submit(self.client, self.api, self.data | {"rule": rule})
+        operator = create_operator(admin=self.admin, catalog=self.catalog, username="scheme_operator", password=PASSWORD,
+                                   department=dept, department_ids=(dept.pk,), menus=("hr.commission_scheme",),
+                                   rights={"hr.commission_scheme": "view create"})
+        role = create_role(actor=self.admin, catalog=self.catalog, code="job_read", name="岗位只读")
+        grant = GrantRule("hr.position.action.view", "DEPT", fields=(
+            FieldRule("hr.position.field.name", "PLAIN"), FieldRule("hr.position.field.is_active", "PLAIN"),
+        ))
+        replace_authorizations(actor=self.admin, catalog=self.catalog, role_id=role.pk, grants=(grant,))
+        assignment = dict(actor=self.admin, catalog=self.catalog, role_id=role.pk, user_id=operator.pk)
+        assign_role(**assignment)
+        self.client = Client(enforce_csrf_checks=True)
+        sign_in(self.client, operator.username)
+        path = self.api + "position-options/"
+        self.assertEqual(self.client.get(path).json()["results"][0]["id"], position.pk)
+        assign_role(**assignment, remove=True)
+        self.assertEqual(self.client.get(path).json()["results"], [])
+        self.assertNotIn("position", self.client.get(saved["Location"]).json())
+        self.assertEqual(submit(self.client, self.api, self.data | {"rule": rule}).status_code, 403)
+        self.assertEqual(CommissionScheme.objects.count(), 1)
+        self.assertEqual(submit(self.client, self.api, self.data).status_code, 204)
+
+    def test_position_field_permissions_apply_to_options_write_and_history(self):
+        dept = self.projects[0].department
+        job = Position.objects.create(department=dept, code="HOST", name="主播")
+        rule = {"kind": "POSITION", "position_id": job.pk, "rate": "1"}
+        saved = submit(self.client, self.api, self.data | {"rule": rule})
+        for username, position_fields, scheme_fields, possible, label in (
+            ("job_selected", ("name", "is_active"), ("rule",), True, {"id": job.pk, "name": job.name, "is_active": True}),
+            ("job_status_hidden", ("name",), ("rule",), False, {"id": job.pk, "name": job.name}),
+            ("job_name_hidden", ("is_active",), ("rule",), False, None),
+            ("job_rule_hidden", ("name", "is_active"), ("plan_name",), True, None),
+        ):
+            with self.subTest(username=username):
+                operator = create_operator(
+                    admin=self.admin, catalog=self.catalog, username=username, password=PASSWORD,
+                    department=dept, department_ids=(dept.pk,), menus=("hr.commission_scheme",),
+                    rights={"hr.commission_scheme": "view create", "hr.position": "view"},
+                    read_fields={"hr.position": position_fields, "hr.commission_scheme": scheme_fields},
+                )
+                self.client = Client(enforce_csrf_checks=True)
+                sign_in(self.client, operator.username)
+                choices = self.client.get(self.api + "position-options/").json()["results"]
+                self.assertEqual(choices, [{"id": job.pk, "name": job.name, "is_active": True}] if possible else [])
+                self.assertEqual(self.client.get(saved["Location"]).json().get("position"), label)
+                self.assertEqual(submit(self.client, self.api, self.data | {"rule": rule}).status_code,
+                                 204 if possible else 403)
+        self.assertFalse(ProjectSchemeOption.objects.exists())
+
     def test_net_settlement_position_scheme_retries_keep_one_record(self):
         """岗位方案可在无项目时创建，重复保存使用同一请求编号。"""
         position = Position.objects.create(
@@ -171,6 +263,8 @@ class CommissionSchemeTests(TestCase):
             self.assertEqual(submit(self.client, self.api, payload).status_code, 204)
         self.assertEqual(CommissionScheme.objects.count(), 1)
         self.assertEqual(CommissionScheme.objects.get().rule, payload["rule"])
+        self.assertEqual(submit(self.client, f"/api/hr/positions/{position.pk}/delete/", {}).status_code, 400)
+        self.assertTrue(Position.objects.filter(pk=position.pk).exists())
         self.assertEqual(submit(self.client, self.api, payload | {"plan_name": "另一个方案"}).status_code, 400)
         position.is_active = False
         position.save(update_fields=["is_active"])

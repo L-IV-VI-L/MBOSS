@@ -1,0 +1,43 @@
+/** 普通 HR 通过方案菜单区分两部门的同名岗位，保存后核对原岗位和精确比例。 */
+import { expect, test } from '@playwright/test'
+
+test('HR 在方案内选择跨部门同名岗位并回读佣金比例', async ({page}) => {
+  await page.goto('/login')
+  await page.getByLabel('登录名',{exact:true}).fill('browser_scheme_position')
+  await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_SCHEME_POSITION_PASSWORD!)
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+  const nav=page.getByRole('navigation',{name:'主导航'})
+  await nav.getByRole('button',{name:'人力资源',exact:true}).click()
+  await nav.getByRole('link',{name:'绩效方案',exact:true}).click()
+  await expect(nav.getByRole('link',{name:'岗位',exact:true})).toHaveCount(0)
+
+  await page.setViewportSize({width:390,height:844})
+  await page.getByRole('button',{name:'创建绩效方案',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'创建绩效方案',exact:true})
+  const title='人力同名岗位佣金'
+  await dialog.getByLabel('方案名称').fill(title)
+  await dialog.getByLabel('计算方式').selectOption('NET_SETTLEMENT')
+  await dialog.getByLabel('佣金分配规则').selectOption('POSITION')
+  const position=dialog.getByLabel('适用岗位')
+  await expect(position.getByRole('option',{name:/联验同名主播/})).toHaveCount(2)
+  await dialog.getByLabel('佣金比例（%）',{exact:true}).fill('4.5000')
+  await expect(dialog.getByRole('button',{name:'保存方案',exact:true})).toBeDisabled()
+  const selected=position.getByRole('option',{name:/浏览器分摊部门.*联验同名主播/})
+  const id=await selected.getAttribute('value')
+  expect(id).toMatch(/^\d+$/)
+  await position.selectOption(id!)
+  expect(await dialog.evaluate(el=>el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  const receipt=page.waitForResponse(r=>r.url().endsWith('/api/hr/performance-schemes/') && r.request().method()==='POST')
+  await dialog.getByRole('button',{name:'保存方案',exact:true}).click()
+  const saved=await receipt
+  expect(saved.status()).toBe(204)
+  const location=await saved.headerValue('Location')
+  const detail=await (await page.request.get(location!)).json()
+  expect(detail.rule).toEqual({kind:'POSITION',rate:'4.5000',position_id:Number(id)})
+  await page.reload()
+  const row=page.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})})
+  await expect(row).toContainText('净结款')
+  await expect(row).toContainText('#'+id+' · 浏览器分摊部门 · 联验同名主播 · SCHEME-HOST')
+  await expect(row).toContainText('4.5000%')
+  await expect(row).not.toContainText('浏览器计薪部门')
+})

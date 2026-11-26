@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[scheme-position.spec.ts](scheme-position.spec.ts) 用普通 HR 的方案菜单核对跨部门同名岗位、百分比录入和刷新后的实际编号。
+
 [roster-withdraw.spec.ts](roster-withdraw.spec.ts) 验证花名册撤销时的取消、二次验密、窄屏提交和已发生业务的提示。
 
 [scheme-create-link.spec.ts](scheme-create-link.spec.ts) 用仅有 HR 方案菜单的普通账号，在桌面和窄屏核对创建后直接选项目、关闭选择器以及同名方案的实际绑定编号。

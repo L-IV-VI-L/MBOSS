@@ -1,17 +1,18 @@
 <script setup lang="ts">
 /** HR 独立创建规则，已保存的方案可以随后关联多个项目。 */
-import { computed,onMounted,ref } from 'vue'
+import { computed,onMounted,ref,watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
-import { session } from '../session'
 import SchemeBinding from '../SchemeBinding.vue'
-type Row={id:number;plan_name:string;basis:string;rule?:{kind:string;rates?:string[];rate?:string;position_id?:number}|string;manual_adjustment?:boolean}
+type SchemePosition={id:number;name:string;department_name?:string;code?:string;is_active?:boolean}
+type Row={id:number;plan_name:string;basis:string;rule?:{kind:string;rates?:string[];rate?:string;position_id?:number}|string;position?:SchemePosition;manual_adjustment?:boolean}
 type Place={id:number;name:string;is_active?:boolean;project_code?:string}
 const endpoint='/api/hr/performance-schemes/'
 const bases:Record<string,string>={GSV:'GSV',NET_SETTLEMENT:'净结款',NET_PROFIT:'净利润'}
 const kinds:Record<string,string>={RANK:'同项目主播 GSV 排名',EQUAL:'平分佣金',POSITION:'按岗位自定义佣金'}
-const canSee=(code:string)=>session.menus.some(m=>m.code===code+'.menu.manage')
-const rows=ref<Row[]>([]), projects=ref<Place[]>([]),positions=ref<Place[]>([])
+const rows=ref<Row[]>([]), projects=ref<Place[]>([])
+const positions=ref<SchemePosition[]>([]), loadingPositions=ref(false), positionError=ref('')
+let positionRequest=0
 const loadingProjects=ref(false), canLink=ref(false)
 let bindingVersion=0
 const duplicateNames=computed(()=>{
@@ -28,11 +29,18 @@ const saveKey=ref('')
 const loading=ref(false),saving=ref(false),canCreate=ref(false),error=ref(''),dialogError=ref('')
 const numbersOk=computed(()=> (kind.value==='RANK'?rates.value:[rate.value]).every(v=>/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v) && Number(v)<=100))
 const validDraft = computed(()=>!!name.value.trim() && numbersOk.value && (kind.value!=='POSITION' || !!positionId.value))
+function positionLabel(position:SchemePosition) {
+  return ['#'+position.id, position.department_name, position.name, position.code].filter(Boolean).join(' · ')
+}
 function ruleText(row:Row){
   const r=row.rule
   if(!r || typeof r==='string')return r || '—'
   if(r.kind==='RANK')return (r.rates??[]).map((p,i)=>'第 '+(i+1)+' 名 '+p+'%').join('，')
-  return (r.kind==='POSITION' ? (positions.value.find(p=>p.id===r.position_id)?.name || '岗位 #'+r.position_id) : '全员平分')+' · '+r.rate+'%'
+  if(r.kind==='POSITION') {
+    const label=row.position ? positionLabel(row.position) : '岗位信息不可见'
+    return label+(row.position?.is_active===false ? '（已停用）' : '')+' · '+r.rate+'%'
+  }
+  return '全员平分 · '+r.rate+'%'
 }
 async function load(){
   loading.value=true;error.value='';canCreate.value=false;canLink.value=false
@@ -44,12 +52,24 @@ async function load(){
   }catch(reason){rows.value=[];error.value=errorMessage(reason)}finally{loading.value=false}
 }
 async function loadPositions(){
-  if(!canSee('hr.position')) return
-  positions.value=await allPages<Place>('/api/hr/positions/')
+  const version=++positionRequest
+  positions.value=[]; positionId.value=undefined; positionError.value=''; loadingPositions.value=true
+  try {
+    const targets=await allPages<SchemePosition>(endpoint+'position-options/')
+    if(version===positionRequest) positions.value=targets
+  } catch(reason) {
+    if(version===positionRequest) positionError.value=errorMessage(reason)
+  } finally {
+    if(version===positionRequest) loadingPositions.value=false
+  }
 }
-async function openCreate(){
+watch([creating,kind], ([open,rule])=>{
+  if(open && rule==='POSITION') { void loadPositions(); return }
+  ++positionRequest
+  positions.value=[]; positionId.value=undefined; positionError.value=''; loadingPositions.value=false
+})
+function openCreate(){
   saveKey.value=crypto.randomUUID();dialogError.value='';name.value='';basis.value='GSV';kind.value='RANK';rates.value=[''];rate.value='';positionId.value=undefined;manual.value=false;creating.value=true
-  try{await loadPositions()}catch(reason){dialogError.value=errorMessage(reason)}
 }
 async function save(chooseProject=false){
   if(saving.value || !validDraft.value)return
@@ -69,7 +89,10 @@ async function save(chooseProject=false){
         else message.info('方案已保存，当前无法读取完整方案。')
       } catch(reason) { message.warning('方案已保存。'+errorMessage(reason)) }
     }
-  }catch(reason){dialogError.value=errorMessage(reason)}finally{saving.value=false}
+  }catch(reason){
+    dialogError.value=errorMessage(reason)
+    if(kind.value==='POSITION') void loadPositions()
+  }finally{saving.value=false}
 }
 async function bind(row:Row){
   const token=++bindingVersion
@@ -83,12 +106,7 @@ async function bind(row:Row){
 function closeBinding() {
   ++bindingVersion; binding.value=undefined; projectId.value=undefined; projects.value=[]
 }
-onMounted(async()=>{
-  await load()
-  if(rows.value.some(s=>typeof s.rule==='object' && s.rule.kind==='POSITION')){
-    try{await loadPositions()}catch(reason){error.value=errorMessage(reason)}
-  }
-})
+onMounted(load)
 </script>
 <template>
   <header class="page-heading"><h1>绩效方案</h1><a-button v-if="canCreate" type="primary" @click="openCreate">创建绩效方案</a-button></header>
@@ -111,7 +129,16 @@ onMounted(async()=>{
       <template v-if="kind==='RANK'"><p>按同一项目内主播的 GSV 排名选取对应比例。</p>
         <label v-for="(_,i) in rates" :key="i">第 {{ i+1 }} 名佣金比例（%）<input v-model="rates[i]" inputmode="decimal" /></label>
         <div><a-button v-if="rates.length<100" @click="rates.push('')">增加名次</a-button> <a-button v-if="rates.length>1" @click="rates.pop()">移除末位</a-button></div>
-      </template><template v-else><label v-if="kind==='POSITION'">适用岗位<select aria-label="适用岗位" v-model="positionId"><option :value="undefined" disabled>选择岗位</option><option v-for="p in positions.filter(p=>p.is_active!==false && p.name && Number.isSafeInteger(p.id))" :key="p.id" :value="p.id">{{ p.name }}</option></select></label>
+      </template><template v-else>
+        <template v-if="kind==='POSITION'">
+          <label>适用岗位<select aria-label="适用岗位" v-model="positionId" :disabled="loadingPositions || !positions.length">
+            <option :value="undefined" disabled>选择岗位</option>
+            <option v-for="position in positions" :key="position.id" :value="position.id">{{ positionLabel(position) }}</option>
+          </select></label>
+          <p v-if="loadingPositions" role="status">正在读取可选岗位…</p>
+          <a-alert v-else-if="positionError" type="error" :message="positionError" role="alert"><template #action><a-button @click="loadPositions">重新读取岗位</a-button></template></a-alert>
+          <p v-else-if="!positions.length" role="status">当前没有可选的在用岗位。</p>
+        </template>
         <label>佣金比例（%）<input v-model="rate" inputmode="decimal" /></label></template>
       <label class="toggle"><input v-model="manual" type="checkbox" />允许手工调整绩效（加减）</label>
     </fieldset>
@@ -129,6 +156,7 @@ onMounted(async()=>{
 .library h2{font-size:17px;margin:0}.library p,.scheme-form p{margin:4px 0;color:var(--muted);overflow-wrap:anywhere}
 .scheme-form{border:0;padding:0;margin:0;display:grid;gap:12px}.scheme-form label,.project-select{display:grid;gap:4px}.project-select{margin-bottom:16px}
 .scheme-form input:not([type=checkbox]),.scheme-form select,.project-select select{font:inherit;width:100%;min-height:36px;padding:4px 8px;border:1px solid #a6b2c3;border-radius:8px;background:var(--surface)}
+.scheme-form label,.scheme-form select{min-width:0}
 .scheme-form .toggle{display:flex;align-items:center;gap:8px}
 .scheme-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px}
 .scheme-actions .ant-btn{margin-inline-start:0}

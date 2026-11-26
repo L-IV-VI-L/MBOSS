@@ -12,7 +12,7 @@ from apps.rbac.api.row_commands import RowCommand
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .account_binding import bind_employee_account
-from .models import Assignment, Position, RecordStatus
+from .models import Assignment, CommissionScheme, Position, RecordStatus
 from .payroll_models import PayrollRecord
 from .services.roster_profile import save_roster_profile
 from .services.positions import validate_grade_level
@@ -35,8 +35,12 @@ def business_date(value):
 
 def referenced(row):
     """包括隐式反向关系，避免外键 SET_NULL 或 CASCADE 破坏主档历史。"""
-    if isinstance(row, Position) and row.last_employee_sequence:
-        return True
+    if isinstance(row, Position):
+        # 旧方案与新方案均在规则 JSON 中保存岗位主键，数据库没有反向外键。
+        if row.last_employee_sequence or CommissionScheme.objects.filter(
+            rule__kind="POSITION", rule__position_id=row.pk,
+        ).exists():
+            return True
     return any(
         rel.related_model._base_manager.filter(**{rel.field.attname: row.pk}).exists()
         for rel in row._meta.get_fields(include_hidden=True)
