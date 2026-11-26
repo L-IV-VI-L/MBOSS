@@ -142,6 +142,34 @@ class WorkbenchBusinessTests(TestCase):
         self.assertEqual(first("pm/shifts")["project_room_id"], room)
         self.assertEqual(Shift.objects.get().created_by_id, self.user.pk)
 
+        # 第二名主播和场控各按本房间的有效角色选择。重复请求使用同一班次。
+        from apps.hr.services.employment import AssignmentDetails, hire_employee
+        from apps.pm.services.operations import record_project_member
+        crew = {}
+        for role, name in (("HOST", "同场主播"), ("CONTROL", "当班场控")):
+            job = hire_employee(full_name=name, hired_on=month,
+                assignment=AssignmentDetails(dept, employment_type_code="REGULAR", position_id=position))
+            crew[role] = job.employee_id
+            record_project_member(project_id=host.project_id, project_room_id=room, employee_id=job.employee_id,
+                                  role_code=role, valid_from=month)
+        controls = self.client.get(options, {**query, "field": "control_id"})
+        self.assertEqual([row["employee_id"] for row in controls.json()["results"]], [crew["CONTROL"]])
+        group = {**shift, "shift_code": "B", "planned_start_at": current+"T13:00:00+08:00",
+                 "planned_end_at": current+"T15:00:00+08:00", "second_host_id": crew["HOST"],
+                 "control_id": crew["CONTROL"], "host_share_percent": "40", "second_host_share_percent": "60"}
+        for changes, status in (({"control_id": crew["HOST"]},403), ({"second_host_id": employee},400),
+                                ({"second_host_share_percent":"61"},400), ({"host_share_percent":"9"},400)):
+            self.assertEqual(self.post("/api/pm/shifts/", group | changes, key="invalid-crew").status_code, status)
+        for _ in range(2):
+            accepted = self.post("/api/pm/shifts/", group, key="two-hosts")
+            self.assertEqual(accepted.status_code, 204, accepted.content)
+        double = Shift.objects.get(shift_code="B")
+        self.assertEqual(double.participants.count(), 3)
+        detail = self.client.get(f"/api/pm/shifts/{double.pk}/").json()
+        actual = next(s["rows"] for s in detail["sections"] if s["title"] == "计划参与人员")
+        self.assertEqual([r["full_name"] for r in actual], ["测试主播", "同场主播", "当班场控"])
+        self.assertEqual((actual[0]["host_share_percent"], actual[1]["second_host_share_percent"]), ("40","60"))
+
         reading = {"project_room_id":room, "business_date":current, "captured_at":current+"T12:00:00+08:00", "gmv":"1234.56"}
         create("pm/readings", reading)
         create("pm/readings", reading)
@@ -208,8 +236,16 @@ class WorkbenchBusinessTests(TestCase):
         self.rules([*common, anonymous])
         choices = self.client.get(options, query)
         self.assertEqual(choices.status_code, 200, choices.content)
-        self.assertEqual([item["employee_id"] for item in choices.json()["results"]], [employee])
-        self.assertNotIn("full_name", choices.json()["results"][0])
+        self.assertCountEqual([item["employee_id"] for item in choices.json()["results"]], [employee, crew["HOST"]])
+        for choice in choices.json()["results"]:
+            self.assertNotIn("full_name", choice)
+        no_control_field = [
+            replace(grant, fields=tuple(field for field in grant.fields if field.code != "pm.shift.field.control_id"))
+            if grant.action == "pm.shift.action.create" else grant for grant in common
+        ]
+        self.rules([*no_control_field, anonymous])
+        self.assertEqual(self.client.get(options, query | {"field":"control_id"}).status_code, 403)
+        self.assertEqual(self.post("/api/pm/shifts/", group, key="hidden-control-field").status_code, 403)
         self.rules([*common, replace(anonymous, scope="DEPT")])
         self.assertEqual(self.client.get(options, query).json()["count"], 0)
         self.rules([*common, replace(anonymous, fields=tuple(field for field in anonymous.fields

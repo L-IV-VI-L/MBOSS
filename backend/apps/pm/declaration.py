@@ -17,7 +17,8 @@ PROJECT_WRITE = ("client_id", "department_id", "name", "starts_on", "room_ids", 
 MEMBER_WRITE = ("project_id", "project_room_id", "employee_id", "role_code", "valid_from", "valid_to")
 PROJECT_READ = {key: key for key in ("id", "project_code", "name", "client_id", "department_id", "starts_on", "status_code")}
 PROJECT_READ.update(ends_on="ends_on", assessment_note="assessment_note", expected_revision_no="current_revision_no")
-SHIFT_WRITE = ("project_room_id", "shift_code", "business_date", "planned_start_at", "planned_end_at", "host_id")
+SHIFT_REQUIRED = ("project_room_id", "shift_code", "business_date", "planned_start_at", "planned_end_at", "host_id")
+SHIFT_WRITE = (*SHIFT_REQUIRED, "second_host_id", "control_id", "host_share_percent", "second_host_share_percent")
 READING_MONEY = ("gmv", "ad_spend", "gsv")
 READING_WRITE = ("project_room_id", "business_date", "captured_at", *READING_MONEY)
 READING_FIELDS = {
@@ -60,6 +61,8 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
     form_resource("shift", "项目排班", Shift, "/pm/shifts", {
         "id": "编号", "project_room_id": "项目直播间", "shift_code": "班次", "business_date": "业务日",
         "planned_start_at": "计划开始", "planned_end_at": "计划结束", "host_id": "当班主播", "status_code": "状态",
+        "second_host_id": "第二名主播", "control_id": "场控", "host_share_percent": "主播计划份额（%）",
+        "second_host_share_percent": "第二名主播计划份额（%）",
     }, department_path="project_room.project.department_id", writable=SHIFT_WRITE),
     form_resource("reading", "经营读数", MetricCapture, "/pm/readings", READING_FIELDS,
                   department_path="project.department_id", writable=READING_WRITE, masked=READING_MONEY,

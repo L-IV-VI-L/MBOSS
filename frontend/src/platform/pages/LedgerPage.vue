@@ -109,6 +109,10 @@ const budgetProject = computed(() => {
   return isBudget && Number.isSafeInteger(id) && id > 0 ? id : undefined
 })
 const isShift = props.resource.menu === 'pm.shift.menu.manage'
+const shiftShareFields = ['host_share_percent','second_host_share_percent']
+function shiftPersonField(field:string):field is 'host_id'|'second_host_id'|'control_id' {
+  return field==='host_id' || field==='second_host_id' || field==='control_id'
+}
 const isMember = props.resource.menu === 'pm.member.menu.manage'
 const teamProject = ref<number>()
 const projectTab = ref<'overview' | 'people' | 'plans'>('overview')
@@ -214,7 +218,11 @@ function fieldChoices(field:string) {
 }
 const openingProject = computed(() => isProject && action.value==='create')
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
-  key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value : fields.value)
+  key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value :
+  isShift && action.value==='create' ? fields.value.filter(key => {
+    if (key==='second_host_id') return shiftShareFields.every(share=>fields.value.includes(share))
+    return !shiftShareFields.includes(key) || !!form.value.second_host_id
+  }) : fields.value)
 const openingHeadings:Record<string,string> = {name:'基础信息',leader_id:'项目人员',starts_on:'周期与考核',base_service_fee:'收费约定'}
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
@@ -449,7 +457,7 @@ async function loadChoices() {
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
   const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !(isAttendance && k==='assignment_id')
-    && !(isShift && action.value==='create' && k==='host_id') && !(isInvoice && k==='settlement_feedback_id'))
+    && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
@@ -558,6 +566,10 @@ function payload(keys = fields.value) {
     throw new Error(missingReason)
   }
   for (const field of keys) {
+    if (isShift && action.value==='create' && shiftShareFields.includes(field)) {
+      if (!form.value.second_host_id) continue
+      if (!String(form.value[field] ?? '').trim()) throw new Error('请填写两名主播各自的计划份额。')
+    }
     if (openingProject.value && commissionKinds.includes(field) && field!==commissionField.value) continue
     if (field === 'initial_adjustment_reason' && action.value === 'create' && !adjustsInvoice.value) continue
     const value = form.value[field]
@@ -907,7 +919,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}</h4>
         <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
-        <ShiftHostField v-if="isShift && field==='host_id' && action==='create'" v-model="form.host_id" :room-id="form.project_room_id"
+        <ShiftHostField v-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
+          :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
         <AttendanceAssignment v-else-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"

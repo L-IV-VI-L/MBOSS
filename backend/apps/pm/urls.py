@@ -15,7 +15,7 @@ from apps.rbac.models import GrantField
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .declaration import (CLIENT_WRITE, MEMBER_WRITE, METRIC_FIELDS, PROJECT_READ, PROJECT_WRITE, READING_FIELDS, READING_MONEY,
-                          READING_WRITE, RESULT_FIELDS, ROOM_WRITE, SHIFT_WRITE)
+                          READING_WRITE, RESULT_FIELDS, ROOM_WRITE, SHIFT_REQUIRED, SHIFT_WRITE)
 from .models import (Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project,
                      ProjectMember, ProjectRoom, Shift)
 from .services.catalog import create_live_room
@@ -27,7 +27,7 @@ from .services.operating_rollups import stale_rollup_session_ids
 from .services.operations import record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
-from .shift_candidates import ShiftHostOptions, covered_staff
+from .shift_candidates import ShiftHostOptions, planned_people
 from .workbench_params import day, instant, request_key, room_link
 from .workbench_commands import PMList, annotated, command_routes
 
@@ -143,7 +143,8 @@ class Members(PMList):
 
 class Shifts(PMList):
     resource_code = "pm.shift"
-    writable_fields = required_fields = SHIFT_WRITE
+    writable_fields = SHIFT_WRITE
+    required_fields = SHIFT_REQUIRED
     read_fields = {key: key for key in ("id", "project_room_id", "shift_code", "business_date",
                                         "planned_start_at", "planned_end_at", "status_code", "pending_change_id")}
     read_fields["base_revision_no"] = "current_revision_no"
@@ -154,18 +155,15 @@ class Shifts(PMList):
     def create(self, context, data):
         link = room_link(context, data["project_room_id"])
         check_target(context, self.resource_code, link.project.department_id, data)
-        employee_id = positive_id(data["host_id"])
         starts, ends = instant(data["planned_start_at"]), instant(data["planned_end_at"])
         business_date = day(data["business_date"])
         _period(link, business_date, starts, ends)
-        # 未来入职或历史离职的员工都以班次实际期间确定归属。
-        if not covered_staff(context, link, starts, ends, role="HOST", employee_id=employee_id):
-            raise PolicyDenied()
+        participants = planned_people(context, link, starts, ends, data)
         return create_shift(
             project_room_id=link.pk, shift_key=request_key(self.request, self.resource_code),
             shift_code=data["shift_code"], business_date=business_date,
             planned_start_at=starts, planned_end_at=ends,
-            participants=[{"employee_id": employee_id, "role_code": "HOST"}], actor_id=context.current_user().pk,
+            participants=participants, actor_id=context.current_user().pk,
         )
 
 

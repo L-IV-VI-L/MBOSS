@@ -6,7 +6,7 @@
 
 `project_team_api.py` 提供项目详情并分别投影人员、初始目标、收费条款和适用方案。正式建档需负责人和 1–5 名主播；实际房间角色和项目管理岗位可后配，绩效可在排班后补齐。
 
-[shift_candidates.py](shift_candidates.py) 将按时段核对的 HR 任用、任职与可见房间角色取交集，供正式建班查询及写前复查。
+[shift_candidates.py](shift_candidates.py) 按完整计划时段解析主播、第二名主播及场控，并按同一房间角色与 HR 任职复核写入及详情。
 
 正式实播、参与段、场次经营区间及个人归因通过 `live_workbench.py` 办理。使用 `live_declaration.py` 的项目部门和字段授权，复用原有实播、指标确认与更正版本服务。
 

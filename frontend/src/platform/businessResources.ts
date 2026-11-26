@@ -42,7 +42,9 @@ export const businessResources: Resource[] = [
     'ends_on opening_status assessment_note commission_rate commission_amount commission_note','创建项目'),
   entry('pm','project_room','project-rooms','项目直播间','id project_id room_id valid_from valid_to',''),
   entry('pm','member','members','直播间成员','id project_room_id employee_id role_code valid_from valid_to','project_room_id employee_id role_code valid_from valid_to','valid_to','绑定成员'),
-  entry('pm','shift','shifts','排班','business_date shift_code project_room_id planned_start_at planned_end_at status_code','project_room_id shift_code business_date planned_start_at planned_end_at host_id','','创建排班'),
+  entry('pm','shift','shifts','排班','business_date shift_code project_room_id planned_start_at planned_end_at status_code',
+    'project_room_id shift_code business_date planned_start_at planned_end_at host_id second_host_id control_id host_share_percent second_host_share_percent',
+    'second_host_id control_id host_share_percent second_host_share_percent','创建排班'),
   entry('pm','reading','readings','项目经营读数','business_date project_id project_room_id captured_at gmv ad_spend gsv status_code','project_room_id business_date captured_at gmv ad_spend gsv','gmv ad_spend gsv','录入经营读数'),
   entry('pm','live_session','live-sessions','实播场次','id project_room_id business_date actual_start_at actual_end_at planned_shift_id revision_no supersedes_id correction_reason status_code','project_room_id business_date actual_start_at actual_end_at planned_shift_id','planned_shift_id','登记实播场次'),
   entry('pm','participant','participants','实播参与段','id session_id member_id employee_id role_code joined_at left_at performance_share revision_no supersedes_id correction_reason status_code','session_id member_id joined_at left_at performance_share','performance_share','登记参与段'),
@@ -83,6 +85,7 @@ export const labels: Record<string,string> = {
   opening_status:'项目状态', assessment_note:'项目考核标准', commission_amount:'佣金金额（元）', commission_note:'佣金约定原文',
   project_id:'项目',room_id:'直播间',valid_from:'生效日期',valid_to:'结束日期',project_room_id:'项目直播间绑定', shift_code:'班次',
   business_date:'业务日期',planned_start_at:'计划开始时间（北京时间）',planned_end_at:'计划结束时间（北京时间）',host_id:'主播',
+  second_host_id:'第二名主播',control_id:'场控',host_share_percent:'主播计划份额（%）',second_host_share_percent:'第二名主播计划份额（%）',
   status_code:'状态', receivable_no:'应收单号',amount:'金额（元）',balance:'未核销余额（元）',recognized_on:'确认日期',due_on:'到期日',source_record_key:'来源单号',
   age_days:'账龄（天）',overdue_days:'逾期天数',aging_bucket:'账龄区间',
   financial_record_key:'到账凭证号', collection_amount:'到账金额（元）',occurred_at:'实际到账时间（北京时间）', business_period_month:'业务月份',settlement_period_month:'结算月份',revision_no:'版本',
@@ -123,6 +126,7 @@ export const relations: Record<string,string> = {
   room_id:'/pm/rooms',replacement_room_id:'/pm/rooms',
   employee_id:'/hr/employees',parent_id:'/hr/departments',department_id:'/hr/departments',position_id:'/hr/positions',client_id:'/pm/clients',
   room_ids:'/pm/rooms',project_id:'/pm/projects',leader_id:'/hr/employees',host_ids:'/hr/employees',host_id:'/hr/employees',applicant_id:'/hr/employees',
+  second_host_id:'/hr/employees',control_id:'/hr/employees',
   project_room_id:'/pm/project-rooms',receipt_id:'/finance/receipts',
 }
 export function display(key: string, value: unknown) {

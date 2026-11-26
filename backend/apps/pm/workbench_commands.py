@@ -15,6 +15,7 @@ from .services.metrics import revise_metric_capture
 from .services.operations import _project_lock, _required_text
 from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
 from .services.scheduling import review_shift_change, revise_shift
+from .shift_candidates import PERSON_FIELDS, shift_crew_detail
 from .services.workbench_changes import catalog_change, member_change, room_change
 from .close_source_detail import adopted_project_sources
 from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources
@@ -100,7 +101,7 @@ class PMList(BusinessListView):
         actions = command_projection(self.policy, self.resource_code, row, fields,
                                      available=visible_predicate(self.policy, self.resource_code, row, kind, states))
         if kind in ("month_metric", "month_result", "shift") and "id" in result:
-            extra = ("pending_change_id", "change_reason") if kind == "shift" else ("source_summary","source_version","revision_no","review_summary")
+            extra = (*PERSON_FIELDS, "pending_change_id", "change_reason") if kind == "shift" else ("source_summary","source_version","revision_no","review_summary")
             if kind == "month_metric":
                 extra = (*extra, "source_record_key", "source_line_key")
             if kind == "month_result":
@@ -242,13 +243,16 @@ class PMDetail(ResourceAPIView):
         view.prepare_page([row])
         result = BusinessListView.present(view,row)
         if isinstance(row, Shift):
+            crew = shift_crew_detail(self.policy, row)
+            if crew:
+                result["sections"] = [{"title": "计划参与人员", "rows": crew}]
             pending = row.changes.filter(pk=row.pending_change_id).first() if result.get("pending_change_id") else None
             if pending:
                 section = {"base_revision_no":pending.base_revision_no, "change_reason":pending.reason,
                            **{k:pending.after_snapshot.get(k) for k in ("planned_start_at","planned_end_at","status_code")}}
                 projected = self.policy.project(self.resource_code,"view",row,section)
                 if projected:
-                    result["sections"] = [{"title":"待审变更内容", "rows":[projected]}]
+                    result.setdefault("sections", []).append({"title":"待审变更内容", "rows":[projected]})
         else:
             states = self.policy.read_fields(self.resource_code,"view",row)
             if any(states[key] == GrantField.ReadState.PLAIN for key in ("source_summary","source_version","review_summary")):

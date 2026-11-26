@@ -94,9 +94,11 @@
 - `position_name` 按采用的任职岗位匹配，`grade_min/max` 按确认应发时的岗级快照匹配，`hired_from/to` 按该次任用匹配。`sex` 沿用花名册双重范围校验及查询审计。这些条件均需工资工号、HR 员工标识及相应人事字段的明文权，越权条件返回 403。
 - `GET /api/hr/payroll/{id}/` 按字段权限返回 `gross_amount`、`personal_social_amount`、`tax_amount`、`net_amount`。各值取自该笔工资确认版本。应发、实扣社保、采用个税三个字段在详情请求中提供。
 
-## 项目排班主播候选
+## 项目排班人员候选
 
 `GET /api/pm/shifts/host-options/` 接收 `project_room_id`、`business_date`、带时区的 `planned_start_at` 和 `planned_end_at`，支持 `page`、`page_size`。校验目标直播间建班权限、班次边界和筛选字段读取权。分页返回员工编号及可读的姓名、工号；同一员工最多一项。`POST /api/pm/shifts/` 沿用 `host_id`，提交时按同一班次时段复核人员来源，并执行现有冲突检查。
+
+候选接口可选 `field`，取 `host_id`（默认）、`second_host_id` 或 `control_id`，按对应字段的写权限和角色返回。排班新增允许提交第二名主播和场控；双主播须同时提交十进制百分数 `host_share_percent`、`second_host_share_percent`。保存使用同一幂等键复核人员、份额和时间。班次详情的「计划参与人员」受排班字段、成员及 HR 历史任职权限共同约束。
 
 ## 响应与兼容性
 

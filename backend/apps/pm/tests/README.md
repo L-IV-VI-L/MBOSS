@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_workbench_business.py](test_workbench_business.py) 从普通账号办理单主播及双主播排班、选择场控、验证份额、幂等和班次详情。
+
 [test_workbench_changes.py](test_workbench_changes.py) 验证收入约定在历史日期、跨月、同日更正、并发版本和受限账号下的行为。
 
 `test_project_lifecycle.py` 和 `test_workbench_changes.py` 核对有效自然日分解、尾差、确认后更正、来源采用及字段权限。
