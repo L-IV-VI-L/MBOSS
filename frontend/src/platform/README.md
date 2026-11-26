@@ -1,5 +1,7 @@
 # 平台前端
 
+[ProjectManagement.vue](ProjectManagement.vue) 嵌入项目人员页，按日期查询项目经理、负责人及分管项目，使用成员接口设置和更换经理。
+
 `DepartmentTransfer.vue` 在项目详情按服务器给出的动作办理提报和双部门复核，显示指定生效日及历史。
 
 `ProjectHealth.vue` 嵌入项目概况，使用服务器返回的可办动作和字段展示提报、复核与分页历史。

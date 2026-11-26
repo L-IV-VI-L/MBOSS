@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[management_team.py](management_team.py) 在项目锁内核对两个任期。每个项目同期可有一位分管经理，负责人换任沿用项目的经理。
+
 `department_transfers.py` 锁定项目，核对提报与双部门复核权限，按指定日期切换项目版本并保留已确认原单。
 
 [member_limits.py](member_limits.py) 在员工行锁内核对各品牌有效期间。项目建档、名单调整、HR 和项目成员录入共用十个品牌上限。

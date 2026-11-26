@@ -127,8 +127,11 @@ export const options: Record<string, Record<string,string>> = {
   subcategory_code:{ EQUIPMENT:'设备采购',TRAVEL:'差旅费用',OFFICE:'办公费用',ENTERTAINMENT:'招待费用',RENT_UTILITIES:'房租水电',BENEFITS:'福利及补贴',
     ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',OTHER:'其他费用' },
 }
-// 方案可绑定到已登记的五种直播间角色；其他业务表单仍使用其本身的角色集合。
-export const roiPlanRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营', PM:'项目经理'}
+// 房间只新增实际执行岗位。原有房间 PM 方案保留其历史角色。
+export const roomMemberRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营'}
+export const roiPlanRoles:Record<string,string> = {...roomMemberRoles, PM:'历史直播间 PM'}
+const memberRoleNames:Record<string,string> = {...roiPlanRoles, PROJECT_LEAD:'项目负责人（PM）', PROJECT_MANAGER:'项目经理',
+  MANAGER:'部门经理', GENERAL_MANAGER:'总经理', DEPUTY_GENERAL_MANAGER:'副总经理'}
 export const relations: Record<string,string> = {
   manager_employee_id:'/hr/employees',
   assignment_id:'/hr/employees',payroll_record_ids:'/hr/payroll-runs',cost_id:'/hr/employee-costs',prior_cost_id:'/hr/employee-costs',remainder_project_id:'/pm/projects',
@@ -143,6 +146,7 @@ export const relations: Record<string,string> = {
 }
 export const healthColors: Record<string,string> = { GREEN:'绿灯 · 正常', YELLOW:'黄灯 · 数据异常', RED:'红灯 · 严重异常或亏损' }
 export function display(key: string, value: unknown) {
+  if (key==='role_code' && typeof value==='string') return memberRoleNames[value] ?? value
   if (key==='health_code' && value===null) return '尚未标记'
   if ((key==='health_code' || key==='proposed_health_code') && typeof value==='string' && healthColors[value]) return healthColors[value]
   if (value === null || value === undefined || value === '') return '—'

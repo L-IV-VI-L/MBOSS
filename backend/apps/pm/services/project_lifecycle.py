@@ -215,6 +215,8 @@ def replace_project_roster(*, project_id, effective_on, leader_id, host_ids, cha
     reason = _required_text(change_reason, "change_reason", 4000)
     _ids([leader_id], "负责人", 1)
     hosts = _ids(host_ids, "主播", 5)
+    from .management_team import check_lead
+    check_lead(project, leader_id, effective_on, _exclusive_end(project))
     selected = {("PROJECT_LEAD", leader_id), *(("HOST", employee_id) for employee_id in hosts)}
     roster = project.members.filter(project_room__isnull=True, role_code__in=("PROJECT_LEAD", "HOST"))
     active = {(row.role_code, row.employee_id): row for row in _active(roster, effective_on)}

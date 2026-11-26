@@ -1,6 +1,6 @@
 """工作台项目行命令。路由只绑定服务器声明的资源与动作。"""
 from django.core.exceptions import ValidationError
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.urls import path
 from rest_framework.response import Response
 
@@ -10,7 +10,7 @@ from apps.rbac.api.business import BusinessListView, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.models import GrantField
 from apps.rbac.services.policy import PolicyDenied
-from .models import Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, Shift, ShiftChange
+from .models import Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, Shift, ShiftChange
 from .services.metrics import revise_metric_capture
 from .services.operations import _project_lock, _required_text
 from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
@@ -188,6 +188,9 @@ class PMCommand(RowCommand):
     list_view = None
 
     def get_queryset(self):
+        if self.resource_code == "pm.member":
+            # 项目经理的更换从项目详情发起，与直播间成员使用同一套写入授权。
+            return ProjectMember.objects.select_related("project").filter(Q(project_room__isnull=False) | Q(role_code="PROJECT_MANAGER"))
         return self.list_view().queryset()
 
     def allowed(self, context, row, action):
@@ -208,6 +211,8 @@ class PMCommand(RowCommand):
                 replacement = related(context,"pm.room",LiveRoom.objects.filter(is_active=True),
                                       pk=positive_id(data["replacement_room_id"])).pk if self.action == "replace" else None
                 return room_change(row,when,reason,replacement,actor)
+            if row.role_code == "PROJECT_MANAGER" and row.project_room_id is None:
+                context.require_object("pm.project", "view", row.project)
             replacement = employee(context,data["employee_id"]) if self.action == "replace" else None
             return member_change(row,when,reason,replacement,data.get("role_code"),actor)
         if kind == "shift":

@@ -14,7 +14,7 @@ from apps.infra.services.authorization_audit import record_change, record_denial
 from apps.pm.declaration import MEMBER_WRITE
 from apps.pm.models import ConfirmationStatus, LiveRoom, Project, ProjectRoom
 from apps.pm.services.member_limits import MAX_EMPLOYEE_PROJECTS, ProjectLimitReached
-from apps.pm.services.operations import MANAGEMENT_ROLE_NAMES, ROOM_ROLE_NAMES, record_project_member
+from apps.pm.services.operations import ASSIGNABLE_ROOM_ROLES, MANAGEMENT_ROLE_NAMES, record_project_member
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import check_target, positive_id, related
 from apps.rbac.services.control import control_transaction
@@ -109,7 +109,7 @@ def submitted_links(data):
         roles = MANAGEMENT_ROLE_NAMES
         if "project_room_id" in item:
             positive_id(item["project_room_id"])
-            roles = ROOM_ROLE_NAMES
+            roles = ASSIGNABLE_ROOM_ROLES
         if not isinstance(item["role_code"], str) or item["role_code"] not in roles:
             raise ValidationError("请选择该范围的角色。")
     if len({item["project_id"] for item in links}) != len(links):
@@ -135,7 +135,7 @@ class RosterProjectLinks(ResourceAPIView):
         pagination = APIPagination()
         page = pagination.paginate_queryset(options.projects, request)
         result = pagination.get_paginated_response(options.present(page))
-        result.data.update(management_roles=MANAGEMENT_ROLE_NAMES, room_roles=ROOM_ROLE_NAMES)
+        result.data.update(management_roles=MANAGEMENT_ROLE_NAMES, room_roles=ASSIGNABLE_ROOM_ROLES)
         return result
 
     def post(self, request, pk):

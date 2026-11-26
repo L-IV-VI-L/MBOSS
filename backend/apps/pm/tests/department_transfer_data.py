@@ -68,7 +68,7 @@ def seed_transfer_browser(admin, catalog):
         )
         if key == "manager":
             job = hire_employee(
-                full_name="转部门项目经理",
+                full_name="转部门样例部门经理",
                 employee_no="TRANSFER-M",
                 hired_on=start,
                 assignment=AssignmentDetails(source.pk, "运营", Assignment.EmploymentType.REGULAR),

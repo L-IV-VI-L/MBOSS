@@ -1,4 +1,4 @@
-/** 当前项目经理、仅有一个部门权限的人和跨部门复核人分别登录实际工作台。 */
+/** 项目关联的部门经理、单部门经办人与跨部门复核人分别登录实际工作台。 */
 import {expect,test,type Page} from '@playwright/test'
 
 async function show(page:Page,user:string){
@@ -15,7 +15,7 @@ async function show(page:Page,user:string){
   return page.getByRole('region',{name:'项目转部门'})
 }
 
-test('项目经理提报转部门，另一名可管理两部门的授权人复核',async({page,browser})=>{
+test('该项目的部门经理提报转部门，另一名可管理两部门的授权人复核',async({page,browser})=>{
   test.setTimeout(120000)
   const panel=await show(page,'manager')
   await panel.getByRole('button',{name:'提报转部门'}).click()

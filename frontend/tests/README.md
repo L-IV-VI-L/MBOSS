@@ -1,6 +1,8 @@
 # 浏览器联验
 
-`department-transfer.spec.ts` 通过三个普通账号核验项目经理提报、单侧管理权限限制、跨部门复核及生效归属。
+[project-hierarchy.spec.ts](project-hierarchy.spec.ts) 从项目档案办理经理任命和负责人换任，同时复查分管的另一项目和历史名单。
+
+`department-transfer.spec.ts` 通过三个普通账号核验当前项目的部门经理提报、单侧管理权限限制、跨部门复核及生效归属。
 
 `project-health.spec.ts` 使用项目负责人和部门经理两个会话，操作提报、驳回、再次提报和通过，并在窄屏核对结果。
 

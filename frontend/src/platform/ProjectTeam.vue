@@ -4,10 +4,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from './api'
 import { readProjectBindings } from './schemeBindings'
-import { display, roiPlanRoles } from './businessResources'
+import { display, roomMemberRoles } from './businessResources'
 import LedgerField from './LedgerField.vue'
 import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
+import ProjectManagement from './ProjectManagement.vue'
 import ProjectIncomePlan from './ProjectIncomePlan.vue'
 import ProjectHealth from './ProjectHealth.vue'
 import HealthLight from './HealthLight.vue'
@@ -18,7 +19,7 @@ import { session } from './session'
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; health_link:boolean; transfer_link:boolean}
+type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean}
 const router = useRouter()
 const tab = ref<typeof props.initialTab | 'income' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
@@ -36,8 +37,7 @@ const mode = ref<Mode>(), form = ref<Row>({}), choices = ref<Choice[]>([])
 const formError = ref(''), choosing = ref(false), saving = ref(false)
 let readToken = 0, formToken = 0
 const canSee = (menu:string) => session.menus.some(item => item.code === menu+'.menu.manage')
-const roleNames:Record<string,string> = {...roiPlanRoles, PROJECT_LEAD:'项目负责人', MANAGER:'部门经理',
-  DEPUTY_GENERAL_MANAGER:'副总经理', GENERAL_MANAGER:'总经理'}
+
 const headerLabels:Record<string,string> = {name:'项目名称',project_code:'项目编号',client_name:'客户',client_id:'客户编号',
   department_name:'部门',department_id:'部门编号',starts_on:'开始日期',ends_on:'结束日期',status_code:'项目状态',
   health_code:'当前健康灯',
@@ -81,7 +81,7 @@ function knownPeriod(row:Row) {
   return date.test(row.valid_from) && (row.valid_to===null || date.test(row.valid_to))
 }
 const canRoomMember=computed(()=>!!rooms.value.length && detail.value?.member_fields.includes('project_room_id'))
-const canManager=computed(()=>detail.value?.member_fields.includes('project_id'))
+const canManager=computed(()=>detail.value?.member_fields.includes('project_id') ?? false)
 const canAdd = computed(() => (canRoomMember.value || canManager.value) && canSee('pm.member') && canSee('hr.employee'))
 function paidFor(row:Row){return (detail.value?.paid_plans ?? []).filter(p=>knownPeriod(p) && knownPeriod(row) && p.role_code===row.role_code &&
   p.project_room_id===row.project_room_id && (!row.valid_to || p.valid_from<row.valid_to) && (!p.valid_to || row.valid_from<p.valid_to))}
@@ -163,6 +163,8 @@ async function save() {
         <DepartmentTransfer v-if="tab==='transfer'" :project-id="projectId" @changed="emit('changed');refresh()" />
       </a-tab-pane>
       <a-tab-pane key="people" tab="项目人员">
+      <ProjectManagement v-if="detail.management_link && tab==='people'" :key="projectId" :project-id="projectId"
+        :can-assign="canManager && canSee('pm.member') && canSee('hr.employee')" :can-select-person="canSee('hr.employee')" @changed="refresh" />
       <div class="team-heading"><h3>项目人员</h3>
         <a-button v-if="canAdd" type="primary" @click="open('member')">关联人员</a-button>
       </div>
@@ -172,7 +174,7 @@ async function save() {
       <p v-if="!team.length">暂无可见的项目人员。</p>
       <ul v-else class="team-list"><li v-for="row in team" :key="row.id">
         <div><strong>{{ row.employee_name ?? (row.employee_id ? '员工 #'+row.employee_id : '—') }}</strong>
-          · {{ roleNames[row.role_code] ?? display('role_code',row.role_code) }}
+          · {{ display('role_code',row.role_code) }}
           <div>{{ row.project_room_id===null ? '项目名单' : roomLabel(row.project_room_id) }} · {{ period(row) }}</div>
           <div v-if="personalPlans.has(row.employee_id)">本项目当前个人方案 · {{personalPlans.get(row.employee_id)}}</div>
           <div v-for="plan in paidFor(row)" :key="'pay'+plan.id">历史计薪方案 · {{ plan.plan_name }}（{{ period(plan) }}）
@@ -199,7 +201,7 @@ async function save() {
           <a-form-item v-if="canManager && canRoomMember" label="人员归属"><a-radio-group v-model:value="form.scope" :disabled="saving" @change="form.role_code=undefined"><a-radio-button value="room">直播间岗位</a-radio-button><a-radio-button value="project">项目管理岗位</a-radio-button></a-radio-group></a-form-item>
           <LedgerField v-if="form.scope==='room'" v-model="form.project_room_id" field="project_room_id" input-id="team-room" label="直播间" :choices="rooms" :disabled="saving" required />
           <LedgerField v-model="form.employee_id" field="employee_id" input-id="team-employee" label="员工" :choices="choices" :disabled="choosing || saving" required />
-          <LedgerField v-model="form.role_code" field="role_code" input-id="team-role" :label="form.scope==='room' ? '直播间角色' : '管理角色'" :field-options="form.scope==='room' ? roiPlanRoles : managementRoles" :disabled="saving" required />
+          <LedgerField v-model="form.role_code" field="role_code" input-id="team-role" :label="form.scope==='room' ? '直播间角色' : '管理角色'" :field-options="form.scope==='room' ? roomMemberRoles : managementRoles" :disabled="saving" required />
         </template>
         <LedgerField v-model="form.valid_from" field="valid_from" input-id="team-from" label="生效日期" :disabled="saving" required />
         <LedgerField v-if="detail?.member_fields.includes('valid_to')"

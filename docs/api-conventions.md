@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 项目管理关系
+
+`GET /api/pm/projects/{id}/management/` 按 `effective_on`（默认北京时间当天）、`page`、`page_size` 返回当日项目经理、项目负责人及该经理可见的分管项目。负责人字段随 `pm.project.leader_id` 读权返回，姓名另受花名册授权。旧日期只读。
+
+设置项目经理复用 `POST /api/pm/members/`，提交 `project_id`、`employee_id`、`role_code=PROJECT_MANAGER` 和 `valid_from`。更换用 `POST /api/pm/members/{id}/replace/` 指定后继员工、生效日期和原因。负责人仍由 `POST /api/pm/projects/{id}/roster/` 连同完整主播名单换任。各期间含开始日，到结束边界前一天有效。
+
 ## 项目转部门
 
 `GET /api/pm/projects/{id}/department-transfers/` 按页读取记录，`active` 可为待复核或已批准待生效；`actions` 表示当前账号能办的动作。项目经理向其下的 `propose_transfer/` 提交 `expected_revision_no`、`target_department_id`、`transfer_effective_on`（YYYY-MM-DD）、`transfer_reason`，携带 `Idempotency-Key`。复核人向 `approve_transfer/` 或 `reject_transfer/` 提交 `transfer_id`；驳回还需 `transfer_review_note`。成功返回 204。

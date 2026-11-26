@@ -75,6 +75,8 @@ def member_change(row, effective_on, reason, employee_id, role_code, actor_id):
     _available_day(project, effective_on)
     if not _active(ProjectMember.objects.filter(pk=row.pk), effective_on).exists():
         raise ValidationError("成员关系在该日不生效。")
+    if employee_id is not None and row.project_room_id is None and row.role_code == "PROJECT_MANAGER" and role_code != "PROJECT_MANAGER":
+        raise ValidationError("更换项目经理时须保留项目经理岗位。")
     if (employee_id, role_code) == (row.employee_id, row.role_code):
         raise ValidationError("请选择新的员工或角色。")
     boundary = _midnight(effective_on)

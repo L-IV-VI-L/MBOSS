@@ -6,7 +6,7 @@ import { message } from 'ant-design-vue'
 import { allPages, ApiError, createProject, errorMessage, request } from '../api'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
-import { adjustmentLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
+import { adjustmentLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, roomMemberRoles, type Resource } from '../businessResources'
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import MetricQueryPanel from '../MetricQueryPanel.vue'
@@ -980,7 +980,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roiPlanRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roomMemberRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
       <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />

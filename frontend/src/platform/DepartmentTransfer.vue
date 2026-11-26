@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** 项目经理提报转部门，审批人先核对转出、转入、日期和原因，再明确确认。 */
+/** 该项目的部门经理提报转部门，复核人核对转出、转入、日期和原因。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from './api'

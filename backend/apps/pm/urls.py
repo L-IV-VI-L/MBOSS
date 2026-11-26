@@ -273,6 +273,7 @@ urlpatterns = [
     path("", include("apps.pm.department_transfer_api")),
     path("", include("apps.pm.budget_api")),
     path("", include("apps.pm.schedule_release_api")),
+    path("", include("apps.pm.project_management_api")),
     path("", include("apps.pm.live_workbench")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),

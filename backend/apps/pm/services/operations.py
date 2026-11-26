@@ -36,7 +36,9 @@ ROOM_ROLE_NAMES = {
     "OPERATOR": "运营",
     "PM": "PM",
 }
+ASSIGNABLE_ROOM_ROLES = {code: name for code, name in ROOM_ROLE_NAMES.items() if code != "PM"}
 MANAGEMENT_ROLE_NAMES = {
+    "PROJECT_MANAGER": "项目经理",
     "MANAGER": "部门经理",
     "GENERAL_MANAGER": "总经理",
     "DEPUTY_GENERAL_MANAGER": "副总经理",
@@ -143,6 +145,9 @@ def record_project_member(
     role_code = _required_text(role_code, "role_code", 32)
     if role_code not in role_names:
         raise ValidationError({"role_code": "业务角色须与项目层管理范围或直播间范围匹配。"})
+    if role_code == "PROJECT_MANAGER" and valid_to is None and project.ends_on is not None:
+        valid_to = project.ends_on + timedelta(days=1)
+        _validate_dates(valid_from, valid_to)
     if valid_from < project.starts_on:
         raise ValidationError({"valid_from": "成员起始日期不在项目期间内。"})
     if project.ends_on is not None and (valid_to is None or valid_to - timedelta(days=1) > project.ends_on):
@@ -165,6 +170,13 @@ def record_project_member(
         if current.valid_to == valid_to and current.status_code == ConfirmationStatus.CONFIRMED:
             return current
         raise ValidationError({"valid_from": "同一范围已有相同起始日期的人员角色关系。"})
+    if project_room_id is not None and role_code not in ASSIGNABLE_ROOM_ROLES:
+        raise ValidationError("PM 是品牌项目的负责人，请从项目人员名单调整。")
+    if role_code == "PROJECT_MANAGER":
+        if project.status_code != Project.Status.ONGOING:
+            raise ValidationError("已结束的项目不能新增项目经理任期。")
+        from .management_team import check_manager
+        check_manager(project, employee_id, valid_from, valid_to)
     overlaps = relations.filter(status_code=ConfirmationStatus.CONFIRMED).filter(
         Q(valid_to__isnull=True) | Q(valid_to__gt=valid_from)
     )

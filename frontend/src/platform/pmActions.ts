@@ -60,7 +60,7 @@ const actions: ActionCatalog = {
   },
   'pm.member.menu.manage': {
     replace: { label: '调整成员', fields: ['employee_id', 'role_code', 'effective_on', 'change_reason'], labels,
-      options: { role_code: { HOST: '主播', CONTROL: '场控', CONTENT: '内容', OPERATOR: '运营', PM: '项目经理' } } },
+      options: { role_code: { HOST: '主播', CONTROL: '场控', CONTENT: '内容', OPERATOR: '运营' } } },
     end: stopBinding,
   },
   'pm.shift.menu.manage': {
