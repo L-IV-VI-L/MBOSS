@@ -12,6 +12,10 @@
 
 `POST` 继续使用同一任职的 `bind_account/`、`unbind_account/`。首次绑定提交 `account_id`，更换时同时提交已核对的 `expected_account_id`，解除时只提交后者。并发变更时须重新核对。候选返回私有、禁止缓存的响应。
 
+## 项目人员业绩查询
+
+`GET /api/hr/achievements/` 要求 `period_month=YYYY-MM`，可传 `project_id`、`position_id` 与标准分页参数。`GET /api/hr/achievements/options/projects/` 分页取得可见项目和岗位筛选能力，具备岗位权限后可请求 `options/positions/`。按确认来源计算项目内名次之后才筛岗位并分页。报表字段及来源权限同时生效，缺少可靠依据的指标留空。本入口仅查询。
+
 ## 工资结果的薪资构成
 
 `GET /api/hr/payroll/{工资记录ID}/` 可按工资行号返回 `adopted_wages`。每段包含原工资标准编号、版本、原始分项及计入方式、按出勤及全额计入的本段核定值、该段应发。金额是十进制字符串。分段日期左闭右开，工资期间不可读时返回空值。可读原出勤记录及相应字段时，`attendance` 展示本段冻结的应出勤量、计薪量和单位。旧输入缺少推算依据时保留空值。无可读来源或只有补差时，省略整个数组。

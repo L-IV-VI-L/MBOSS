@@ -9,6 +9,7 @@ from .attendance_declaration import ATTENDANCE
 from .wage_declaration import SOCIAL, WAGES
 from .processing_declaration import COST, RUN, employee_self_scope
 from .monthly_roi_declaration import MONTHLY_ROI
+from .achievement_declaration import ACHIEVEMENT
 from .roi_plan_declaration import ROI_PLAN
 from .scheme_declaration import SCHEME_RESOURCE, CHOICE_RESOURCE
 from .project_plan_declaration import PROJECT_PLAN
@@ -84,6 +85,6 @@ MODULE = ModuleSpec("hr", "人力资源", (
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
         extra_actions=(*commands(EMPLOYEE_ACTIONS), ActionSpec("import", "批量导入花名册", allows_write=True)),
         masked=("full_name", "employee_no", *PRIVATE_PROFILE, "age", "sex"))),
-    ATTENDANCE, WAGES, SOCIAL, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE,
+    ATTENDANCE, WAGES, SOCIAL, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE, ACHIEVEMENT,
     RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

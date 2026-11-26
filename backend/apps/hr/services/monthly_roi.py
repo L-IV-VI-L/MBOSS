@@ -78,18 +78,28 @@ def room_roi_coverage(employee_id, room_id, role_code, start, end, selected_ids,
         "session__business_date", "joined_at", "pk",
     )
     participants = list(facts)
+    rows = coverage_attributions(PerformanceAttribution.objects.filter(live_participant_id__in=[p.pk for p in participants]))
+    by_participant = defaultdict(list)
+    for row in rows:
+        by_participant[row.live_participant_id].append(row)
+    return evaluate_participant_coverage(participants, by_participant, selected_ids)
+
+
+def coverage_attributions(query):
+    """保留各参与段最新确认归因及其有效性，供计薪核对和只读业绩查询共用。"""
     confirmed = PerformanceAttribution.objects.filter(status_code=ConfirmationStatus.CONFIRMED)
     newer = confirmed.filter(live_participant_id=OuterRef("live_participant_id"), metric_key=OuterRef("metric_key"),
                              revision_no__gt=OuterRef("revision_no"))
     usable = with_current_performance_attribution(PerformanceAttribution.objects.filter(pk=OuterRef("pk")))
-    rows = confirmed.filter(live_participant_id__in=[p.pk for p in participants]).filter(~Exists(newer)).annotate(
+    return query.filter(status_code=ConfirmationStatus.CONFIRMED).filter(~Exists(newer)).annotate(
         current=Exists(usable),
     ).select_related("session_metric", "gsv_source_capture").order_by(
         "live_participant_id", "session_metric__interval_start_at", "pk",
     )
-    by_participant = defaultdict(list)
-    for row in rows:
-        by_participant[row.live_participant_id].append(row)
+
+
+def evaluate_participant_coverage(participants, by_participant, selected_ids=None):
+    """逐段验证当前来源、成员身份、首尾衔接及 GSV 原读数，对缺项单独标明。"""
     selected = None if selected_ids is None else set(selected_ids)
     issues, details, expected, gsv_values, spend_values = [], [], set(), [], []
 

@@ -1,8 +1,14 @@
 /** 路由只做交互守卫；每个实际 API 仍由后端重新授权。 */
+import type { Component } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { businessResources } from './businessResources'
 import { systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
+
+const businessPages: Record<string, () => Promise<{ default: Component }>> = {
+  'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),
+  'hr.achievement.menu.manage': () => import('./pages/AchievementPage.vue'),
+}
 
 export const router = createRouter({
   history: createWebHistory(),
@@ -13,7 +19,7 @@ export const router = createRouter({
       { path: '', component: () => import('./pages/HomePage.vue'), meta: { title: '工作台' } },
       ...systems.map(area => ({ path: area.path.slice(1), component: () => import('./pages/SystemPage.vue'),
         props: { systemKey: area.key }, meta: { title: area.name, system: area.key } })),
-      ...businessResources.map(item => ({ path: item.path.slice(1), component: item.menu === 'hr.commission_scheme.menu.manage' ? () => import('./pages/SchemeLibrary.vue') : () => import('./pages/LedgerPage.vue'),
+      ...businessResources.map(item => ({ path: item.path.slice(1), component: businessPages[item.menu] ?? (() => import('./pages/LedgerPage.vue')),
         props: { resource: item }, meta: { title: item.name, menu: item.menu } })),
       { path:'pm/project-performance', redirect:'/pm/projects' },
       { path:'hr/project-plans', redirect:'/hr/performance-schemes' },

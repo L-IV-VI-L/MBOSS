@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[test_project_achievements.py](test_project_achievements.py) 验证同品牌排名、字段权限与两类出勤。[achievement_report_data.py](achievement_report_data.py) 为真实工作台准备两个并列第一和一个第三名。
+
 [test_roster_project_links.py](test_roster_project_links.py) 核对花名册多项目关联的边界和事务。[roster_project_browser_data.py](roster_project_browser_data.py) 准备仅有人力菜单的隔离联验账号。
 
 `test_workbench_maintenance.py` 核对建岗默认、个人覆盖、历史任职、改岗、再入职及 v3 工作簿重复提交。历史工资岗级由 `test_workbench_payroll.py` 核对确认快照。

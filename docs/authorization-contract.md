@@ -56,6 +56,8 @@ HR 绩效方案库使用独立资源 `hr.commission_scheme`。项目备选及个
 
 平台基座已实现模块目录、账号身份、统一范围与字段、委派和受控批量。字典、审计与独立私有文件使用同一授权策略。当前文件实现见[BASE-10 记录](plans/private-files-implementation.md)，此前普通委派证据见[BASE-08](plans/delegated-management-implementation.md)，通用权限准入见[BASE-07](plans/authorization-implementation.md)。未接入的业务视图仍默认拒绝，业务导出、任务及 HR 接入矩阵待对应阶段。本机环境状态见[本地开发说明](local-development.md)。
 
+人力「项目人员业绩」资源 `hr.achievement` 按品牌项目部门只读。查询要求能查看项目、有效成员及对应任职；个人 GSV、投产、出勤和名次由受保护的报表字段及来源读取权共同约束。读取主播时间需可见实播场次和参与段；读取非主播出勤需可见 HR 确认出勤、计薪量与单位。缺少个人 GSV 明文权时不返回名次、不按名次排序。
+
 ## 1. 模型与职责
 
 授权关系固定为：账号 → 多个角色 → 菜单授权、具体动作授权；每份动作授权独立绑定数据范围和字段策略。

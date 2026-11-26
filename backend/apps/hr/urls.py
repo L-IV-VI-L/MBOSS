@@ -14,6 +14,7 @@ from .commission_scheme_api import urlpatterns as scheme_urls
 from .withdraw_hire_api import WithdrawHire
 from .attendance_api import urlpatterns as attendance_urls
 from .monthly_roi_api import urlpatterns as monthly_roi_urls
+from .achievement_api import ProjectAchievements, ReportOptions
 from .roi_plan_api import urlpatterns as roi_plan_urls
 from .project_plan_api import urlpatterns as project_plan_urls
 
@@ -246,6 +247,8 @@ class EmployeeDetail(ResourceAPIView):
 
 urlpatterns = [
     *attendance_urls, *roi_plan_urls, *monthly_roi_urls, *project_plan_urls,
+    path("achievements/", ProjectAchievements.as_view()),
+    path("achievements/options/<str:kind>/", ReportOptions.as_view()),
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),
     path("employees/", Employees.as_view()), path("employees/filter-options/", RosterFilterOptions.as_view()),
     path("employees/filter-options/<str:kind>/", RosterCatalogOptions.as_view()),

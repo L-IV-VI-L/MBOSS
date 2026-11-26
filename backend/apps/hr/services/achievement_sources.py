@@ -53,7 +53,8 @@ def _confirmed_facts():
     )
 
 
-def _with_history(query):
+def with_achievement_history(query):
+    """按参播业务日解析任用和任职，并显式标记历史重叠。"""
     # 第二条命中即为歧义，不能按工号、最新任职或下拉筛选强行分配。
     employments = _dated_employments()
     query = query.annotate(
@@ -175,7 +176,7 @@ def list_achievement_sources(
         raise ValidationError("请选择有效的实播角色。")
     rows = with_current_live_participants(_confirmed_facts().filter(session__business_date__range=(start_on, end_on)))
     scope_filters = {"session__project_room__project_id": project_id, "employee_id": employee_id, "role_code": role_code}
-    rows = _with_history(rows.filter(**{key: value for key, value in scope_filters.items() if value is not None}))
+    rows = with_achievement_history(rows.filter(**{key: value for key, value in scope_filters.items() if value is not None}))
     history_filters = {"department_id": department_id, "position_id": position_id, "employment_type_code": employment_type_code}
     history_filters = {key: value for key, value in history_filters.items() if value is not None}
     if history_filters:
@@ -221,7 +222,7 @@ def get_achievement_source_detail(*, participant_id, page=1):
     """按精确参与段读取全部确认归因版本，历史值始终标明采用状态。"""
     _identifier(participant_id)
     facts = _confirmed_facts().filter(pk=participant_id)
-    row = _with_history(facts).first()
+    row = with_achievement_history(facts).first()
     if row is None:
         return None
     current = with_current_live_participants(facts).exists()

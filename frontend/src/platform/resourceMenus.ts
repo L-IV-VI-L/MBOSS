@@ -46,7 +46,7 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
   ],
   hr: [
     {name:'组织与人员', paths:['departments','positions','employees']},
-    {name:'出勤与绩效', paths:['attendance-months','performance-schemes']},
+    {name:'出勤与绩效', paths:['attendance-months','performance-schemes','achievements']},
     {name:'工资与成本', paths:['payroll-runs','payroll','employee-costs']},
   ],
   finance: [

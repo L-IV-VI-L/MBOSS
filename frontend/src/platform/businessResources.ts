@@ -23,6 +23,7 @@ export const businessResources: Resource[] = [
     'project_name project_id period_month revision_no status_code is_effective target_gsv target_settlement target_roi',
     'project_id period_month target_gsv target_settlement target_roi','','填报月预算'), supportsPeriodFilter:true},
   entry('hr','commission_scheme','performance-schemes','绩效方案','plan_name basis rule',''),
+  entry('hr','achievement','achievements','项目人员业绩','project_name employee_name positions roles personal_gsv roi attendance rank',''),
   { ...entry('hr','attendance_month','attendance-months','月度出勤','id period_month employee_name employee_no unit_code required_units credited_units rest_units status_code revision_no source_reference supersedes_id adjustment_reason',
     'period_month assignment_id unit_code required_units credited_units rest_units source_reference','credited_units rest_units','登记月度出勤'), supportsPeriodFilter:true },
   entry('hr','payroll_run','payroll-runs','工资核算','id period_month employee_name department_name batch_code batch_revision status_code attendance_id wage_sources performance_ids adjustment_ids gross_amount gross_confirmed_at social_input_id tax_input_id net_amount confirmed_at','assignment_id period_month performance_ids adjustment_ids performance_merge_basis','performance_ids adjustment_ids performance_merge_basis','试算工资'),

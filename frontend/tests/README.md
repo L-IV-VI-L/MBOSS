@@ -2,6 +2,8 @@
 
 [roster-project-links.spec.ts](roster-project-links.spec.ts) 以普通 HR 账号从花名册按姓名查人，批量关联两个品牌并核对持久化的人员角色。
 
+[project-achievements.spec.ts](project-achievements.spec.ts) 以 HR 只读账号在真实页面验证主播并列跳号、岗位筛选、非主播计薪出勤及窄屏布局。
+
 [scheme-position.spec.ts](scheme-position.spec.ts) 用普通 HR 的方案菜单核对跨部门同名岗位、百分比录入和刷新后的实际编号。
 
 [roster-withdraw.spec.ts](roster-withdraw.spec.ts) 验证花名册撤销时的取消、二次验密、窄屏提交和已发生业务的提示。

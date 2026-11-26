@@ -30,6 +30,8 @@
 
 [RosterProjectLinkForm.vue](RosterProjectLinkForm.vue) 从在职员工详情多选项目，按品牌和直播间分别选角色后整批提交。
 
+[AchievementPage.vue](pages/AchievementPage.vue) 提供按业务月查询的项目人员业绩列表、岗位与品牌项目筛选。
+
 布局、页面与组件交互遵循[统一 UI 设计规范](../../../docs/ui-design-spec.md)，复用共享主题，不按模块建立独立视觉规则。
 
 - [api.ts](api.ts)：同源 JSON、原始文件上传、二进制附件下载共用 CSRF 和固定错误处理；下载名来自 download 响应，不借用列表文件名，临时 Blob URL 使用后释放；写入不自动重放。
