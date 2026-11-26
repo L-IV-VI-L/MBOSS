@@ -34,6 +34,7 @@ import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
+import ShiftOperatingDay from '../ShiftOperatingDay.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
 import { uploadInvoiceOriginal, openInvoiceOriginal } from '../invoiceOriginal'
@@ -134,6 +135,7 @@ function openProject(id:number, tab:'overview'|'people'|'plans') {
   teamProject.value = id
 }
 const shiftProject = ref<number>()
+const operatingShift = ref<number>()
 const openingStep = ref(1)
 const commissionKinds = ['commission_rate','commission_amount','commission_note']
 const commissionField = ref('commission_rate')
@@ -335,6 +337,7 @@ function bindingSaved() {
   refreshList()
 }
 async function selectAction(cmd:string,row:Row) {
+  if (cmd==='operating_day') { operatingShift.value=row.id; return }
   if (isEmployee && cmd==='withdraw_hire') {
     withdrawal.value={assignment:row.id, employee:row.full_name, number:row.employee_no}
     return
@@ -992,6 +995,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-form>
   </a-modal>
+  <ShiftOperatingDay v-if="operatingShift" :shift-id="operatingShift" @close="operatingShift=undefined" />
   <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>

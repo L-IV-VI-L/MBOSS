@@ -64,6 +64,7 @@ const actions: ActionCatalog = {
     end: stopBinding,
   },
   'pm.shift.menu.manage': {
+    operating_day: { label: '班次经营日报' },
     detail: { label: '查看班次详情', detail: true, labels },
     edit: { label: '调整时间', fields: ['base_revision_no', 'planned_start_at', 'planned_end_at', 'change_reason'], labels, prefill: true },
     cancel: { label: '取消排班', fields: ['base_revision_no', 'change_reason'], labels, prefill: true, danger: true,

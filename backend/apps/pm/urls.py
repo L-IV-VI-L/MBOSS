@@ -154,6 +154,13 @@ class Shifts(PMList):
     def queryset(self):
         return annotated(Shift.objects.select_related("project_room__project", "project_version"), "shift")
 
+    def present(self, row):
+        from .shift_operating_api import available
+        result = super().present(row)
+        if available(self.policy, row):
+            result.setdefault("actions", []).append("operating_day")
+        return result
+
     def create(self, context, data):
         link = room_link(context, data["project_room_id"])
         check_target(context, self.resource_code, link.project.department_id, data)
@@ -275,6 +282,7 @@ urlpatterns = [
     path("", include("apps.pm.schedule_release_api")),
     path("", include("apps.pm.project_management_api")),
     path("", include("apps.pm.live_workbench")),
+    path("", include("apps.pm.shift_operating_api")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
     path("shifts/host-options/", ShiftHostOptions.as_view()),

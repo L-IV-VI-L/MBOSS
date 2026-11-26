@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_shift_operating.py](test_shift_operating.py) 验证五班及全天数值、累计差额、区间缺口、跨班重复和字段可见范围。
+
 [test_operating_scope.py](test_operating_scope.py) 对照两位场控的三个班次、主播个人归因及上下级部门，检查列表、详情、换班、解绑和字段隔离。
 
 [test_management_team.py](test_management_team.py) 验证同一经理分管两个项目、负责人和经理分别换任、历史及权限。浏览器使用同一组 [项目人员样例](management_team_data.py)。

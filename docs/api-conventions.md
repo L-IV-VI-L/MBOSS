@@ -137,6 +137,10 @@
 - `position_name` 按采用的任职岗位匹配，`grade_min/max` 按确认应发时的岗级快照匹配，`hired_from/to` 按该次任用匹配。`sex` 沿用花名册双重范围校验及查询审计。这些条件均需工资工号、HR 员工标识及相应人事字段的明文权，越权条件返回 403。
 - `GET /api/hr/payroll/{id}/` 按字段权限返回 `gross_amount`、`personal_social_amount`、`tax_amount`、`net_amount`。各值取自该笔工资确认版本。应发、实扣社保、采用个税三个字段在详情请求中提供。
 
+## 项目班次经营日报
+
+`GET /api/pm/shifts/{id}/operating-day/` 返回该班所在项目直播间及业务日、按实际班次可见范围过滤的 `results`，以及可查看全天时的 `day_total`。GMV、投放和小时均以十进制字符串输出，`roi` 保留两位小数。字段被裁剪时省略，来源待核或分母为零时为 `null`。只读查询沿用排班、实播和区间的查看权限。响应使用 `private, no-store`。
+
 ## 项目排班发布
 
 `GET /api/pm/schedule-releases/` 分页查发布历史。`POST` 提交 `project_id`、`date_from`、`date_to`、`shift_revisions` 和可选的 `publish_note`。每个班次含 `id` 和 `revision_no`，首发使用 `Idempotency-Key`。`/{id}/republish/` 通过原批次确定基线，同一基线和内容可安全重试。首次和重新发布的候选分别从 `/options/` 和 `/{id}/options/` 读取，传入项目和起止日。`/{id}/` 按原版返回当前账号可读的冻结时段。
