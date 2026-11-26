@@ -84,6 +84,53 @@ class ShiftOperatingTests(TestCase):
         self.assertTrue(all(r["state"] == "已确认" for r in data["results"]))
         self.assertIsNone(data["day_total"]["roi"])
 
+    def test_workbench_cumulative_confirmation_updates_fifth_shift_and_day(self):
+        from apps.pm.services.operations import confirm_live_session
+
+        previous = LiveSession.objects.get(session_key="REPORT-E")
+        start = previous.actual_end_at
+        end = start + timedelta(hours=1)
+        session = confirm_live_session(
+            record_live_session(
+                project_room_id=previous.project_room_id,
+                planned_shift_id=self.anchor.pk,
+                session_key="REPORT-E-EXTRA",
+                actual_start_at=start,
+                actual_end_at=end,
+                business_date=previous.business_date,
+            ).pk
+        )
+        writer = Client()
+        self.assertEqual(sign_in(writer, self.admin.username, PASSWORD).status_code, 200)
+        form = {
+            "session_id": session.pk,
+            "interval_start_at": start.isoformat(),
+            "interval_end_at": end.isoformat(),
+            "source_reference": {
+                "series": "直播账号乙",
+                "since": previous.actual_start_at.isoformat(),
+                "reference": "两端原单",
+            },
+            "gmv": {"opening": "250", "closing": "650"},
+            "ad_spend": {"opening": "65", "closing": "85"},
+        }
+        response = writer.post(
+            "/api/pm/live-intervals/cumulative/",
+            form,
+            content_type="application/json",
+            HTTP_IDEMPOTENCY_KEY="extra",
+        )
+        self.assertEqual(response.status_code, 204, response.content)
+        self.assertIsNone(self.report()["day_total"]["roi"])
+        interval = SessionMetric.objects.get(session=session)
+        response = writer.post(
+            f"/api/pm/live-intervals/{interval.pk}/confirm/", {}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 204, response.content)
+        data = self.report()
+        self.assertEqual(data["results"][-1]["roi"], "106.21")
+        self.assertEqual(data["day_total"]["roi"], "29.88")
+
     def test_other_business_date_is_independent_and_post_is_denied(self):
         e = LiveSession.objects.get(session_key="REPORT-E")
         record_live_session(

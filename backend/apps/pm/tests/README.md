@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_live_workbench.py](test_live_workbench.py) 另验累计区间的两端原数、重试、回跳、字段裁剪及更正版本。
+
 [test_shift_operating.py](test_shift_operating.py) 验证五班及全天数值、累计差额、区间缺口、跨班重复和字段可见范围。
 
 [test_operating_scope.py](test_operating_scope.py) 对照两位场控的三个班次、主播个人归因及上下级部门，检查列表、详情、换班、解绑和字段隔离。

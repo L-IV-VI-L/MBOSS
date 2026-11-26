@@ -137,6 +137,14 @@
 - `position_name` 按采用的任职岗位匹配，`grade_min/max` 按确认应发时的岗级快照匹配，`hired_from/to` 按该次任用匹配。`sex` 沿用花名册双重范围校验及查询审计。这些条件均需工资工号、HR 员工标识及相应人事字段的明文权，越权条件返回 403。
 - `GET /api/hr/payroll/{id}/` 按字段权限返回 `gross_amount`、`personal_social_amount`、`tax_amount`、`net_amount`。各值取自该笔工资确认版本。应发、实扣社保、采用个税三个字段在详情请求中提供。
 
+## 场次经营区间累计录入
+
+`POST /api/pm/live-intervals/cumulative/` 采用原区间的创建权限和幂等键。提交已确认的 `session_id`、区间开始和结束，以及 `source_reference` 对象中的 `series`（平台累计序列）、`since`（带时区的累计起点）、`reference`（原始依据）。`gmv`、`ad_spend` 分别接收 `opening` 和 `closing` 十进制值。至少一项完整。成功为 204，沿用原区间确认入口。
+
+累计原单的 `revise/` 以相同结构提交依据、需更正的金额及原因。省略的指标继续采用两张原凭据的对应读数。详情中的 `cumulative` 仅返回该账号可查看的依据和金额；直接区间仍采用原有标量格式。
+
+实播场次、参与段、经营区间和个人归因列表支持可选 `recent=1`，按新登记的主键倒序分页。工作台采用这个顺序，保存后在第一页继续确认。原有调用省略参数时沿用原顺序。
+
 ## 项目班次经营日报
 
 `GET /api/pm/shifts/{id}/operating-day/` 返回该班所在项目直播间及业务日、按实际班次可见范围过滤的 `results`，以及可查看全天时的 `day_total`。GMV、投放和小时均以十进制字符串输出，`roi` 保留两位小数。字段被裁剪时省略，来源待核或分母为零时为 `null`。只读查询沿用排班、实播和区间的查看权限。响应使用 `private, no-store`。

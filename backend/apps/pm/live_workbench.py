@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.urls import path
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.rbac.api.base import ResourceAPIView
 
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
@@ -15,11 +15,25 @@ from .services.metrics import confirm_performance_attribution, confirm_session_m
 from .services.operations import (confirm_live_participant, confirm_live_session, record_live_participant,
                                   record_live_session, revise_live_participant, revise_live_session)
 from .services.workbench_live import register_attribution, register_interval
+from .services import workbench_cumulative
 from .workbench_params import day, instant, request_key, room_link
+
+
+class LivePagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "recent")
+
+    def paginate_queryset(self, queryset, request, view=None):
+        if "recent" in request.query_params:
+            if request.query_params["recent"] != "1":
+                raise ValidationError("最近登记排序参数无效。")
+            queryset = queryset.order_by("-pk")
+        return super().paginate_queryset(queryset, request, view)
 
 
 class LiveLedger(BusinessListView):
     """同一业务视图提供创建、确认和版本更正。所有确认均以服务端记录为准。"""
+
+    pagination_class = LivePagination
 
     def present(self, row):
         values = {key: getattr(row, key) for key in ("id", "status_code", "revision_no", "supersedes_id", "correction_reason")}
@@ -117,11 +131,18 @@ class Intervals(LiveLedger):
     confirm = staticmethod(confirm_session_metric)
 
     def queryset(self):
-        return SessionMetric.objects.select_related("session__project_room__project", "session__project_version", "end_capture")
+        return SessionMetric.objects.select_related("session__project_room__project", "session__project_version",
+                                                   "baseline_capture", "end_capture")
 
     def can_revise(self, row):
-        # 只为本工作台生成的区间显示此处的简式更正，累计与导入保留原录入口径。
-        return row.end_capture.source_system_code == "MBOSS_WORKBENCH" and not row.baseline_capture_id and row.gsv is None and row.roi is None
+        return workbench_cumulative.source(row) or (row.end_capture.source_system_code == "MBOSS_WORKBENCH"
+                and not row.baseline_capture_id and row.gsv is None and row.roi is None)
+
+    def present(self, row):
+        result = super().present(row)
+        if workbench_cumulative.source(row) and "source_reference" in result and result["source_reference"] != "***":
+            result["reading_mode"] = "CUMULATIVE"
+        return result
 
     def values(self, row):
         return {**{key: getattr(row, key) for key in INTERVAL if key != "source_reference"},
@@ -134,13 +155,49 @@ class Intervals(LiveLedger):
                                  data, request_key(self.request, self.resource_code), context.current_user().pk)
 
     def revise(self, context, row, data):
+        if workbench_cumulative.source(row):
+            return workbench_cumulative.register_cumulative(row.session, row.interval_start_at, row.interval_end_at,
+                data, request_key(self.request, self.resource_code), context.current_user().pk, prior=row)
         # 更正表单可能只获准编辑一项金额，未提交字段继续采用原区间值。
         for field in ("gmv", "ad_spend"):
             data.setdefault(field, getattr(row, field))
         if not self.can_revise(row):
             raise ValidationError("该区间采用累计或其他来源，须沿原来源更正。")
-        return register_interval(row.session, row.interval_start_at, row.interval_end_at, data,
-                                 request_key(self.request, self.resource_code), context.current_user().pk, prior=row)
+        return register_interval(
+            row.session,
+            row.interval_start_at,
+            row.interval_end_at,
+            data,
+            request_key(self.request, self.resource_code),
+            context.current_user().pk,
+            prior=row,
+        )
+
+
+class CumulativeIntervals(BusinessListView):
+    """累计读数使用区间的创建和金额字段授权。来源依据内描述同一平台序列和起点。"""
+
+    resource_code = "pm.live_interval"
+    action_map = {"post": "create"}
+    writable_fields = INTERVAL
+    required_fields = Intervals.required_fields
+
+    def create(self, context, data):
+        session = related(context, "pm.live_session", Sessions().queryset(), pk=positive_id(data["session_id"]))
+        department = (
+            session.project_version.department_id
+            if session.project_version_id
+            else session.project_room.project.department_id
+        )
+        check_target(context, self.resource_code, department, data)
+        return workbench_cumulative.register_cumulative(
+            session,
+            instant(data["interval_start_at"]),
+            instant(data["interval_end_at"]),
+            data,
+            request_key(self.request, self.resource_code),
+            context.current_user().pk,
+        )
 
 
 class Attributions(LiveLedger):
@@ -194,10 +251,15 @@ class LiveDetail(ResourceAPIView):
         validate_query(request)
         ledger=self.ledger_class()
         ledger.policy=self.policy
-        row=related(self.policy,self.resource_code,ledger.queryset(),pk=pk)
-        data=ledger.present(row)
-        data.pop("actions",None)
-        data.pop("action_fields",None)
+        row = related(self.policy, self.resource_code, ledger.queryset(), pk=pk)
+        data = ledger.present(row)
+        data.pop("actions", None)
+        data.pop("action_fields", None)
+        if self.ledger_class is Intervals and workbench_cumulative.source(row):
+            fields = self.policy.read_fields(self.resource_code, "view", row)
+            amounts = workbench_cumulative.evidence(row, fields)
+            if amounts is not None:
+                data["cumulative"] = amounts
         return Response(data)
 
 
@@ -218,7 +280,7 @@ class LiveCommand(RowCommand):
             ledger.revise(context, row, data)
 
 
-urlpatterns = []
+urlpatterns = [path("live-intervals/cumulative/", CumulativeIntervals.as_view())]
 for slug, view in (("live-sessions", Sessions), ("participants", Participants), ("live-intervals", Intervals),
                    ("attributions", Attributions)):
     urlpatterns.append(path(f"{slug}/", view.as_view()))

@@ -69,6 +69,142 @@ class LiveWorkbenchTests(TestCase):
         self.assertNotIn("revise", previous["actions"])
         self.assertEqual(next(r for r in items if r["id"] == revision.pk)["correction_reason"], "退款原单")
 
+    def cumulative_form(self):
+        return {
+            "session_id": self.session.pk,
+            "interval_start_at": self.start.isoformat(),
+            "interval_end_at": self.end.isoformat(),
+            "source_reference": {
+                "reference": "平台日报原单",
+                "series": "店铺甲",
+                "since": self.start.isoformat(),
+            },
+            "gmv": {"opening": "10000", "closing": "22345.60"},
+            "ad_spend": {"opening": "380", "closing": "480"},
+        }
+
+    def test_cumulative_source_replay_confirmation_and_correction(self):
+        data = self.cumulative_form()
+        data["source_reference"]["since"] = (self.start - timedelta(microseconds=1)).isoformat()
+        route = "live-intervals/cumulative/"
+        self.post(route, data, "cumulative")
+        self.post(route, data, "cumulative")
+        row = SessionMetric.objects.get(session=self.session)
+        self.assertEqual((row.gmv, row.ad_spend), (Decimal("12345.60"), Decimal("100")))
+        self.assertNotEqual(row.end_capture_id, row.baseline_capture_id)
+        same_delta = {**data, "gmv": {"opening": "10001", "closing": "22346.60"}}
+        self.post(route, same_delta, "cumulative", 400)
+        self.post(f"live-intervals/{row.pk}/confirm/", {}, "confirm")
+        detail = self.client.get(f"/api/pm/live-intervals/{row.pk}/").json()
+        self.assertEqual(detail["cumulative"]["ad_spend"], {"opening": "380.000000", "closing": "480.000000"})
+        correction = {
+            "gmv": {"opening": "10000", "closing": "22500"},
+            "source_reference": data["source_reference"],
+            "correction_reason": "平台重发期末成交",
+        }
+        self.post(f"live-intervals/{row.pk}/revise/", correction, "revise")
+        self.post(f"live-intervals/{row.pk}/revise/", correction, "revise")
+        changed = SessionMetric.objects.get(supersedes=row)
+        self.assertEqual((changed.gmv, changed.ad_spend), (Decimal("12500"), Decimal("100")))
+        self.assertEqual(row.end_capture.gmv, Decimal("22345.60"))
+        self.post(f"live-intervals/{changed.pk}/confirm/", {}, "confirm-new")
+
+    def test_invalid_cumulative_pair_never_leaves_half_a_source(self):
+        from apps.pm.models import MetricCapture
+
+        data = self.cumulative_form()
+        for ix, pair in enumerate(
+            (
+                {"opening": "100"},
+                {"opening": "100", "closing": "99"},
+                {"opening": "-1", "closing": "5"},
+                {"opening": None, "closing": "10000"},
+                {"opening": "1", "closing": True},
+            )
+        ):
+            self.post("live-intervals/cumulative/", {**data, "gmv": pair}, "invalid" + str(ix), 400)
+        after = {**data["source_reference"], "since": (self.start + timedelta(minutes=2)).isoformat()}
+        self.post("live-intervals/cumulative/", {**data, "source_reference": after}, "after-baseline", 400)
+        self.assertFalse(MetricCapture.objects.filter(source_system_code="MBOSS_WORKBENCH_CUMULATIVE").exists())
+
+    def test_cumulative_uses_create_and_field_grants(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.pm.services.workbench_cumulative import evidence
+
+        data = self.cumulative_form()
+        self.post("live-intervals/cumulative/", data, "sample")
+        dept = self.room.project.department
+        create_operator(
+            admin=self.admin,
+            catalog=get_catalog(),
+            username="metric_reader",
+            password=PASSWORD,
+            department=dept,
+            department_ids=(dept.pk,),
+            rights={"pm.live_interval": "view"},
+            menus=("pm.live_interval",),
+            read_fields={"pm.live_interval": {"source_reference", "gmv"}},
+        )
+        actor = Client()
+        self.assertEqual(sign_in(actor, "metric_reader", PASSWORD).status_code, 200)
+        row = SessionMetric.objects.get(session=self.session)
+        detail = actor.get(f"/api/pm/live-intervals/{row.pk}/").json()
+        self.assertNotIn("ad_spend", detail["cumulative"])
+        self.assertIn("gmv", detail["cumulative"])
+        self.assertIsNone(evidence(row, {"gmv": "PLAIN"}))
+        self.assertEqual(
+            actor.post("/api/pm/live-intervals/cumulative/", data, content_type="application/json").status_code,
+            403,
+        )
+
+    def test_recent_lists_surface_new_records_and_preserve_default_order(self):
+        start = self.start + timedelta(days=2)
+        fields = {"project_room_id": self.room.pk, "business_date": start.date().isoformat(),
+                  "actual_start_at": start.isoformat(), "actual_end_at": (start+timedelta(hours=1)).isoformat()}
+        self.post("live-sessions/", fields, "recent")
+        url = "/api/pm/live-sessions/"
+        new = LiveSession.objects.get(business_date=start.date())
+        self.assertEqual(self.client.get(url+"?page_size=1&recent=1").json()["results"][0]["id"],new.pk)
+        self.assertEqual(self.client.get(url+"?page_size=1").json()["results"][0]["id"],self.session.pk)
+        self.assertEqual(self.client.get(url+"?recent=unknown").status_code,400)
+        self.assertEqual(self.client.get(url+"?recent=1&recent=1").status_code,400)
+
+    def test_only_writable_metric_can_be_recorded(self):
+        catalog = get_catalog()
+        dept = self.room.project.department
+        actor = User.objects.create_user(
+            "only_gmv_writer", PASSWORD, department=dept, must_change_password=False
+        )
+        role = create_role(actor=self.admin, catalog=catalog, code="gmv_writer", name="成交录入")
+        allowed = ("session_id", "interval_start_at", "interval_end_at", "source_reference", "gmv")
+        fields = tuple(
+            FieldRule("pm.live_interval.field." + name, "HIDDEN", can_write=True) for name in allowed
+        )
+        replace_authorizations(
+            actor=self.admin,
+            catalog=catalog,
+            role_id=role.pk,
+            grants=(
+                GrantRule("pm.live_session.action.view", "DEPT"),
+                GrantRule("pm.live_interval.action.create", "DEPT", fields=fields),
+            ),
+        )
+        assign_role(actor=self.admin, catalog=catalog, role_id=role.pk, user_id=actor.pk)
+        client = Client()
+        self.assertEqual(sign_in(client, actor.username, PASSWORD).status_code, 200)
+        path = "/api/pm/live-intervals/cumulative/"
+        body = self.cumulative_form()
+        self.assertEqual(
+            client.post(path, body, content_type="application/json", HTTP_IDEMPOTENCY_KEY="over").status_code,
+            403,
+        )
+        del body["ad_spend"]
+        data = client.post(path, body, content_type="application/json", HTTP_IDEMPOTENCY_KEY="own")
+        self.assertEqual(data.status_code, 204, data.content)
+        interval = SessionMetric.objects.get(session=self.session)
+        self.assertEqual(interval.gmv, Decimal("12345.60"))
+        self.assertIsNone(interval.ad_spend)
+
     def test_department_scope_change_and_revocation(self):
         catalog = get_catalog()
         dept = self.projects[0].department

@@ -35,6 +35,7 @@ import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
 import ShiftOperatingDay from '../ShiftOperatingDay.vue'
+import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
 import { uploadInvoiceOriginal, openInvoiceOriginal } from '../invoiceOriginal'
@@ -121,6 +122,12 @@ const budgetProject = computed(() => {
   const id = Number(route.query.from_project)
   return isBudget && Number.isSafeInteger(id) && id > 0 ? id : undefined
 })
+const isLiveInterval = props.resource.menu === 'pm.live_interval.menu.manage'
+const cumulativeMode = ref(false)
+function emptyCumulative() {
+  return { series:'', since:'', gmv:{opening:'',closing:''}, ad_spend:{opening:'',closing:''} }
+}
+const cumulative = ref(emptyCumulative())
 const isShift = props.resource.menu === 'pm.shift.menu.manage'
 const isRelease = props.resource.menu === 'pm.schedule_release.menu.manage'
 const shiftShareFields = ['host_share_percent','second_host_share_percent']
@@ -389,6 +396,7 @@ async function load(target = page.value, background = false) {
       if (invalidPeriod) { error.value = invalidPeriod; return }
     }
     const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
+    if (liveLedgers.some(code => props.resource.menu === code + '.menu.manage')) query.set('recent','1')
     if (pendingOnly.value) query.set('pending_approval','1')
     if (budgetProject.value) query.set('project_id', String(budgetProject.value))
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
@@ -536,6 +544,8 @@ async function loadChoices() {
 }
 
 async function open(kind:string, row?:Row) {
+  cumulativeMode.value = isLiveInterval && kind === 'revise' && row?.reading_mode === 'CUMULATIVE'
+  cumulative.value = emptyCumulative()
   current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}; rosterOriginal.value = {}
   if (isBudget && kind === 'create') {
     const currentMonth = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit'}).format(new Date())
@@ -559,8 +569,17 @@ async function open(kind:string, row?:Row) {
   // 只能回填本次动作获准写入的明文；脱敏值不能作为编辑输入再提交。
   prefillBusy.value=true
   try {
-    const values=activeSpec.value.detailPrefill ? await request<Row>(props.resource.api+row.id+'/') : row
+    const values=activeSpec.value.detailPrefill || cumulativeMode.value ? await request<Row>(props.resource.api+row.id+'/') : row
     if (token!==formGeneration) return
+    if (cumulativeMode.value) {
+      const source = values.cumulative
+      if (!source) throw new Error('当前权限无法查看累计来源。')
+      cumulative.value.series = source.series
+      cumulative.value.since = source.since
+      for (const field of ['gmv','ad_spend'] as const) {
+        if (fields.value.includes(field) && source[field]) cumulative.value[field] = source[field]
+      }
+    }
     if (rosterForm.value) rosterOriginal.value = values
     for (const field of fields.value) {
       if (rosterForm.value && field==='identity_type_code') continue
@@ -605,6 +624,7 @@ function payload(keys = fields.value) {
     throw new Error(missingReason)
   }
   for (const field of keys) {
+    if (cumulativeMode.value && (field === 'gmv' || field === 'ad_spend')) continue
     if (isShift && action.value==='create' && shiftShareFields.includes(field)) {
       if (!form.value.second_host_id) continue
       if (!String(form.value[field] ?? '').trim()) throw new Error('请填写两名主播各自的计划份额。')
@@ -629,6 +649,20 @@ function payload(keys = fields.value) {
         return Object.fromEntries(lineFields.filter(k => writable.value.includes('line_'+k) && line[k] !== undefined && line[k] !== null && line[k] !== '').map(k=>[k,cleaned(k,line[k])]))
       })
     } else data[field] = cleaned(field,value)
+  }
+  if (cumulativeMode.value) {
+    const source = cumulative.value
+    if (!source.since || !source.series) throw new Error('请填写累计序列和累计起点。')
+    const since = action.value === 'revise' ? source.since : cleaned('since_at',source.since)
+    data.source_reference = { series:source.series, since, reference:data.source_reference }
+    for (const name of ['gmv','ad_spend'] as const) {
+      if (!fields.value.includes(name)) continue
+      const pair = source[name]
+      if (!pair.opening && !pair.closing) continue
+      if (!pair.opening || !pair.closing) throw new Error('请同时填写所选金额的期初和期末累计读数。')
+      data[name] = { ...pair }
+    }
+    if (action.value === 'create' && !data.gmv && !data.ad_spend) throw new Error('请至少填写一组累计金额。')
   }
   const measurements = measurementFields[props.resource.menu]
   if (action.value === 'create' && measurements && !measurements.some(field=>Object.hasOwn(data,field))) {
@@ -680,7 +714,9 @@ async function submit() {
   try {
     // 项目月收入行只负责定位原单。核销动作、幂等键和服务端金额校验沿用正式应收。
     const api = allocating.value ? '/api/finance/receivables/' : props.resource.api
-    const url = api + (action.value === 'create' ? '' : current.value!.id + '/' + action.value + '/')
+    const url = action.value === 'create'
+      ? api + (cumulativeMode.value ? 'cumulative/' : '')
+      : api + current.value!.id + '/' + action.value + '/'
     if(action.value==='attach_original'){
       if(!original.value) { formError.value='请选择实际发票原件。'; return }
       await uploadInvoiceOriginal(props.resource.api+current.value!.id+'/original/',original.value)
@@ -773,7 +809,7 @@ function detailValue(key:string,value:unknown) {
   if (financeSource.value) return display(key,value)
   return displayedValue(key,value)
 }
-const detailKeys = computed(()=>Object.keys(detail.value ?? {}).filter(k=>!internalFields.has(k) && (detail.value![k]===null || typeof detail.value![k]!=='object')))
+const detailKeys = computed(()=>Object.keys(detail.value ?? {}).filter(k=>k!=='reading_mode' && !internalFields.has(k) && (detail.value![k]===null || typeof detail.value![k]!=='object')))
 const detailTables = computed(()=> {
   const record=detail.value ?? {}
   const sections=Object.entries(record).filter(([key,val])=>!internalFields.has(key)&&Array.isArray(val)).map(([key,rows])=>({title:detailLabel(key),rows:rows as Row[]}))
@@ -955,6 +991,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
     <a-form layout="vertical" @submit.prevent="submit">
+      <a-form-item v-if="isLiveInterval && action==='create'" label="读数方式">
+        <a-radio-group v-model:value="cumulativeMode" :disabled="saving">
+          <a-radio-button :value="false">直接填区间金额</a-radio-button><a-radio-button :value="true">用累计读数算差额</a-radio-button>
+        </a-radio-group>
+      </a-form-item>
+      <CumulativeIntervalFields v-if="cumulativeMode" v-model="cumulative" :fields="fields" :disabled="saving || prefillBusy" :revision="action==='revise'" />
       <template v-if="openingProject">
         <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
         <p v-if="openingStep===2">保存后可关联直播间人员并排班，角色绩效方案可后补。 <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
@@ -985,7 +1027,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roomMemberRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roomMemberRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
       </template></div>
       <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
@@ -1017,6 +1059,15 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <section v-if="isLiveInterval && detail.cumulative">
+        <h3>累计读数依据</h3>
+        <p>{{detail.cumulative.series}} · 累计起点 {{formatDateTime(detail.cumulative.since)}}</p>
+        <dl class="record-fields">
+          <template v-for="name in ['gmv','ad_spend']" :key="name">
+            <template v-if="detail.cumulative[name]"><dt>{{name==='gmv'?'成交金额':'投放金额'}}（期初 → 期末）</dt><dd>{{detail.cumulative[name].opening}} → {{detail.cumulative[name].closing}}</dd></template>
+          </template>
+        </dl>
+      </section>
       <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />
       <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"
         :deducted="detail.personal_social_amount" />

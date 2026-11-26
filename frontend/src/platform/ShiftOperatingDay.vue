@@ -52,7 +52,7 @@ onBeforeUnmount(()=>{++revision})
       </section>
       <section v-for="row in data.results" :key="row.shift_id" :aria-label="row.shift_code+' 班'">
         <header><h3>{{row.shift_code}} 班</h3><span>{{row.state}}</span></header>
-        <p v-if="row.crew.length">{{row.crew.map(crew).join('、')}}</p>
+        <p v-if="row.crew.length">排班人员　{{row.crew.map(crew).join('、')}}</p>
         <p v-if="row.actual_start_at">实播 {{formatDateTime(row.actual_start_at)}} 至 {{row.actual_end_at?formatDateTime(row.actual_end_at):'待核对'}}</p>
         <dl><div v-for="[key,label] in shown" :key="key"><dt>{{label}}</dt><dd>{{value(row,key)}}</dd></div></dl>
       </section>

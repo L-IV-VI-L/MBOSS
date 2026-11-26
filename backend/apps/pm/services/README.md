@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[workbench_cumulative.py](workbench_cumulative.py) 原子登记两张具备同一序列与起点的累计凭据及区间草稿，并为原单详情投影可见金额。
+
 [shift_operating.py](shift_operating.py) 核对实播与确认区间的完整覆盖，分别计算单班和全天的成交、投放、小时均及两位小数 ROI。
 
 [management_team.py](management_team.py) 在项目锁内核对两个任期。每个项目同期可有一位分管经理，负责人换任沿用项目的经理。

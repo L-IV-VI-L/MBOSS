@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[live-income.spec.ts](live-income.spec.ts) 从工作台填两端累计读数，核对确认差额、原始凭据及更正版本。
+
 [shift-operating-day.spec.ts](shift-operating-day.spec.ts) 从普通账号的项目排班打开日报，逐班核对数值，并检查窄屏布局。
 
 [operating-scope.spec.ts](operating-scope.spec.ts) 使用场控、主播及部门经理账号从真实工作台核对三个班的经营数据和部门子树。
