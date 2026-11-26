@@ -8,6 +8,8 @@
 
 [shift_candidates.py](shift_candidates.py) 按完整计划时段解析主播、第二名主播及场控，并按同一房间角色与 HR 任职复核写入及详情。
 
+[schedule_release_api.py](schedule_release_api.py) 处理候选、发布和重新发布，核对项目部门、班次来源字段和版本。
+
 正式实播、参与段、场次经营区间及个人归因通过 `live_workbench.py` 办理。使用 `live_declaration.py` 的项目部门和字段授权，复用原有实播、指标确认与更正版本服务。
 
 本应用维护客户、品牌项目、直播间及人员参与等业务资料。正式字段依据见[项目管理字段字典](../../../docs/system-planning/11-项目管理数据库详细字段字典.md)。

@@ -103,6 +103,10 @@
 - `position_name` 按采用的任职岗位匹配，`grade_min/max` 按确认应发时的岗级快照匹配，`hired_from/to` 按该次任用匹配。`sex` 沿用花名册双重范围校验及查询审计。这些条件均需工资工号、HR 员工标识及相应人事字段的明文权，越权条件返回 403。
 - `GET /api/hr/payroll/{id}/` 按字段权限返回 `gross_amount`、`personal_social_amount`、`tax_amount`、`net_amount`。各值取自该笔工资确认版本。应发、实扣社保、采用个税三个字段在详情请求中提供。
 
+## 项目排班发布
+
+`GET /api/pm/schedule-releases/` 分页查发布历史。`POST` 提交 `project_id`、`date_from`、`date_to`、`shift_revisions` 和可选的 `publish_note`。每个班次含 `id` 和 `revision_no`，首发使用 `Idempotency-Key`。`/{id}/republish/` 通过原批次确定基线，同一基线和内容可安全重试。首次和重新发布的候选分别从 `/options/` 和 `/{id}/options/` 读取，传入项目和起止日。`/{id}/` 按原版返回当前账号可读的冻结时段。
+
 ## 项目排班人员候选
 
 `GET /api/pm/shifts/host-options/` 接收 `project_room_id`、`business_date`、带时区的 `planned_start_at` 和 `planned_end_at`，支持 `page`、`page_size`。校验目标直播间建班权限、班次边界和筛选字段读取权。分页返回员工编号及可读的姓名、工号；同一员工最多一项。`POST /api/pm/shifts/` 沿用 `host_id`，提交时按同一班次时段复核人员来源，并执行现有冲突检查。

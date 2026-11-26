@@ -404,6 +404,9 @@ class SchedulingTests(TestCase):
         self.assertEqual(shift.current_revision_no, 1)
         self.assertEqual(shift.status_code, Shift.Status.PUBLISHED)
         self.assertEqual(pending.review_status_code, ShiftChange.Review.PENDING)
+        self.assertEqual(self._publish(shift).pk, release1.pk)
+        with self.assertRaisesMessage(ValidationError, "待审改班"):
+            self._publish(shift, base=1)
         review_shift_change(change_id=pending.id, approve=False, review_note="退回补充")
         pending2 = revise_shift(
             shift_id=shift.id, base_revision_no=1, planned_end_at=self._at(day, 14), reason="补充修改依据",

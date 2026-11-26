@@ -16,6 +16,10 @@ const recalculate = { label: '复核并确认新版本', fields: ['change_reason
 const sources = { label: '查看来源和版本', detail: true, labels }
 
 const actions: ActionCatalog = {
+  'pm.schedule_release.menu.manage': {
+    detail:{label:'查看发布快照',detail:true},
+    republish:{label:'重新发布',fields:['date_from','date_to','shift_revisions','publish_note'],optional:['publish_note'],prefill:true},
+  },
   'pm.live_session.menu.manage': {
     revise:{label:'更正实播时段',fields:['business_date','actual_start_at','actual_end_at','correction_reason'],prefill:true},
   },

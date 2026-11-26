@@ -27,6 +27,8 @@ export const businessResources: Resource[] = [
   entry('hr','performance_adjustment','performance-adjustments','手工绩效调整',
     'id employee_name business_month result_id original_amount amount reason period_month status_code submitted_by approved_by original_payroll_id',
     'result_id amount reason','','登记绩效调整'),
+  entry('pm','schedule_release','schedule-releases','排班发布','project_name project_id date_from date_to revision_no published_at publish_note',
+    'project_id date_from date_to shift_revisions publish_note','publish_note','发布排班'),
   {...entry('pm','monthly_target','monthly-targets','项目月预算',
     'project_name project_id period_month revision_no status_code is_effective target_gsv target_settlement target_roi',
     'project_id period_month target_gsv target_settlement target_roi','','填报月预算'), supportsPeriodFilter:true},
@@ -69,6 +71,7 @@ export const businessResources: Resource[] = [
   entry('finance','invoice','invoices','开票台账','invoice_no project_id buyer_name issued_on gross_amount status_code revision_no original_file','project_id business_period_month settlement_feedback_id settlement_period_month issued_on subject_code issuer_name invoice_type invoice_code invoice_no net_amount tax_amount gross_amount initial_adjustment_reason source_record_key','settlement_feedback_id initial_adjustment_reason invoice_code net_amount tax_amount','登记开票'),
 ]
 export const labels: Record<string,string> = {
+  date_from:'首个业务日',date_to:'末个业务日',shift_revisions:'班次及版本',published_at:'发布时间',publish_note:'发布备注',
   ...payrollProcessingLabels, ...closeReviewLabels, ...rosterLabels,
   unit_code:'出勤单位',required_units:'应出勤量',credited_units:'计薪实际出勤量',rest_units:'休息量',adjustment_reason:'出勤更正原因',
   plan_name:'方案名称',room_name:'直播间名称',payout_mode:'计薪方式',plan_version_id:'方案版本编号',

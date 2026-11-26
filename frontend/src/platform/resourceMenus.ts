@@ -40,7 +40,7 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
   pm: [
     {name:'项目与团队', paths:['projects','project-rooms','members']},
     {name:'客户与直播间', paths:['clients','rooms']},
-    {name:'排班与实播', paths:['shifts','live-sessions','participants']},
+    {name:'排班与实播', paths:['shifts','schedule-releases','live-sessions','participants']},
     {name:'经营数据与业绩', paths:['monthly-targets','readings','live-intervals','attributions','monthly-metrics']},
     {name:'成本与月结', paths:['labor-shares','close-reviews','month-results']},
   ],

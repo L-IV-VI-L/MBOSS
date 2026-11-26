@@ -21,6 +21,7 @@ import RosterProjects from '../RosterProjects.vue'
 import RosterGradeHistory from '../RosterGradeHistory.vue'
 import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
+import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
@@ -111,6 +112,7 @@ const budgetProject = computed(() => {
   return isBudget && Number.isSafeInteger(id) && id > 0 ? id : undefined
 })
 const isShift = props.resource.menu === 'pm.shift.menu.manage'
+const isRelease = props.resource.menu === 'pm.schedule_release.menu.manage'
 const shiftShareFields = ['host_share_percent','second_host_share_percent']
 function shiftPersonField(field:string):field is 'host_id'|'second_host_id'|'control_id' {
   return field==='host_id' || field==='second_host_id' || field==='control_id'
@@ -223,6 +225,7 @@ function fieldChoices(field:string) {
 const openingProject = computed(() => isProject && action.value==='create')
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
   key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value :
+  isRelease ? fields.value.filter(key=>!['date_to','shift_revisions'].includes(key)) :
   isShift && action.value==='create' ? fields.value.filter(key => {
     if (key==='second_host_id') return shiftShareFields.every(share=>fields.value.includes(share))
     return !shiftShareFields.includes(key) || !!form.value.second_host_id
@@ -578,6 +581,7 @@ function payload(keys = fields.value) {
     if (openingProject.value && commissionKinds.includes(field) && field!==commissionField.value) continue
     if (field === 'initial_adjustment_reason' && action.value === 'create' && !adjustsInvoice.value) continue
     const value = form.value[field]
+    if (isRelease && field==='shift_revisions' && (!Array.isArray(value) || !value.length)) throw new Error('请至少选择一个要发布的班次。')
     if (openingProject.value && field==='host_ids' && (!Array.isArray(value) || !value.length || value.length>5)) throw new Error('请选择 1 至 5 名项目主播。')
     if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
       if (optional.value.includes(field) && !(openingProject.value && field===commissionField.value)) {
@@ -895,7 +899,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <RosterWithdrawHire v-if="isEmployee && withdrawal" v-bind="withdrawal" @close="withdrawal=undefined" @saved="withdrawalSaved" />
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
-  <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : '提交'" cancel-text="取消"
+  <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : isRelease ? '确认发布' : '提交'" cancel-text="取消"
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
@@ -927,7 +931,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}</h4>
         <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
-        <ShiftHostField v-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
+        <ScheduleReleaseFields v-if="isRelease && field==='date_from'" v-model:first="form.date_from" v-model:last="form.date_to"
+          v-model:chosen="form.shift_revisions" :project="form.project_id ?? current?.project_id" :batch="current?.id" :disabled="saving || prefillBusy" />
+        <ShiftHostField v-else-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
           :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
         <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'" v-model="form.result_id" :disabled="saving" />

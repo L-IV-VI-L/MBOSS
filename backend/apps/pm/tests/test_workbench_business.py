@@ -65,7 +65,7 @@ class WorkbenchBusinessTests(TestCase):
         # 普通账号持有显式授权，用同一登录会话跨系统操作。
         grants = []
         resources = ("hr.department", "hr.position", "hr.employee", "pm.client", "pm.project", "pm.room",
-                     "pm.project_room", "pm.member", "pm.shift", "pm.reading", "pm.month_metric", "pm.month_result",
+                     "pm.project_room", "pm.member", "pm.shift", "pm.schedule_release", "pm.reading", "pm.month_metric", "pm.month_result",
                      "finance.receivable", "finance.receipt")
         for code in resources:
             spec = self.catalog.resources[code]
@@ -169,6 +169,55 @@ class WorkbenchBusinessTests(TestCase):
         actual = next(s["rows"] for s in detail["sections"] if s["title"] == "计划参与人员")
         self.assertEqual([r["full_name"] for r in actual], ["测试主播", "同场主播", "当班场控"])
         self.assertEqual((actual[0]["host_share_percent"], actual[1]["second_host_share_percent"]), ("40","60"))
+
+        # 同一真实账号从可见班次核对版本，发布后改班，旧快照保持原结束时刻。
+        endpoint = "/api/pm/schedule-releases/"
+        params = {"project_id": double.project_room.project_id, "date_from": current, "date_to": current}
+        self.assertEqual(self.client.get(endpoint + "options/", {**params, "date_to": (timezone.localdate()+timedelta(days=7)).isoformat()}).status_code, 400)
+        choices = self.client.get(endpoint + "options/", params)
+        self.assertEqual(choices.status_code, 200, choices.content)
+        candidates = {row["id"]: row for row in choices.json()["results"]}
+        self.assertEqual(candidates[double.pk]["base_revision_no"], 1)
+        selected = {"id": double.pk, "revision_no": 1}
+        data = {**params, "shift_revisions": [selected]}
+        self.assertEqual(self.post(endpoint, data | {"shift_revisions": [selected, selected]}, key="bad-release").status_code, 400)
+        for _ in range(2):
+            response = self.post(endpoint, data, key="workbench-release")
+            self.assertEqual(response.status_code, 204, response.content)
+        listed = self.client.get(endpoint).json()["results"]
+        self.assertEqual(len(listed), 1)
+        detail_url = endpoint + str(listed[0]["id"]) + "/"
+        original = self.client.get(detail_url).json()["sections"][0]["rows"][0]
+        self.assertEqual(original["base_revision_no"], 1)
+        change = {"base_revision_no": 1, "planned_start_at": group["planned_start_at"],
+                  "planned_end_at": current+"T16:00:00+08:00", "change_reason": "增加一个小时"}
+        self.assertEqual(self.post(f"/api/pm/shifts/{double.pk}/edit/", change).status_code, 204)
+        change_payload = {"date_from":current,"date_to":current,"shift_revisions":[selected]}
+        self.assertEqual(self.post(detail_url+"republish/",change_payload).status_code,400)
+        change_payload["shift_revisions"] = [{"id":double.pk, "revision_no":2}]
+        for _ in range(2):
+            response = self.post(detail_url+"republish/",change_payload)
+            self.assertEqual(response.status_code,204,response.content)
+        latest, older = self.client.get(endpoint).json()["results"]
+        self.assertEqual((latest["revision_no"],older["revision_no"]), (2,1))
+        self.assertNotIn("republish",older["actions"])
+        self.assertEqual(self.client.get(detail_url).json()["sections"][0]["rows"][0],original)
+        revised = self.client.get(endpoint+str(latest["id"])+"/").json()["sections"][0]["rows"][0]
+        self.assertEqual(revised["base_revision_no"],2)
+        self.assertNotEqual(revised["planned_end_at"],original["planned_end_at"])
+        # 收回班次版本的明文权限后，旧页面既不能取候选，也不能提交已记住的修订编号。
+        self.rules([replace(grant, fields=tuple(f for f in grant.fields if f.code != "pm.shift.field.base_revision_no"))
+                    if grant.action == "pm.shift.action.view" else grant for grant in grants])
+        self.assertEqual(self.client.get(endpoint+"options/",params).status_code,403)
+        self.assertEqual(self.post(endpoint,{**params,"shift_revisions":change_payload["shift_revisions"]},key="hidden-version").status_code,403)
+        redacted = self.client.get(detail_url).json()["sections"][0]["rows"][0]
+        self.assertNotIn("base_revision_no",redacted)
+        self.rules([replace(grant,scope="CUSTOM",departments=(self.other.pk,))
+                    if grant.action.startswith("pm.schedule_release.action.") else grant for grant in grants])
+        self.assertEqual(self.client.get(endpoint).json()["count"],0)
+        self.assertEqual(self.client.get(detail_url).status_code,403)
+        self.assertEqual(self.client.get(endpoint+"options/",params).status_code,403)
+        self.rules(grants)
 
         reading = {"project_room_id":room, "business_date":current, "captured_at":current+"T12:00:00+08:00", "gmv":"1234.56"}
         create("pm/readings", reading)

@@ -649,6 +649,9 @@ def release_schedule(
         raise ValidationError({"shift_revisions": "有班次不属于所选项目或发布日期范围。"})
     if any(shift.current_revision_no != shift_revisions[shift.pk] for shift in shifts):
         raise ValidationError({"shift_revisions": "所选班次已有新版本，请刷新后再发布。"})
+    # 已发布的原快照仍能重读。新的发布批次须等本次历史调班审批完毕。
+    if ShiftChange.objects.filter(shift_id__in=shift_revisions, review_status_code=ShiftChange.Review.PENDING).exists():
+        raise ValidationError({"shift_revisions": "所选班次有待审改班，请先完成审核。"})
     cancelled = {shift.id for shift in shifts if shift.status_code == Shift.Status.CANCELLED}
     known_cancelled = set(ScheduleReleaseItem.objects.filter(
         shift_id__in=cancelled, release__status_code=ScheduleRelease.Status.PUBLISHED,
