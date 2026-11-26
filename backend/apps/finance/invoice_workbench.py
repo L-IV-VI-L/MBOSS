@@ -53,7 +53,7 @@ def row_output(context,row):
         data.update(command_projection(context,RESOURCE,row,specs,available=lambda cmd: invoices.command_available(row, cmd, deadline)))
         if row.settlement_feedback_id and not row.supersedes_id and row.status_code == "DRAFT":
             try:
-                sources.require_source_fields(context,Ownership(department_id=row.project.department_id))
+                sources.require_source_fields(context,Ownership(department_id=row.project.department_id),row.settlement_feedback)
             except PolicyDenied:
                 for cmd in ("update","confirm"):
                     if cmd in data["actions"]:
@@ -161,16 +161,27 @@ class InvoiceSettlementOptions(ResourceAPIView):
         project = Project.objects.filter(pk=positive_id(int(params["project_id"]))).first()
         if project is None:
             raise PolicyDenied()
-        target, source = sources.require_start(self.policy,project)
+        target, current_fields = sources.require_start(self.policy,project)
         rows = self.policy.scope(sources.INCOME,"view").filter(SettlementFeedback.objects.all())
         rows = invoices.invoice_settlement_sources(rows).filter(project=project, business_period_month=report_month(request))
         if "settlement_feedback_id" in params:
             rows = rows.filter(pk=positive_id(int(params["settlement_feedback_id"])))
+        # 一个项目同月可以有两个原单归属。先按每个原单部门核对权限，再计算分页总数。
+        fields_by_dept = {None:current_fields, project.department_id:current_fields}
+        for department_id in rows.order_by().values_list("confirmed_department_id",flat=True).distinct():
+            if department_id not in fields_by_dept:
+                try:
+                    _, fields = sources.require_source_fields(self.policy,Ownership(department_id=project.department_id),
+                                                             Ownership(department_id=department_id))
+                    fields_by_dept[department_id] = fields
+                except PolicyDenied:
+                    rows = rows.exclude(confirmed_department_id=department_id)
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params,"project_id","period_month","settlement_feedback_id")
         page = pager.paginate_queryset(rows.order_by("financial_record_key","pk"),request)
         options = []
         for row in page:
+            source = fields_by_dept[row.confirmed_department_id]
             option = {"id": row.pk, "settlement_no": row.financial_record_key,
                       "business_period_month":row.business_period_month, "suggested_gross_amount":format(row.settlement_amount,"f")}
             if target["settlement_revision_no"] == source["revision_no"] == "PLAIN":

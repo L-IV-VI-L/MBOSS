@@ -144,7 +144,7 @@ def confirm_settlement_feedback(feedback_id, *, actor_id=None):
     """确认当前反馈事实，金额缺失和明确零维持不同状态。"""
 
     reference = _get(SettlementFeedback.objects.all(), "feedback_id", pk=feedback_id)
-    _project_lock(reference.project_id)
+    project = _project_lock(reference.project_id)
     cash_kind = reference.feedback_kind_code in (SettlementFeedback.Kind.COLLECTION, SettlementFeedback.Kind.REFUND)
     check_cash = apps.is_installed("apps.finance") and cash_kind and reference.status_code == DRAFT
     if check_cash:
@@ -155,6 +155,11 @@ def confirm_settlement_feedback(feedback_id, *, actor_id=None):
     record = _get(SettlementFeedback.objects.select_for_update(), "feedback_id", pk=feedback_id)
     if check_cash and record.status_code == DRAFT:
         check_cash_feedback_confirmation(record)
+    if record.status_code == DRAFT:
+        # 冻结本次确认时的归属。旧结算的更正沿用原单部门，转部门后仍可按原单追溯。
+        original = record.supersedes
+        record.confirmed_department_id = (original.confirmed_department_id if original else None) or project.department_id
+        record.save(update_fields=["confirmed_department"])
     return _confirm(SettlementFeedback.objects.filter(feedback_key=record.feedback_key), record, actor_id)
 
 

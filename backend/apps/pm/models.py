@@ -190,8 +190,19 @@ class Project(ProjectRecord):
         return self.name
 
 
+class CurrentTimeline(models.Manager):
+    """按业务时刻匹配的版本。已确认原单仍可用主键读取它采用的原始快照。"""
+
+    def get_queryset(self):
+        return super().get_queryset().filter(superseded_for_attribution=False)
+
+
 class ProjectVersion(ProjectRecord):
     """按业务生效时刻保存项目属性与部门归属快照。"""
+
+    objects = models.Manager()
+    timeline = CurrentTimeline()
+    superseded_for_attribution = models.BooleanField(default=False)
 
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="versions")
     revision_no = models.IntegerField()
@@ -548,3 +559,4 @@ from apps.pm.project_lifecycle_models import TargetBreakdown  # noqa: E402,F401
 from apps.pm.allocation_models import LaborAllocation, LaborAllocationBatch, LaborAllocationSource  # noqa: E402,F401
 from apps.pm.month_result_models import MonthResult, MonthResultSource  # noqa: E402,F401
 from apps.pm.business_day_models import BusinessDayReview  # noqa: E402,F401
+from apps.pm.transfer_models import ProjectDepartmentTransfer  # noqa: E402,F401

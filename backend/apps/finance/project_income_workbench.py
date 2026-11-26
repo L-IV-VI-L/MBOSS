@@ -131,7 +131,11 @@ class IncomeRow:
         self.budget = source_states("pm.monthly_target", current_dept) if project["calendar_budget"] else None
         metric_dept = project["metric_department_id"] or version.department_id
         self.metric = source_states("pm.month_metric", metric_dept)
-        self.income = source_states("finance.income", current_dept)
+        # 同月可能有转部门前后分别确认的结算。完整月总额和应收来源须能读取所有相关原单。
+        departments = {row.confirmed_department_id or current_dept for row in settlements}
+        departments.update(debt.settlement_feedback.confirmed_department_id or current_dept for debt in debts)
+        per_department = [source_states("finance.income", pk) for pk in sorted(departments or {current_dept})]
+        self.income = {key: "PLAIN" for key in per_department[0] if all(plain(states, key) for states in per_department)}
         self.ar = source_states("finance.receivable", current_dept)
         self.receipt = source_states("finance.receipt", current_dept)
         self.values = {"id": version.project_id, "period_month": month}

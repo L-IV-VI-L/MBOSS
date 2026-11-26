@@ -119,7 +119,7 @@ def _snapshot(source, shares):
     zone = timezone.get_default_timezone()
     start = datetime.combine(month, time.min, tzinfo=zone)
     end = datetime.combine(month.replace(day=monthrange(month.year, month.month)[1]), time.max, tzinfo=zone)
-    history = ProjectVersion.objects.filter(project_id__in=shares, effective_from_at__lte=end).filter(
+    history = ProjectVersion.timeline.filter(project_id__in=shares, effective_from_at__lte=end).filter(
         Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=start),
     ).order_by("project_id", "-revision_no")
     versions = {}

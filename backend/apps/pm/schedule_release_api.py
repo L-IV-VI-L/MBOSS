@@ -9,6 +9,7 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
+from apps.rbac.services.declarations import Ownership
 from .models import Project, ProjectRoom, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange
 from .schedule_release_declaration import CREATE, RESOURCE
 from .services.scheduling import release_schedule
@@ -60,7 +61,14 @@ def release_header(policy, row):
     fields = policy.read_fields(RESOURCE, "view", row)
     if fields["project_id"] == fields["project_name"] == "PLAIN":
         try:
-            values["project_name"] = policy.project("pm.project", "view", row.project, {"name": row.project.name}).get("name")
+            if row.published_department_id:
+                owner = Ownership(department_id=row.published_department_id)
+                if policy.read_fields("pm.project", "view", owner)["name"]=="PLAIN":
+                    snapshot = row.items.order_by("pk").values_list("published_snapshot", flat=True).first() or {}
+                    if snapshot.get("project_name"):
+                        values["project_name"] = snapshot["project_name"]
+            else:
+                values["project_name"] = policy.project("pm.project", "view", row.project, {"name": row.project.name}).get("name")
         except PolicyDenied:
             pass
     return policy.project(RESOURCE, "view", row, values)
@@ -139,21 +147,27 @@ class ReleaseDetail(ResourceAPIView):
         result = release_header(self.policy, row)
         states = self.policy.read_fields(RESOURCE, "view", row)
         if all(states[key] == "PLAIN" for key in REVIEW):
-            project = related(self.policy, "pm.project", Project.objects.all(), pk=row.project_id)
-            # 发布版本可以跨日调整，明细日期及时间使用当时的快照，不用后来改过的班次日期筛除旧明细。
+            # 发布清单及其明细都以发布时所属部门鉴权，转部门后旧部门仍可按原范围回看。
+            owner = Ownership(department_id=row.published_department_id or row.project.department_id)
+            self.policy.require_object("pm.project", "view", owner)
             self.policy.require_query_fields("pm.project_room", "view", ("id", "project_id"))
-            links = self.policy.scope("pm.project_room", "view").filter(ProjectRoom.objects.filter(project=project))
-            allowed = self.policy.scope("pm.shift", "view").filter(Shift.objects.filter(project_room_id__in=links.values("pk")))
-            entries = row.items.filter(shift_id__in=allowed.values("pk")).select_related(
-                "shift__project_room__project", "shift__project_room__room").order_by("pk")
+            room_fields = self.policy.read_fields("pm.project_room", "view", owner)
+            if room_fields["id"] != "PLAIN" or room_fields["project_id"] != "PLAIN":
+                raise PolicyDenied("field")
+            self.policy.require_object("pm.shift", "view", owner)
+            entries = row.items.select_related("shift__project_room__room").order_by("pk")
             lines = []
             for item in entries:
                 snap = item.published_snapshot
                 val = {key: snap.get(key) for key in SHIFT_FIELDS if key not in ("id", "base_revision_no")}
                 val.update(id=item.shift_id, base_revision_no=item.shift_revision_no)
-                visible = self.policy.project("pm.shift", "view", item.shift, val)
-                if "project_room_id" in visible and can_read_room_name(self.policy, item.shift.project_room):
-                    visible["room_name"] = snap.get("room_name")
+                visible = self.policy.project("pm.shift", "view", owner, val)
+                if "project_room_id" in visible and room_fields["room_id"]=="PLAIN":
+                    try:
+                        if self.policy.read_fields("pm.room","view",item.shift.project_room.room)["name"]=="PLAIN":
+                            visible["room_name"] = snap.get("room_name")
+                    except PolicyDenied:
+                        pass
                 lines.append(visible)
             result["sections"] = [{"title": "发布时的班次", "rows": lines}]
         return Response(result)

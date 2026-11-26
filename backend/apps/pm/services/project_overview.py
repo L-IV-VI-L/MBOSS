@@ -40,7 +40,7 @@ def _project_versions_in_range(start_month, end_month):
     zone = timezone.get_default_timezone()
     start = datetime.combine(start_month, time.min, tzinfo=zone)
     end = datetime.combine(_month_last_day(end_month), time.max, tzinfo=zone)
-    return ProjectVersion.objects.filter(effective_from_at__lte=end).filter(
+    return ProjectVersion.timeline.filter(effective_from_at__lte=end).filter(
         Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=start),
     )
 

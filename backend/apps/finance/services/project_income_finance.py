@@ -50,7 +50,7 @@ def finance_sources(project_ids, month, as_of, *, detail):
         settlement_feedback__project_id=F("project_id"),
     ).filter(Q(opening_as_of__lte=as_of) | Q(opening_as_of=None, recognized_on__lte=as_of))
     receivables = defaultdict(list)
-    for row in _dated(debts, as_of).order_by("pk"):
+    for row in _dated(debts, as_of).select_related("settlement_feedback").order_by("pk"):
         receivables[row.project_id].append(row)
     movements = defaultdict(list)
     if detail:

@@ -8,6 +8,7 @@ from .budget_declaration import BUDGET
 from .close_declaration import CLOSE
 from .labor_declaration import LABOR
 from .schedule_release_declaration import RELEASE
+from .historical_ownership import with_frozen_department
 from .workbench_specs import extend
 
 CLIENT_WRITE = ("name", "short_name")
@@ -60,12 +61,12 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
         "id": "编号", "project_id": "项目", "project_room_id": "项目直播间", "employee_id": "员工", "role_code": "角色",
         "valid_from": "生效日", "valid_to": "结束日",
     }, department_path="project.department_id", writable=MEMBER_WRITE),
-    form_resource("shift", "项目排班", Shift, "/pm/shifts", {
+    with_frozen_department(form_resource("shift", "项目排班", Shift, "/pm/shifts", {
         "id": "编号", "project_room_id": "项目直播间", "shift_code": "班次", "business_date": "业务日",
         "planned_start_at": "计划开始", "planned_end_at": "计划结束", "host_id": "当班主播", "status_code": "状态",
         "second_host_id": "第二名主播", "control_id": "场控", "host_share_percent": "主播计划份额（%）",
         "second_host_share_percent": "第二名主播计划份额（%）",
-    }, department_path="project_room.project.department_id", writable=SHIFT_WRITE),
+    }, department_path="project_room.project.department_id", writable=SHIFT_WRITE), "project_version.department_id"),
     form_resource("reading", "经营读数", MetricCapture, "/pm/readings", READING_FIELDS,
                   department_path="project.department_id", writable=READING_WRITE, masked=READING_MONEY,
                   extra_actions=(ActionSpec("confirm", "确认读数", state_rule="可确认的直播间日时点读数草稿"),)),

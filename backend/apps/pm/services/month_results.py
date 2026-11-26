@@ -76,7 +76,7 @@ def _project_version(project_id, version_id, month, end):
     first = datetime.combine(month, time.min, tzinfo=zone)
     stop = datetime.combine(end, time.min, tzinfo=zone)
     return _get(
-        ProjectVersion.objects.filter(effective_from_at__lt=stop).filter(
+        ProjectVersion.timeline.filter(effective_from_at__lt=stop).filter(
             Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=first)
         ), "project_version_id", pk=version_id, project_id=project_id,
     )

@@ -40,8 +40,15 @@ class Reconciliation(ResourceAPIView):
         def sources(resource, model):
             return self.policy.scope(resource, "view").filter(model.objects.filter(project=project))
 
-        if may_read("month_income", "finance.income", ("recognized_income_amount", "business_period_month", "status_code")):
-            values["month_income"] = income_total(sources("finance.income", SettlementFeedback), month)
+        income_fields = ("recognized_income_amount", "business_period_month", "status_code")
+        if may_read("month_income", "finance.income", income_fields):
+            incomes = sources("finance.income", SettlementFeedback).filter(business_period_month=month, feedback_kind_code="SETTLEMENT")
+            old_departments = incomes.filter(status_code="CONFIRMED", confirmed_department_id__isnull=False).exclude(
+                confirmed_department_id=project.department_id).order_by().values_list("confirmed_department_id",flat=True).distinct()
+            # 两部门可见字段可以不同，当前部门的金额权不能补齐旧结算的金额权。
+            previous = (self.policy.read_fields("finance.income","view",Ownership(department_id=dept)) for dept in old_departments)
+            if all(all(states[key]=="PLAIN" for key in income_fields) for states in previous):
+                values["month_income"] = income_total(incomes, month)
         if may_read("month_invoiced", "finance.invoice", ("gross_amount", "exception_kind", "issued_on", "cancellation_on", "status_code")):
             values["month_invoiced"] = invoice_total(sources("finance.invoice", Invoice), month, end)
         if may_read("month_cash", "finance.receipt", ("collection_amount", "occurred_at", "status_code")):

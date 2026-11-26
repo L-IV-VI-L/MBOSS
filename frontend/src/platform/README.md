@@ -1,5 +1,7 @@
 # 平台前端
 
+`DepartmentTransfer.vue` 在项目详情按服务器给出的动作办理提报和双部门复核，显示指定生效日及历史。
+
 `ProjectHealth.vue` 嵌入项目概况，使用服务器返回的可办动作和字段展示提报、复核与分页历史。
 
 [MetricQueryPanel.vue](MetricQueryPanel.vue) 在「月度经营指标」按授权筛选历史项目和部门，把同页月报显示为 GMV 条形图。

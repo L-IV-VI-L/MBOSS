@@ -1,5 +1,7 @@
 # 项目管理
 
+`department_transfer_api.py` 与 `transfer_declaration.py` 管理项目转部门的入口、行与字段权限。`transfer_models.py` 保留审批记录，`historical_ownership.py` 统一原单的部门归属，`transfer_middleware.py` 在正式业务请求前应用到期记录。
+
 `project_health_api.py` 承接项目档案中的健康灯提报与复核，在当前账号实际关联的项目角色范围内办理。
 
 [month_metric_filters.py](month_metric_filters.py) 限定月报可筛选的历史名称与业务月份。列表的归属、金额投影和待复核状态沿用 `MonthlyMetrics`，图表使用同一批结果。

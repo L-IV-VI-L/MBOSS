@@ -1,5 +1,7 @@
 # 项目管理测试
 
+`test_department_transfers.py` 验证提报与复核权限、追溯日期、未来日期及原单归属，`department_transfer_data.py` 为三个普通岗位生成隔离测试数据。
+
 `test_health_review.py` 覆盖负责人、复核人、在职期限、重复提交、驳回后重新提报、历史版本和既有排班。`health_review_data.py` 为 MySQL 与 Edge 测试建立独立的项目成员账号。
 
 [test_workbench_business.py](test_workbench_business.py) 从普通账号办理单主播及双主播排班、选择场控、验证份额、幂等和班次详情。

@@ -97,7 +97,7 @@ def _destination(entry, employee_id, month, department_id):
     last_day = month.replace(day=monthrange(month.year, month.month)[1])
     if project.starts_on > last_day or (project.ends_on is not None and project.ends_on < month):
         raise ValidationError("所选项目与分摊月份没有相交期间。")
-    if department_id is not None and not ProjectVersion.objects.filter(
+    if department_id is not None and not ProjectVersion.timeline.filter(
         project=project, department_id=department_id, effective_from_at__lt=_midnight(last_day + timedelta(days=1)),
     ).filter(Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=_midnight(month))).exists():
         raise ValidationError("所选项目当月缺少该部门的有效归属版本。")

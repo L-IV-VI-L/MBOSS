@@ -33,12 +33,18 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'workspace\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer)\.spec\.ts'])
 
     def test_platform_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
             self.skipTest('可见预览已由业务联验入口启动。')
         self.run_workflows(['workspace.spec.ts'])
+
+    def test_project_approval_workflows(self):
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览由业务联验入口启动。')
+        # 多岗位交接使用独立的数据库、会话和项目，继续经过正式登录接口。
+        self.run_workflows(['project-health.spec.ts','department-transfer.spec.ts'])
 
     def run_workflows(self, selectors):
         self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
@@ -143,7 +149,10 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(seed_achievement_report(roi_seed, admin, catalog))
             from apps.hr.tests.manual_adjustment_data import seed_manual_browser
             environment.update(seed_manual_browser(admin, catalog))
+        if selectors[0]=='project-health.spec.ts':
+            from apps.pm.tests.department_transfer_data import seed_transfer_browser
             from apps.pm.tests.health_review_data import seed_health_browser
+            environment.update(seed_transfer_browser(admin, catalog))
             environment.update(seed_health_browser(admin, catalog))
         from apps.hr.tests.payroll_workbook_data import seed_workbooks
         environment.update(seed_workbooks())

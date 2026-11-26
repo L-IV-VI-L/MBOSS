@@ -495,13 +495,20 @@ class ProjectIncomeLedgerTests(TestCase):
         self.assertEqual(rows["项目归属版本"]["project_name"], self.p.name)
         self.assertNotIn("revision_no", rows["项目归属版本"])
         self.assertEqual(self.client.get(f"{self.report}{self.projects[1].pk}/", {"period_month":"2026-08"}).status_code, 403)
-        # 当月部门仍能看到历史项目行，源结算已归新部门时不能透过报表读取。
+        # 八月确认的原单保留原部门；混有转入部门的新结算时，月合计需同时读到两边来源。
         self.p.department = self.other
         self.p.save(update_fields=["department"])
         self.add_version(self.p, self.other, 9, 2)
         historic = self.detail()
-        self.assertNotIn("recognized_income", historic)
-        self.assertEqual(historic["sections"], [])
+        self.assertEqual(historic["recognized_income"], "1000.00")
+        self.assertEqual([s["title"] for s in historic["sections"]], ["结算依据"])
+        outside = record_settlement_feedback(project_id=self.p.pk, feedback_key="transfer-later", business_period_month=date(2026,8,1),
+            settlement_period_month=date(2026,9,1), feedback_kind_code="SETTLEMENT", financial_record_key="新部门结算",
+            occurred_at=timezone.now(), source_record_key="transfer-later", source_version_key="1", recognized_income_amount="50")
+        confirm_settlement_feedback(outside.pk)
+        combined = self.detail()
+        self.assertNotIn("recognized_income", combined)
+        self.assertEqual(combined["sections"], [])
         self.assertEqual(self.client.get(self.report, {"period_month":"2026-09"}).json()["count"], 0)
 
     def test_imported_duplicate_document_number_uses_same_collation_as_reconciliation(self):

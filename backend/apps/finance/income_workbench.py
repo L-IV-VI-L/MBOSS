@@ -69,10 +69,10 @@ class IncomeLedger(ResourceAPIView):
         departments = {}
         results = []
         for row in rows:
-            department_id = row.project.department_id
-            if row.pk in invoice_sources and department_id not in departments:
-                departments[department_id] = can_start(self.policy, row)
-            results.append(self.present(row, row.pk in invoice_sources and departments[department_id]))
+            scope = (row.project.department_id,row.confirmed_department_id)
+            if row.pk in invoice_sources and scope not in departments:
+                departments[scope] = can_start(self.policy, row)
+            results.append(self.present(row, row.pk in invoice_sources and departments[scope]))
         return results
 
     def get(self, request, pk=None):

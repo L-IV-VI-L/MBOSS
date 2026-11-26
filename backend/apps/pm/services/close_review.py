@@ -26,7 +26,7 @@ def month_versions(month):
     """同一项目取该月结束前最后有效、与该月有交集的项目版本。"""
     start = datetime.combine(month, time.min, tzinfo=timezone.get_default_timezone())
     end = datetime.combine(_month_end(month), time.min, tzinfo=timezone.get_default_timezone())
-    eligible = ProjectVersion.objects.filter(effective_from_at__lt=end).filter(Q(effective_to_at=None) | Q(effective_to_at__gt=start))
+    eligible = ProjectVersion.timeline.filter(effective_from_at__lt=end).filter(Q(effective_to_at=None) | Q(effective_to_at__gt=start))
     latest = eligible.filter(project_id=OuterRef("project_id")).order_by("-effective_from_at","-revision_no").values("pk")[:1]
     return eligible.filter(pk=Subquery(latest)).select_related("project")
 

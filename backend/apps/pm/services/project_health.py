@@ -36,7 +36,7 @@ def _as_of(project, versions, instant):
 
 
 def _transitions(versions):
-    preceding = ProjectVersion.objects.filter(project_id=OuterRef("project_id")).filter(
+    preceding = ProjectVersion.timeline.filter(project_id=OuterRef("project_id")).filter(
         Q(effective_from_at__lt=OuterRef("effective_from_at"))
         | Q(effective_from_at=OuterRef("effective_from_at"), revision_no__lt=OuterRef("revision_no")),
     ).order_by("-effective_from_at", "-revision_no")
@@ -68,7 +68,7 @@ def get_project_health_history(*, project_id, as_of=None, page=1):
     project = Project.objects.only("starts_on").filter(pk=project_id).first()
     if project is None:
         return None
-    versions = project.versions.all()
+    versions = ProjectVersion.timeline.filter(project=project)
     as_of_status, as_of_version = _as_of(project, versions, instant)
     rows = _transitions(versions)
     total = rows.count()

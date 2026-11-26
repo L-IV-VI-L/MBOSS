@@ -2,6 +2,7 @@
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec
 from .models import ScheduleRelease
+from .historical_ownership import with_frozen_department
 
 
 RESOURCE = "pm.schedule_release"
@@ -16,3 +17,4 @@ RELEASE = form_resource(
     department_path="project.department_id", writable=(*CREATE, "publish_note"),
     extra_actions=(ActionSpec("republish", "重新发布", allows_write=True, state_rule="基于原批次版本发布"),),
 )
+RELEASE = with_frozen_department(RELEASE, "published_department_id")

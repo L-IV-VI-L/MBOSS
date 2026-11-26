@@ -1,5 +1,7 @@
 # 项目管理服务
 
+`department_transfers.py` 锁定项目，核对提报与双部门复核权限，按指定日期切换项目版本并保留已确认原单。
+
 [member_limits.py](member_limits.py) 在员工行锁内核对各品牌有效期间。项目建档、名单调整、HR 和项目成员录入共用十个品牌上限。
 
 [income_plan.py](income_plan.py) 按原合同生效区间更新税率，按现有月财务来源版本更新预计回款日，沿用原佣金、扣罚和费用。

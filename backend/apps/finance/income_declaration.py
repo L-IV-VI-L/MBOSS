@@ -1,6 +1,7 @@
 """项目收入和月度对账各自声明可读金额与办理权限。"""
 from dataclasses import replace
 from apps.pm.finance_input_models import SettlementFeedback
+from apps.pm.historical_ownership import with_frozen_department
 from apps.pm.models import Project
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec, MenuSpec
@@ -35,6 +36,7 @@ INCOME = with_list_menu(form_resource(
     extra_actions=(ActionSpec("confirm", "确认收入", state_rule="确认当前结算草稿后计入其业务月"),
                    ActionSpec("revise", "更正结算", allows_write=True, state_rule="保留原结算并确认新版本")),
 ))
+INCOME = with_frozen_department(INCOME, "confirmed_department_id")
 RECONCILIATION = with_list_menu(form_resource(
     "reconciliation", "项目月度对账", Project, "/finance/reconciliation", REPORT_LABELS, department_path="department_id",
     masked=("month_income", "month_invoiced", "month_cash", "month_applied", "closing_balance"),

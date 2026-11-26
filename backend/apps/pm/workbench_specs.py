@@ -1,5 +1,6 @@
 """工作台项目维护动作及输入字段；范围仍使用各业务资源原有归属适配器。"""
 from dataclasses import replace
+from .transfer_declaration import with_transfer_actions
 
 from apps.rbac.services.declarations import ActionSpec, FieldClass, FieldSpec
 
@@ -105,4 +106,4 @@ def extend(resource):
     }
     actions = tuple(ActionSpec(key, label, allows_write=bool(req or opt), state_rule=state_rules[resource.key])
                     for key,(label,(req,opt)) in commands.items())
-    return replace(resource, fields=tuple(fields.values()), actions=resource.actions + actions)
+    return with_transfer_actions(replace(resource, fields=tuple(fields.values()), actions=resource.actions + actions))

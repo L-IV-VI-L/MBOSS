@@ -11,15 +11,16 @@ import ProjectPayReview from './ProjectPayReview.vue'
 import ProjectIncomePlan from './ProjectIncomePlan.vue'
 import ProjectHealth from './ProjectHealth.vue'
 import HealthLight from './HealthLight.vue'
+import DepartmentTransfer from './DepartmentTransfer.vue'
 import { useRouter } from 'vue-router'
 import { session } from './session'
 
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; health_link:boolean}
+type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; health_link:boolean; transfer_link:boolean}
 const router = useRouter()
-const tab = ref<typeof props.initialTab | 'income'>(props.initialTab)
+const tab = ref<typeof props.initialTab | 'income' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
@@ -30,7 +31,7 @@ function navigate(code:string){
 }
 type Mode = 'member'
 type Choice = {value:number; label:string}
-const detail = ref<Detail>(), loading = ref(false), failure = ref('')
+const detail = ref<ProjectDetail>(), loading = ref(false), failure = ref('')
 const mode = ref<Mode>(), form = ref<Row>({}), choices = ref<Choice[]>([])
 const formError = ref(''), choosing = ref(false), saving = ref(false)
 let readToken = 0, formToken = 0
@@ -91,7 +92,7 @@ async function refresh() {
   const token = ++readToken
   loading.value = true; failure.value = ''; detail.value = undefined
   try {
-    const result = await request<Detail>('/api/pm/projects/'+props.projectId+'/')
+    const result = await request<ProjectDetail>('/api/pm/projects/'+props.projectId+'/')
     if (readToken===token) detail.value = result
   } catch (error) { if (readToken===token) failure.value=errorMessage(error) }
   finally { if (readToken===token) loading.value=false }
@@ -157,6 +158,9 @@ async function save() {
       </a-tab-pane>
       <a-tab-pane v-if="detail.income_plan_link" key="income" tab="收入约定">
         <ProjectIncomePlan v-if="tab==='income'" :project-id="projectId" />
+      </a-tab-pane>
+      <a-tab-pane v-if="detail.transfer_link" key="transfer" tab="转部门">
+        <DepartmentTransfer v-if="tab==='transfer'" :project-id="projectId" @changed="emit('changed');refresh()" />
       </a-tab-pane>
       <a-tab-pane key="people" tab="项目人员">
       <div class="team-heading"><h3>项目人员</h3>

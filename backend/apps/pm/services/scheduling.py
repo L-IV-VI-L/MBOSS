@@ -218,7 +218,7 @@ def _resolve_members(room, start, end, rows):
 
 
 def _project_version(room, start):
-    candidates = ProjectVersion.objects.filter(project_id=room.project_id, effective_from_at__lte=start)
+    candidates = ProjectVersion.timeline.filter(project_id=room.project_id, effective_from_at__lte=start)
     matches = list(candidates.filter(Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=start))[:2])
     if len(matches) > 1:
         raise ValidationError({"planned_start_at": "计划开始时刻对应多个项目归属版本。"})
@@ -679,6 +679,7 @@ def release_schedule(
             release = ScheduleRelease.objects.create(
                 project=project, release_code=code, revision_no=revision, date_from=date_from, date_to=date_to,
                 status_code=ScheduleRelease.Status.PUBLISHED, published_at=now, published_by_id=actor_id,
+                published_department_id=project.department_id,
                 publish_note=note, created_by_id=actor_id, updated_by_id=actor_id,
             )
     except IntegrityError as exc:

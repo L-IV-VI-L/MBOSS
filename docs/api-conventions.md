@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 项目转部门
+
+`GET /api/pm/projects/{id}/department-transfers/` 按页读取记录，`active` 可为待复核或已批准待生效；`actions` 表示当前账号能办的动作。项目经理向其下的 `propose_transfer/` 提交 `expected_revision_no`、`target_department_id`、`transfer_effective_on`（YYYY-MM-DD）、`transfer_reason`，携带 `Idempotency-Key`。复核人向 `approve_transfer/` 或 `reject_transfer/` 提交 `transfer_id`；驳回还需 `transfer_review_note`。成功返回 204。
+
+同项目同时最多一笔待复核或待生效提报。日期按北京时间取业务日。复核通过后，已经到期的立即应用，未来日期保留批准记录，届时在业务读写前应用。转入部门停用或项目结束等变化可在记录中查看。旧单与新归属各自使用相应快照。
+
 ## 项目健康灯
 
 `GET /api/pm/projects/{id}/health/` 支持标准分页，返回项目当前值、当前待审提报、历史记录和可办动作。在该路径下 POST `propose_health/`，传当前 `expected_revision_no`、`proposed_health_code`（GREEN、YELLOW、RED）、必填的 `health_reason` 和请求头 `Idempotency-Key`。POST `approve_health/` 或 `reject_health/` 均传 `health_request_id`，驳回另填 `health_review_note`。成功返回 204。相同提报或复核可安全重试。通过时同时写复核记录和项目生效版本。

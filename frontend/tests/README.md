@@ -1,5 +1,7 @@
 # 浏览器联验
 
+`department-transfer.spec.ts` 通过三个普通账号核验项目经理提报、单侧管理权限限制、跨部门复核及生效归属。
+
 `project-health.spec.ts` 使用项目负责人和部门经理两个会话，操作提报、驳回、再次提报和通过，并在窄屏核对结果。
 
 [manual-performance-adjustments.spec.ts](manual-performance-adjustments.spec.ts) 分别使用登记人和审批人会话，核对历史月补发及发放月。

@@ -188,6 +188,7 @@ class ScheduleRelease(ScheduleRecord):
 
     Status = ScheduleStatus
 
+    published_department = models.ForeignKey("org.Department", on_delete=models.PROTECT, null=True, related_name="+")
     release_code = models.CharField(max_length=64)
     project = models.ForeignKey("pm.Project", on_delete=models.PROTECT, related_name="schedule_releases")
     date_from = models.DateField()

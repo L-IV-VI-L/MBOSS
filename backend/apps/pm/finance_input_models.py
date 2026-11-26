@@ -38,6 +38,7 @@ class SettlementFeedback(FinanceSource):
         REFUND = "REFUND", "退款"
 
     project = models.ForeignKey("pm.Project", on_delete=models.PROTECT, related_name="settlement_feedback")
+    confirmed_department = models.ForeignKey("org.Department", on_delete=models.PROTECT, null=True, related_name="+")
     feedback_key = models.CharField(max_length=128)
     business_period_month = models.DateField()
     settlement_period_month = models.DateField()

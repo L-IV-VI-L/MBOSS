@@ -99,8 +99,13 @@ def _validate_time_scope(start, end, valid_from, valid_to, field):
 
 
 def _project_lock(project_id):
-    """同一品牌的人员与实播写入共用项目父锁。"""
-    return _get(Project.objects.select_for_update(), "project_id", pk=project_id)
+    """同一品牌的人员与实播写入共用项目父锁，批处理也先办理当天已到期的转部门。"""
+    project = _get(Project.objects.select_for_update(), "project_id", pk=project_id)
+    from .department_transfers import Status, apply_project_due
+    if project.department_transfers.filter(status_code=Status.APPROVED,effective_on__lte=timezone.localdate()).exists():
+        apply_project_due(project.pk)
+        project.refresh_from_db()
+    return project
 
 
 def _locked_room(project_room_id):
@@ -199,7 +204,7 @@ def _elapsed_seconds(start, end):
 
 def _project_version_at(project_id, moment):
     """实播以实际开始时刻定位项目归属版本。"""
-    versions = ProjectVersion.objects.filter(project_id=project_id, effective_from_at__lte=moment).filter(
+    versions = ProjectVersion.timeline.filter(project_id=project_id, effective_from_at__lte=moment).filter(
         Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=moment),
     )
     matches = list(versions[:2])
@@ -612,6 +617,8 @@ def record_monthly_metric(
         if all(getattr(previous_submission, name) == value for name, value in facts.items()):
             return previous_submission
         raise ValidationError({"source_version_key": "相同来源版本的月度指标内容发生冲突。"})
+    if version.superseded_for_attribution:
+        raise ValidationError({"project_version_id": "该归属已由转部门提报更正，请选择当前有效的项目版本。"})
     latest = revisions.order_by("-revision_no").first()
     return MonthlyMetric.objects.create(
         project=project,
@@ -635,6 +642,8 @@ def confirm_monthly_metric(metric_id, *, actor_id=None):
         return metric
     if metric.status_code == ConfirmationStatus.VOID:
         raise ValidationError({"metric_id": "已作废的月度指标不能确认。"})
+    if metric.project_version.superseded_for_attribution:
+        raise ValidationError({"metric_id": "草稿的项目归属已经更正，请按有效版本重新登记。"})
     current = _current_metric(MonthlyMetric.objects.filter(project=project, period_month=metric.period_month))
     if current is not None and (metric.supersedes_id != current.pk or metric.revision_no <= current.revision_no):
         raise ValidationError({"metric_id": "月度指标已有更新版本，请从当前版本重新登记更正。"})
