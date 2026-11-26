@@ -29,7 +29,8 @@ READING_FIELDS = {
 MONTH_FIELDS = {"id": "编号", "project_id": "项目", "period_month": "所属月份", "revision_no": "确认版本",
                 "requires_source_review": "待复核"}
 METRIC_FIELDS = {
-    **MONTH_FIELDS, "total_gmv": "总成交金额", "total_ad_spend": "总广告消耗", "final_gsv": "确认 GSV",
+    **MONTH_FIELDS, "project_name": "月报项目名称", "department_name": "月报所属部门",
+    "total_gmv": "总成交金额", "total_ad_spend": "总广告消耗", "final_gsv": "确认 GSV",
     "implied_refund_rate": "退款率", "live_duration_seconds": "实播时长（秒）",
     "source_record_key": "来源单号", "source_line_key": "来源行号",
 }

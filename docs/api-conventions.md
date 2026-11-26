@@ -25,6 +25,10 @@
 
 `GET /api/hr/achievements/` 要求 `period_month=YYYY-MM`，可传 `project_id`、`position_id` 与标准分页参数。`GET /api/hr/achievements/options/projects/` 分页取得可见项目和岗位筛选能力，具备岗位权限后可请求 `options/positions/`。按确认来源计算项目内名次之后才筛岗位并分页。报表字段及来源权限同时生效，缺少可靠依据的指标留空。本入口仅查询。
 
+## 项目月 GMV 筛选
+
+`GET /api/pm/monthly-metrics/` 可传 `project_name`、`department_name`、`period_month`、`end_month` 和标准分页参数。名称按月报快照匹配；月份用 `YYYY-MM`，区间含起止两月，只填起月查询该月。`filter_fields` 列出当前可用条件。`gmv_page_total` 仅在本页非空且各行 `total_gmv` 都是明文金额时返回，保留六位小数。草稿、过期版本和待复核来源沿用原月报规则。
+
 ## 财务回填工资个税
 
 `POST /api/hr/payroll-runs/{工资记录ID}/register_tax/` 要求本行的 `register_tax` 权限及 `tax_amount`、`source_record_key` 写权限。财务反馈绑定本次已确认应发指纹，相同来源与内容可重送。`GET /api/hr/payroll-runs/` 按独立字段授权返回 `tax_amount`、`tax_input_id`。税额获准明文时，尚未收到反馈返回 `null`，已反馈零税额返回 `"0.00"`；确认实发后两字段取实际采用的同一回执。

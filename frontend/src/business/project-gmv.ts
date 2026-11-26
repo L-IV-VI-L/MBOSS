@@ -5,9 +5,10 @@ export interface GmvSource {
 }
 export interface GmvValue {
   gmv: string | null
-  gmv_status: 'CONFIRMED' | 'NEEDS_REVIEW' | 'MISSING' | 'OUTSIDE_PERIOD'
+  gmv_status: 'CONFIRMED' | 'NEEDS_REVIEW' | 'MISSING' | 'OUTSIDE_PERIOD' | 'MASKED' | 'UNAVAILABLE'
   gmv_source: GmvSource | null
 }
 export const gmvStatus: Record<GmvValue['gmv_status'], string> = {
   CONFIRMED: '已确认', NEEDS_REVIEW: '待复核', MISSING: '缺少确认 GMV', OUTSIDE_PERIOD: '项目未生效',
+  MASKED: '金额已脱敏', UNAVAILABLE: '暂无可展示金额',
 }

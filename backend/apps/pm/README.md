@@ -1,5 +1,7 @@
 # 项目管理
 
+[month_metric_filters.py](month_metric_filters.py) 限定月报可筛选的历史名称与业务月份。列表的归属、金额投影和待复核状态沿用 `MonthlyMetrics`，图表使用同一批结果。
+
 [income_plan_api.py](income_plan_api.py) 按业务日期和项目字段授权返回合同税率、业务月预计回款日和可办理动作。
 
 `budget_declaration.py`、`budget_api.py` 声明项目月预算权限并接入有效自然日分解、确认、更正与逐日回读。

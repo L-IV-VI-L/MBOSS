@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import { Pagination } from 'ant-design-vue'
 import { gmvStatus, type GmvValue } from './project-gmv'
 
-const props = defineProps<{ title: string; items: (GmvValue & { key: string | number; label: string })[] }>()
+const props = withDefaults(defineProps<{ title: string; items: (GmvValue & { key: string | number; label: string })[]; pageSize?: number }>(), {pageSize:12})
 const bars = computed(() => {
   const max = Math.max(0, ...props.items.map(item => Math.abs(Number(item.gmv))))
   return props.items.map(item => {
@@ -17,8 +17,7 @@ const bars = computed(() => {
 })
 const hasNegative = computed(() => bars.value.some(item => item.negative))
 const currentPage = ref(1)
-const pageSize = 12
-const shown = computed(() => bars.value.slice((currentPage.value - 1) * pageSize, currentPage.value * pageSize))
+const shown = computed(() => bars.value.slice((currentPage.value - 1) * props.pageSize, currentPage.value * props.pageSize))
 watch(() => props.items, () => { currentPage.value = 1 })
 </script>
 

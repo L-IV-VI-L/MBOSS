@@ -261,6 +261,20 @@ class WorkbenchBusinessTests(TestCase):
         # 月结归属采用实际项目版本。部门调动之后，原部门仍可查其历史月结。
         Project.objects.filter(pk=project.pk).update(department=self.other)
         self.assertEqual(first("pm/month-results")["id"], result2.pk)
+        # 筛选依据来自被确认月报的项目版本，当前项目已调离原部门。
+        metric_url = "/api/pm/monthly-metrics/"
+        month_key = month.strftime("%Y-%m")
+        filters = {"project_name": version.project_name_snapshot, "department_name": version.department_name_snapshot,
+                   "period_month": month_key, "end_month": month_key}
+        answer = self.client.get(metric_url, filters).json()
+        self.assertCountEqual(answer["filter_fields"], filters)
+        self.assertEqual(answer["gmv_page_total"], "99.010000")
+        matched, = answer["results"]
+        self.assertEqual((matched["id"], matched["project_name"], matched["department_name"], matched["total_gmv"]),
+                         (metric1.pk, version.project_name_snapshot, version.department_name_snapshot, "99.010000"))
+        self.assertEqual(self.client.get(metric_url, {**filters, "project_name":"不存在的项目"}).json()["count"], 0)
+        self.assertEqual(self.client.get(metric_url, {"end_month":month_key}).status_code, 400)
+        self.assertEqual(self.client.get(metric_url, {"period_month":"2026-13"}).status_code, 400)
         rules = []
         for code, field, state in (("month_metric", "total_gmv", "PLAIN"), ("month_result", "profit_amount", "MASKED")):
             rules.append(GrantRule(f"pm.{code}.action.view", "DEPT_AND_CHILD",
@@ -268,9 +282,13 @@ class WorkbenchBusinessTests(TestCase):
         rules.append(GrantRule("pm.reading.action.view", "DEPT_AND_CHILD"))
         self.rules(rules)
         self.assertEqual(first("pm/monthly-metrics"), {"id":metric1.pk, "total_gmv":"99.010000"})
+        self.assertEqual(self.client.get(metric_url).json()["filter_fields"], [])
+        for key, value in filters.items():
+            self.assertEqual(self.client.get(metric_url, {key:value}).status_code, 403)
         self.assertEqual(first("pm/month-results"), {"id":result2.pk, "profit_amount":"***"})
         MonthlyMetric.objects.filter(pk=metric1.pk).update(live_fact_invalidated_at=timezone.now())
         self.assertEqual(first("pm/monthly-metrics"), {"id":metric1.pk, "total_gmv":None})
+        self.assertNotIn("gmv_page_total", self.client.get(metric_url).json())
         self.assertEqual(self.client.get("/api/pm/readings/").json()["count"], 0)
         self.assertEqual(self.post(confirm, {}).status_code, 403)
         self.rules((GrantRule("pm.month_result.action.view", "DEPT"),))

@@ -9,6 +9,7 @@ import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../rei
 import { adjustmentLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
+import MetricQueryPanel from '../MetricQueryPanel.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterAccountBinding from '../RosterAccountBinding.vue'
 import RosterWithdrawHire from '../RosterWithdrawHire.vue'
@@ -61,6 +62,7 @@ interface Page extends ApiPage<Row> {
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
   max_range_months?:number
+  gmv_page_total?:string
 }
 type Choice = {value:number;label:string;department?:number;defaultGrade?:number|null}
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
@@ -81,6 +83,12 @@ const incomeDepartments = computed(() => {
 })
 const payrollFields = ref<string[]>([]), payrollFilter = ref<Record<string,string>>({})
 const isPayroll = props.resource.menu === 'hr.payroll.menu.manage'
+const isMonthMetric = props.resource.menu === 'pm.month_metric.menu.manage'
+const metricFields = ref<string[]>([]), metricFilter = ref<Record<string,string>>({}), metricPageTotal = ref<string>()
+function applyMetricFilter(values:Record<string,string>) {
+  metricFilter.value = values
+  void load(1)
+}
 function applyPayrollFilter(values:Record<string,string>) {
   payrollFilter.value=values
   void load(1)
@@ -264,6 +272,7 @@ function displayedValue(key:string, value:unknown) {
 // 直播间编号和状态是短值。给这两列保留稳定比例，名称使用其余空间并可换行。
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
 function visibleColumn(key:string) {
+  if (isMonthMetric && key === 'project_id' && rows.value.every(row => typeof row.project_name === 'string')) return false
   if (isProjectIncome && ['received_amount','remaining_amount'].includes(key)) return false
   if (isProjectIncome && key==='payment_status') return rows.value.some(row=>
     ['received_amount','remaining_amount','payment_status'].some(k=>Object.hasOwn(row,k)))
@@ -277,7 +286,9 @@ const listedFields = computed(() => {
 const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
   title:fieldLabel(k),
   dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
-  align:(isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k)) || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
+  align:(isMonthMetric && ['total_gmv','total_ad_spend','final_gsv','implied_refund_rate'].includes(k))
+    || (isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k))
+    || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
 const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
@@ -382,9 +393,14 @@ async function load(target = page.value, background = false) {
       if (incomeFilter.value.department) query.set('department_id',incomeFilter.value.department)
     }
     if (isEmployee || isPayroll) for (const [field,value] of Object.entries(isPayroll ? payrollFilter.value : rosterFilter.value)) query.set(field,value)
+    if (isMonthMetric) for (const [field,value] of Object.entries(metricFilter.value)) query.set(field,value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
+    if (isMonthMetric) {
+      metricFields.value = result.filter_fields ?? []
+      metricPageTotal.value = result.gmv_page_total
+    }
     if (isBudget) budgetMonthFilter.value = result.filter_fields?.includes('period_month') === true
     if (isProjectIncome) {
       maxIncomeMonths.value = result.max_range_months ?? 0
@@ -439,6 +455,9 @@ async function load(target = page.value, background = false) {
       if (isBudget && reason instanceof ApiError && [401,403].includes(reason.status)) {
         budgetMonthFilter.value=false
         periodMonth.value=''
+      }
+      if (isMonthMetric && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        metricFields.value = []; metricFilter.value = {}; metricPageTotal.value = undefined; page.value = 1
       }
       if (isPayroll && reason instanceof ApiError && [401,403].includes(reason.status)) {
         payrollFields.value=[]; payrollFilter.value={}; page.value=1
@@ -876,6 +895,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <a-button html-type="submit">查询</a-button>
       <a-button :disabled="!hasIncomeFilter" @click="searchIncome(true)">清除筛选</a-button>
     </form>
+    <MetricQueryPanel v-if="isMonthMetric" :fields="metricFields" :rows="rows" :loading="loading" :page-total="metricPageTotal" @apply="applyMetricFilter" />
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>

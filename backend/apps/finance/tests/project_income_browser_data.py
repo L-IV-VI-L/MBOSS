@@ -33,8 +33,12 @@ def seed_income_project(admin, catalog):
         request_key="FIN02-TARGET", target_gsv="10000", target_settlement="8000").pk)
     confirm_monthly_metric(record_monthly_metric(project_id=project.pk, project_version_id=version.pk,
         period_month=month, source_system_code="MANUAL", source_record_key="FIN02-GSV", source_version_key="1",
-        source_line_key="ROOT", live_duration_seconds=3600, final_gsv="9250.125",
+        source_line_key="ROOT", live_duration_seconds=3600, total_gmv="12345.123456", final_gsv="9250.125",
         gsv_confirmation_note="合成品牌月账单核对", input_manifest={}).pk)
+    # 用相邻月的已确认零成交核对 GMV 查询；结算及收入仍取各自的原单。
+    confirm_monthly_metric(record_monthly_metric(project_id=project.pk, project_version_id=version.pk,
+        period_month=next_month, source_system_code="MANUAL", source_record_key="FIN02-GMV-10", source_version_key="1",
+        source_line_key="ROOT", live_duration_seconds=0, total_gmv="0", input_manifest={}).pk)
     for period, amount in ((month, "60.50"), (next_month, "0")):
         confirm_monthly_finance_input(record_monthly_finance_input(project_id=project.pk, period_month=period,
             source_record_key=f"FIN02-PEN-{period.month}", source_version_key="1", project_penalty=amount).pk)

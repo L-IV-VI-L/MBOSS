@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import include, path
 from rest_framework.response import Response
+from kit import money
 
 from apps.hr.urls import active_assignments, department
 from apps.infra.api.pagination import validate_query
@@ -24,6 +25,7 @@ from .close_api import urlpatterns as close_urls
 from .labor_api import urlpatterns as labor_urls
 from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
 from .services.operating_rollups import stale_rollup_session_ids
+from .month_metric_filters import MetricPagination, filter_metrics, metric_filters
 from .services.operations import record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
@@ -216,10 +218,28 @@ class ConfirmReading(ResourceAPIView):
 class MonthlyMetrics(PMList):
     resource_code = "pm.month_metric"
     action_map = {"get": "view"}
-    read_fields = {key: key for key in METRIC_FIELDS}
+    pagination_class = MetricPagination
+    read_fields = {**{key: key for key in METRIC_FIELDS}, "project_name": "project_version.project_name_snapshot",
+                   "department_name": "project_version.department_name_snapshot"}
 
     def queryset(self):
-        return _latest_confirmed(MonthlyMetric, ("project_id", "period_month")).select_related("project_version")
+        rows = _latest_confirmed(MonthlyMetric, ("project_id", "period_month")).select_related("project_version")
+        # 明细入口共用原查询，只在列表请求中采用筛选和排序。
+        if hasattr(self, "permitted_filters"):
+            return filter_metrics(rows, self.request.query_params, self.permitted_filters)
+        return rows
+
+    def get(self, request):
+        self.permitted_filters = metric_filters(self.policy)
+        if "period_month" in request.query_params and "period_month" in self.permitted_filters:
+            self.ordering = ("period_month", "pk")
+        response = super().get(request)
+        response.data["filter_fields"] = self.permitted_filters
+        # 小计只采用本页已投影的明文。有脱敏、缺数或待复核的行时不返回可反推金额的小计。
+        amounts = [item.get("total_gmv") for item in response.data["results"]]
+        if amounts and all(value is not None and value != "***" for value in amounts):
+            response.data["gmv_page_total"] = money.fmt(money.sum_money(amounts), 6)
+        return response
 
     def prepare_page(self, rows):
         stale = stale_rollup_session_ids(rows)
