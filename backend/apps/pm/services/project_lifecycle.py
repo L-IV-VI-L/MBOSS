@@ -17,6 +17,7 @@ from apps.pm.models import (
 )
 from apps.pm.project_lifecycle_models import TargetBreakdown
 from apps.pm.services.business_days import active_live_sessions
+from apps.pm.services.member_limits import check_project_capacity
 from apps.pm.services.operations import _get, _mark_confirmed, _project_lock, _required_text, _validate_times
 from apps.pm.services.projects import _fingerprint, _ids, _number, lock_available_project_rooms
 
@@ -224,6 +225,7 @@ def replace_project_roster(*, project_id, effective_on, leader_id, host_ids, cha
         raise ValidationError("新增的项目人员中有不可用档案。")
     for key in active.keys() - selected:
         _cut_relation(active[key], effective_on, reason, actor_id, reason_field="exit_reason")
+    check_project_capacity(employees, project.pk, effective_on, _exclusive_end(project))
     now = timezone.now()
     ProjectMember.objects.bulk_create([
         ProjectMember(project=project, employee_id=employee_id, role_code=role,

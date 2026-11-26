@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[member_limits.py](member_limits.py) 在员工行锁内核对各品牌有效期间。项目建档、名单调整、HR 和项目成员录入共用十个品牌上限。
+
 [income_plan.py](income_plan.py) 按原合同生效区间更新税率，按现有月财务来源版本更新预计回款日，沿用原佣金、扣罚和费用。
 
 `project_lifecycle.py` 的正式月预算通过 `split_by_calendar` 复用日权重金额分配，自动采用有效自然日和最后一日尾差。确认时复查项目期间和逐日明细，更正须指定原版本。

@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[test_roster_project_links.py](test_roster_project_links.py) 核对花名册多项目关联的边界和事务。[roster_project_browser_data.py](roster_project_browser_data.py) 准备仅有人力菜单的隔离联验账号。
+
 `test_workbench_maintenance.py` 核对建岗默认、个人覆盖、历史任职、改岗、再入职及 v3 工作簿重复提交。历史工资岗级由 `test_workbench_payroll.py` 核对确认快照。
 
 [self_payroll_browser_data.py](self_payroll_browser_data.py) 提供两个同部门、显示名称相同的独立员工账号，以及两个月份的已确认与草稿工资，只用于隔离浏览器联验。

@@ -31,6 +31,7 @@ from .workbench_actions import check_roster_manager
 from .models import Position, RecordStatus
 from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, filter_roster, readable
 from .roster_projects import RosterProjects, can_read_projects
+from .roster_project_links import RosterProjectLinks, can_link_projects
 from .roster_import_api import can_import, urlpatterns as roster_import_urls
 from .wage_api import permitted as wage_permitted, urlpatterns as wage_urls
 from .payroll_workbook_api import available_imports, urlpatterns as workbook_urls
@@ -239,6 +240,7 @@ class EmployeeDetail(ResourceAPIView):
             result["wages_for_assignment"] = row.pk
         if can_read_projects(self.policy, row):
             result["projects_for_assignment"] = row.pk
+            result["can_link_projects"] = can_link_projects(self.policy, row)
         return Response(result)
 
 
@@ -251,6 +253,7 @@ urlpatterns = [
     path("employees/<int:pk>/bind_account/options/", AccountBindingOptions.as_view(action_map={"get":"bind_account"})),
     path("employees/<int:pk>/unbind_account/options/", AccountBindingOptions.as_view(action_map={"get":"unbind_account"})),
     path("employees/<int:pk>/projects/", RosterProjects.as_view()),
+    path("employees/<int:pk>/project-links/", RosterProjectLinks.as_view()),
     path("employees/<int:pk>/grade-history/", AssignmentGradeHistory.as_view()),
     path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),

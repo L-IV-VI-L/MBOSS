@@ -26,6 +26,7 @@ from apps.pm.models import (
     ProjectTerms,
     ProjectVersion,
 )
+from apps.pm.services.member_limits import check_project_capacity
 from kit import money
 
 
@@ -325,6 +326,7 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
                 ProjectRoom(project=project, room_id=room_id, **interval, **confirmed)
                 for room_id in room_ids
             ])
+            check_project_capacity(employee_ids, project.pk, interval["valid_from"], interval["valid_to"])
             # 项目主播名单和实际房间角色是两类关系，建档不推导直播间归因。
             ProjectMember.objects.bulk_create([
                 ProjectMember(

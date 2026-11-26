@@ -945,7 +945,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <RosterGradeHistory v-if="detailOpen && detail.grade_history_for_assignment" :key="'grade-'+detail.grade_history_for_assignment" :assignment="detail.grade_history_for_assignment" />
         <RosterWages v-if="detailOpen && detail.wages_for_assignment" :key="detail.wages_for_assignment" :assignment="detail.wages_for_assignment" :employee="detail.full_name || '本次任用'" />
         <RosterSocialBills v-if="detailOpen && detail.social_for_assignment" :key="'social-'+detail.social_for_assignment" :assignment="detail.social_for_assignment" :last-day="detail.left_on" :employee="detail.full_name || '本次任用'" />
-        <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment" :assignment="detail.projects_for_assignment" />
+        <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment"
+          :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
       <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />

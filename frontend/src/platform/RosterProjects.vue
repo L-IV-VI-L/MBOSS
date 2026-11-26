@@ -3,7 +3,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { session } from './session'
 import { errorMessage, request } from './api'
-const props = defineProps<{assignment:number}>()
+import RosterProjectLinkForm from './RosterProjectLinkForm.vue'
+const props = defineProps<{assignment:number;canLink?:boolean}>()
 type Period = {project_id:number;project_name:string;role:string;room_name:string|null;starts_on:string;ends_on:string|null}
 const projectMenu = computed(()=>session.menus.find(item=>item.code==='pm.project.menu.manage'))
 const rows = ref<Period[]>([]), count = ref(0), page = ref(1), loading = ref(false), error = ref('')
@@ -24,6 +25,7 @@ onUnmounted(()=>{++version})
 <template>
   <section aria-label="本次任用的项目经历">
     <h3>本次任用的项目经历</h3>
+    <RosterProjectLinkForm v-if="canLink" :assignment="assignment" @saved="load(1)" />
     <p v-if="loading" role="status">正在读取项目经历…</p>
     <a-alert v-else-if="error" :message="error" type="error" show-icon />
     <p v-else-if="!rows.length">此任用期间暂无可见的项目经历。</p>

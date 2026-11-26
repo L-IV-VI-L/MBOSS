@@ -15,8 +15,17 @@ from django.utils import timezone
 from apps.hr.models import Employee
 from apps.org.models import Department
 from apps.pm.models import CodeSequence, LiveRoom, MonthlyTarget, Project, ProjectMember
+from apps.pm.services.member_limits import ProjectLimitReached
+from apps.pm.services.operations import record_project_member
 from apps.pm.services.project_lifecycle import replace_project_rooms
 from apps.pm.services.projects import ProjectOpening, create_client, create_project
+
+
+def capacity_projects(opening, count):
+    """准备互相独立的品牌，避免项目建档的直播间独占校验干扰人数边界。"""
+    return [Project.objects.create(project_code=f"CAP-{n}", name=f"品牌{n}", client_id=opening.client_id,
+        department_id=opening.department_id, starts_on=opening.starts_on, code_month=opening.target_month,
+        sequence_no=n, create_request_key=f"cap-{n}", create_request_fingerprint="c"*64) for n in range(101,101+count)]
 
 
 class ProjectOpeningTests(TestCase):
@@ -37,6 +46,16 @@ class ProjectOpeningTests(TestCase):
             target_gsv="123456.789012", target_settlement="23000.00", target_roi="0",
             base_service_fee="3000.00", commission_rate="0.025",
         )
+
+    def test_project_creation_rolls_back_if_one_host_would_join_an_eleventh_brand(self):
+        for project in capacity_projects(self.opening, 10):
+            record_project_member(project_id=project.pk, employee_id=self.opening.host_ids[0],
+                                  role_code="MANAGER", valid_from=self.opening.starts_on)
+        with self.assertRaises(ProjectLimitReached):
+            create_project(request_key="too-many", opening=self.opening)
+        self.assertFalse(Project.objects.filter(create_request_key="too-many").exists())
+        self.assertFalse(CodeSequence.objects.filter(code_kind=CodeSequence.Kind.PROJECT).exists())
+        self.assertFalse(LiveRoom.objects.first().project_links.exists())
 
     def test_create_project_and_monthly_targets_once(self):
         project = create_project(request_key="open-project", opening=self.opening)
@@ -120,6 +139,33 @@ class ConcurrentClientOpeningTests(TransactionTestCase):
         self.assertEqual(results[0], results[1])
         self.assertNotEqual(results[1], results[2])
         self.assertEqual(CodeSequence.objects.get(code_kind=CodeSequence.Kind.CLIENT).last_value, 2)
+
+
+class ConcurrentMemberCapacityTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_only_one_writer_can_use_the_last_brand_slot(self):
+        ProjectOpeningTests.setUp(self)
+        projects = capacity_projects(self.opening, 11)
+        employee = self.opening.host_ids[0]
+        for project in projects[:9]:
+            record_project_member(project_id=project.pk, employee_id=employee, role_code="MANAGER",
+                                  valid_from=self.opening.starts_on)
+        barrier = Barrier(2)
+
+        def claim(project):
+            try:
+                barrier.wait(timeout=10)
+                record_project_member(project_id=project.pk, employee_id=employee, role_code="MANAGER",
+                                      valid_from=self.opening.starts_on)
+                return True
+            except ProjectLimitReached:
+                return False
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertCountEqual(pool.map(claim, projects[9:]), [True, False])
+        self.assertEqual(ProjectMember.objects.filter(employee_id=employee).count(), 10)
 
 
 class ConcurrentRoomClaimTests(TransactionTestCase):

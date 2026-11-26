@@ -26,6 +26,7 @@ from apps.pm.models import (
     Shift,
 )
 from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
+from apps.pm.services.member_limits import check_project_capacity
 
 
 ROOM_ROLE_NAMES = {
@@ -167,6 +168,7 @@ def record_project_member(
     if overlaps.exists():
         raise ValidationError({"valid_from": "同一范围的人员角色生效期间发生重叠。"})
 
+    check_project_capacity([employee_id], project.pk, valid_from, valid_to)
     return ProjectMember.objects.create(
         project=project,
         project_room_id=project_room_id,

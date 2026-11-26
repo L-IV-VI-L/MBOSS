@@ -1,0 +1,37 @@
+/** 普通 HR 从花名册多选两个品牌，分别绑定管理与房间角色，再从正式详情核回。 */
+import { expect, test } from '@playwright/test'
+
+test('HR 按姓名找到员工，批量关联两个不同角色的项目，刷新保留经历', async({page})=>{
+  await page.goto('/login')
+  await page.getByLabel('登录名',{exact:true}).fill('browser_hr_links')
+  await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_HR_LINKS_PASSWORD!)
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+  const nav=page.getByRole('navigation',{name:'主导航'})
+  await nav.getByRole('button',{name:'人力资源',exact:true}).click()
+  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  const search=page.getByLabel('姓名或工号')
+  await search.fill('关联项目')
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  const row=page.getByRole('row').filter({hasText:'关联项目样本'})
+  await row.getByRole('button',{name:'查看详情'}).click()
+  const history=page.getByRole('region',{name:'本次任用的项目经历'})
+  await history.getByRole('button',{name:'关联项目'}).click()
+  const form=page.getByRole('dialog',{name:'关联项目'})
+  const picker=form.getByRole('combobox',{name:'选择项目',exact:true})
+  await picker.click()
+  for(const brand of ['关联演练甲','关联演练乙']){
+    await picker.fill(brand)
+    await page.locator('.ant-select-item-option-content').filter({hasText:brand}).click()
+  }
+  await page.keyboard.press('Escape')
+  await form.getByLabel(/关联演练甲.*的角色/).selectOption({label:'部门经理'})
+  await form.getByLabel(/关联演练乙.*的角色/).selectOption({label:'关联演练直播间 · 主播'})
+  await form.getByRole('button',{name:'确认关联'}).click()
+  await expect(form).toBeHidden()
+  await expect(history.getByRole('status')).toContainText('已保存 2 个项目')
+  await page.reload()
+  await row.getByRole('button',{name:'查看详情'}).click()
+  await expect(history.getByRole('listitem').filter({hasText:'关联演练甲'})).toContainText('部门经理')
+  await expect(history.getByRole('listitem').filter({hasText:'关联演练乙'})).toContainText('主播 · 关联演练直播间')
+  await expect(history.getByRole('link')).toHaveCount(0)
+})

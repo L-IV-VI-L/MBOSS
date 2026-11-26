@@ -1,5 +1,7 @@
 # 人力资源
 
+[roster_project_links.py](roster_project_links.py) 从在职员工详情读取可选品牌和角色，复用项目成员写入口，按授权整批关联。
+
 [withdraw_hire_api.py](withdraw_hire_api.py) 在办理误建入职撤销时复核管理员密码、对象与字段权限。
 
 [account_binding_api.py](account_binding_api.py) 为当前任用读取可绑定账号及原关联。写入由既有行命令调用账号绑定服务，本人工资使用稳定员工的身份映射。

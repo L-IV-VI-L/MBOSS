@@ -137,6 +137,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         if selectors[0] == '--grep-invert':
             from apps.hr.tests.self_payroll_browser_data import seed_self_payroll
             environment.update(seed_self_payroll(admin, catalog))
+            from apps.hr.tests.roster_project_browser_data import seed_roster_projects
+            environment.update(seed_roster_projects(admin, catalog))
         from apps.hr.tests.payroll_workbook_data import seed_workbooks
         environment.update(seed_workbooks())
         from apps.finance.tests.project_income_browser_data import seed_income_project
