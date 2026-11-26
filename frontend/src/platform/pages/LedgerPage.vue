@@ -247,9 +247,14 @@ function visibleColumn(key:string) {
     ['received_amount','remaining_amount','payment_status'].some(k=>Object.hasOwn(row,k)))
   return rows.value.some(row=>Object.hasOwn(row,key))
 }
-const listedFields = computed(() => isProjectIncome && endMonth.value ? ['period_month', ...props.resource.columns] : props.resource.columns)
+const listedFields = computed(() => {
+  if(isProjectIncome && endMonth.value) return ['period_month', ...props.resource.columns]
+  if(isPayroll && payrollFilter.value.project_id) return [...props.resource.columns,'employee_month_net']
+  return props.resource.columns
+})
 const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
-  title:fieldLabel(k), dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
+  title:k==='employee_month_net' ? '个人整月实发合计' : fieldLabel(k),
+  dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
   align:(isProjectIncome && projectIncomeAmounts.has(k)) || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
 const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
@@ -833,6 +838,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
     <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="payrollFields" @apply="applyPayrollFilter" />
+    <p v-if="isPayroll && payrollFilter.project_id && rows.some(row=>Object.hasOwn(row,'employee_month_net'))" class="month-total-note">个人整月实发合计按可查看的工资单、所属月份和币种计算。同一人同月的多笔工资单共用一个合计。</p>
     <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
       aria-label="项目收入筛选" @submit.prevent="searchIncome()">
       <label v-if="incomeOptions?.project_name">项目名称 <input v-model="incomeDraft.projectName" type="search" maxlength="128" placeholder="输入全部或部分名称"></label>
@@ -980,6 +986,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-drawer>
 </template>
 <style scoped>
+.month-total-note {margin:0 16px 12px;color:var(--muted)}
 .record-fields {display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr);gap:12px clamp(8px,3vw,24px);overflow-wrap:anywhere}
 .record-fields dt {color:var(--muted)}
 .record-fields dd {margin:0}

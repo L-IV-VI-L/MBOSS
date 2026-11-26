@@ -9,6 +9,7 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.row_commands import command_projection
 from .payroll_filters import PayrollPagination, filter_payroll, query_fields
 from .payroll_models import PayrollAdjustment
+from .payroll_month_totals import add_month_totals
 from .payroll_wage_source import adopted_wages
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import read_confirmed_payroll_amounts
@@ -51,9 +52,9 @@ class ConfirmedPayroll(ResourceAPIView):
         scoped = self.policy.scope(self.resource_code, self.action).filter(net_rows())
         validate_query(request, PayrollPagination.allowed_query_params)
         fields = query_fields(self.policy)
-        scoped = filter_payroll(scoped, request.query_params, self.policy, fields)
+        filtered = filter_payroll(scoped, request.query_params, self.policy, fields)
         pagination = PayrollPagination()
-        page = pagination.paginate_queryset(scoped.order_by("pk"), request)
+        page = pagination.paginate_queryset(filtered.order_by("pk"), request)
         results = []
         for row in page:
             # 仅当此记录上金额字段为明文才加载密文并解密。脱敏态使用固定占位，
@@ -68,6 +69,8 @@ class ConfirmedPayroll(ResourceAPIView):
             if commands["actions"]:
                 values.update(commands)
             results.append(values)
+        if "project_id" in request.query_params:
+            add_month_totals(self.policy, scoped, page, results)
         response = pagination.get_paginated_response(results)
         response.data["filter_fields"] = sorted(fields)
         response.data["capabilities"] = {"can_create": False, "create_fields": []}

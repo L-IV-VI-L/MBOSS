@@ -97,6 +97,51 @@ class EmployeeMonthPayrollTests(TestCase):
             self.assertEqual(result["adopted_social_bill"]["personal"],"10.00")
             self.assertEqual(result["adopted_social_bill"]["employer"],"0.00")
 
+    def test_project_month_total_covers_both_employments_with_one_matching_project(self):
+        from apps.core.models import User
+        from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
+        from apps.pm.models import Client as BrandClient, Project
+        from apps.pm.services.operations import record_project_member
+        from apps.rbac.services.catalog import synchronize_catalog
+        from apps.rbac.services.registry import get_catalog
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            admin=User.objects.create_superuser("two_jobs_pay",PASSWORD,must_change_password=False)
+            synchronize_catalog(get_catalog(),publish_workbench=True,enable_workbench=True)
+            sign_in(self.client,admin.username)
+        social=confirm_social_input(record_social_input(employee_id=self.old.employee_id,period_month=MONTH,
+            source_system_code="FINANCE",source_record_key="month-total",source_version_key="1",
+            personal_amount="10",employer_amount="0").pk)
+        for job in (self.old,self.new):
+            self._confirm_net(confirm_payroll_gross(self._draft(job,self._attendance(job,"100")).pk),"0",social)
+        brand=BrandClient.objects.create(client_code="M",code_month=MONTH,sequence_no=1,name="月合计客户",
+            create_request_key="month-total",create_request_fingerprint="a"*64)
+        project=Project.objects.create(project_code="M",code_month=MONTH,sequence_no=1,client=brand,
+            department=self.original_department,name="原任用项目",starts_on=MONTH,create_request_key="month-total",
+            create_request_fingerprint="a"*64)
+        record_project_member(project_id=project.pk,employee_id=self.old.employee_id,role_code="MANAGER",
+                              valid_from=MONTH,valid_to=self.old.left_on+timedelta(days=1))
+        result=self.client.get("/api/hr/payroll/",{"project_id":project.pk,"page_size":1})
+        self.assertEqual(result.status_code,200,result.content)
+        self.assertEqual(result.json()["count"],1)
+        item=result.json()["results"][0]
+        self.assertEqual((item["employee_no"],item["net_amount"],item["employee_month_net"]),("OLD0001","95.00","190.00"))
+        record_project_member(project_id=project.pk,employee_id=self.new.employee_id,role_code="MANAGER",
+                              valid_from=self.new.hired_on)
+        for number in (1,2):
+            page=self.client.get("/api/hr/payroll/",{"project_id":project.pk,"page":number,"page_size":1}).json()
+            self.assertEqual(page["count"],2)
+            self.assertEqual(page["results"][0]["employee_month_net"],"190.00")
+        # 只能读原部门的核薪人，无法用合计推断再入职部门的工资。
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            user=create_operator(admin=admin,catalog=get_catalog(),username="old_dept_pay",password=PASSWORD,
+                department=self.original_department,department_ids=(self.original_department.pk,),menus=("hr.payroll",),
+                rights={"hr.employee":"view","hr.payroll":"view","pm.member":"view","pm.project":"view"})
+            sign_in(self.client,user.username)
+        page=self.client.get("/api/hr/payroll/",{"project_id":project.pk}).json()
+        self.assertEqual(page["count"],1)
+        self.assertEqual(page["results"][0]["employee_month_net"],"95.00")
+
     def test_groups_same_stable_employee_by_batch_kind_and_currency_with_frozen_amounts(self):
         old = confirm_payroll_gross(self._draft(self.old, self._attendance(self.old, "100.01")).pk)
         new = confirm_payroll_gross(self._draft(self.new, self._attendance(self.new, "200.02")).pk)

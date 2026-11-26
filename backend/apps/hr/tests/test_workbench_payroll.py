@@ -176,6 +176,62 @@ class WorkbenchPayrollTests(TestCase):
         self.assertEqual(filtered["results"],[{"id": self.row.pk, "employee_no":self.job.employee_no}])
         self.assertEqual(self.client.get(self.path,{"position_name":"运营"}).status_code,403)
 
+    def test_project_filter_uses_each_salary_month_and_returns_full_pay_for_each_matching_brand(self):
+        from datetime import timedelta
+        from apps.pm.models import Client as BrandClient, Project
+        from apps.pm.services.operations import record_project_member
+        self.assertEqual(sign_in(self.client, username=self.root.username).status_code,200)
+        customer = BrandClient.objects.create(client_code="PAY-P", name="查询客户", code_month=self.month,
+            sequence_no=1, create_request_key="pay-filter-client", create_request_fingerprint="f"*64)
+        brands = [Project.objects.create(client=customer, department=self.dept, name=f"查询品牌{n}",
+            project_code=f"PAY-{n}", sequence_no=n, code_month=self.month, starts_on=self.month-timedelta(days=10),
+            create_request_key=f"pay-filter-{n}", create_request_fingerprint="a"*64) for n in range(1,5)]
+        def member(project, start, end=None, role="MANAGER"):
+            return record_project_member(project_id=project.pk, employee_id=self.job.employee_id,
+                                         valid_from=start, valid_to=end, role_code=role)
+        member(brands[0],self.month)
+        member(brands[0],self.month,role="GENERAL_MANAGER")
+        member(brands[1],self.end-timedelta(days=1),self.end)
+        member(brands[2],self.end)
+        member(brands[3],self.month-timedelta(days=10),self.month)
+        for project, count in zip(brands,(1,1,0,0),strict=True):
+            resp=self.client.get(self.path,{"project_id":project.pk,"period_month":"2026-09","end_month":"2026-11"})
+            self.assertEqual(resp.status_code,200,resp.content)
+            page=resp.json()
+            self.assertEqual(page["count"],count)
+            if count:
+                item=page["results"][0]
+                self.assertEqual(item["id"],self.row.pk)
+                self.assertEqual(item["net_amount"],item["employee_month_net"])
+        self.assertEqual(self.client.get(self.path,{"project_id":"bad"}).status_code,400)
+        self.assertEqual(self.client.get(self.path,{"project_id":brands[-1].pk+999}).status_code,403)
+        normal=self.client.get(self.path,{"employee_no":self.job.employee_no}).json()
+        self.assertNotIn("employee_month_net",normal["results"][0])
+        role = create_role(actor=self.root,catalog=self.catalog,code="only_pay",name="工资查询")
+        self.grant(role,self.dept,"MASKED",month=True)
+        self.assertEqual(sign_in(self.client, username=self.reader.username).status_code,200)
+        self.assertNotIn("project_id",self.client.get(self.path).json()["filter_fields"])
+        self.assertEqual(self.client.get(self.path,{"project_id":brands[0].pk}).status_code,403)
+
+        # 有项目查询及工资脱敏授权时，只能回读占位符，汇总过程也不解密。
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        operator=create_operator(admin=self.root,catalog=self.catalog,username="project_pay_mask",password=PASSWORD,
+            department=self.dept,department_ids=(self.dept.pk,),menus=("hr.payroll",),
+            rights={"hr.payroll":"view","hr.employee":"view","pm.member":"view","pm.project":"view"},
+            read_fields={"hr.payroll":{"employee_no","period_month","currency_code"}})
+        assign_role(actor=self.root,catalog=self.catalog,role_id=role.pk,user_id=operator.pk)
+        sign_in(self.client,username=operator.username)
+        with patch("apps.hr.payroll_api.confirmed_net_amount") as decrypt, patch(
+            "apps.hr.payroll_month_totals.confirmed_net_amount") as total_decrypt:
+            page=self.client.get(self.path,{"project_id":brands[0].pk}).json()
+            self.assertEqual(len(page["results"]),1,page["results"])
+            self.assertEqual(page["results"][0].get("net_amount"),"***",page["results"])
+            self.assertEqual(page["results"][0].get("employee_month_net"),"***",page["results"])
+            decrypt.assert_not_called()
+            total_decrypt.assert_not_called()
+        Project.objects.filter(pk=brands[0].pk).update(department=self.other)
+        self.assertEqual(self.client.get(self.path,{"project_id":brands[0].pk}).status_code,403)
+
     def test_grade_backfill_preserves_unknown_when_assignment_changed(self):
         from importlib import import_module
         from types import SimpleNamespace

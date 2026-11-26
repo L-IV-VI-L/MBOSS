@@ -1,11 +1,27 @@
 <script setup lang="ts">
 /** 工资结果只呈现后端准许的条件。姓名、部门等取计薪资料，人员资料按本次任职查询。 */
-import { computed, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { allPages, errorMessage } from './api'
 const props = defineProps<{ fields: string[] }>()
 const emit = defineEmits<{ apply: [values:Record<string,string>] }>()
 const draft = ref<Record<string, string>>({})
 const applied = ref<Record<string, string>>({})
 const error = ref('')
+const projects = ref<{id:number;name:string}[]>([]), projectError = ref(''), projectsBusy = ref(false)
+let catalogVersion = 0
+/** 可用项目沿用花名册的已授权品牌目录，支持查到历史项目。 */
+async function loadProjects(allowed:boolean) {
+  const token=++catalogVersion
+  projects.value=[]; projectError.value=''; projectsBusy.value=allowed
+  if(!allowed) return
+  try {
+    const rows = await allPages<{id:number;name:string}>('/api/hr/employees/filter-options/project_id/')
+    if(token===catalogVersion) projects.value=rows
+  } catch(cause) {if(token===catalogVersion) projectError.value=errorMessage(cause)}
+  finally {if(token===catalogVersion) projectsBusy.value=false}
+}
+watch(()=>props.fields.includes('project_id'), allowed=>void loadProjects(allowed), {immediate:true})
+onUnmounted(()=>{++catalogVersion})
 // 初始及清除筛选时显示「全部」，撤权后不保留上次选择的性别。
 const sex = computed({
   get: () => draft.value.sex ?? '',
@@ -20,7 +36,9 @@ const items = [
 const visible = computed(()=>items.filter(field=>props.fields.includes(field.key)))
 watch(()=>props.fields, fields=>{
   // 撤权后清除原条件；新的选择只来自本次服务端能力。
-  for(const key of Object.keys(draft.value)) if(!fields.includes(key)) delete draft.value[key]
+  for(const values of [draft.value,applied.value]) {
+    for(const key of Object.keys(values)) if(!fields.includes(key)) delete values[key]
+  }
 })
 function apply(monthOnly=false) {
   const values:Record<string,string> = {...(monthOnly ? applied.value : draft.value),
@@ -44,9 +62,16 @@ function reset() {draft.value={};apply()}
   <form v-if="fields.length" class="payroll-filters" aria-label="工资结果筛选" @submit.prevent="apply()">
     <label v-if="fields.includes('period_month')">所属月份<input v-model="draft.period_month" type="month" @change="apply(true)" /></label>
     <label v-if="fields.includes('end_month')">结束月份<input v-model="draft.end_month" type="month" :min="draft.period_month" @change="apply(true)" /></label>
+    <label v-if="fields.includes('project_id')">参与项目
+      <select :value="draft.project_id || ''" :disabled="projectsBusy" @change="draft.project_id=($event.target as HTMLSelectElement).value">
+        <option value="">{{projectsBusy ? '读取中…' : '全部'}}</option>
+        <option v-for="project in projects" :key="project.id" :value="String(project.id)">{{project.name}} · #{{project.id}}</option>
+      </select>
+    </label>
     <label v-for="field in visible" :key="field.key">{{field.label}}<input v-model="draft[field.key]" :type="field.type" maxlength="128" /></label>
     <label v-if="fields.includes('sex')">性别<select v-model="sex" aria-label="性别"><option value="">全部</option><option value="M">男</option><option value="F">女</option></select></label>
     <div class="filter-buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+    <p v-if="projectError" role="alert">{{projectError}} <a-button size="small" @click="loadProjects(true)">重新读取项目</a-button></p>
     <p v-if="error" role="alert">{{error}}</p>
   </form>
 </template>

@@ -90,6 +90,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   const matched = page.getByRole('row').filter({hasText:'合成WEBPAY'})
   await expect(matched).toContainText('880.00')
   await expect(filters.getByLabel('性别')).toHaveCount(0)
+  await expect(filters.getByLabel('参与项目')).toHaveCount(0)
   await matched.getByRole('button',{name:'明细与来源',exact:true}).click()
   const detail = page.locator('.ant-drawer-content:visible')
   for(const [label,amount] of [['确认应发（元）','1000.00'],['本笔实扣个人社保（元）','100.00'],
@@ -174,6 +175,22 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await page.getByRole('button',{name:'查看月结版本 1'}).click()
   await expect(page.getByText('本版采用的来源记录',{exact:true})).toBeVisible()
   await page.locator('.ant-drawer-content:visible').getByRole('button',{name:/关闭|Close/}).click()
+  await logout()
+
+  // 工资确认后，查询两份项目关系。不同项目的人工成本分摊不改变同一份整月工资。
+  await login('browser_pay_projects',process.env.MBOSS_E2E_PAY_PROJECTS_PASSWORD!)
+  await open('人力资源','工资结果')
+  const projectSelect=filters.getByLabel('参与项目')
+  await filters.getByLabel('所属月份').fill('2026-11')
+  for(const brand of ['工资分摊项目1','工资分摊项目2']) {
+    const option=projectSelect.getByRole('option',{name:new RegExp(brand)})
+    await projectSelect.selectOption(await option.getAttribute('value') as string)
+    await filters.getByRole('button',{name:'查询',exact:true}).click()
+    await expect(page.getByRole('columnheader',{name:'个人整月实发合计'})).toBeVisible()
+    await expect(matched.getByRole('cell',{name:'880.00',exact:true})).toHaveCount(2)
+  }
+  await filters.getByRole('button',{name:'清除筛选'}).click()
+  await expect(page.getByRole('columnheader',{name:'个人整月实发合计'})).toHaveCount(0)
   await logout()
 
   // 原工资及项目月结已确认后，更正 HR 账单；再次打开工资明细仍追溯原版。

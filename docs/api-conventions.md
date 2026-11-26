@@ -82,6 +82,9 @@
 
 `GET /api/hr/payroll/` 先限定可见的有效实发版本，再筛选和分页。响应中的 `filter_fields` 列出当前账号可以使用的条件。
 
+- `filter_fields` 含 `project_id` 时，可从花名册项目目录 `GET /api/hr/employees/filter-options/project_id/` 读取项目，向工资列表传入所选编号。后端按每笔工资所属自然月匹配授权的已确认成员关系、任用及房间有效期间，多条关系只返回一笔原工资。
+- 使用项目条件时，`employee_month_net` 给出稳定员工在工资所属月及该币种可读工资单的实发合计。保留原单 `net_amount`、分页与明细操作；个人合计跨分页计算。隐藏或脱敏的金额不能通过合计还原。
+
 - `period_month` 按工资所属月查询。可加 `end_month` 查含首尾月的区间。仅填结束月份或月份倒序返回 400。
 - `employee_name`、`employee_no`、`department_name` 分别模糊匹配工资单上留存的姓名、工号、计薪部门。每项需对应工资字段在查询范围内可明文读取。
 - `position_name` 按采用的任职岗位匹配，`grade_min/max` 按确认应发时的岗级快照匹配，`hired_from/to` 按该次任用匹配。`sex` 沿用花名册双重范围校验及查询审计。这些条件均需工资工号、HR 员工标识及相应人事字段的明文权，越权条件返回 403。

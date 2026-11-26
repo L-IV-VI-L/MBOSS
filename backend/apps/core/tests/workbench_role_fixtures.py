@@ -64,6 +64,15 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     # 用 ROI 样本所属部门的普通经办人发布方案，读取项目与成员只为选择适用范围。
     roi_department = Department.objects.get(code="ops")
     if include_scheme_link:
+        # 核薪人员可读两个项目的人员关系，导航只需工资结果入口。
+        month_password = secrets.token_urlsafe(24) + "Aa1!"
+        create_operator(admin=admin, catalog=catalog, username="browser_pay_projects", password=month_password,
+                        department=payroll, department_ids=(payroll.pk,operations.pk), menus=("hr.payroll",),
+                        rights={"hr.payroll":"view","hr.employee":"view","pm.project":"view","pm.member":"view",
+                                "pm.project_room":"view"},
+                        read_fields={"hr.employee":{"employee_id","hired_on","left_on"},
+                                     "hr.payroll":{"employee_name","employee_no","period_month","net_amount","currency_code"}})
+        credentials["MBOSS_E2E_PAY_PROJECTS_PASSWORD"] = month_password
         # 方案经办人仅有 HR 方案菜单，按授权从 HR 入口选择可关联的项目。
         link_password = secrets.token_urlsafe(24) + "Aa1!"
         create_operator(admin=admin, catalog=catalog, username="browser_scheme_link", password=link_password,
