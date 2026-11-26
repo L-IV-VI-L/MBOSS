@@ -25,6 +25,10 @@
 
 `GET /api/hr/achievements/` 要求 `period_month=YYYY-MM`，可传 `project_id`、`position_id` 与标准分页参数。`GET /api/hr/achievements/options/projects/` 分页取得可见项目和岗位筛选能力，具备岗位权限后可请求 `options/positions/`。按确认来源计算项目内名次之后才筛岗位并分页。报表字段及来源权限同时生效，缺少可靠依据的指标留空。本入口仅查询。
 
+## 工资结果的综合收入与实发
+
+`GET /api/hr/payroll/` 的 `gross_amount` 是本笔已确认应发，`net_amount` 是同笔确认实发。两项分别按原字段权限返回十进制字符串、脱敏占位或省略字段。按 `project_id` 查询时，`employee_month_gross` 和 `employee_month_net` 分别合计同员工、同月、同币种的有效可见工资单，覆盖分页。某项来源金额被遮盖时，该项合计也遮盖。详情沿用 `personal_social_amount` 和 `tax_amount` 核对从应发到实发的扣款。
+
 ## 工资结果的薪资构成
 
 `GET /api/hr/payroll/{工资记录ID}/` 可按工资行号返回 `adopted_wages`。每段包含原工资标准编号、版本、原始分项及计入方式、按出勤及全额计入的本段核定值、该段应发。金额是十进制字符串。分段日期左闭右开，工资期间不可读时返回空值。可读原出勤记录及相应字段时，`attendance` 展示本段冻结的应出勤量、计薪量和单位。旧输入缺少推算依据时保留空值。无可读来源或只有补差时，省略整个数组。

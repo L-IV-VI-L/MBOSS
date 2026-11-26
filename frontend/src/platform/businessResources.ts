@@ -44,7 +44,7 @@ export const businessResources: Resource[] = [
   entry('hr','position','positions','岗位管理','name code department_id default_grade_level is_active','department_id code name default_grade_level','default_grade_level','新建岗位'),
   entry('hr','employee','employees','员工花名册','full_name employee_no account_id hired_on left_on department_id position_name employment_type_code',
     ['full_name','hired_on','department_id','position_id','employment_type_code',...rosterExtras].join(' '),rosterExtras.join(' '),'登记入职','employee_id'),
-  { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },
+  { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision gross_amount net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },
   entry('pm','client','clients','客户档案','name client_code short_name status_code','name short_name','short_name','新建客户'),
   entry('pm','room','rooms','直播间','name room_code is_active','room_code name','','新建直播间'),
   entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code',

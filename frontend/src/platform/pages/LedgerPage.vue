@@ -231,7 +231,13 @@ const visibleFields = computed(() => openingProject.value ? fields.value.filter(
     return !shiftShareFields.includes(key) || !!form.value.second_host_id
   }) : fields.value)
 const openingHeadings:Record<string,string> = {name:'基础信息',leader_id:'项目人员',starts_on:'周期与考核',base_service_fee:'收费约定'}
+// 工资查询按确认应发展示综合收入，财务开票等台账沿用各自的金额名称。
+const payrollAmountLabels: Record<string,string> = {
+  gross_amount:'综合收入（应发）', net_amount:'实发金额',
+  employee_month_gross:'个人整月综合收入', employee_month_net:'个人整月实发合计',
+}
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
+  ?? (isPayroll ? payrollAmountLabels[key] : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isBudget ? budgetLabels[key] : undefined)
@@ -265,13 +271,13 @@ function visibleColumn(key:string) {
 }
 const listedFields = computed(() => {
   if(isProjectIncome && endMonth.value) return ['period_month', ...props.resource.columns]
-  if(isPayroll && payrollFilter.value.project_id) return [...props.resource.columns,'employee_month_net']
+  if(isPayroll && payrollFilter.value.project_id) return [...props.resource.columns,'employee_month_gross','employee_month_net']
   return props.resource.columns
 })
 const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
-  title:k==='employee_month_net' ? '个人整月实发合计' : fieldLabel(k),
+  title:fieldLabel(k),
   dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
-  align:(isProjectIncome && projectIncomeAmounts.has(k)) || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
+  align:(isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k)) || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
 const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
@@ -860,7 +866,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
     <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="payrollFields" @apply="applyPayrollFilter" />
-    <p v-if="isPayroll && payrollFilter.project_id && rows.some(row=>Object.hasOwn(row,'employee_month_net'))" class="month-total-note">个人整月实发合计按可查看的工资单、所属月份和币种计算。同一人同月的多笔工资单共用一个合计。</p>
+    <p v-if="isPayroll && payrollFilter.project_id && rows.some(row=>Object.hasOwn(row,'employee_month_gross') || Object.hasOwn(row,'employee_month_net'))" class="month-total-note">个人整月金额按可查看的工资单和币种合计。同一人同月有多笔工资单时，整月金额只计一次。</p>
     <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
       aria-label="项目收入筛选" @submit.prevent="searchIncome()">
       <label v-if="incomeOptions?.project_name">项目名称 <input v-model="incomeDraft.projectName" type="search" maxlength="128" placeholder="输入全部或部分名称"></label>

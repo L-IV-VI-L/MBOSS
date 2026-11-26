@@ -88,7 +88,13 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await filters.getByLabel('入职止日').fill('2026-11-01')
   await filters.getByRole('button',{name:'查询',exact:true}).click()
   const matched = page.getByRole('row').filter({hasText:'合成WEBPAY'})
-  await expect(matched).toContainText('880.00')
+  // 列头与单元格逐一对照，避免把实发金额误放进综合收入列。
+  for (const [label,amount] of [['综合收入（应发）','1000.00'],['实发金额','880.00']]) {
+    const header = page.getByRole('columnheader',{name:label,exact:true})
+    await expect(header).toBeVisible()
+    const index = await header.evaluate(cell => (cell as HTMLTableCellElement).cellIndex)
+    await expect(matched.getByRole('cell').nth(index)).toHaveText(amount)
+  }
   await expect(filters.getByLabel('性别')).toHaveCount(0)
   await expect(filters.getByLabel('参与项目')).toHaveCount(0)
   await matched.getByRole('button',{name:'明细与来源',exact:true}).click()
@@ -188,6 +194,9 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
     await filters.getByRole('button',{name:'查询',exact:true}).click()
     await expect(page.getByRole('columnheader',{name:'个人整月实发合计'})).toBeVisible()
     await expect(matched.getByRole('cell',{name:'880.00',exact:true})).toHaveCount(2)
+    // 此项目查询岗仅获准读取实发，单笔应发及整月应发都应隐藏。
+    await expect(page.getByRole('columnheader',{name:'综合收入（应发）',exact:true})).toHaveCount(0)
+    await expect(page.getByRole('columnheader',{name:'个人整月综合收入',exact:true})).toHaveCount(0)
   }
   await filters.getByRole('button',{name:'清除筛选'}).click()
   await expect(page.getByRole('columnheader',{name:'个人整月实发合计'})).toHaveCount(0)

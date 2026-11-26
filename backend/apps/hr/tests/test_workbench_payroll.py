@@ -13,7 +13,7 @@ from apps.hr.services.attendance import AttendanceSource, confirm_attendance_mon
 from apps.hr.services.employment import AssignmentDetails, hire_employee, transfer_assignment
 from apps.hr.services.employee_profiles import update_employee_profile
 from apps.hr.services.payroll import (
-    FeedbackSource, confirm_payroll_gross, confirm_payroll_net, confirmed_net_amount, create_payroll_batch,
+    FeedbackSource, confirm_payroll_gross, confirm_payroll_net, confirmed_net_amount, confirmed_payroll_amount, create_payroll_batch,
     prepare_payroll, record_tax_feedback,
 )
 from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
@@ -48,13 +48,13 @@ class WorkbenchPayrollTests(TestCase):
                                     business_period_end=self.end, batch_kind_code=PayrollBatch.Kind.REGULAR,
                                     supersedes_id=previous.pk if previous else None, change_reason="更正" if previous else "")
 
-    def payroll(self, code, dept):
+    def payroll(self, code, dept, *, wage="650.00", personal="30.00", tax="20.00"):
         job = hire_employee(full_name="测试人员" + code, employee_no=code, hired_on=self.month,
                             assignment=AssignmentDetails(dept.pk, "运营", Assignment.EmploymentType.REGULAR,
                                                          position_grade_level=0))
         confirm_wage_standard(record_wage_standard(
             employee_id=job.employee_id, employment_id=job.pk, valid_from=self.month,
-            items=[{"item_code": "BASIC", "item_name_snapshot": "底薪", "amount": "650.00", "attendance_policy_code": "PRORATE"}],
+            items=[{"item_code": "BASIC", "item_name_snapshot": "底薪", "amount": wage, "attendance_policy_code": "PRORATE"}],
             source_system_code="MANUAL", source_record_key=code, source_version_key="1",
         ).pk)
         attendance = confirm_attendance_month(record_attendance_month(
@@ -64,12 +64,12 @@ class WorkbenchPayrollTests(TestCase):
         gross = confirm_payroll_gross(prepare_payroll(batch_id=self.batch.pk, employment_id=job.pk, attendance_id=attendance.pk).pk)
         social = confirm_social_input(record_social_input(
             employee_id=job.employee_id, period_month=self.month, source_system_code="FINANCE", source_record_key=code,
-            source_version_key="1", personal_amount="30.00", employer_amount="50.00",
+            source_version_key="1", personal_amount=personal, employer_amount="50.00",
         ).pk)
-        return job, self.confirm_net(gross, social), attendance, social
+        return job, self.confirm_net(gross, social, tax), attendance, social
 
-    def confirm_net(self, gross, social):
-        tax = record_tax_feedback(payroll_id=gross.pk, gross_fingerprint=gross.gross_fingerprint, tax_amount="20.00",
+    def confirm_net(self, gross, social, tax_amount="20.00"):
+        tax = record_tax_feedback(payroll_id=gross.pk, gross_fingerprint=gross.gross_fingerprint, tax_amount=tax_amount,
                                   source=FeedbackSource("FINANCE", str(gross.pk), "1"))
         return confirm_payroll_net(gross.pk, tax_input_id=tax.pk, social_input_id=social.pk)
 
@@ -97,6 +97,31 @@ class WorkbenchPayrollTests(TestCase):
             self.grant(role, self.dept, "PLAIN")
         events = AuditLog.objects.filter(actor=self.reader, resource_code="hr.payroll", action="policy.read")
         self.assertEqual(list(events.values_list("target_id", "detail")), [(str(self.row.pk), {"operation": "view"})])
+
+    def test_gross_and_net_follow_confirmed_slip_and_independent_read_rights(self):
+        # 用业务确认的数字从工资标准一直办到实发，再对照列表、原单和单字段授权。
+        _, salary, _, _ = self.payroll("303", self.dept, wage="10000.00", personal="800.00", tax="200.00")
+        sign_in(self.client, username=self.root.username)
+        item = self.client.get(self.path, {"employee_no": "303"}).json()["results"][0]
+        self.assertEqual((item["gross_amount"], item["net_amount"]), ("10000.00", "9000.00"))
+        detail = self.client.get(f"{self.path}{salary.pk}/").json()
+        self.assertEqual([detail[k] for k in ("gross_amount", "personal_social_amount", "tax_amount", "net_amount")],
+                         ["10000.00", "800.00", "200.00", "9000.00"])
+
+        role = create_role(actor=self.root, catalog=self.catalog, code="gross_reader", name="应发核对")
+        assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.reader.pk)
+        sign_in(self.client, username=self.reader.username)
+        for state in ("PLAIN", "MASKED", "HIDDEN"):
+            grant = GrantRule("hr.payroll.action.view", "CUSTOM", (self.dept.pk,),
+                              (FieldRule("hr.payroll.field.gross_amount", state),))
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=(grant,))
+            with patch("apps.hr.payroll_api.confirmed_net_amount", side_effect=AssertionError("实发未授权")), patch(
+                    "apps.hr.payroll_api.confirmed_payroll_amount", wraps=confirmed_payroll_amount) as read_gross:
+                rows = self.client.get(self.path).json()["results"]
+            actual = next(row for row in rows if row["id"] == salary.pk)
+            self.assertNotIn("net_amount", actual)
+            self.assertEqual(actual.get("gross_amount"), {"PLAIN": "10000.00", "MASKED": "***"}.get(state))
+            self.assertEqual(read_gross.call_count, len(rows) if state == "PLAIN" else 0)
 
     def test_plain_amount_decrypts_only_in_its_own_grant_and_requires_audit(self):
         plain = create_role(actor=self.root, catalog=self.catalog, code="payreview", name="授权核薪")
@@ -203,6 +228,7 @@ class WorkbenchPayrollTests(TestCase):
                 item=page["results"][0]
                 self.assertEqual(item["id"],self.row.pk)
                 self.assertEqual(item["net_amount"],item["employee_month_net"])
+                self.assertEqual((item["gross_amount"], item["employee_month_gross"]), ("650.00", "650.00"))
         self.assertEqual(self.client.get(self.path,{"project_id":"bad"}).status_code,400)
         self.assertEqual(self.client.get(self.path,{"project_id":brands[-1].pk+999}).status_code,403)
         normal=self.client.get(self.path,{"employee_no":self.job.employee_no}).json()
@@ -227,6 +253,7 @@ class WorkbenchPayrollTests(TestCase):
             self.assertEqual(len(page["results"]),1,page["results"])
             self.assertEqual(page["results"][0].get("net_amount"),"***",page["results"])
             self.assertEqual(page["results"][0].get("employee_month_net"),"***",page["results"])
+            self.assertNotIn("employee_month_gross", page["results"][0])
             decrypt.assert_not_called()
             total_decrypt.assert_not_called()
         Project.objects.filter(pk=brands[0].pk).update(department=self.other)
@@ -268,7 +295,6 @@ class WorkbenchPayrollTests(TestCase):
                                 (masked_gross, FieldRule("hr.payroll.field.personal_social_amount", "PLAIN")))
         replace_authorizations(actor=self.root,catalog=self.catalog,role_id=protected.pk,grants=(social_only,))
         assign_role(actor=self.root,catalog=self.catalog,role_id=protected.pk,user_id=self.reader.pk)
-        from apps.hr.services.payroll import confirmed_payroll_amount
         with patch("apps.hr.payroll_api.confirmed_payroll_amount", wraps=confirmed_payroll_amount) as load:
             limited = self.client.get(detail_url).json()
         self.assertEqual(limited, {"id":self.row.pk,"net_amount":"***","gross_amount":"***","personal_social_amount":"30.00"})

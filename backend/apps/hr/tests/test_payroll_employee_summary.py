@@ -125,12 +125,14 @@ class EmployeeMonthPayrollTests(TestCase):
         self.assertEqual(result.json()["count"],1)
         item=result.json()["results"][0]
         self.assertEqual((item["employee_no"],item["net_amount"],item["employee_month_net"]),("OLD0001","95.00","190.00"))
+        self.assertEqual((item["gross_amount"], item["employee_month_gross"]), ("100.00", "200.00"))
         record_project_member(project_id=project.pk,employee_id=self.new.employee_id,role_code="MANAGER",
                               valid_from=self.new.hired_on)
         for number in (1,2):
             page=self.client.get("/api/hr/payroll/",{"project_id":project.pk,"page":number,"page_size":1}).json()
             self.assertEqual(page["count"],2)
             self.assertEqual(page["results"][0]["employee_month_net"],"190.00")
+            self.assertEqual(page["results"][0]["employee_month_gross"], "200.00")
         # 只能读原部门的核薪人，无法用合计推断再入职部门的工资。
         from apps.core.tests.workbench_role_fixtures import create_operator
         with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
@@ -141,6 +143,28 @@ class EmployeeMonthPayrollTests(TestCase):
         page=self.client.get("/api/hr/payroll/",{"project_id":project.pk}).json()
         self.assertEqual(page["count"],1)
         self.assertEqual(page["results"][0]["employee_month_net"],"95.00")
+        self.assertEqual(page["results"][0]["employee_month_gross"], "100.00")
+
+        # 可查两份实发，但只有原部门应发可读。跨页合计不能据此反推出另一笔应发。
+        from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
+        with override_settings(PASSWORD_HASHERS=FAST_HASHERS):
+            both = create_operator(admin=admin, catalog=get_catalog(), username="two_dept_net", password=PASSWORD,
+                department=self.original_department, department_ids=(self.original_department.pk, self.new_department.pk),
+                menus=("hr.payroll",), rights={"hr.employee":"view","hr.payroll":"view","pm.member":"view","pm.project":"view"},
+                read_fields={"hr.payroll":{"employee_no","period_month","currency_code","net_amount"}})
+            role = create_role(actor=admin, catalog=get_catalog(), code="first_gross", name="原部门应发")
+            grant = GrantRule("hr.payroll.action.view", "CUSTOM", (self.original_department.pk,),
+                              (FieldRule("hr.payroll.field.gross_amount", "PLAIN"),))
+            replace_authorizations(actor=admin, catalog=get_catalog(), role_id=role.pk, grants=(grant,))
+            assign_role(actor=admin, catalog=get_catalog(), role_id=role.pk, user_id=both.pk)
+            sign_in(self.client, both.username)
+        page = self.client.get("/api/hr/payroll/", {"project_id":project.pk, "page_size":1}).json()
+        first = page["results"][0]
+        self.assertEqual((first["gross_amount"], first["employee_month_gross"], first["employee_month_net"]),
+                         ("100.00", "***", "190.00"))
+        second = self.client.get("/api/hr/payroll/", {"project_id":project.pk, "page_size":1, "page":2}).json()["results"][0]
+        self.assertNotIn("employee_month_gross", second)
+        self.assertEqual(second["employee_month_net"], "190.00")
 
     def test_groups_same_stable_employee_by_batch_kind_and_currency_with_frozen_amounts(self):
         old = confirm_payroll_gross(self._draft(self.old, self._attendance(self.old, "100.01")).pk)

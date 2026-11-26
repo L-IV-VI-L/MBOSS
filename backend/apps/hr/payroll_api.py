@@ -39,7 +39,7 @@ def salary_values(row):
     return {"id": row.pk, "period_month": row.batch.period_month, "batch_code": row.batch.batch_code,
             "batch_revision": row.batch.revision_no, "employee_no": row.employee_no_snapshot,
             "employee_name": row.employee_name_snapshot, "department_name": row.department_name_snapshot,
-            "currency_code": row.currency_code, "net_amount": "***", "confirmed_at": row.confirmed_at}
+            "currency_code": row.currency_code, "gross_amount": "***", "net_amount": "***", "confirmed_at": row.confirmed_at}
 
 
 class ConfirmedPayroll(ResourceAPIView):
@@ -60,7 +60,8 @@ class ConfirmedPayroll(ResourceAPIView):
             # 仅当此记录上金额字段为明文才加载密文并解密。脱敏态使用固定占位，
             # 统一投影负责写成功审计，审计失败中止响应。
             values = self.policy.project(self.resource_code, self.action, row, salary_values(row),
-                                         plain_loaders={"net_amount": confirmed_net_amount})
+                                         plain_loaders={"gross_amount": partial(confirmed_payroll_amount, field="gross_amount"),
+                                                        "net_amount": confirmed_net_amount})
             commands = command_projection(self.policy, self.resource_code, row, PAYROLL_ACTIONS)
             states = self.policy.read_fields(self.resource_code, "view", row)
             if any(states.get(key) == "PLAIN" for key in ("business_period_start", "business_period_end", "batch_kind_code",
