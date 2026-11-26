@@ -302,6 +302,7 @@ class MonthResults(PMList):
 urlpatterns = [
     path("", include("apps.pm.project_team_api")),
     path("", include("apps.pm.project_health_api")),
+    path("", include("apps.pm.project_sales_api")),
     path("", include("apps.pm.department_transfer_api")),
     path("", include("apps.pm.budget_api")),
     path("", include("apps.pm.schedule_release_api")),

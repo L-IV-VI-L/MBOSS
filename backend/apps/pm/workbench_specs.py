@@ -16,6 +16,9 @@ HEALTH_COMMANDS = {
     "reject_health": command("驳回健康灯提报", "health_request_id health_review_note"),
 }
 
+SALES_ACTION = "register_sales_expense"
+SALES_COMMAND = command("登记月度销售费用", "expense_month sales_expense sales_reference expense_version")
+
 CATALOG = {
     "client": {
         "edit": command("编辑客户", "name", "short_name"),
@@ -56,6 +59,8 @@ CATALOG = {
     "month_result": {"recalculate": command("复核并确认新版本", "change_reason")},
 }
 LABELS = {
+    "expense_month": "销售费用业务月", "sales_expense": "项目月销售费用",
+    "sales_reference": "销售费用登记依据", "expense_version": "月度费用来源版本",
     "invoice_tax_rate": "合同开票税率", "expected_collection_on": "业务月预计回款日",
     "plan_version": "收入约定基线版本",
     "proposed_health_code": "提报灯色", "health_reason": "健康灯提报原因", "health_request_id": "健康灯提报编号",
@@ -86,7 +91,7 @@ def extend(resource):
     """为动作声明独立授权，包括写表单中只用于乐观并发检查的版本号。"""
     commands = CATALOG[resource.key]
     if resource.key == "project":
-        commands = {**commands, **HEALTH_COMMANDS}
+        commands = {**commands, **HEALTH_COMMANDS, SALES_ACTION: SALES_COMMAND}
     writes = {field for _, (required, optional) in commands.values() for field in required + optional}
     fields = {f.key:f for f in resource.fields}
     if any(not fields[key].writable for key in writes & fields.keys()):

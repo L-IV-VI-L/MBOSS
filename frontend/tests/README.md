@@ -28,6 +28,8 @@
 
 [project-income-plan.spec.ts](project-income-plan.spec.ts) 从正式项目详情登记两档税率和跨月预计回款日，重新打开后按历史日期核对。
 
+[project-health.spec.ts](project-health.spec.ts) 还使用同一组真实项目成员分别验收经理登记销售费用和负责人只读回查。
+
 [payroll-self.spec.ts](payroll-self.spec.ts) 从管理员绑定登录账号开始，以同部门两名员工核对本人历史工资、解除和更换关联。
 
 工资月结场景用九项原工资标准和 18/20 天实操核对薪资构成，包括 390 像素窄屏。

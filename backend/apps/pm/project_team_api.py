@@ -146,6 +146,7 @@ class ProjectDetail(ResourceAPIView):
             budget_link = False
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
             "budget_link": budget_link, "income_plan_link": can_read_plan(project_fields),
+            "sales_expense_link": all(project_fields.get(key) == "PLAIN" for key in ("expense_month", "sales_expense")),
             "health_link": all(project_fields.get(key) == "PLAIN" for key in ("health_request_id", "health_review_status")),
             "transfer_link": all(project_fields.get(key) == "PLAIN" for key in ("transfer_id","transfer_status")),
             "management_link": management_visible(policy, project),

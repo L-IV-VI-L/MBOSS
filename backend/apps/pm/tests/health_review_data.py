@@ -28,7 +28,7 @@ def seed_health_browser(admin, catalog):
         password = secrets.token_urlsafe(24)+"Aa1!"
         user = create_operator(admin=admin, catalog=catalog, username="health_"+key, password=password,
             department=department, department_ids=(department.pk,), menus=("pm.project",),
-            rights={"pm.project":"view propose_health approve_health reject_health"})
+            rights={"pm.project":"view propose_health approve_health reject_health register_sales_expense"})
         job = hire_employee(full_name="健康灯"+label, employee_no="HL-"+key, hired_on=start,
                             assignment=AssignmentDetails(department.pk,label,Assignment.EmploymentType.REGULAR))
         Employee.objects.filter(pk=job.employee_id).update(account=user)

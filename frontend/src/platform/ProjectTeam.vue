@@ -10,6 +10,7 @@ import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
 import ProjectManagement from './ProjectManagement.vue'
 import ProjectIncomePlan from './ProjectIncomePlan.vue'
+import ProjectSalesExpenses from './ProjectSalesExpenses.vue'
 import ProjectHealth from './ProjectHealth.vue'
 import HealthLight from './HealthLight.vue'
 import DepartmentTransfer from './DepartmentTransfer.vue'
@@ -19,9 +20,9 @@ import { session } from './session'
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean}
+type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean}
 const router = useRouter()
-const tab = ref<typeof props.initialTab | 'income' | 'transfer'>(props.initialTab)
+const tab = ref<typeof props.initialTab | 'income' | 'sales' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
@@ -158,6 +159,9 @@ async function save() {
       </a-tab-pane>
       <a-tab-pane v-if="detail.income_plan_link" key="income" tab="收入约定">
         <ProjectIncomePlan v-if="tab==='income'" :project-id="projectId" />
+      </a-tab-pane>
+      <a-tab-pane v-if="detail.sales_expense_link" key="sales" tab="销售费用">
+        <ProjectSalesExpenses v-if="tab==='sales'" :project-id="projectId" />
       </a-tab-pane>
       <a-tab-pane v-if="detail.transfer_link" key="transfer" tab="转部门">
         <DepartmentTransfer v-if="tab==='transfer'" :project-id="projectId" @changed="emit('changed');refresh()" />

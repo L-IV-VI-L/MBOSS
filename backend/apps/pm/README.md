@@ -16,6 +16,8 @@
 
 [income_plan_api.py](income_plan_api.py) 按业务日期和项目字段授权返回合同税率、业务月预计回款日和可办理动作。
 
+[project_sales_api.py](project_sales_api.py) 提供项目详情的销售费用月度查询、分页历史和部门经理登记接口。
+
 `budget_declaration.py`、`budget_api.py` 声明项目月预算权限并接入有效自然日分解、确认、更正与逐日回读。
 
 `project_team_api.py` 提供项目详情并分别投影人员、初始目标、收费条款和适用方案。正式建档需负责人和 1–5 名主播；实际房间角色和项目管理岗位可后配，绩效可在排班后补齐。

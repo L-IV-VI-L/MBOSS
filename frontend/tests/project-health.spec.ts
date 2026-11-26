@@ -19,6 +19,40 @@ async function openProject(page:Page, role?:'lead'|'manager') {
   return panel
 }
 
+test('项目部门经理登记并更正本月销售费用，负责人查看历史', async ({page,browser})=>{
+  await openProject(page,'manager')
+  await page.getByRole('tab',{name:'销售费用'}).click()
+  const panel=page.getByRole('region',{name:'项目销售费用'})
+  const summary=panel.getByRole('heading',{name:'本月销售费用（元）'}).locator('..')
+  await expect(summary).toContainText('未登记')
+  await panel.getByRole('button',{name:'登记费用'}).click()
+  const editor=panel.getByRole('form',{name:'登记销售费用'})
+  const save=editor.getByRole('button',{name:'保存费用'})
+  await editor.getByLabel('本月费用总额（元）').fill('0')
+  await expect(save).toBeDisabled()
+  await editor.getByLabel('登记或更正依据').fill('当月初核无费用')
+  await save.click()
+  await expect(summary).toContainText('0.00')
+  await panel.getByRole('button',{name:'更正费用'}).click()
+  await editor.getByLabel('本月费用总额（元）').fill('1200.60')
+  await editor.getByLabel('登记或更正依据').fill('月末推广费用对账')
+  await page.setViewportSize({width:390,height:820})
+  await save.click()
+  await expect(summary).toContainText('1200.60')
+  await expect(panel.getByRole('listitem')).toHaveCount(2)
+  expect(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBe(true)
+  const context=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const lead=await context.newPage()
+    await openProject(lead,'lead')
+    await lead.getByRole('tab',{name:'销售费用'}).click()
+    const report=lead.getByRole('region',{name:'项目销售费用'})
+    await expect(report.getByText('月末推广费用对账')).toBeVisible()
+    await expect(report.getByText('当月初核无费用')).toBeVisible()
+    await expect(report.getByRole('button',{name:'更正费用'})).toHaveCount(0)
+  } finally { await context.close() }
+})
+
 test('负责人提报健康灯，由本项目当前部门经理驳回或通过',async({page,browser})=>{
   test.setTimeout(120000)
   const lead=await openProject(page,'lead')

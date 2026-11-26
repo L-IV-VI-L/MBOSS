@@ -1,5 +1,7 @@
 # 项目管理数据库迁移
 
+[0017_project_sales_expense.py](0017_project_sales_expense.py) 新建按项目、业务月和版本唯一的手工费用表，保留首版项目归属、填报人、金额和依据。已有财务来源继续保留在原表。
+
 `0016_violation_occurrence_count.py` 允许为违规事实保存人工核实的正整次数，旧版本无记录时保留空值。
 
 `0015_project_department_transfer.py` 新增转部门记录、当前归属区间标记、结算确认部门和排班发布部门。

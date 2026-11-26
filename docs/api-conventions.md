@@ -36,6 +36,12 @@
 **HR 手工绩效调整**　`GET /api/hr/performance-adjustments/results/?business_month=YYYY-MM` 按登记权、可明读的复核字段与历史计薪部门返回当月有效确认版。列表和登记使用 `/api/hr/performance-adjustments/`，登记须带幂等标识并提交 `result_id`、有符号的两位金额 `amount` 和 `reason`。另一有权账号以空请求体提交 `POST /api/hr/performance-adjustments/{id}/confirm/`。列表中 `business_month` 为原绩效月，`period_month` 为确认后的发放月。
 
 
+## 项目月度销售费用
+
+`GET /api/pm/projects/{id}/sales-expenses/` 接受 `expense_month=YYYY-MM` 和通用分页，默认当月。返回部门经理最近一次填报金额（十进制字符串或空）、分页手工历史和可办理状态。依据和版本分别按查看权裁剪。
+
+`POST /api/pm/projects/{id}/sales-expenses/register/` 接受业务月、非负元金额 `sales_expense`、登记依据 `sales_reference` 和手工填报版本 `expense_version`。提交需要幂等键，成功返回 204。当前项目与填报原部门的权限、项目当前部门经理身份在锁内复核。首次填报建第 1 版，每次更正增加一版。
+
 ## 项目收入约定
 
 `GET /api/pm/projects/{id}/income-plan/` 可选 `effective_on=YYYY-MM-DD`。返回所选日适用的合同开票税率字符串、该业务月的预计回款日期及可办动作。已授权但未登记的值为 `null`。编辑者随相应动作收到 `terms_version` 或 `month_version`，首次无记录为 0。

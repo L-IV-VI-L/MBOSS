@@ -1,5 +1,7 @@
 # 平台前端
 
+[ProjectSalesExpenses.vue](ProjectSalesExpenses.vue) 在项目详情按月登记、更正和回查销售费用。表单与历史依据按服务器投影显示。
+
 [ShiftQueryPanel.vue](ShiftQueryPanel.vue) 按排班接口返回的可查字段提供项目、人员、业务日及状态筛选。
 
 [ProjectManagement.vue](ProjectManagement.vue) 嵌入项目人员页，按日期查询项目经理、负责人及分管项目，使用成员接口设置和更换经理。
