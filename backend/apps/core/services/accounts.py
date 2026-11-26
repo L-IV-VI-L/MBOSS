@@ -74,7 +74,7 @@ def _account_change(action, actor):
 
 
 @sensitive_variables("password")
-def create_account(*, actor, username, password, display_name="", department_id=None):
+def create_account(*, actor, username, password, display_name="", department_id=None, login_kind=User.LoginKind.NAMED):
     """创建普通账号并要求首次改密；不接受超级标记、角色或授权字段。
 
     返回 User；验证/授权/数据库失败整体回滚，不在响应返回密码。
@@ -83,7 +83,7 @@ def create_account(*, actor, username, password, display_name="", department_id=
         if not isinstance(username, str) or not username.strip():
             raise ValidationError({"username": ["登录名不能为空。"]})
         user = User(username=User.normalize_username(username.strip()), display_name=display_name,
-                    department=_department(department_id), must_change_password=True, is_superuser=False)
+                    login_kind=login_kind, department=_department(department_id), must_change_password=True, is_superuser=False)
         validate_new_password(password, user)
         user.set_password(password)
         user.full_clean()

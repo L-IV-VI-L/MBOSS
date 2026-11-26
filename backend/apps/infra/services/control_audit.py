@@ -21,7 +21,7 @@ def record_catalog_sync(*, created, updated, unchanged):
 def record_module_state(*, actor, module, before, after):
     """仅保存可信账号快照、模块编码和布尔开关，不接受任意审计详情。"""
     event = AuditLog(
-        actor=actor, actor_label=actor.display_name or actor.username,
+        actor=actor, actor_label=actor.audit_label,
         action="module.set_enabled", target_id=module.code,
         detail={"before": before, "after": after},
     )
@@ -39,7 +39,7 @@ def record_control_failure(action, reason, *, actor=None, target_id=""):
         raise ValueError("不支持的控制面失败审计分类。")
     try:
         event = AuditLog(
-            actor=actor, actor_label=(actor.display_name or actor.username) if actor else (
+            actor=actor, actor_label=actor.audit_label if actor else (
                 "management:sync_modules" if action == "catalog.sync" else "platform:control"
             ),
             action=f"{action}.failed", target_id=target_id, detail={"reason": reason},

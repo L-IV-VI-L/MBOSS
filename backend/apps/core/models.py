@@ -1,6 +1,9 @@
 """账号身份及持久登录限流状态；授权角色由 RBAC 模块维护。"""
 
+import re
+
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
+from django.core.exceptions import ValidationError
 from django.db import models
 from apps.infra.model_base import TimestampedModel
 
@@ -37,7 +40,12 @@ class UserManager(BaseUserManager):
 
 class User(AbstractBaseUser, TimestampedModel):
     """登录身份与员工分离，auth_version 用于服务端撤销旧凭证。"""
+    class LoginKind(models.TextChoices):
+        NAMED = "NAMED", "用户名"
+        MOBILE = "MOBILE", "员工手机号"
+
     username = models.CharField(max_length=64, unique=True)
+    login_kind = models.CharField(max_length=8, choices=LoginKind.choices, default=LoginKind.NAMED)
     display_name = models.CharField(max_length=64, blank=True)
     department = models.ForeignKey("org.Department", null=True, blank=True, on_delete=models.PROTECT, related_name="accounts")
     is_active = models.BooleanField(default=True)
@@ -49,6 +57,19 @@ class User(AbstractBaseUser, TimestampedModel):
     objects = UserManager()
     USERNAME_FIELD = "username"
     REQUIRED_FIELDS = []
+
+    def clean(self):
+        """换号与开户使用同一手机号格式。历史用户名保持原校验口径。"""
+        super().clean()
+        if self.login_kind == self.LoginKind.MOBILE and not re.fullmatch(r"1[3-9][0-9]{9}", self.username or ""):
+            raise ValidationError({"username": "请输入 11 位中国大陆手机号。"})
+
+    @property
+    def audit_label(self):
+        """员工未填显示名时使用账号编号，避免把登录手机号写入审计快照。"""
+        if self.display_name:
+            return self.display_name
+        return f"账号 #{self.pk}" if self.login_kind == self.LoginKind.MOBILE else self.username
 
     @property
     def is_staff(self):

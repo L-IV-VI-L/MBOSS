@@ -3,7 +3,7 @@ import { onMounted, ref, shallowRef } from 'vue'
 import type { Page } from '../shared/types'
 import { errorMessage, request } from './api'
 
-export function usePage<T>(path: string) {
+export function usePage<T>(path: string, fetchPage = (page: number) => request<Page<T>>(`${path}?page=${page}&page_size=20`)) {
   const rows = shallowRef<T[]>([])
   const total = ref(0)
   const page = ref(1)
@@ -16,7 +16,7 @@ export function usePage<T>(path: string) {
     error.value = ''
     rows.value = []
     try {
-      const data = await request<Page<T>>(`${path}?page=${next}&page_size=20`)
+      const data = await fetchPage(next)
       if (current !== generation) return
       rows.value = data.results
       total.value = data.count

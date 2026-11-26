@@ -5,7 +5,7 @@
 - [LoginPage.vue](LoginPage.vue)：账号密码登录，提交后清空密码，不持久保存凭证。
 - [PasswordPage.vue](PasswordPage.vue)：本人改密及强制改密流程。
 - [HomePage.vue](HomePage.vue)：本人身份、真实存活状态、当前菜单和平台管理入口。
-- [AccountsPage.vue](AccountsPage.vue)：分页、新建、编辑、停用/启用和重置账号密码。
+- [AccountsPage.vue](AccountsPage.vue) 维护新员工手机号或管理用用户名开户、改号、启停及密码重置。分配角色沿用账号行的独立操作。
 - [RolesPage.vue](RolesPage.vue)：角色分页与创建；配置交由上级 RoleEditor。
 - [DelegatedRolesPage.vue](DelegatedRolesPage.vue)：普通委派目标分页、隐藏字段占位、重新激活时重读；详情由上级 DelegatedRoleEditor 维护。
 - [DepartmentsPage.vue](DepartmentsPage.vue)：部门分页、新建和改树，规则由后端检查。

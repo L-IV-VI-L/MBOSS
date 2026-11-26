@@ -2,6 +2,7 @@
 
 from django.core.exceptions import PermissionDenied as DjangoPermissionDenied, ValidationError as DjangoValidationError
 from django.db import DatabaseError
+from django.db.models import Case, Q, Value, When
 from django.contrib.sessions.backends.base import UpdateError
 from django.http import JsonResponse
 from django.middleware.csrf import get_token
@@ -14,7 +15,7 @@ from rest_framework.views import APIView
 from apps.infra.api.pagination import APIPagination
 
 from apps.core.api.serializers import (
-    AccountOutput, CreateAccountInput, IdentityOutput, LoginInput, OwnPasswordInput,
+    AccountOutput, AccountSearchInput, CreateAccountInput, IdentityOutput, LoginInput, OwnPasswordInput,
     PasswordInput, SuperuserInput, UpdateAccountInput,
 )
 from apps.core.models import User
@@ -158,6 +159,22 @@ class AccountsView(AccountControlView):
         data.is_valid(raise_exception=True)
         user = accounts.create_account(actor=request.user, **data.validated_data)
         return Response(AccountOutput(user).data, status=201)
+
+
+class AccountSearchView(AccountControlView):
+    """查询词不进入 URL。完整匹配的唯一登录名优先，方便开户后直接分配角色。"""
+
+    @sensitive_variables()
+    def post(self, request):
+        current_superuser(request.user)
+        data = AccountSearchInput(data=request.data)
+        data.is_valid(raise_exception=True)
+        query = data.validated_data["query"]
+        rows = User.objects.filter(Q(username__icontains=query) | Q(display_name__icontains=query)).order_by(
+            Case(When(username=query, then=Value(0)), default=Value(1)), "pk")
+        pagination = AccountPagination()
+        page = pagination.paginate_queryset(rows, request)
+        return pagination.get_paginated_response(AccountOutput(page, many=True).data)
 
 
 class AccountView(AccountControlView):

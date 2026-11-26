@@ -9,6 +9,12 @@
 
 在同一项目下分别 `POST invoice_terms/`、`POST collection_plan/`。两者均传 `effective_on`、整数 `plan_version` 和 `change_reason`。前者另传字符串 `invoice_tax_rate`，可选 `0.06` 或 `0.01`。后者另传 `expected_collection_on` 日期，可跨业务月。成功返回 204。旧版本、无效税率或该月已有待办财务输入时返回 400，重新查询后按新版本办理。
 
+## 员工手机号开户
+
+`POST /api/core/accounts/` 的 `username` 是唯一登录标识。`login_kind=MOBILE` 时填 11 位中国大陆手机号，`NAMED` 或省略时按用户名创建。两种方式共用密码强度、首次改密和单独分配角色的流程。`PATCH /api/core/accounts/{id}/` 更改手机号仍校验原类型，换号撤销旧会话。登录请求继续提交 `username` 和 `password`。账号控制面的响应包含 `login_kind`。
+
+账号管理的查找使用 `POST /api/core/accounts/search/?page=1&page_size=20`，将 `query` 放在请求体，可按登录名或显示名称筛选，精确登录名排第一。该接口沿用账号控制面权限。
+
 ## 员工登录账号绑定候选
 
 `GET /api/hr/employees/{任职ID}/bind_account/options/` 返回该员工的当前绑定及可用账号分页。传 `q` 按登录名或显示名称匹配，最多 64 个字符。无搜索词只读当前绑定。候选行只含编号、登录名和显示名称，已绑定或停用账号不进入候选。解除页面通过对应的 `unbind_account/options/` 读取原账号，原账号停用后仍可解除。

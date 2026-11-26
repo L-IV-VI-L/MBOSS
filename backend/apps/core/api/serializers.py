@@ -36,8 +36,15 @@ class OwnPasswordInput(PasswordInput):
 
 
 class CreateAccountInput(LoginInput):
+    # 旧调用仍可按原协议使用用户名。手机号开户显式传入 MOBILE。
+    login_kind = serializers.ChoiceField(choices=User.LoginKind.choices, required=False)
     display_name = serializers.CharField(max_length=64, required=False, allow_blank=True)
     department_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+
+class AccountSearchInput(StrictSerializer):
+    """查找词可能包含完整手机号，仅从受保护的请求体接收。"""
+    query = serializers.CharField(max_length=64)
 
 
 class UpdateAccountInput(StrictSerializer):
@@ -63,4 +70,4 @@ class AccountOutput(IdentityOutput):
     """受保护控制面使用的账号元信息，不包含员工业务资料。"""
 
     class Meta(IdentityOutput.Meta):
-        fields = IdentityOutput.Meta.fields + ("is_active", "is_superuser", "department_id")
+        fields = IdentityOutput.Meta.fields + ("is_active", "is_superuser", "department_id", "login_kind")

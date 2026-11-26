@@ -13,7 +13,7 @@ def record_change(*, actor, action, target=None, count=1, resource=""):
     if action not in {"role.create", "role.update", "role.authorize", "role.delegate", "role.assign", "department.update", "policy.write", "dictionary.create", "dictionary.update", "file.create", "file.revoke"}:
         raise ValueError("不支持的授权事件。")
     event = AuditLog(
-        actor=actor, actor_label=actor.display_name or actor.username, action=action,
+        actor=actor, actor_label=actor.audit_label, action=action,
         resource_code=resource, target_id=str(target.pk) if target is not None else "",
         detail={"count": count},
     )
@@ -24,7 +24,7 @@ def record_change(*, actor, action, target=None, count=1, resource=""):
 def record_read(*, actor, resource, action, target=None):
     """敏感输出前记录访问；审计失败不返回数据，不保存工资或身份明文。"""
     event = AuditLog(
-        actor=actor, actor_label=actor.display_name or actor.username, action="policy.read",
+        actor=actor, actor_label=actor.audit_label, action="policy.read",
         resource_code=resource, target_id=str(target) if type(target) is int else "",
         detail={"operation": action},
     )
@@ -38,7 +38,7 @@ def record_denial(*, actor, reason="denied"):
         raise ValueError("不支持的拒绝分类。")
     try:
         event = AuditLog(
-            actor=actor, actor_label=(actor.display_name or actor.username) if actor else "anonymous",
+            actor=actor, actor_label=actor.audit_label if actor else "anonymous",
             action="policy.denied", detail={"reason": reason},
         )
         event.full_clean()

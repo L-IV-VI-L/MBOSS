@@ -1,6 +1,6 @@
 /** 与后端公开协议一致的类型；不描述密码哈希、认证版本或业务敏感模型。 */
 export interface Identity { id: number; username: string; display_name: string; must_change_password: boolean }
-export interface Account extends Identity { is_active: boolean; is_superuser: boolean; department_id: number | null }
+export interface Account extends Identity { is_active: boolean; is_superuser: boolean; department_id: number | null; login_kind: 'NAMED' | 'MOBILE' }
 export interface Page<T> { count: number; next: string | null; previous: string | null; results: T[] }
 export interface Menu { code: string; name: string; path: string; parent: string | null; sort_order: number }
 export interface Role { id: number; code: string; name: string; description: string; is_active: boolean; is_builtin: boolean; is_protected: boolean }

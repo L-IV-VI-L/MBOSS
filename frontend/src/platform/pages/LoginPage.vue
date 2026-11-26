@@ -31,7 +31,7 @@ async function signIn() {
       <div class="login-card"><span class="login-symbol"><UiIcon name="lock" /></span><h2>登录工作台</h2><p class="muted">欢迎回来，使用你的账号继续。</p>
         <a-alert v-if="error" class="form-alert" :message="error" type="error" show-icon role="alert" />
         <a-form :model="{ username, password }" layout="vertical" @finish="signIn">
-          <a-form-item label="登录名" html-for="username"><a-input id="username" v-model:value="username" name="username" aria-label="登录名" autocomplete="username" :spellcheck="false" :maxlength="64" size="large" placeholder="请输入登录名" required /></a-form-item>
+          <a-form-item label="登录名" html-for="username"><a-input id="username" v-model:value="username" name="username" aria-label="登录名" autocomplete="username" :spellcheck="false" :maxlength="64" size="large" placeholder="请输入员工手机号或原登录名" required /></a-form-item>
           <a-form-item label="密码" html-for="password"><a-input-password id="password" v-model:value="password" name="password" aria-label="密码" autocomplete="current-password" :maxlength="256" size="large" placeholder="请输入密码" required /></a-form-item>
           <a-button type="primary" html-type="submit" size="large" block :loading="busy">登录</a-button>
         </a-form>

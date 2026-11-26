@@ -246,6 +246,6 @@ def replace_account_roles(*, actor, catalog, user_id, role_ids, expected_role_id
         existing.filter(role_id__in=removed).delete()
         UserRole.objects.bulk_create([UserRole(user=target, role_id=pk) for pk in sorted(added)])
         operator = context.current_user()
-        AuditLog.objects.create(actor=operator, actor_label=operator.display_name or operator.username,
+        AuditLog.objects.create(actor=operator, actor_label=operator.audit_label,
                                 action="role.assign", target_id=str(target.pk),
                                 detail={"added": sorted(added), "removed": sorted(removed)})

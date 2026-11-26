@@ -18,7 +18,7 @@ def record_identity(action, *, actor=None, target=None, maintenance=False):
         raise ValueError("不支持的身份审计事件。")
     event = AuditLog(
         action=action, actor=actor,
-        actor_label="management:identity" if maintenance else (actor.display_name or actor.username) if actor else "anonymous",
+        actor_label="management:identity" if maintenance else actor.audit_label if actor else "anonymous",
         target_id=str(target.pk) if target else "",
     )
     event.full_clean()
@@ -32,7 +32,7 @@ def record_identity_failure(action, *, actor=None, reason="denied"):
     try:
         event = AuditLog(
             action=f"{action}.failed", actor=actor,
-            actor_label=(actor.display_name or actor.username) if actor else "anonymous",
+            actor_label=actor.audit_label if actor else "anonymous",
             detail={"reason": reason},
         )
         event.full_clean()

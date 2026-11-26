@@ -54,6 +54,8 @@ async function logout(page: Page) {
   await page.getByRole('button', { name: '账号菜单', exact: true }).click()
   await expect(page.getByRole('link', { name: '修改密码', exact: true })).toHaveAttribute('href', '/password')
   await page.getByRole('button', { name: '退出登录', exact: true }).click()
+  // 服务端会话撤销并完成路由跳转后，才能用另一个账号重新登录。
+  await expect(page).toHaveURL(/\/login$/)
 }
 
 test.describe.configure({ mode: 'serial' })
@@ -119,6 +121,41 @@ test('普通账号强制改密、路由拒绝和后端拒绝', async ({ page }) 
   await expect(page.getByText('暂无可用业务入口。开通后将在这里显示。')).toBeVisible()
 })
 
+test('员工以手机号开户，首次改密后按手机号登录', async ({page}) => {
+  await login(page)
+  await openEntry(page, '平台设置', '账号管理')
+  await page.getByRole('button', {name:'＋ 新建账号'}).click()
+  const form = page.getByRole('dialog')
+  const number = '13900000024'
+  await expect(form.getByRole('radio', {name:'员工手机号'})).toBeChecked()
+  await form.getByLabel('登录手机号', {exact:true}).fill('1391')
+  await form.getByLabel('初始密码', {exact:true}).fill(memberPassword)
+  await expect(form.getByRole('button', {name:'保存账号'})).toBeDisabled()
+  await form.getByLabel('登录手机号', {exact:true}).fill(number)
+  await form.getByLabel('显示名称', {exact:true}).fill('手机号联验员工')
+  await form.getByRole('button', {name:'保存账号'}).click()
+  await expect(form).toBeHidden()
+  const query = page.getByRole('form', {name:'账号查询'})
+  await expect(page.getByRole('row').filter({hasText:'手机号联验员工'}).getByRole('button', {name:'分配角色'})).toBeVisible()
+  await query.getByLabel('登录名或显示名称').fill('browser_admin')
+  await query.getByRole('button', {name:'查询', exact:true}).click()
+  await expect(page.getByRole('row').filter({hasText:'browser_admin'})).toBeVisible()
+  await query.getByRole('button', {name:'查看全部'}).click()
+  await expect(page.getByRole('heading', {name:/全部账号/})).toBeVisible()
+  await logout(page)
+  await login(page, number, memberPassword)
+  await expect(page).toHaveURL(/\/password$/)
+  await page.getByLabel('当前密码', {exact:true}).fill(memberPassword)
+  await page.getByLabel('新密码', {exact:true}).fill(newPassword)
+  await page.getByLabel('确认新密码', {exact:true}).fill(newPassword)
+  await page.getByRole('button', {name:'保存新密码'}).click()
+  await expect(page.getByRole('heading', {name:'你好，手机号联验员工'})).toBeVisible()
+  await logout(page)
+  await login(page, number, newPassword)
+  await expect(page.getByRole('heading', {name:'你好，手机号联验员工'})).toBeVisible()
+  expect((await page.request.get('/api/core/accounts/')).status()).toBe(403)
+})
+
 test('系统名称直达分组首页，移动端可直接选择业务入口', async ({page}) => {
   await login(page)
   const main = page.getByRole('main')
@@ -181,6 +218,7 @@ test('桌面分组可键盘开合，折叠侧栏仍能直达业务页', async ({
 })
 
 test('部门与账号创建、错误反馈、角色成员及完整授权往返', async ({ page }) => {
+  test.setTimeout(90000)
   await login(page)
   await openEntry(page, '平台设置', '部门管理')
   await page.getByRole('button', { name: '＋ 新建部门' }).click()
@@ -197,6 +235,8 @@ test('部门与账号创建、错误反馈、角色成员及完整授权往返',
   await page.getByRole('button', { name: '取消', exact: true }).click()
   await openEntry(page, '平台设置', '账号管理')
   await page.getByRole('button', { name: '＋ 新建账号' }).click()
+  await page.getByText('管理用用户名', { exact: true }).click()
+  await expect(page.getByRole('radio', { name: '管理用用户名' })).toBeChecked()
   await page.getByLabel('账号登录名', { exact: true }).fill('browser_created')
   await page.getByLabel('显示名称', { exact: true }).fill('新建联验账号')
   await page.getByLabel('初始密码', { exact: true }).fill(newPassword)

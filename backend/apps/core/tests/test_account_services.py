@@ -9,6 +9,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.management import call_command, get_commands
 from django.core.management.base import CommandError
 from django.db import DatabaseError, connection
+from django.db.migrations.executor import MigrationExecutor
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 
 from apps.core.models import User
@@ -40,6 +41,63 @@ class AccountControlTests(TestCase):
         self.assertFalse(user.roles.exists())
         self.assertNotIn("password", response.json())
         self.assertNotIn("auth_version", response.json())
+
+    def test_mobile_signup_rename_and_legacy_login(self):
+        """手机是唯一登录名，换号撤销原会话，旧用户名账号仍通过同一入口。"""
+        number, next_number = "13900000021", "13900000022"
+        response = submit(self.client, "/api/core/accounts/", {"login_kind": "MOBILE", "username": number, "password": PASSWORD})
+        self.assertEqual(response.status_code, 201)
+        user = User.objects.get(pk=response.json()["id"])
+        self.assertEqual((user.username, user.login_kind), (number, User.LoginKind.MOBILE))
+        self.assertFalse(user.is_superuser or user.roles.exists())
+        member = Client(enforce_csrf_checks=True)
+        self.assertTrue(sign_in(member, number).json()["must_change_password"])
+        self.assertEqual(submit(member, "/api/core/auth/password/", {"old_password": PASSWORD, "password": NEW_PASSWORD}).status_code, 200)
+        self.assertEqual(member.get("/api/core/accounts/").status_code, 403)
+        self.assertFalse(AuditLog.objects.filter(actor=user, actor_label__contains=number).exists())
+        self.assertTrue(AuditLog.objects.filter(actor=user, actor_label=f"账号 #{user.pk}").exists())
+        detail = f"/api/core/accounts/{user.pk}/"
+        self.assertEqual(submit(self.client, detail, {"username": "普通文字"}, method="patch").status_code, 400)
+        self.assertEqual(submit(self.client, detail, {"login_kind": "NAMED"}, method="patch").status_code, 400)
+        self.assertEqual(submit(self.client, detail, {"username": next_number}, method="patch").status_code, 200)
+        self.assertEqual(member.get("/api/core/auth/me/").status_code, 401)
+        self.assertEqual(sign_in(member, number, NEW_PASSWORD).status_code, 401)
+        self.assertEqual(sign_in(member, next_number, NEW_PASSWORD).status_code, 200)
+        self.assertEqual(sign_in(Client(enforce_csrf_checks=True), self.staff.username).status_code, 200)
+
+    def test_mobile_and_named_identifiers_share_the_existing_unique_namespace(self):
+        """已有数字用户名同样占用标识，非法手机号、类型和重复号码均不得开户。"""
+        path = "/api/core/accounts/"
+        number = "13800000021"
+        existing = User.objects.create_user(number, PASSWORD, must_change_password=False)
+        for name, kind in [(number, "MOBILE"), ("12800000000", "MOBILE"), ("employee", "MOBILE"),
+                           ("1380000002", "MOBILE"), ("13800000021", "OTHER")]:
+            with self.subTest(name=name, kind=kind):
+                response = submit(self.client, path, {"username": name, "password": PASSWORD, "login_kind": kind})
+                self.assertEqual(response.status_code, 400)
+        existing.refresh_from_db()
+        self.assertEqual(existing.login_kind, User.LoginKind.NAMED)
+        self.assertEqual(existing.auth_version, 1)
+        self.assertFalse(existing.must_change_password)
+        self.assertEqual(sign_in(Client(enforce_csrf_checks=True), number).status_code, 200)
+
+    def test_account_search_prioritizes_the_exact_login_across_pages(self):
+        """刚建账号优先于旧显示名部分匹配，普通员工不可读取控制面搜索。"""
+        root = "/api/core/accounts/search/?page=1&page_size=1"
+        name = "13900000024"
+        self.staff.display_name = "历史备注 " + name
+        self.staff.save(update_fields=["display_name"])
+        person = User.objects.create_user(name, PASSWORD, login_kind=User.LoginKind.MOBILE)
+        response = submit(self.client, root, {"query": name})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(response.json()["results"][0]["id"], person.pk)
+        self.assertNotIn(name, response.json()["next"])
+        self.assertEqual(submit(self.client, root, {"query": "历史备注"}).json()["results"][0]["id"], self.staff.pk)
+        self.assertEqual(submit(self.client, root, {"query": " "}).status_code, 400)
+        ordinary = Client(enforce_csrf_checks=True)
+        sign_in(ordinary)
+        self.assertEqual(submit(ordinary, root, {"query": name}).status_code, 403)
 
     def test_create_and_update_reject_protected_field_injection(self):
         response = submit(self.client, "/api/core/accounts/", {"username": "fixture_bad", "password": PASSWORD, "is_superuser": True})
@@ -145,6 +203,33 @@ class MaintenanceIdentityTests(TestCase):
                 call_command("bootstrap_admin", username="fixture_not_created")
         prompt.assert_not_called()
         self.assertFalse(User.objects.exists())
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class LoginKindMigrationTests(TransactionTestCase):
+    """真实升级前后的用户名、身份、密码、角色和已签发会话保持可用。"""
+
+    def test_upgrading_preserves_a_signed_in_named_account(self):
+        synchronize_catalog(build_catalog(()))
+        account = User.objects.create_user("fixture_migration", PASSWORD, must_change_password=False, auth_version=7)
+        role = Role.objects.create(code="fixture_legacy_role", name="原角色")
+        account.roles.add(role)
+        browser = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(browser, account.username).status_code, 200)
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(latest))
+        before = [("core", "0003_login_bucket")]
+        executor.migrate(before)
+        historical_user = executor.loader.project_state(before).apps.get_model("core", "User")
+        original = historical_user.objects.values("username", "password", "auth_version").get(pk=account.pk)
+        MigrationExecutor(connection).migrate(latest)
+        account.refresh_from_db()
+        self.assertEqual(account.login_kind, User.LoginKind.NAMED)
+        self.assertEqual(original, {key: getattr(account, key) for key in original})
+        self.assertTrue(account.roles.filter(pk=role.pk).exists())
+        self.assertEqual(browser.get("/api/core/auth/me/").json()["username"], account.username)
+        self.assertEqual(sign_in(Client(enforce_csrf_checks=True), account.username).status_code, 200)
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)

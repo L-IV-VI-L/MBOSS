@@ -28,6 +28,7 @@
 | --- | --- | --- |
 | 后端模型与业务服务 | 按系统字典核对字段、类型、稳定编号、数据来源和历史关系，再核对实际模型与迁移。API 负责校验、调用服务和返回结果。业务规则放在模块的 `services/`。金额使用 `Decimal` 和公共金额工具。 | [开发基线](development-baseline.md) · [HR 字典](system-planning/10-HR数据库详细字段字典.md) · [项目字典](system-planning/11-项目管理数据库详细字段字典.md) · [财务表与字段](system-planning/16-财务数据库表与字段设计.md) |
 | 后端接口与权限 | 按既有约定定义参数、分页、响应和错误。先限定可访问的对象，再筛选和分页。新增筛选要核对字段明文权。读、写、导出分别鉴权。涉及金额确认、重复提交或并发更新时，按业务规则验证事务和重试结果。 | [API 规范](api-conventions.md) · [统一权限契约](authorization-contract.md) · [模块接入指南](module-onboarding.md) |
+| 员工登录与账号管理（HR-24） | 新员工手机号与旧登录名共用 `core.User.username`。开户、改号及改密沿用平台受保护服务，先核对 C-39 与现有账号兼容性。 | [开户验收](plans/stability-and-next-iteration.md#hr-phone-login) · [账号操作](platform-user-guide.md) · [账号服务](../backend/apps/core/services/accounts.py) |
 | 前端 UI 与交互 | **统一 UI 设计规范是视觉与交互规则的唯一维护入口。** 沿用 Vue 3、Ant Design Vue 4、共享主题与组件。系统首页按经办任务直接展示功能分组，侧栏沿用同一分组。列表突出常用操作，表单和详情按经办任务分区。覆盖加载、空结果、错误、保存中、成功和撤权状态。 | [UI 规范第 5～9 节](ui-design-spec.md) · [正式前端结构](../frontend/src/platform/README.md) |
 | 前后端联验 | 使用正式 API，按钮和字段跟随后端返回的授权。用实际角色从正常菜单办理、保存、刷新回读，再测越权和失败分支。有金额或归属关系时回查原单。UI 按规范检查键盘焦点、窄屏及 200% 缩放。 | [模块准入](module-onboarding.md) · [浏览器测试说明](../frontend/tests/README.md) · [操作指南](platform-user-guide.md) |
 
