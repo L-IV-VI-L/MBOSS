@@ -66,6 +66,43 @@ class WageEntryTests(TestCase):
             valid_from=self.hired,valid_to=self.today+timedelta(days=1))
         self.assertEqual([s.standard.pk for s in segments],[original.pk,successor.pk])
 
+    def test_correct_draft_of_confirmed_standard_retains_both_sources(self):
+        def save(key, payload):
+            self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = key
+            return submit(self.client, self.url, payload).status_code
+
+        def confirm(record):
+            return submit(self.client, f"{self.url}{record.pk}/confirm/", {}).status_code
+
+        self.assertEqual(save("base", self.body), 204)
+        original = WageStandard.objects.get()
+        self.assertEqual(confirm(original), 204)
+        scheduled = {"start": self.today.isoformat(), "amounts": {"BASIC": "800"}, "reason": "调整标准",
+                     "predecessor": original.pk, "predecessor_status": "CONFIRMED"}
+        self.assertEqual(save("scheduled", scheduled), 204)
+        draft = WageStandard.objects.latest("pk")
+        change = scheduled | {"amounts": {"BASIC": "900"}, "reason": "更正录入",
+                              "predecessor": draft.pk, "predecessor_status": "DRAFT"}
+        self.assertEqual(save("fix", change), 204)
+        self.assertEqual(save("fix", change), 204)
+        newer = WageStandard.objects.latest("pk")
+        self.assertEqual((newer.corrects_draft_id, newer.supersedes_id), (draft.pk, original.pk))
+        self.assertEqual(confirm(draft), 400)
+        self.assertEqual(save("other-fix", change), 400)
+        self.assertEqual(WageStandard.objects.count(), 3)
+        details = self.client.get(self.url).json()
+        old = next(row for row in details["results"] if row["id"] == draft.pk)
+        self.assertTrue(old["draft_replaced"])
+        self.assertFalse(old["can_confirm"] or old["can_replace"])
+        self.assertEqual(details["active"]["id"], original.pk)
+        self.assertEqual(confirm(newer), 204)
+        self.assertEqual(self.client.get(self.url).json()["active"]["id"], newer.pk)
+        stale = change | {"predecessor": newer.pk}
+        self.assertEqual(save("stale", stale), 400)
+        segments = get_wage_standard_segments(employee_id=self.job.employee_id, employment_id=self.job.pk,
+            valid_from=self.hired, valid_to=self.today + timedelta(days=1))
+        self.assertEqual([segment.standard.pk for segment in segments], [original.pk, newer.pk])
+
     def test_restricted_actions_transfer_and_revocation(self):
         self.assertEqual(submit(self.client,self.url,self.body).status_code,204)
         original = WageStandard.objects.get()

@@ -6,7 +6,7 @@ import { ApiError, errorMessage, request } from './api'
 const props = defineProps<{assignment:number; employee:string}>()
 type Item = {code:string;name:string;policy:string;amount:string}
 type Standard = {id:number;version:number;start:string;end:string|null;status:string;reason:string|null;items:Item[];
-  can_confirm?:boolean;can_replace?:boolean}
+  draft_replaced?:boolean;corrected_from_version?:number|null;can_confirm?:boolean;can_replace?:boolean}
 type Data = {count:number;results:Standard[];active:Standard|null;as_of:string;choices:Omit<Item,'amount'>[];can_create:boolean}
 const visible=ref(false), busy=ref(false), saving=ref(false), error=ref(''), data=ref<Data>(), page=ref(1)
 const mode=ref<'list'|'edit'|'confirm'>('list'), selected=ref<Standard>(), start=ref(''), end=ref(''), reason=ref('')
@@ -28,6 +28,7 @@ function close(){++generation; visible.value=false;data.value=undefined;selected
 onUnmounted(close)
 function edit(row?:Standard) {
   selected.value=row; start.value='';end.value='';reason.value='';key.value=crypto.randomUUID();amounts.value={};error.value=''
+  if(row?.status==='DRAFT') { start.value=row.start; end.value=row.end??'' }
   // 仅在已知的相同项目上带入旧值；界面列明新版本须包含全部适用项目。
   for (const item of row?.items??[]) {
     const choice=data.value?.choices.find(c=>c.code===item.code || c.name===item.name)
@@ -52,12 +53,13 @@ async function save() {
         error.value=(label??'金额')+'须填写非负金额，整数最多 16 位，小数最多两位。';return
       }
       await request(base(),'POST',{start:start.value,end:end.value||null,amounts:Object.fromEntries(tuple),
-        predecessor:selected.value?.id??null,reason:reason.value.trim()||null},key.value)
+        predecessor:selected.value?.id??null,...(selected.value?{predecessor_status:selected.value.status}:{}),
+        reason:reason.value.trim()||null},key.value)
     }
     amounts.value={};await load()
   } catch(err){
     if(err instanceof ApiError && [401,403].includes(err.status)){data.value=undefined; selected.value=undefined;amounts.value={};mode.value='list'}
-    error.value=err instanceof ApiError && err.status===400 ? '提交未通过，请核对金额、生效日期及是否需要从已确认版本换版。' : errorMessage(err)
+    error.value=err instanceof ApiError && err.status===400 ? '请核对金额和生效日期。若前版已更新，请返回版本列表重新选择。' : errorMessage(err)
   } finally {saving.value=false}
 }
 </script>
@@ -76,12 +78,13 @@ async function save() {
       <h3>登记记录</h3>
       <p v-if="!data.count">暂无登记记录。</p>
       <div v-for="r in data.results" :key="r.id" class="version">
-        <details><summary>版本 {{ r.version }} · {{ r.status==='CONFIRMED'?'已确认':r.status==='DRAFT'?'草稿':r.status }} · {{ r.start }} 起</summary>
+        <details><summary>版本 {{ r.version }} · {{ r.draft_replaced?'已更正的草稿':r.status==='CONFIRMED'?'已确认':r.status==='DRAFT'?'草稿':r.status }} · {{ r.start }} 起</summary>
+          <p v-if="r.corrected_from_version">更正自草稿版本 {{ r.corrected_from_version }}</p>
           <p v-if="r.end">登记截止日（不含） {{ r.end }}</p><p v-if="r.reason">换版原因 · {{ r.reason }}</p>
           <dl class="items"><template v-for="i in r.items" :key="i.code"><dt>{{ i.name }} · {{ groupName(i.policy) }}</dt><dd>{{ i.amount }} 元</dd></template></dl>
         </details>
         <a-button v-if="r.can_confirm" type="link" @click="selected=r;mode='confirm';error=''">确认标准</a-button>
-        <a-button v-if="r.can_replace" type="link" @click="edit(r)">从此版调整</a-button>
+        <a-button v-if="r.can_replace" type="link" @click="edit(r)">{{ r.status==='DRAFT'?'更正草稿':'从此版调整' }}</a-button>
       </div>
       <a-pagination v-if="data.count>5" :total="data.count" :page-size="5" :current="page" :show-size-changer="false" @change="load" />
     </template>
@@ -101,7 +104,7 @@ async function save() {
     </template>
     <template #footer>
       <a-button v-if="mode==='list'" @click="close">关闭</a-button>
-      <a-button v-else :disabled="saving" @click="mode='list';selected=undefined;amounts={};error=''">返回</a-button>
+      <a-button v-else :disabled="saving" @click="amounts={};load(page)">返回</a-button>
       <a-button v-if="data?.can_create && mode==='list'" type="primary" @click="edit()">登记工资标准</a-button>
       <a-button v-if="mode!=='list'" type="primary" :loading="saving" @click="save">{{ mode==='edit'?'保存草稿':'确认采用' }}</a-button>
     </template>

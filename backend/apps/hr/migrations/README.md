@@ -1,5 +1,7 @@
 # 人力资源数据库迁移
 
+`0018_wage_draft_correction` 为工资标准增加可空、唯一的草稿来源。旧记录沿用原生效前版及确认日期。
+
 `0017_withdrawn_employee` 为员工档案状态增加 WITHDRAWN。误建撤销按 C-33 保留原任用工号与审计，既有记录无需回填。
 
 `0016_position_default_grade` 为 `hr_position` 增加可空整数 `default_grade_level`。旧岗位默认留空，旧任职和工资保留原值。

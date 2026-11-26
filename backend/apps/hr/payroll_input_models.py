@@ -35,6 +35,9 @@ class WageStandard(PayrollInputSource):
     version_no = models.PositiveIntegerField()
     valid_from = models.DateField()
     valid_to = models.DateField(null=True, blank=True)
+    # 草稿更正保留原稿，一个草稿只能有一个直接后继。工资生效区间仍由已确认前版决定。
+    corrects_draft = models.OneToOneField("self", on_delete=models.PROTECT, related_name="draft_successor",
+                                          null=True, blank=True)
     # 确认换版时由后继的起始日界定前版有效范围，前版原始证据仍可复核。
     supersedes = models.ForeignKey("self", on_delete=models.PROTECT, related_name="revisions", null=True, blank=True)
     currency_code = models.CharField(max_length=32, default="CNY")

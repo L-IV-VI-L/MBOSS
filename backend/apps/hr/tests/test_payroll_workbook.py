@@ -44,6 +44,34 @@ class PayrollWorkbookTests(TestCase):
         self.assertEqual(data.status_code,200)
         return url+"commit/", body, data.json()
 
+    def test_wage_draft_correction_preflight_commit_retry_and_changed_predecessor(self):
+        def commit(rows, source):
+            url, body, report = self.preview("wage", rows, source)
+            self.assertTrue(report["ok"], report)
+            params = body | {"preview_token": report["preview_token"]}
+            self.assertTrue(submit(self.client, url, params).json()["committed"])
+            return url, params
+
+        original = [["0001", "2026-01-01", None, "900"]]
+        commit(original, "工资初稿")
+        draft = WageStandard.objects.get()
+        correction = ["0001", "2026-01-01", None, "950", *([None] * 8), draft.version_no, "更正基本工资"]
+        url, params = commit([correction], "工资更正")
+        self.assertTrue(submit(self.client, url, params).json()["committed"])
+        corrected = WageStandard.objects.latest("pk")
+        self.assertEqual(corrected.corrects_draft_id, draft.pk)
+        self.assertIsNone(corrected.supersedes_id)
+        correction[-2] = corrected.version_no
+        correction[3] = "1000"
+        url, body, preview = self.preview("wage", [correction], "工资再更正")
+        self.assertTrue(preview["ok"], preview)
+        path = f"/api/hr/employees/{self.job.assignments.get().pk}/wage-standards/{corrected.pk}/confirm/"
+        self.assertEqual(submit(self.client, path, {}).status_code, 204)
+        stale = submit(self.client, url, body | {"preview_token": preview["preview_token"]}).json()
+        self.assertFalse(stale["committed"])
+        self.assertIn("重新预检", stale["file_error"])
+        self.assertEqual(WageStandard.objects.count(), 2)
+
     def test_wage_reuse_and_changed_document(self):
         rows = [[n, "2026-01-01", None, "1000.01", None, None, "50.52"] for n in ("0001","0002")]
         url, body, report = self.preview("wage", rows)

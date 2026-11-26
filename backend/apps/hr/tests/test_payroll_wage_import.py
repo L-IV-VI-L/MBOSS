@@ -77,6 +77,27 @@ class PayrollWageImportTests(TestCase):
         )
         return confirm_wage_standard(draft.pk) if confirmed else draft
 
+    def test_draft_correction_and_confirmation_after_workbook_preview(self):
+        prior = self._manual(self.first)
+        values = {"supersedes_wage_standard_id": prior.pk, "correction_reason": "更正原始草稿"}
+        early = self._row("early", valid_to=date(2026, 11, 15), **values)
+        late = self._row("late", valid_from=date(2026, 11, 15), **values)
+        self.assertFalse(preflight_wage_import(**self._input(early, late))["ok"])
+        inputs = self._input(self._row("only", **values))
+        saved = self._submit(inputs)
+        new = WageStandard.objects.get(pk=saved["rows"][0]["wage_standard_id"])
+        self.assertEqual(new.corrects_draft_id, prior.pk)
+        self.assertEqual(self._submit(inputs)["rows"][0]["status"], "REUSE")
+        values["supersedes_wage_standard_id"] = new.pk
+        update = self._input(self._row("only", **values), version="v2")
+        token = preflight_wage_import(**update)["preview_token"]
+        self.assertTrue(token)
+        confirm_wage_standard(new.pk)
+        result = commit_wage_import(**update, preview_token=token)
+        self.assertFalse(result["committed"])
+        self.assertIn("重新预检", result["file_error"])
+        self.assertEqual(WageStandard.objects.count(), 2)
+
     def test_read_only_preflight_grouped_encrypted_items_and_exact_replay_after_confirmation(self):
         base = self._row("00002", valid_to=date(2026, 11, 15), amount=450.5)
         zero = self._row("00002", valid_to="2026-11-15", item_code="LUNCH", item_name="餐费", amount="0", attendance_policy_code="NOT_PRORATE")

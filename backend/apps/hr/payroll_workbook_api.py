@@ -21,7 +21,7 @@ from .services.payroll_inputs import _save_prepared_social_input, confirm_social
 from .services.payroll_workbook import bill_month, process, template
 from .services.social_entry import describe_social_bill, prepare_social_bill
 from .social_bill_access import check_month, month_segments, social_access
-from .wage_api import check_access, origin_on, roster_row, visible
+from .wage_api import check_access, check_sources, origin_on, roster_row, visible
 from .wage_declaration import RESOURCE, SOCIAL_RESOURCE
 from .workbench_actions import roster_rows
 
@@ -66,9 +66,9 @@ class WorkbookAccess:
                 if version is None:
                     return None
                 prior = visible(self.policy, row).filter(employment=row.employment, version_no=version,
-                                                        status_code=RecordStatus.CONFIRMED).first()
+                                                        status_code__in=(RecordStatus.DRAFT, RecordStatus.CONFIRMED)).first()
                 if prior:
-                    check_access(self.policy, origin_on(self.policy, row.employment, prior.valid_from), "import")
+                    check_sources(self.policy, row, prior, "import")
             else:
                 for segment in month_segments(row, start):
                     self.check_department(segment)

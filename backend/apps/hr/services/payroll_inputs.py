@@ -270,15 +270,20 @@ def _prepare_wage_standard(
         if not Employee.objects.filter(pk=employee_id).exists():
             raise ValidationError({"employee_id": "员工不存在。"})
     employment = _employment(employee_id, employment_id)
+    draft_id = None
     if supersedes_id is not None:
         predecessor = WageStandard.objects.filter(
-            pk=_record_id(supersedes_id, "supersedes_id"), employee_id=employee_id, status_code=RecordStatus.CONFIRMED,
+            pk=_record_id(supersedes_id, "supersedes_id"), employee_id=employee_id,
+            status_code__in=(RecordStatus.CONFIRMED, RecordStatus.DRAFT),
         ).first()
-        if predecessor is None or not reason:
-            raise ValidationError({"supersedes_id": "换版须选择该员工已确认的前版并填写原因。"})
+        if predecessor is None or not reason or predecessor.employment_id not in (None, employment_id):
+            raise ValidationError({"supersedes_id": "换版须选择该员工适用的前版并填写原因。"})
+        if predecessor.status_code == RecordStatus.DRAFT:
+            draft_id = predecessor.pk
+            supersedes_id = predecessor.supersedes_id
     values = {
         **source, "employee_id": employee_id, "employment_id": employment_id, "valid_from": valid_from, "valid_to": valid_to,
-        "supersedes_id": supersedes_id, "change_reason": reason,
+        "supersedes_id": supersedes_id, "corrects_draft_id": draft_id, "change_reason": reason,
     }
     origin = _source_filter(source)
     existing = WageStandard.objects.filter(**origin).first()
@@ -286,6 +291,8 @@ def _prepare_wage_standard(
         if _same_metadata(existing, values) and _saved_wage_items(existing) == rows:
             return _PreparedWageStandard(values, rows, employment, existing)
         raise ValidationError({"source_version_key": "该来源版本已对应其他工资标准，请以新版本更正。"})
+    if draft_id and WageStandard.objects.filter(corrects_draft_id=draft_id).exists():
+        raise ValidationError({"supersedes_id": "该草稿已有更正版，请从最新草稿继续。"})
     _check_employment_dates(employment, valid_from, valid_to)
     _check_file(source_file_id)
     return _PreparedWageStandard(values, rows, employment)
@@ -335,6 +342,8 @@ def record_wage_standard(
 
 def _check_wage_standard_windows(standard, records):
     """用当前确认标准验证加入一版后的有效期间，供预检及正式确认共用。"""
+    if standard.corrects_draft_id and any(r.corrects_draft_id == standard.corrects_draft_id for r in records):
+        raise ValidationError({"supersedes_id": "同一草稿只能登记一份直接更正版。"})
     if standard.supersedes_id is not None:
         prior = next((entry for entry in _effective_windows(records) if entry[0].id == standard.supersedes_id), None)
         if prior is None or prior[0].employment_id not in (None, standard.employment_id) or (
@@ -357,6 +366,8 @@ def confirm_wage_standard(standard_id, *, actor_id=None):
     if standard.status_code == RecordStatus.CONFIRMED:
         _saved_wage_items(standard)
         return standard
+    if WageStandard.objects.filter(corrects_draft_id=standard.pk).exists():
+        raise ValidationError({"standard_id": "该草稿已有更正版，请核对新版本。"})
     if standard.status_code != RecordStatus.DRAFT or not _saved_wage_items(standard):
         raise ValidationError({"standard_id": "请选择有完整明细的工资标准草稿。"})
     employment = _employment(standard.employee_id, standard.employment_id)

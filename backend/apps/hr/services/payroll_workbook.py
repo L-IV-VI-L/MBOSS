@@ -18,7 +18,7 @@ from .payroll_inputs import (
     _check_wage_standard_windows, _confirmed_standards, _prepare_wage_standard,
     _save_prepared_social_input, _save_prepared_wage_standard,
 )
-from .payroll_wage_import import MAX_ROWS, _AMOUNT_TEXT, _clean_text, _date, _optional_replacement
+from .payroll_wage_import import MAX_ROWS, _AMOUNT_TEXT, _clean_text, _date, _optional_replacement, draft_preview_token
 from .social_entry import INSURANCES, PAYERS, prepare_social_bill
 from .wage_entry import ITEMS
 
@@ -122,8 +122,11 @@ def _check_wage_rows(groups):
         if not fresh:
             continue
         windows = _confirmed_standards(employee_id)
-        windows.extend(entry.existing for _, entry in entries
-                       if entry.existing and entry.existing.status_code == RecordStatus.DRAFT)
+        reused = {entry.existing.pk for _, entry in entries if entry.existing and entry.existing.status_code == RecordStatus.DRAFT}
+        replaced = {entry.values["corrects_draft_id"] for _, entry in fresh}
+        replaced.update(WageStandard.objects.filter(corrects_draft_id__in=reused).values_list("corrects_draft_id", flat=True))
+        eligible = reused - replaced
+        windows.extend(entry.existing for _, entry in entries if entry.existing and entry.existing.pk in eligible)
         # 先应用替换。分段调整同一前版时先验证较晚的切点，避免提前截断前版。
         def order(pair):
             values = pair[1].values
@@ -147,8 +150,6 @@ def process(kind, *, source_record_key, workbook_data, access, preview_token=Non
         source = _clean_text(source_record_key, "来源单号", 128)
         rows, digest = _read(kind, workbook_data)
         token = sha256(json.dumps([kind, source, digest], ensure_ascii=True).encode()).hexdigest()
-        if commit and preview_token != token:
-            raise ValidationError("文件或来源已变化，请重新预检。")
     except ValidationError as exc:
         report["file_error"] = " ".join(exc.messages)
         return report
@@ -205,6 +206,11 @@ def process(kind, *, source_record_key, workbook_data, access, preview_token=Non
     _check_wage_rows(wage_groups)
     report["rows"] = [{k: v for k, v in row.items() if k != "facts"} for row in rows]
     if any(row["status"] == "ERROR" for row in rows):
+        return report
+    if kind == "wage":
+        token = draft_preview_token(token, {e.values["corrects_draft_id"] for e in prepared if e.values["corrects_draft_id"]})
+    if commit and preview_token != token:
+        report["file_error"] = "文件、来源或所选前版已变化，请重新预检。"
         return report
     if commit:
         save = _save_prepared_wage_standard if kind == "wage" else _save_prepared_social_input

@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Prefetch, Q
+from django.db.models import Exists, OuterRef, Prefetch, Q, Subquery
 from django.urls import path
 from django.utils import timezone
 from rest_framework.response import Response
@@ -75,8 +75,13 @@ def check_sources(policy, row, standard, action):
     if standard.employment_id != row.employment_id:
         raise PolicyDenied()
     check_access(policy, origin_on(policy, row.employment, standard.valid_from), action)
-    if action == "confirm" and standard.supersedes_id:
-        prior = visible(policy, row).filter(pk=standard.supersedes_id, employment=row.employment).first()
+    sources = set()
+    if action == "confirm":
+        sources.add(standard.corrects_draft_id)
+    if action == "confirm" or standard.status_code == RecordStatus.DRAFT:
+        sources.add(standard.supersedes_id)
+    for pk in sources - {None}:
+        prior = visible(policy, row).filter(pk=pk, employment=row.employment).first()
         if prior is None:
             raise PolicyDenied()
         check_access(policy, origin_on(policy, row.employment, prior.valid_from), action)
@@ -108,7 +113,11 @@ class Wages(ResourceAPIView):
         check_access(self.policy, row, "view")
         job = row.employment
         on = min(timezone.localdate(), job.left_on or timezone.localdate())
-        versions = visible(self.policy, row).prefetch_related(Prefetch(
+        readable = visible(self.policy, row)
+        versions = readable.annotate(
+            draft_replaced=Exists(WageStandard.objects.filter(corrects_draft_id=OuterRef("pk"))),
+            corrected_from_version=Subquery(readable.filter(pk=OuterRef("corrects_draft_id")).values("version_no")[:1]),
+        ).prefetch_related(Prefetch(
             "items", queryset=WageStandardItem.objects.order_by("display_order", "pk")))
         pagination = APIPagination()
         page = pagination.paginate_queryset(versions, request)
@@ -123,9 +132,11 @@ class Wages(ResourceAPIView):
         for standard in page:
             rows.append({
                 **describe(standard),
-                "can_confirm": standard.status_code == RecordStatus.DRAFT and matches_entry_rules(standard)
-                    and can_act(self.policy, row, standard, "confirm"),
-                "can_replace": standard.status_code == RecordStatus.CONFIRMED and can_act(self.policy, row, standard, "create"),
+                "draft_replaced": standard.draft_replaced, "corrected_from_version": standard.corrected_from_version,
+                "can_confirm": standard.status_code == RecordStatus.DRAFT and not standard.draft_replaced
+                    and matches_entry_rules(standard) and can_act(self.policy, row, standard, "confirm"),
+                "can_replace": standard.status_code in (RecordStatus.DRAFT, RecordStatus.CONFIRMED)
+                    and not standard.draft_replaced and can_act(self.policy, row, standard, "create"),
             })
         response = pagination.get_paginated_response(rows)
         response.data.update(as_of=on, active=describe(active) if active else None,
@@ -157,15 +168,20 @@ class Wages(ResourceAPIView):
                     raise ValidationError("草稿的工资项目或折算方式与现行标准不符。")
                 result = confirm_wage_standard(standard.pk, actor_id=request.user.pk)
             else:
-                if data.keys() - {"start","end","amounts","predecessor","reason"} or not {"start","amounts"} <= data.keys():
+                if data.keys() - {"start","end","amounts","predecessor","predecessor_status","reason"} or not {"start","amounts"} <= data.keys():
                     raise ValidationError("工资标准字段无效。")
                 start = day(data["start"])
                 check_access(policy, origin_on(policy, job, start), "create")
                 predecessor = data.get("predecessor")
+                if "predecessor_status" in data and (not predecessor or data["predecessor_status"] not in
+                                                      (RecordStatus.DRAFT, RecordStatus.CONFIRMED)):
+                    raise ValidationError("前版状态无效。")
                 if predecessor is not None:
                     prior = visible(policy, row).filter(pk=positive_id(predecessor), employment=job).first()
                     if not prior:
                         raise PolicyDenied()
+                    if "predecessor_status" in data and data["predecessor_status"] != prior.status_code:
+                        raise ValidationError("前版状态已变化，请重新核对后办理。")
                     check_sources(policy, row, prior, "create")
                 result = save_wage_entry(job, start=start, end=day(data["end"]) if data.get("end") is not None else None,
                     amounts=data["amounts"], predecessor=predecessor, reason=data.get("reason"),

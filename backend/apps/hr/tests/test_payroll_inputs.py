@@ -1,11 +1,14 @@
 """工资标准、社保来源及加密封装回归。"""
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from datetime import date
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connections
+from django.test import TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.utils import timezone
 
 from apps.hr.models import Employee, Employment, RecordStatus
@@ -189,3 +192,36 @@ class PayrollInputTests(TestCase):
         self.assertEqual(facts.base_amount, Decimal("2000.00"))
         self.assertEqual(facts.amount, Decimal("345.67"))
         self.assertIsNone(facts.rate)
+
+
+@override_settings(MBOSS_PAYROLL_ACTIVE_KEY="test-v1", MBOSS_PAYROLL_KEYS=KEYS)
+class WageDraftConcurrencyTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_two_corrections_for_one_draft_leave_one_successor(self):
+        employee = Employee.objects.create(full_name="草稿并发样本")
+        data = dict(employee_id=employee.pk, valid_from=date(2026, 2, 1), source_system_code="HR",
+                    source_record_key="draft-race", items=[{"item_code": "BASE", "item_name_snapshot": "基本工资",
+                                                           "amount": "900", "attendance_policy_code": "PRORATE"}])
+        prior = record_wage_standard(**data, source_version_key="original")
+        start = Barrier(2)
+
+        def correct(key):
+            close_old_connections()
+            try:
+                start.wait(timeout=10)
+                return record_wage_standard(**data, source_version_key=key, supersedes_id=prior.pk,
+                                            change_reason="更正初稿").pk
+            except ValidationError:
+                return None
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = list(workers.map(correct, ("correction-a", "correction-b")))
+        self.assertEqual(results.count(None), 1)
+        successor = WageStandard.objects.get(corrects_draft=prior)
+        self.assertIn(successor.pk, results)
+        self.assertEqual(WageStandard.objects.count(), 2)
+        with self.assertRaises(ValidationError):
+            confirm_wage_standard(prior.pk)
+        self.assertEqual(confirm_wage_standard(successor.pk).status_code, RecordStatus.CONFIRMED)

@@ -30,6 +30,7 @@ REQUIRED_TABLES = {
 REQUIRED_UNIQUENESS = {
     "hr_employment": {("employee_no",), ("employee_id", "episode_no")},
     "hr_position": {("department_id", "code")},
+    "hr_wage_standard": {("corrects_draft_id",), ("employee_id", "version_no")},
     "hr_performance_plan_version": {("plan_id", "version_no")},
     "hr_member_plan": {
         ("project_room_id", "role_code", "valid_from", "revision_no"),

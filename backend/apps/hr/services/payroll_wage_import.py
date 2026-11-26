@@ -89,7 +89,7 @@ def _date(value, label, *, optional=False):
     return parsed
 
 
-def _optional_replacement(raw_id, raw_reason, *, label="已确认前版工资标准 ID"):
+def _optional_replacement(raw_id, raw_reason, *, label="前版工资标准 ID"):
     if bool(raw_id) != bool(raw_reason):
         raise ValidationError(f"更正须同时填写{label}和更正原因。")
     if not raw_id:
@@ -208,7 +208,14 @@ def _reject_group(group, messages):
             row.result.update(status="ERROR", messages=messages)
 
 
-def _prepared_groups(rows, scope, employments):
+def draft_preview_token(token, draft_ids):
+    """将预检时选中的草稿身份纳入凭据，防止确认后以另一种换版语义提交。"""
+    if not draft_ids:
+        return token
+    return sha256(json.dumps([token, sorted(set(draft_ids))]).encode()).hexdigest()
+
+
+def _prepared_groups(rows, scope, employments, draft_ids):
     groups = defaultdict(list)
     for row in rows:
         if row.result["standard_group_key"] is not None:
@@ -232,6 +239,8 @@ def _prepared_groups(rows, scope, employments):
                 items=[row.item for row in group],
                 **{field: value for field, value in group[0].params.items() if field != "employee_no"}, **scope,
             )
+            if prepared.values["corrects_draft_id"]:
+                draft_ids.add(prepared.values["corrects_draft_id"])
             if prepared.existing is not None:
                 _update_group(group, status="REUSE", **_record_result(prepared.existing))
                 continue
@@ -262,7 +271,8 @@ def _confirmation_key(entry):
 
 
 def _validate_groups(rows, scope, employments):
-    pending = _prepared_groups(rows, scope, employments)
+    draft_ids = set()
+    pending = _prepared_groups(rows, scope, employments, draft_ids)
     allowed = []
     for employee_id, groups in pending.items():
         groups.sort(key=lambda entry: (entry[2].valid_from, entry[0][0].result["line"]))
@@ -287,7 +297,7 @@ def _validate_groups(rows, scope, employments):
             confirmation_order += 1
             _update_group(group, status="READY", status_code=RecordStatus.DRAFT, confirmation_order=confirmation_order)
             allowed.append((group, prepared))
-    return allowed
+    return allowed, draft_ids
 
 
 def preflight_wage_import(*, source_record_key, source_version_key, workbook_data, source_reference=None):
@@ -296,8 +306,8 @@ def preflight_wage_import(*, source_record_key, source_version_key, workbook_dat
         rows, scope, token = _prepare_file(source_record_key, source_version_key, source_reference, workbook_data)
     except ValidationError as error:
         return _report(file_error=" ".join(error.messages))
-    _validate_groups(rows, scope, _employment_by_number(rows))
-    return _report(rows, token=token)
+    _, draft_ids = _validate_groups(rows, scope, _employment_by_number(rows))
+    return _report(rows, token=draft_preview_token(token, draft_ids))
 
 
 def commit_wage_import(*, source_record_key, source_version_key, workbook_data, preview_token, source_reference=None, actor_id=None):
@@ -306,14 +316,15 @@ def commit_wage_import(*, source_record_key, source_version_key, workbook_data, 
         rows, scope, token = _prepare_file(source_record_key, source_version_key, source_reference, workbook_data)
     except ValidationError as error:
         return _report(file_error=" ".join(error.messages))
-    if token != preview_token:
-        return _report(file_error="导入文件或来源已变化，请重新预检。")
     try:
         with transaction.atomic():
             employments = _employment_by_number(rows)
             employee_ids = {job.employee_id for job in employments.values()}
             list(Employee.objects.select_for_update().filter(pk__in=employee_ids).order_by("pk").values_list("pk", flat=True))
-            prepared_groups = _validate_groups(rows, scope, employments)
+            prepared_groups, draft_ids = _validate_groups(rows, scope, employments)
+            token = draft_preview_token(token, draft_ids)
+            if token != preview_token:
+                return _report(file_error="文件、来源或所选工资草稿已变化，请重新预检。")
             report = _report(rows, token=token)
             if not report["ok"]:
                 return report
