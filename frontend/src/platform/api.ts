@@ -57,11 +57,17 @@ async function send(path: string, method: string, body?: BodyInit, binary = fals
   return response
 }
 
-/** 项目建档保留 204 契约，仅消费服务端为可读新记录返回的同源详情位置。 */
-export async function createProject(data:unknown, key:string) {
-  const response = await send('/api/pm/projects/', 'POST', JSON.stringify(data), false, key)
-  const match = /^\/api\/pm\/projects\/(\d+)\/$/.exec(response.headers.get('Location') ?? '')
+/** 204 表单只消费当前资源下合法的详情位置，缺少读权时服务端可省略 Location。 */
+export async function createWithId(path:'/api/pm/projects/' | '/api/hr/performance-schemes/', data:unknown, key:string) {
+  const response = await send(path, 'POST', JSON.stringify(data), false, key)
+  const location = response.headers.get('Location') ?? ''
+  if (!location.startsWith(path)) return undefined
+  const match = /^([1-9]\d*)\/$/.exec(location.slice(path.length))
   return match && Number.isSafeInteger(Number(match[1])) ? Number(match[1]) : undefined
+}
+
+export function createProject(data:unknown, key:string) {
+  return createWithId('/api/pm/projects/', data, key)
 }
 
 export async function request<T>(path: string, method = 'GET', data?: unknown, idempotencyKey?: string): Promise<T> {

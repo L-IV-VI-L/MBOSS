@@ -133,7 +133,7 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
         from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
-        environment.update(seed_month_browser_roles(admin, catalog))
+        environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=selectors[0] == '--grep-invert'))
         if selectors[0] == '--grep-invert':
             from apps.hr.tests.self_payroll_browser_data import seed_self_payroll
             environment.update(seed_self_payroll(admin, catalog))

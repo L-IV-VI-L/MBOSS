@@ -231,7 +231,11 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 
 审计每次成功读取在输出前追加一条安全事件，记录失败则返回 503；不递归查询新事件内容。没有修改、删除、导出下载接口，保留策略为持续保留、不自动清理。所有列表仍采用统一有界分页，未知、重复或任意排序参数拒绝。
 
-### HR 绩效方案及项目关联（2026-11-25）
+### HR 绩效方案及项目关联
+
+创建成功返回 204。有方案读取权时，`Location` 指向 `GET /api/hr/performance-schemes/{id}/`，按现有字段权限回读。同一创建请求重送返回原位置，同名独立创建使用不同编号。只有创建权时响应保持空体且省略位置。
+
+列表的 `capabilities.can_choose_project` 用于显示继续办理的入口。`GET /api/hr/performance-schemes/project-options/` 提供可读项目名称且可完整写入软关联的项目，先按部门裁剪再分页。项目编码按读取权返回。打开选择器只读取候选，绑定仍通过原接口另行提交。
 
 `GET/POST /api/hr/performance-schemes/` 使用 hr.commission_scheme。创建需 plan_name、basis、rule、manual_adjustment。basis 为 GSV、NET_SETTLEMENT 或 NET_PROFIT。RANK 使用 rates 百分数文本数组，按同项目主播 GSV 名次从第一名依次录入。EQUAL 使用 rate，POSITION 使用可读有效岗位的 position_id 及 rate。
 

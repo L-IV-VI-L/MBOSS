@@ -33,7 +33,7 @@ def create_operator(*, admin, catalog, username, password, department, departmen
     return actor
 
 
-def seed_month_browser_roles(admin, catalog):
+def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     """工资属一个部门，项目负责人覆盖本样本的两个部门。只把一次性密码传给本轮 Edge 进程。"""
     payroll = Department.objects.get(code="BROWSER-PAY")
     operations = Department.objects.get(code="BROWSER-OPS")
@@ -63,6 +63,14 @@ def seed_month_browser_roles(admin, catalog):
         credentials[f"MBOSS_E2E_ROUND_{name.upper()}_PASSWORD"] = password
     # 用 ROI 样本所属部门的普通经办人发布方案，读取项目与成员只为选择适用范围。
     roi_department = Department.objects.get(code="ops")
+    if include_scheme_link:
+        # 方案经办人仅有 HR 方案菜单，按授权从 HR 入口选择可关联的项目。
+        link_password = secrets.token_urlsafe(24) + "Aa1!"
+        create_operator(admin=admin, catalog=catalog, username="browser_scheme_link", password=link_password,
+                        department=roi_department, department_ids=(roi_department.pk,), menus=("hr.commission_scheme",),
+                        rights={"hr.commission_scheme":"view create", "hr.scheme_choice":"view create", "pm.project":"view"},
+                        read_fields={"pm.project":{"name","project_code"}})
+        credentials["MBOSS_E2E_SCHEME_LINK_PASSWORD"] = link_password
     roi_password = secrets.token_urlsafe(24) + "Aa1!"
     roi_rights = {"hr.roi_plan":"view create", "hr.monthly_roi":"view confirm",
                   "pm.project_room":"view", "pm.project":"view", "pm.room":"view", "pm.member":"view"}
