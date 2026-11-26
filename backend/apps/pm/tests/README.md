@@ -1,5 +1,7 @@
 # 项目管理测试
 
+`test_health_review.py` 覆盖负责人、复核人、在职期限、重复提交、驳回后重新提报、历史版本和既有排班。`health_review_data.py` 为 MySQL 与 Edge 测试建立独立的项目成员账号。
+
 [test_workbench_business.py](test_workbench_business.py) 从普通账号办理单主播及双主播排班、选择场控、验证份额、幂等和班次详情。
 
 排班发布还核对不同基线重试、改班后原快照、跨部门及班次修订字段撤权。

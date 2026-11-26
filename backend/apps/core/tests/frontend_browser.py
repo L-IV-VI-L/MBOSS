@@ -143,6 +143,8 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(seed_achievement_report(roi_seed, admin, catalog))
             from apps.hr.tests.manual_adjustment_data import seed_manual_browser
             environment.update(seed_manual_browser(admin, catalog))
+            from apps.pm.tests.health_review_data import seed_health_browser
+            environment.update(seed_health_browser(admin, catalog))
         from apps.hr.tests.payroll_workbook_data import seed_workbooks
         environment.update(seed_workbooks())
         from apps.finance.tests.project_income_browser_data import seed_income_project

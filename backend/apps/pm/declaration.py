@@ -17,7 +17,7 @@ PROJECT_WRITE = ("client_id", "department_id", "name", "starts_on", "room_ids", 
                  "ends_on", "opening_status", "assessment_note", "commission_amount", "commission_note")
 MEMBER_WRITE = ("project_id", "project_room_id", "employee_id", "role_code", "valid_from", "valid_to")
 PROJECT_READ = {key: key for key in ("id", "project_code", "name", "client_id", "department_id", "starts_on", "status_code")}
-PROJECT_READ.update(ends_on="ends_on", assessment_note="assessment_note", expected_revision_no="current_revision_no")
+PROJECT_READ.update(ends_on="ends_on", assessment_note="assessment_note", health_code="health_code", expected_revision_no="current_revision_no")
 SHIFT_REQUIRED = ("project_room_id", "shift_code", "business_date", "planned_start_at", "planned_end_at", "host_id")
 SHIFT_WRITE = (*SHIFT_REQUIRED, "second_host_id", "control_id", "host_share_percent", "second_host_share_percent")
 READING_MONEY = ("gmv", "ad_spend", "gsv")
@@ -51,7 +51,7 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
         "leader_id": "负责人", "host_ids": "主播", "target_month": "目标月份", "target_gsv": "GSV 目标",
         "target_settlement": "结算目标", "target_roi": "ROI 目标", "base_service_fee": "基础服务费",
         "commission_rate": "佣金比例", "commission_amount": "佣金金额", "commission_note": "佣金约定",
-        "ends_on": "项目结束日期", "opening_status": "建档状态", "assessment_note": "考核标准",
+        "ends_on": "项目结束日期", "opening_status": "建档状态", "assessment_note": "考核标准", "health_code": "生效健康灯",
     }, department_path="department_id", writable=PROJECT_WRITE),
     form_resource("project_room", "项目直播间", ProjectRoom, "/pm/project-rooms", {
         "id": "关联编号", "project_id": "项目", "room_id": "房间", "valid_from": "生效日", "valid_to": "结束日",

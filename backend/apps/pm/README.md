@@ -1,5 +1,7 @@
 # 项目管理
 
+`project_health_api.py` 承接项目档案中的健康灯提报与复核，在当前账号实际关联的项目角色范围内办理。
+
 [month_metric_filters.py](month_metric_filters.py) 限定月报可筛选的历史名称与业务月份。列表的归属、金额投影和待复核状态沿用 `MonthlyMetrics`，图表使用同一批结果。
 
 [income_plan_api.py](income_plan_api.py) 按业务日期和项目字段授权返回合同税率、业务月预计回款日和可办理动作。

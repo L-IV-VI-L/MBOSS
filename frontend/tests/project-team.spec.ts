@@ -35,6 +35,8 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
     const selectInput = modal.locator('#'+id+'[role="combobox"]')
     await expect(selectInput).toBeEnabled({timeout:30000})
     await selectInput.click()
+    // 项目数超过虚拟列表首屏时，按名称搜索，避免滚动期间目标选项重建。
+    if (id==='business-project_id') await selectInput.fill(text)
     const dropdown=page.locator('.ant-select-dropdown:visible').filter({has:page.locator('[id="'+id+'_list"]')})
     await dropdown.locator('.ant-select-item-option').filter({hasText:text}).first().click()
     if (id==='business-room_ids' || id==='business-host_ids') await modal.locator('#'+id).press('Escape')

@@ -27,6 +27,7 @@ import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
+import HealthLight from '../HealthLight.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
 import AllocationPreview from '../AllocationPreview.vue'
 import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
@@ -910,6 +911,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <button type="button" class="project-name" @click="openProject(record.id,'overview')">{{ displayedValue('name',record.name) }}</button>
           <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="session.menus.some(m=>m.code==='hr.commission_scheme.menu.manage')" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
         </div>
+        <HealthLight v-else-if="isProject && column.key==='health_code'" :value="record.health_code" />
         <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
           <span v-if="Object.hasOwn(record,'payment_status')" class="payment-state">{{ display('payment_status',record.payment_status) }}</span>
           <dl><template v-if="Object.hasOwn(record,'received_amount')"><dt>已回款</dt><dd>{{ displayedValue('received_amount',record.received_amount) }}</dd></template>
@@ -988,7 +990,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-form>
   </a-modal>
-  <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @close="teamProject=undefined" />
+  <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
     <a-button v-if="financeSource" type="link" @click="returnToProjectIncome">返回项目月收入依据</a-button>

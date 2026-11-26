@@ -1,5 +1,9 @@
 # 后端 API 规范
 
+## 项目健康灯
+
+`GET /api/pm/projects/{id}/health/` 支持标准分页，返回项目当前值、当前待审提报、历史记录和可办动作。在该路径下 POST `propose_health/`，传当前 `expected_revision_no`、`proposed_health_code`（GREEN、YELLOW、RED）、必填的 `health_reason` 和请求头 `Idempotency-Key`。POST `approve_health/` 或 `reject_health/` 均传 `health_request_id`，驳回另填 `health_review_note`。成功返回 204。相同提报或复核可安全重试。通过时同时写复核记录和项目生效版本。
+
 **HR 手工绩效调整**　`GET /api/hr/performance-adjustments/results/?business_month=YYYY-MM` 按登记权、可明读的复核字段与历史计薪部门返回当月有效确认版。列表和登记使用 `/api/hr/performance-adjustments/`，登记须带幂等标识并提交 `result_id`、有符号的两位金额 `amount` 和 `reason`。另一有权账号以空请求体提交 `POST /api/hr/performance-adjustments/{id}/confirm/`。列表中 `business_month` 为原绩效月，`period_month` 为确认后的发放月。
 
 

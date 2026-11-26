@@ -230,6 +230,41 @@ class ProjectVersion(ProjectRecord):
         ]
 
 
+class ProjectHealthRequest(TimestampedModel):
+    """保存负责人提报的灯色以及另一位项目部门经理的复核结果。"""
+
+    class Status(models.TextChoices):
+        PENDING = "PENDING", "待复核"
+        APPROVED = "APPROVED", "已通过"
+        REJECTED = "REJECTED", "已驳回"
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="health_requests")
+    source_version = models.ForeignKey(ProjectVersion, on_delete=models.PROTECT, related_name="+")
+    applied_version = models.OneToOneField(ProjectVersion, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    proposed_code = models.CharField(max_length=32, choices=HealthCode.choices)
+    reason = models.TextField()
+    status_code = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    request_key = models.CharField(max_length=64, unique=True)
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    submit_member = models.ForeignKey("ProjectMember", on_delete=models.PROTECT, related_name="+")
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    review_member = models.ForeignKey("ProjectMember", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_note = models.TextField(blank=True, default="")
+
+    class Meta:
+        db_table = "pm_project_health_request"
+        indexes = [models.Index(fields=["project", "status_code", "id"], name="pm_health_project_state")]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(proposed_code__in=HealthCode.values), name="pm_health_light_valid"),
+            models.CheckConstraint(condition=(
+                models.Q(status_code="PENDING", reviewed_at__isnull=True, reviewed_by__isnull=True, review_member__isnull=True, applied_version__isnull=True)
+                | models.Q(status_code="APPROVED", reviewed_at__isnull=False, reviewed_by__isnull=False, review_member__isnull=False, applied_version__isnull=False)
+                | models.Q(status_code="REJECTED", reviewed_at__isnull=False, reviewed_by__isnull=False, review_member__isnull=False, applied_version__isnull=True)
+            ), name="pm_health_review_outcome"),
+        ]
+
+
 class ProjectTerms(ConfirmableRecord):
     """按生效期维护品牌项目收费条款，保留未确认的佣金或结款信息。"""
 

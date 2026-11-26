@@ -47,7 +47,7 @@ export const businessResources: Resource[] = [
   { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision gross_amount net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },
   entry('pm','client','clients','客户档案','name client_code short_name status_code','name short_name','short_name','新建客户'),
   entry('pm','room','rooms','直播间','name room_code is_active','room_code name','','新建直播间'),
-  entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code',
+  entry('pm','project','projects','项目档案','name project_code client_id department_id starts_on status_code health_code',
     'name client_id department_id room_ids leader_id host_ids starts_on ends_on opening_status assessment_note base_service_fee commission_rate commission_amount commission_note target_month target_gsv target_settlement target_roi',
     'ends_on opening_status assessment_note commission_rate commission_amount commission_note','创建项目'),
   entry('pm','project_room','project-rooms','项目直播间','id project_id room_id valid_from valid_to',''),
@@ -89,6 +89,7 @@ export const labels: Record<string,string> = {
   replacement_room_id:'新直播间',action:'办理操作',actor_id:'经办账号编号',created_at:'办理时间',from_state:'办理前状态',to_state:'办理后状态',snapshot:'当时的报销单',correction_reason:'办理说明',
   id:'记录编号',role_code:'成员角色', employee_id:'员工', name:'名称', code:'编码', parent_id:'上级部门', is_active:'启用状态', department_id:'部门',
   full_name:'姓名', employee_no:'工号', hired_on:'入职日期', position_id:'岗位', position_name:'岗位名称', employment_type_code:'用工类型',
+  health_code:'当前健康灯',
   short_name:'简称', client_code:'客户编号', room_code:'直播间编号', project_code:'项目编号', client_id:'客户', starts_on:'开始日期',
   room_ids:'项目直播间', leader_id:'负责人', host_ids:'项目主播（1–5 人）', target_month:'目标月份', target_gsv:'本月 GSV 目标（元）',
   expected:'确认样例金额（元）',
@@ -140,7 +141,10 @@ export const relations: Record<string,string> = {
   second_host_id:'/hr/employees',control_id:'/hr/employees',
   project_room_id:'/pm/project-rooms',receipt_id:'/finance/receipts',
 }
+export const healthColors: Record<string,string> = { GREEN:'绿灯 · 正常', YELLOW:'黄灯 · 数据异常', RED:'红灯 · 严重异常或亏损' }
 export function display(key: string, value: unknown) {
+  if (key==='health_code' && value===null) return '尚未标记'
+  if ((key==='health_code' || key==='proposed_health_code') && typeof value==='string' && healthColors[value]) return healthColors[value]
   if (value === null || value === undefined || value === '') return '—'
   // 保留授权服务给出的脱敏标记，按字段口径区分时刻和月首日期。
   if (value === '***') return value

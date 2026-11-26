@@ -1,5 +1,7 @@
 # 平台前端
 
+`ProjectHealth.vue` 嵌入项目概况，使用服务器返回的可办动作和字段展示提报、复核与分页历史。
+
 [MetricQueryPanel.vue](MetricQueryPanel.vue) 在「月度经营指标」按授权筛选历史项目和部门，把同页月报显示为 GMV 条形图。
 
 [ManualPerformanceResult.vue](ManualPerformanceResult.vue) 在调整登记中按月份及员工检索可办理的原绩效。

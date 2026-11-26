@@ -9,13 +9,15 @@ import LedgerField from './LedgerField.vue'
 import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
 import ProjectIncomePlan from './ProjectIncomePlan.vue'
+import ProjectHealth from './ProjectHealth.vue'
+import HealthLight from './HealthLight.vue'
 import { useRouter } from 'vue-router'
 import { session } from './session'
 
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
-const emit = defineEmits<{close:[]}>()
+const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean}
+type Detail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; health_link:boolean}
 const router = useRouter()
 const tab = ref<typeof props.initialTab | 'income'>(props.initialTab)
 const selectedEmployee = ref<number>()
@@ -37,6 +39,7 @@ const roleNames:Record<string,string> = {...roiPlanRoles, PROJECT_LEAD:'项目�
   DEPUTY_GENERAL_MANAGER:'副总经理', GENERAL_MANAGER:'总经理'}
 const headerLabels:Record<string,string> = {name:'项目名称',project_code:'项目编号',client_name:'客户',client_id:'客户编号',
   department_name:'部门',department_id:'部门编号',starts_on:'开始日期',ends_on:'结束日期',status_code:'项目状态',
+  health_code:'当前健康灯',
   assessment_note:'项目考核标准',base_service_fee:'建档服务费（元）',commission_rate:'约定佣金率',commission_amount:'约定佣金（元）',commission_note:'佣金约定',
   target_month:'建档目标月份',target_gsv:'GSV 目标（元）',target_settlement:'结款目标（元）',target_roi:'ROI 目标'}
 const headerKeys = computed(() => Object.keys(headerLabels).filter(key => detail.value && key in detail.value.project
@@ -93,6 +96,12 @@ async function refresh() {
   } catch (error) { if (readToken===token) failure.value=errorMessage(error) }
   finally { if (readToken===token) loading.value=false }
 }
+function updateHealth(project:Record<string,unknown>) {
+  if (!detail.value) return
+  if (detail.value.project.health_code!==project.health_code) emit('changed')
+  delete detail.value.project.health_code
+  Object.assign(detail.value.project, project)
+}
 function cancel() {
   ++formToken; mode.value=undefined; choices.value=[]; choosing.value=false; formError.value=''
 }
@@ -141,9 +150,10 @@ async function save() {
       <a-tab-pane key="overview" tab="项目概况">
       <h3>项目信息</h3>
       <dl class="project-info"><template v-for="key in headerKeys" :key="key">
-        <div v-if="key!=='name'"><dt>{{ headerLabels[key] }}</dt><dd>{{ display(key,detail.project[key]) }}</dd></div>
+        <div v-if="key!=='name'"><dt>{{ headerLabels[key] }}</dt><dd><HealthLight v-if="key==='health_code'" :value="detail.project[key]" /><template v-else>{{ display(key,detail.project[key]) }}</template></dd></div>
       </template><div v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></div></dl>
       <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code) && (code!=='pm.monthly_target' || detail.budget_link)" @click="navigate(code)">{{ text }}</a-button></template></div>
+      <ProjectHealth v-if="detail.health_link && tab==='overview'" :key="projectId" :project-id="projectId" @current="updateHealth" />
       </a-tab-pane>
       <a-tab-pane v-if="detail.income_plan_link" key="income" tab="收入约定">
         <ProjectIncomePlan v-if="tab==='income'" :project-id="projectId" />

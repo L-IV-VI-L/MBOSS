@@ -8,6 +8,13 @@ def command(label, required="", optional=""):
     return label, (tuple(required.split()), tuple(optional.split()))
 
 
+# 健康灯在项目详情单独办理；项目列表的通用编辑动作不能直接修改生效灯色。
+HEALTH_COMMANDS = {
+    "propose_health": command("提报健康灯", "expected_revision_no proposed_health_code health_reason"),
+    "approve_health": command("通过健康灯提报", "health_request_id"),
+    "reject_health": command("驳回健康灯提报", "health_request_id health_review_note"),
+}
+
 CATALOG = {
     "client": {
         "edit": command("编辑客户", "name", "short_name"),
@@ -50,6 +57,9 @@ CATALOG = {
 LABELS = {
     "invoice_tax_rate": "合同开票税率", "expected_collection_on": "业务月预计回款日",
     "plan_version": "收入约定基线版本",
+    "proposed_health_code": "提报灯色", "health_reason": "健康灯提报原因", "health_request_id": "健康灯提报编号",
+    "health_review_note": "健康灯驳回原因", "health_review_status": "健康灯复核状态",
+    "health_proposed_at": "提报时间", "health_reviewed_at": "复核时间", "health_applied_revision": "生效项目版本",
     "source_document":"原单及行号",
     "status_code":"状态", "is_active":"启用状态", "expected_revision_no":"当前项目版本",
     "base_revision_no":"当前排班版本", "pending_change_id":"待审申请编号", "review_note":"审核说明",
@@ -61,6 +71,7 @@ LABELS = {
 DISPLAY = {
     "client":("status_code",), "room":("is_active",), "member":("status_code",), "project_room":("status_code",),
     "reading":("revision_no",),
+    "project":("health_review_status","health_proposed_at","health_reviewed_at","health_applied_revision"),
     "month_metric":("source_summary","source_version","review_summary"),
     "month_result":("source_summary","source_version","review_summary","source_document"),
 }
@@ -73,6 +84,8 @@ def specs(key):
 def extend(resource):
     """为动作声明独立授权，包括写表单中只用于乐观并发检查的版本号。"""
     commands = CATALOG[resource.key]
+    if resource.key == "project":
+        commands = {**commands, **HEALTH_COMMANDS}
     writes = {field for _, (required, optional) in commands.values() for field in required + optional}
     fields = {f.key:f for f in resource.fields}
     if any(not fields[key].writable for key in writes & fields.keys()):

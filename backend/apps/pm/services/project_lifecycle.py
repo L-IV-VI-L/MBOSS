@@ -81,10 +81,12 @@ def _current_version(project, expected_revision_no):
 def _append_version(project, current, effective_at, reason, actor_id, changes):
     if effective_at <= current.effective_from_at:
         raise ValidationError("新版本的生效时刻须晚于当前版本开始时刻。")
-    if active_live_sessions(LiveSession.objects.filter(project_version=current, actual_start_at__gte=effective_at)).exists():
-        raise ValidationError("已有实播采用当前项目归属，请先核对变更生效时刻。")
-    if Shift.objects.filter(project_version=current, planned_start_at__gte=effective_at).exclude(status_code=Shift.Status.CANCELLED).exists():
-        raise ValidationError("已有排班采用当前项目归属，请先核对相关排班和变更时刻。")
+    # 健康灯不调整排班归属。其他变更仍须保护采用此前任一项目版本的未来业务。
+    if changes.keys() != {"health_code"}:
+        if active_live_sessions(LiveSession.objects.filter(project_version__project=project, actual_start_at__gte=effective_at)).exists():
+            raise ValidationError("已有实播采用当前项目归属，请先核对变更生效时刻。")
+        if Shift.objects.filter(project_version__project=project, planned_start_at__gte=effective_at).exclude(status_code=Shift.Status.CANCELLED).exists():
+            raise ValidationError("已有排班采用当前项目归属，请先核对相关排班和变更时刻。")
     # 历史归属及属性留在旧行，仅补齐其排他截止时刻。
     current.effective_to_at = effective_at
     current.updated_by_id = actor_id

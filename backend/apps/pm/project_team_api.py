@@ -145,6 +145,7 @@ class ProjectDetail(ResourceAPIView):
             budget_link = False
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
             "budget_link": budget_link, "income_plan_link": can_read_plan(project_fields),
+            "health_link": all(project_fields.get(key) == "PLAIN" for key in ("health_request_id", "health_review_status")),
             "paid_fields": writable(policy, PAID_RESOURCE, project, PAID_WRITE, PAID_REQUIRED),
             "member_fields": writable(policy, "pm.member", project, MEMBER_WRITE, ("employee_id", "role_code", "valid_from")),
             "plan_fields": writable(policy, RESOURCE, project, WRITE_FIELDS, REQUIRED)})
