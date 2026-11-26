@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[monthly_metric_totals.py](monthly_metric_totals.py) 按所选历史部门校验金额明文权，对全体筛选月报的 GMV、最终 GSV 分别汇总并复核来源。
+
 [workbench_cumulative.py](workbench_cumulative.py) 原子登记两张具备同一序列与起点的累计凭据及区间草稿，并为原单详情投影可见金额。
 
 [shift_operating.py](shift_operating.py) 核对实播与确认区间的完整覆盖，分别计算单班和全天的成交、投放、小时均及两位小数 ROI。

@@ -24,8 +24,9 @@ from .services.metrics import confirm_metric_capture, record_metric_capture
 from .close_api import urlpatterns as close_urls
 from .labor_api import urlpatterns as labor_urls
 from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
+from .services.monthly_metric_totals import filtered_metric_totals
 from .services.operating_rollups import stale_rollup_session_ids
-from .month_metric_filters import MetricPagination, filter_metrics, metric_filters
+from .month_metric_filters import MetricPagination, filter_metrics, metric_filters, metric_read_snapshot
 from .services.operations import monthly_refund_rate, record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
@@ -256,12 +257,15 @@ class MonthlyMetrics(PMList):
             return filter_metrics(rows, self.request.query_params, self.permitted_filters)
         return rows
 
+    @metric_read_snapshot()
     def get(self, request):
         self.permitted_filters = metric_filters(self.policy)
         if "period_month" in request.query_params and "period_month" in self.permitted_filters:
             self.ordering = ("period_month", "pk")
         response = super().get(request)
         response.data["filter_fields"] = self.permitted_filters
+        scoped = self.policy.scope(self.resource_code, "view").filter(self.queryset())
+        response.data["filter_totals"] = filtered_metric_totals(scoped, self.policy) if response.data["count"] else {}
         # 小计只采用本页已投影的明文。有脱敏、缺数或待复核的行时不返回可反推金额的小计。
         amounts = [item.get("total_gmv") for item in response.data["results"]]
         if amounts and all(value is not None and value != "***" for value in amounts):

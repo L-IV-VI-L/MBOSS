@@ -67,6 +67,7 @@ interface Page extends ApiPage<Row> {
   filter_fields?:string[]
   max_range_months?:number
   gmv_page_total?:string
+  filter_totals?:{ total_gmv?:string|null; final_gsv?:string|null }
 }
 type Choice = {value:number;label:string;department?:number;defaultGrade?:number|null}
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
@@ -89,6 +90,7 @@ const payrollFields = ref<string[]>([]), payrollFilter = ref<Record<string,strin
 const isPayroll = props.resource.menu === 'hr.payroll.menu.manage'
 const isMonthMetric = props.resource.menu === 'pm.month_metric.menu.manage'
 const metricFields = ref<string[]>([]), metricFilter = ref<Record<string,string>>({}), metricPageTotal = ref<string>()
+const metricTotals = ref<Page['filter_totals']>()
 function applyMetricFilter(values:Record<string,string>) {
   metricFilter.value = values
   void load(1)
@@ -435,6 +437,7 @@ async function load(target = page.value, background = false) {
     if (isMonthMetric) {
       metricFields.value = result.filter_fields ?? []
       metricPageTotal.value = result.gmv_page_total
+      metricTotals.value = result.filter_totals
     }
     if (isBudget) budgetMonthFilter.value = result.filter_fields?.includes('period_month') === true
     if (isProjectIncome) {
@@ -491,6 +494,7 @@ async function load(target = page.value, background = false) {
         budgetMonthFilter.value=false
         periodMonth.value=''
       }
+      if (isMonthMetric) metricTotals.value = undefined
       if (isMonthMetric && reason instanceof ApiError && [401,403].includes(reason.status)) {
         metricFields.value = []; metricFilter.value = {}; metricPageTotal.value = undefined; page.value = 1
       }
@@ -962,7 +966,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <a-button :disabled="!hasIncomeFilter" @click="searchIncome(true)">清除筛选</a-button>
     </form>
     <ShiftQueryPanel v-if="isShift" :fields="shiftFields" :applied="shiftFilter" @apply="applyShiftFilter" />
-    <MetricQueryPanel v-if="isMonthMetric" :fields="metricFields" :rows="rows" :loading="loading" :page-total="metricPageTotal" @apply="applyMetricFilter" />
+    <MetricQueryPanel v-if="isMonthMetric" :fields="metricFields" :rows="rows" :loading="loading" :page-total="metricPageTotal"
+      :totals="metricTotals" :report-count="total" @apply="applyMetricFilter" />
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>

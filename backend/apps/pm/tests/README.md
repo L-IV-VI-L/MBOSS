@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_metric_board.py](test_metric_board.py) 与 [metric_board_data.py](metric_board_data.py) 使用两部门 22 份月报，核对跨页汇总、版本、失效来源和多角色字段范围。
+
 [test_monthly_refund_query.py](test_monthly_refund_query.py) 用真实岗位账号查询项目月报，核对可见确认版本、零分母、失效来源和比例字段的授权。
 
 [test_violation_workbench.py](test_violation_workbench.py) 回查次数、人工等级、实际处理及来源授权；场控跨班范围另在经营权限用例回归。

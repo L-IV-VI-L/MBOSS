@@ -166,6 +166,9 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(seed_management_browser(admin, catalog))
             environment.update(seed_transfer_browser(admin, catalog))
             environment.update(seed_health_browser(admin, catalog))
+        if selectors[0] == "workspace.spec.ts":
+            from apps.pm.tests.metric_board_data import seed_metric_board
+            environment.update(seed_metric_board(admin, catalog))
         from apps.hr.tests.payroll_workbook_data import seed_workbooks
         environment.update(seed_workbooks())
         from apps.finance.tests.project_income_browser_data import seed_income_project

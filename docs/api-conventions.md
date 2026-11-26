@@ -68,6 +68,9 @@
 
 `GET /api/pm/monthly-metrics/` 可传 `project_name`、`department_name`、`period_month`、`end_month` 和标准分页参数。名称按月报快照匹配；月份用 `YYYY-MM`，区间含起止两月，只填起月查询该月。`filter_fields` 列出当前可用条件。`gmv_page_total` 仅在本页非空且各行 `total_gmv` 都是明文金额时返回，保留六位小数。草稿、过期版本和待复核来源沿用原月报规则。
 
+`filter_totals` 按相同条件汇总全部可见月报。`total_gmv` 与 `final_gsv` 独立返回六位小数的元金额。该项在全体结果可明读但有来源缺失或未核对时返回 `null`，有不可读金额时省略该键。无匹配行时返回空对象。翻页保留原筛选条件。
+同一次查询的行数、明细和汇总采用同一批确认版本。读数期间有新版获确认时，下次查询可见新版。
+
 ## 财务回填工资个税
 
 `POST /api/hr/payroll-runs/{工资记录ID}/register_tax/` 要求本行的 `register_tax` 权限及 `tax_amount`、`source_record_key` 写权限。财务反馈绑定本次已确认应发指纹，相同来源与内容可重送。`GET /api/hr/payroll-runs/` 按独立字段授权返回 `tax_amount`、`tax_input_id`。税额获准明文时，尚未收到反馈返回 `null`，已反馈零税额返回 `"0.00"`；确认实发后两字段取实际采用的同一回执。

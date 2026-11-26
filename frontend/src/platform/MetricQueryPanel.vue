@@ -4,7 +4,8 @@ import { computed, ref, watch } from 'vue'
 import ProjectGmvChart from '../business/ProjectGmvChart.vue'
 import type { GmvValue } from '../business/project-gmv'
 
-const props = defineProps<{ fields: string[]; rows: Record<string,unknown>[]; loading: boolean; pageTotal?:string }>()
+const props = defineProps<{ fields: string[]; rows: Record<string,unknown>[]; loading: boolean; pageTotal?:string;
+  totals?:{total_gmv?:string|null; final_gsv?:string|null}; reportCount:number }>()
 const emit = defineEmits<{ apply: [values: Record<string,string>] }>()
 const draft = ref<Record<string,string>>({})
 const applied = ref<Record<string,string>>({})
@@ -53,6 +54,15 @@ const chartRows = computed(() => props.rows.filter(row => Object.hasOwn(row,'tot
     <a-button :disabled="!Object.keys(applied).length && !Object.values(draft).some(Boolean)" @click="search(true)">清除筛选</a-button>
   </form>
   <p v-if="error" role="alert">{{ error }}</p>
+  <section v-if="!loading && totals && Object.keys(totals).length" class="metric-summary" aria-label="经营指标汇总">
+    <header><h3>经营指标汇总</h3><span>当前条件共 {{ reportCount }} 份已确认月报</span></header>
+    <dl>
+      <div v-if="'total_gmv' in totals"><dt>总 GMV（元）</dt><dd>{{ totals.total_gmv ?? '待核对' }}</dd>
+        <small v-if="totals.total_gmv === null">部分月报缺少成交金额或实播来源待复核</small></div>
+      <div v-if="'final_gsv' in totals"><dt>总 GSV（元）</dt><dd>{{ totals.final_gsv ?? '待核对' }}</dd>
+        <small v-if="totals.final_gsv === null">部分月报缺少最终 GSV 或确认依据</small></div>
+    </dl>
+  </section>
   <div v-if="!loading && chartRows.length" class="metric-chart">
     <a-button :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起 GMV 图表' : '查看 GMV 图表' }}</a-button>
     <span v-if="pageTotal !== undefined" class="gmv-subtotal">本页 GMV 小计 {{ pageTotal }} 元</span>
@@ -64,6 +74,13 @@ const chartRows = computed(() => props.rows.filter(row => Object.hasOwn(row,'tot
 .metric-filters { display:flex; flex-wrap:wrap; align-items:end; gap:10px 16px; padding:0 16px 12px; }
 .metric-filters label { display:grid; gap:4px; font-size:13px; min-width:0; }
 .metric-filters input { width:10rem; max-width:100%; min-height:36px; border:1px solid var(--line); border-radius:6px; padding:4px 8px; background:var(--surface); color:inherit; font:inherit; }
+.metric-summary { margin:0 16px 12px; padding:12px 16px; border:1px solid var(--line); border-radius:8px; }
+.metric-summary header { display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; }
+.metric-summary h3 { font-size:15px; margin:0; }
+.metric-summary span,.metric-summary dt,.metric-summary small { color:var(--muted); }
+.metric-summary dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:12px 24px; margin:12px 0 0; }
+.metric-summary dd { margin:4px 0 0; font-size:20px; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.metric-summary small { display:block; margin-top:4px; }
 .metric-chart { padding:0 16px 12px; }
 @media(max-width:640px) { .metric-filters label { flex:1 1 9rem; } .metric-filters input { width:100%; } }
 .gmv-subtotal { display:inline-block; margin-inline:12px; font-variant-numeric:tabular-nums; }
