@@ -18,7 +18,15 @@ export const budgetLabels:Record<string,string> = {
   submitted_on:'登记日期', revision_no:'预算版本', supersedes_id:'上一版编号', is_effective:'当月采用',
   budget_rule:'分解方式', change_reason:'更正原因', business_date:'有效自然日',
 }
+export const adjustmentLabels:Record<string,string> = {
+  id:'调整单号',business_month:'绩效归属月',result_id:'原绩效编号',result_kind:'绩效类别',result_version:'原绩效版本',
+  original_amount:'原绩效金额（元）',amount:'增减金额（元）',reason:'调整原因',period_month:'发放月',
+  submitted_by:'登记人',approved_by:'确认人',original_payroll_id:'原工资单号',
+}
 export const businessResources: Resource[] = [
+  entry('hr','performance_adjustment','performance-adjustments','手工绩效调整',
+    'id employee_name business_month result_id original_amount amount reason period_month status_code submitted_by approved_by original_payroll_id',
+    'result_id amount reason','','登记绩效调整'),
   {...entry('pm','monthly_target','monthly-targets','项目月预算',
     'project_name project_id period_month revision_no status_code is_effective target_gsv target_settlement target_roi',
     'project_id period_month target_gsv target_settlement target_roi','','填报月预算'), supportsPeriodFilter:true},

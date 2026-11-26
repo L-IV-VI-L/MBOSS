@@ -1,5 +1,7 @@
 # 平台前端
 
+[ManualPerformanceResult.vue](ManualPerformanceResult.vue) 在调整登记中按月份及员工检索可办理的原绩效。
+
 岗位管理分部门显示获准读取的默认岗级。花名册选择岗位后带出默认值，人工覆盖才提交个人岗级，未改时由任职服务在提交时确定。[RosterGradeHistory.vue](RosterGradeHistory.vue) 在员工详情按需读取本次任用的历史岗级。
 
 [ProjectIncomePlan.vue](ProjectIncomePlan.vue) 在项目详情按业务日期核对、登记合同税率和该月预计回款日。

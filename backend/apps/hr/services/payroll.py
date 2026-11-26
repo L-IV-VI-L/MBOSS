@@ -313,6 +313,9 @@ def record_payroll_adjustment(*, employment_id, period_month, category_code, amo
     if source is None and not (special_event_id or violation_party_id):
         raise ValidationError("请填写手工来源，或选择已确认的专项或违规责任。")
     source_fields = _source(source) if source is not None else None
+    from apps.hr.services.manual_adjustments import SOURCE as MANUAL_PERFORMANCE_SOURCE
+    if source_fields and source_fields["source_system_code"] == MANUAL_PERFORMANCE_SOURCE:
+        raise ValidationError("手工绩效调整须从已确认绩效原单登记。")
     if source_fields and source_fields["source_system_code"] == ATTENDANCE_DELTA_SOURCE:
         raise ValidationError("结构化出勤补差须从原工资出勤行生成。")
     if source_fields and source_fields["source_system_code"] in (PERFORMANCE_DELTA_SOURCE, ROLE_GROUP_DELTA_SOURCE):
@@ -388,6 +391,9 @@ def confirm_payroll_adjustment(adjustment_id, *, actor_id=None):
     _lock_payroll_source_projects(adjustment_ids=[row.pk])
     Employee.objects.select_for_update().get(pk=row.employment.employee_id)
     row.refresh_from_db()
+    if row.manual_result_id:
+        from apps.hr.services.manual_adjustments import approve_locked
+        return approve_locked(row, actor_id)
     if row.status_code == CONFIRMED:
         return row
     if row.status_code != RecordStatus.DRAFT or hasattr(row, "successor"):
@@ -662,6 +668,10 @@ def _selected_payroll_lines(job, batch, performance_ids, adjustment_ids, merge_b
             raise ValidationError("出勤差额须采用独立补差批次。")
         _validate_adjustment_sources(item, lock_special_source=lock_special_source)
         provenance = {"adjustment_revision": item.revision_no}
+        if item.manual_result_id:
+            provenance.update(manual_performance_item_id=item.manual_result_id,
+                              performance_business_month=item.manual_result.period_month.isoformat(),
+                              manual_adjustment_id=item.pk)
         if original := item.original_payroll_record:
             provenance.update(original_payroll_record_id=original.pk, original_gross_fingerprint=original.gross_fingerprint,
                               original_period_month=original.batch.period_month.isoformat())
@@ -762,6 +772,10 @@ def prepare_payroll(*, batch_id, employment_id, attendance_id=None, performance_
     groups = normalize_role_groups(performance_role_groups)
     _lock_payroll_source_projects(performance_ids, adjustment_ids, role_groups=groups, attendance_id=attendance_id)
     Employee.objects.select_for_update().get(pk=job.employee_id)
+    if batch.batch_kind_code == PayrollBatch.Kind.REGULAR:
+        from apps.hr.services.manual_adjustments import due_adjustments
+        outstanding = due_adjustments(job, batch).difference(adjustment_ids)
+        adjustment_ids = (*adjustment_ids, *sorted(outstanding))
     allocations = _allocation_facts(segment_allocations)
     if allocations and attendance_splits:
         raise ValidationError("请选择一套明确的分段出勤和金额依据。")
@@ -794,6 +808,8 @@ def prepare_payroll(*, batch_id, employment_id, attendance_id=None, performance_
         if groups:
             verify_role_group_preview(job, batch, grouped_snapshot, performance_role_group_preview_token)
         lines.extend(grouped_lines)
+        from apps.hr.services.manual_adjustments import require_originals_in_trial
+        require_originals_in_trial(batch, lines)
         attendance = None
         if batch.batch_kind_code == PayrollBatch.Kind.SUPPLEMENT:
             assignment_id, department_id, department_name = _supplement_assignment(
@@ -856,6 +872,10 @@ def _validate_payroll_gross_sources(batch, row, payload, groups, *, lock_special
                    for line in row.lines.filter(line_code="ATTENDANCE")]
         if current != adopted:
             raise WageCalculationError("wage_segments_changed")
+    if batch.batch_kind_code == PayrollBatch.Kind.REGULAR:
+        from apps.hr.services.manual_adjustments import due_adjustments
+        if due_adjustments(row.employment, batch).difference(payload["request"][2]):
+            raise ValidationError("已有新确认的手工绩效调整，请更正本月试算后再确认应发。")
     _selected_payroll_lines(
         row.employment, batch, *payload["request"][1:3], payload["performance_merge_basis"],
         lock_special_source=lock_special_source,

@@ -6,7 +6,8 @@ import { message } from 'ant-design-vue'
 import { allPages, ApiError, createProject, errorMessage, request } from '../api'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
-import { budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
+import { adjustmentLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, type Resource } from '../businessResources'
+import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterAccountBinding from '../RosterAccountBinding.vue'
@@ -100,6 +101,7 @@ const isProjectIncome = props.resource.menu === 'finance.project_income.menu.lis
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
+const isManualAdjustment = props.resource.menu === 'hr.performance_adjustment.menu.manage'
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
 const isBudget = props.resource.menu === 'pm.monthly_target.menu.manage'
@@ -211,6 +213,8 @@ watch(() => form.value.position_id, (positionId) => {
     (position.defaultGrade === null ? transferGrade : undefined)
 })
 function fieldChoices(field:string) {
+  // 候选加载时保留同一个下拉控件，避免录入过程中将数字框替换掉。
+  if (choiceBusy.value && relations[field]) return []
   const items = choices.value[relations[field]]
   if (isEmployee && field === 'position_id') return items?.filter(item => item.department == null || item.department === form.value.department_id)
   if (isEmployee && field === 'manager_employee_id') return items?.filter(item => item.value !== current.value?.employee_id)
@@ -228,6 +232,7 @@ const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目�
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isBudget ? budgetLabels[key] : undefined)
+  ?? (isManualAdjustment ? adjustmentLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
 const projectIncomeLabels:Record<string,string> = {
@@ -648,7 +653,8 @@ async function submit() {
       const id = await createProject(data,key)
       if (id !== undefined) openProject(id,'overview')
     } else {
-      await request(url, 'POST', data, props.resource.system === 'pm' ? key : undefined)
+      const useRequestKey = props.resource.system === 'pm' || (isManualAdjustment && action.value === 'create')
+      await request(url, 'POST', data, useRequestKey ? key : undefined)
     }
     if (isBudget && action.value==='create' && periodMonth.value) periodMonth.value=String(data.period_month).slice(0,7)
     close(); message.success('已保存')
@@ -907,6 +913,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       如果结算原单已更正，请作废这张草稿后从新结算版本登记。
     </p>
     <p v-if="activeSpec?.confirm">{{ activeSpec.confirm }}</p>
+    <p v-if="isManualAdjustment && action==='confirm' && current">{{current.employee_name}} · {{current.business_month}} · 原绩效 {{current.original_amount}} 元 · 本次增减 {{current.amount}} 元<br />{{current.reason}}</p>
+    <p v-if="isManualAdjustment && action==='create'">增加填正数，扣减填负数。保存后由另一名审批人确认。</p>
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
     <a-form layout="vertical" @submit.prevent="submit">
@@ -922,6 +930,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <ShiftHostField v-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
           :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
+        <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'" v-model="form.result_id" :disabled="saving" />
         <AttendanceAssignment v-else-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
           :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"

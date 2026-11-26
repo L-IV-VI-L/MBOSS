@@ -32,7 +32,9 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await modal.getByRole('button',{name:'提交'}).click()
   await expect(modal).toBeHidden()
   async function select(id:string, text:string) {
-    await modal.locator('#'+id).click()
+    const selectInput = modal.locator('#'+id+'[role="combobox"]')
+    await expect(selectInput).toBeEnabled({timeout:30000})
+    await selectInput.click()
     const dropdown=page.locator('.ant-select-dropdown:visible').filter({has:page.locator('[id="'+id+'_list"]')})
     await dropdown.locator('.ant-select-item-option').filter({hasText:text}).first().click()
     if (id==='business-room_ids' || id==='business-host_ids') await modal.locator('#'+id).press('Escape')

@@ -100,6 +100,12 @@ class PayrollAdjustment(EncryptedPayrollAmounts, AttendanceSourceFields, Reviewa
         CORRECTION = "CORRECTION", "历史补差"
 
     adjustment_key = models.CharField(max_length=128)
+    manual_result = models.ForeignKey(
+        "hr.PerformanceItem", on_delete=models.PROTECT, null=True, blank=True, related_name="manual_adjustments",
+    )
+    manual_department = models.ForeignKey(
+        "org.Department", on_delete=models.PROTECT, null=True, blank=True, related_name="+",
+    )
     employment = models.ForeignKey("hr.Employment", on_delete=models.PROTECT, related_name="payroll_adjustments")
     period_month = models.DateField()
     adjustment_category_code = models.CharField(max_length=32, choices=Category)
@@ -132,6 +138,13 @@ class PayrollAdjustment(EncryptedPayrollAmounts, AttendanceSourceFields, Reviewa
                 name="hr_pay_adjustment_delta_shape",
             ),
             models.UniqueConstraint(fields=["original_performance_line", "revised_performance_item"], name="hr_pay_adjustment_delta_origin"),
+            models.CheckConstraint(
+                condition=Q(manual_result__isnull=True) | (
+                    Q(source_system_code="HR_MANUAL_PERFORMANCE", created_by__isnull=False)
+                    & (~Q(status_code="CONFIRMED") | (Q(confirmed_by__isnull=False) & ~Q(confirmed_by=F("created_by"))))
+                ),
+                name="hr_manual_adjustment_review",
+            ),
             confirmation_time_constraint("hr_pay_adjustment_confirmed"),
         ]
 

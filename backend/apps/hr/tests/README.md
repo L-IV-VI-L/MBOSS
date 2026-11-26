@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[test_manual_performance_adjustment.py](test_manual_performance_adjustment.py) 验证权限分工、原单不变、跨月及跨年补扣、重送与试算后新增调整。
+
 [test_project_achievements.py](test_project_achievements.py) 验证同品牌排名、字段权限与两类出勤。[achievement_report_data.py](achievement_report_data.py) 为真实工作台准备两个并列第一和一个第三名。
 
 [test_roster_project_links.py](test_roster_project_links.py) 核对花名册多项目关联的边界和事务。[roster_project_browser_data.py](roster_project_browser_data.py) 准备仅有人力菜单的隔离联验账号。
