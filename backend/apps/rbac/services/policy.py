@@ -140,7 +140,8 @@ class ScopedAccess:
         else:
             try:
                 conditions = [adapter.department_filter(area.departments)] if area.departments else []
-                conditions.extend(adapter.owner_filter(owner) for owner in area.owners)
+                owner_filter = adapter.self_view_filter or adapter.owner_filter
+                conditions.extend(owner_filter(owner) for owner in area.owners)
             except Exception as error:
                 raise PolicyDenied("context") from error
             for part in conditions:
@@ -200,7 +201,7 @@ class PolicyContext:
         ).select_related("role", "permission").prefetch_related("departments", "fields__permission")
         qualified = []
         for grant in grants:
-            if grant.scope not in spec.scopes or (action_spec.is_sensitive and not grant.role.is_protected):
+            if grant.scope not in spec.scopes_for(action) or (action_spec.is_sensitive and not grant.role.is_protected):
                 continue
             if grant.scope == Grant.Scope.ALL:
                 area = Area(all_records=True)
@@ -260,6 +261,16 @@ class PolicyContext:
     def _eligible(self, resolved, record):
         """先筛选覆盖本记录的 Grant，空集合直接拒绝，字段不得从其他范围补权。"""
         ownership = self._context(resolved.spec, record)
+        adapter = resolved.spec.adapter
+        if adapter.self_view_filter is not None and any(area.owners for _, area in resolved.grants):
+            # 仅实际持久化记录可提供关联本人读权。客户端、目标归属及部门摘要均不能提供一条排班。
+            is_owner = False
+            if isinstance(record, adapter.query_model) and record.pk:
+                condition = adapter.self_view_filter(resolved.user.pk)
+                if not isinstance(condition, Q) or not condition.children:
+                    raise PolicyDenied("context")
+                is_owner = adapter.query_model.objects.filter(condition, pk=record.pk).exists()
+            ownership = Ownership(department_id=ownership.department_id, owner_user_id=resolved.user.pk if is_owner else None)
         grants = tuple(grant for grant, area in resolved.grants if area.covers(ownership))
         if not grants:
             raise PolicyDenied()

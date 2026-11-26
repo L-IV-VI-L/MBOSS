@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 经营数据本人范围
+
+`GET /api/pm/shifts/` 的本人范围取班次里的主播、场控。`live-sessions/`、`live-intervals/` 仅通过原单的来源排班确定场控，`participants/`、`attributions/` 以实际主播的员工账号判定本人。四类实播台账支持 `GET /api/pm/{台账路径}/{id}/` 查详情。列表先按范围分页，详情和每个字段按当前权限回查。
+
+权限目录 `GET /api/rbac/permissions/` 为每个动作提供 `allowed_scopes`。上述五类经营资源的 `SELF` 仅适用于查看，其他动作由服务端独立核对。部署顺序见迁移 `rbac.0005`。
+
 ## 项目管理关系
 
 `GET /api/pm/projects/{id}/management/` 按 `effective_on`（默认北京时间当天）、`page`、`page_size` 返回当日项目经理、项目负责人及该经理可见的分管项目。负责人字段随 `pm.project.leader_id` 读权返回，姓名另受花名册授权。旧日期只读。

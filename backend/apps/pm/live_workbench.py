@@ -2,6 +2,10 @@
 
 from django.core.exceptions import ValidationError
 from django.urls import path
+from rest_framework.response import Response
+
+from apps.infra.api.pagination import validate_query
+from apps.rbac.api.base import ResourceAPIView
 
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
@@ -21,6 +25,11 @@ class LiveLedger(BusinessListView):
         values = {key: getattr(row, key) for key in ("id", "status_code", "revision_no", "supersedes_id", "correction_reason")}
         values.update(self.values(row))
         data = self.policy.project(self.resource_code, "view", row, values)
+        # 跨排班或归属变更的更正只在上一版本仍可见时提供其编号。
+        if type(data.get("supersedes_id")) is int:
+            visible = self.policy.scope(self.resource_code, "view").filter(self.queryset())
+            if not visible.filter(pk=data["supersedes_id"]).exists():
+                data.pop("supersedes_id")
         # 动作可见性不能泄露被裁剪的记录状态。
         if data.get("status_code") in ("DRAFT", "CONFIRMED"):
             data.update(command_projection(
@@ -47,7 +56,7 @@ class Sessions(LiveLedger):
     confirm = staticmethod(confirm_live_session)
 
     def queryset(self):
-        return LiveSession.objects.select_related("project_room__project")
+        return LiveSession.objects.select_related("project_room__project","project_version")
 
     def create(self, context, data):
         room = room_link(context, data["project_room_id"])
@@ -74,7 +83,7 @@ class Participants(LiveLedger):
     confirm = staticmethod(confirm_live_participant)
 
     def queryset(self):
-        return LiveParticipant.objects.select_related("session__project_room__project")
+        return LiveParticipant.objects.select_related("session__project_room__project","session__project_version")
 
     def values(self, row):
         return {**super().values(row), "employee_id": row.employee_id, "role_code": row.role_code}
@@ -108,7 +117,7 @@ class Intervals(LiveLedger):
     confirm = staticmethod(confirm_session_metric)
 
     def queryset(self):
-        return SessionMetric.objects.select_related("session__project_room__project", "end_capture")
+        return SessionMetric.objects.select_related("session__project_room__project", "session__project_version", "end_capture")
 
     def can_revise(self, row):
         # 只为本工作台生成的区间显示此处的简式更正，累计与导入保留原录入口径。
@@ -143,7 +152,8 @@ class Attributions(LiveLedger):
     confirm = staticmethod(confirm_performance_attribution)
 
     def queryset(self):
-        return PerformanceAttribution.objects.select_related("live_participant__session__project_room__project", "session_metric")
+        return PerformanceAttribution.objects.select_related("live_participant__session__project_room__project",
+                "live_participant__session__project_version", "session_metric")
 
     def values(self, row):
         return {"participant_id": row.live_participant_id, "session_metric_id": row.session_metric_id,
@@ -175,6 +185,22 @@ class Attributions(LiveLedger):
                                     context.current_user().pk, prior=row)
 
 
+class LiveDetail(ResourceAPIView):
+    """详情重新检查当前会话、记录和字段，以与列表相同的范围读取原单。"""
+    action_map = {"get":"view"}
+    ledger_class = None
+
+    def get(self, request, pk):
+        validate_query(request)
+        ledger=self.ledger_class()
+        ledger.policy=self.policy
+        row=related(self.policy,self.resource_code,ledger.queryset(),pk=pk)
+        data=ledger.present(row)
+        data.pop("actions",None)
+        data.pop("action_fields",None)
+        return Response(data)
+
+
 class LiveCommand(RowCommand):
     ledger_class = None
 
@@ -196,6 +222,7 @@ urlpatterns = []
 for slug, view in (("live-sessions", Sessions), ("participants", Participants), ("live-intervals", Intervals),
                    ("attributions", Attributions)):
     urlpatterns.append(path(f"{slug}/", view.as_view()))
+    urlpatterns.append(path(f"{slug}/<int:pk>/", LiveDetail.as_view(ledger_class=view,resource_code=view.resource_code)))
     for action in view.commands:
         urlpatterns.append(path(f"{slug}/<int:pk>/{action}/", LiveCommand.as_view(
             ledger_class=view, resource_code=view.resource_code, action_map={"post": action}, specs=view.commands,

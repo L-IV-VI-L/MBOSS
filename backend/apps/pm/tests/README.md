@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_operating_scope.py](test_operating_scope.py) 对照两位场控的三个班次、主播个人归因及上下级部门，检查列表、详情、换班、解绑和字段隔离。
+
 [test_management_team.py](test_management_team.py) 验证同一经理分管两个项目、负责人和经理分别换任、历史及权限。浏览器使用同一组 [项目人员样例](management_team_data.py)。
 
 `test_department_transfers.py` 验证提报与复核权限、追溯日期、未来日期及原单归属，`department_transfer_data.py` 为三个普通岗位生成隔离测试数据。

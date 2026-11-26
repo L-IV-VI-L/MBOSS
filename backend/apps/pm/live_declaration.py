@@ -5,6 +5,7 @@ from dataclasses import replace
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec
 from .models import LiveParticipant, LiveSession, PerformanceAttribution, SessionMetric
+from .operating_scope import live_view
 
 
 SESSION = ("project_room_id", "business_date", "actual_start_at", "actual_end_at", "planned_shift_id")
@@ -31,8 +32,8 @@ def live_resource(key, title, model, slug, path, inputs, extra=(), *, revise=Fal
     resource = form_resource(key, title, model, "/pm/" + slug, {k: LABELS[k] for k in outputs},
                              department_path=path, writable=inputs, extra_actions=actions,
                              masked=("gmv", "ad_spend", "personal_gsv", "personal_ad_spend"))
-    return replace(resource, fields=tuple(replace(f, writable=True) if f.key == "correction_reason" else f
-                                          for f in resource.fields))
+    return live_view(replace(resource, fields=tuple(replace(f, writable=True) if f.key == "correction_reason" else f
+                                          for f in resource.fields)))
 
 
 ROOM_DEPT = "project_room.project.department_id"

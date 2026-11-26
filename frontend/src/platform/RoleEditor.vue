@@ -27,6 +27,11 @@ function handleMenuKey(event: KeyboardEvent) {
   }
 }
 
+function scopeOptions(action:string) {
+  const permission=permissions.value.find(p=>p.code===action)
+  if (!permission) return []
+  return permission.allowed_scopes ? scopes.filter(scope=>permission.allowed_scopes!.includes(scope.value)) : scopes
+}
 function fieldOptions(grant: GrantRule) {
   const resource = permissions.value.find(p => p.code === grant.action)?.resource
   return permissions.value.filter(p => p.kind === 'FIELD' && p.resource === resource)
@@ -34,7 +39,7 @@ function fieldOptions(grant: GrantRule) {
 /** 新动作清空旧字段，避免在界面上把跨资源字段带入新的授权项。 */
 function resetFields(grant: GrantRule) {
   grant.fields = fieldOptions(grant).map(p => ({ code: p.code, read_state: 'HIDDEN', can_write: false }))
-  grant.departments = []; grant.scope = 'ALL'
+  grant.departments = []; grant.scope = scopeOptions(grant.action)[0]?.value ?? ''
 }
 function fieldName(code: string) { return permissions.value.find(p => p.code === code)?.name || code }
 async function refreshLinks() {
@@ -96,7 +101,7 @@ onMounted(load)
             <div class="section-heading"><h3>授权 {{ index + 1 }}</h3><a-button type="text" danger :disabled="saving" @click="grants.splice(index, 1)">移除此项</a-button></div>
             <a-form layout="vertical">
               <a-form-item :label="`授权动作 ${index + 1}`" :html-for="`grant-action-${index}`"><a-select :id="`grant-action-${index}`" v-model:value="grant.action" show-search option-filter-prop="label" :options="permissions.filter(p => p.kind === 'ACTION').map(p => ({ value: p.code, label: `${p.name} · ${p.resource}` }))" @change="resetFields(grant)" /></a-form-item>
-              <a-form-item :label="`数据范围 ${index + 1}`" :html-for="`grant-scope-${index}`"><a-select :id="`grant-scope-${index}`" v-model:value="grant.scope" :options="scopes" @change="grant.departments = []" /></a-form-item>
+              <a-form-item :label="`数据范围 ${index + 1}`" :html-for="`grant-scope-${index}`"><a-select :id="`grant-scope-${index}`" v-model:value="grant.scope" :options="scopeOptions(grant.action)" @change="grant.departments = []" /></a-form-item>
               <a-form-item v-if="grant.scope === 'CUSTOM'" :label="`指定部门 ${index + 1}`" :html-for="`grant-departments-${index}`"><a-select :id="`grant-departments-${index}`" v-model:value="grant.departments" mode="multiple" :options="departments.filter(d => d.is_active).map(d => ({ value: d.id, label: d.name }))" /></a-form-item>
             </a-form>
             <div v-if="grant.fields.length" class="field-table"><div class="field-row field-header"><span>字段</span><span>读取方式</span><span>允许写入</span></div><div v-for="field in grant.fields" :key="field.code" class="field-row"><span>{{ fieldName(field.code) }}</span><div><label :for="`read-${index}-${field.code}`" class="sr-only">{{ fieldName(field.code) }}读取方式 {{ index + 1 }}</label><a-select :id="`read-${index}-${field.code}`" v-model:value="field.read_state" :options="readStates" style="width: 100%" /></div><a-checkbox v-model:checked="field.can_write"><span class="sr-only">{{ fieldName(field.code) }}允许写入 {{ index + 1 }}</span></a-checkbox></div></div>

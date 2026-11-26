@@ -291,7 +291,9 @@ const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>(
     || (isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k))
     || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
+const liveLedgers = ['pm.live_session','pm.participant','pm.live_interval','pm.attribution']
 const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
+  || liveLedgers.some(code=>props.resource.menu===code+'.menu.manage')
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
 const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.value,{
   key:'operation',title:'操作',dataIndex:'operation',className:'ledger-operation',

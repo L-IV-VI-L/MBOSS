@@ -1,5 +1,7 @@
 # 角色与授权服务
 
+资源可声明关系型本人读权 `self_view_filter`。列表及单条均采用这一关系查询，部门范围与本人范围的字段分别匹配相应授权。
+
 提供声明发布、当前统一范围/字段、受限委派和受控批量执行。账号身份由 core 提供，平台授权独立于 HR。[独立私有文件](../../../../docs/plans/private-files-implementation.md)已接入统一策略。业务导出与后台任务按契约逐项接入。
 
 已实现接口及边界以[统一权限契约 v1](../../../../docs/authorization-contract.md)及[实施记录](../../../../docs/plans/authorization-implementation.md)为准，不在业务模块复制算法或按中文角色名放行。

@@ -56,6 +56,8 @@ class OwnershipAdapter:
     # ORM 范围只能过滤显式绑定的模型；非 ORM 资源可只使用对象上下文检查。
     query_model: type[Model] | None = None
     update_context: Callable[[object, Mapping[str, object]], Ownership] | None = None
+    # 多人排班等业务关系仅用于 view 的本人范围，列表和单条都使用同一条件。
+    self_view_filter: Callable[[int], Q] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,10 +112,16 @@ class ResourceSpec:
     fields: tuple[FieldSpec, ...]
     menus: tuple[MenuSpec, ...] = ()
 
+    def scopes_for(self, action):
+        if self.adapter.self_view_filter is not None and action != "view":
+            return self.scopes - {"SELF"}
+        return self.scopes
+
     def definition(self):
         """生成可持久化的语义摘要，不保存函数、SQL 或可执行表达式。"""
         return {
             "contract_version": 1,
+            **({"self_scope_view_only": True} if self.adapter.self_view_filter is not None else {}),
             "ownership_key": self.ownership_key,
             "scopes": sorted(self.scopes),
             "actions": {
@@ -196,7 +204,12 @@ def _validate_resource(resource):
         raise CatalogError("修改目标归属适配器必须为代码回调。")
     if resource.scopes & {"DEPT", "DEPT_AND_CHILD", "CUSTOM"} and not callable(adapter.department_filter):
         raise CatalogError("部门范围缺少查询适配器。")
-    if "SELF" in resource.scopes and not callable(adapter.owner_filter):
+    if adapter.self_view_filter is not None and (
+        not callable(adapter.self_view_filter) or adapter.query_model is None or adapter.owner_filter is not None
+        or "SELF" not in resource.scopes
+    ):
+        raise CatalogError("关系型本人查询须独立声明 ORM 只读过滤器。")
+    if "SELF" in resource.scopes and not callable(adapter.owner_filter or adapter.self_view_filter):
         raise CatalogError("SELF 范围缺少账号所有者查询适配器。")
     _items(resource.actions, ActionSpec, "动作")
     _items(resource.fields, FieldSpec, "字段")

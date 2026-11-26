@@ -134,7 +134,7 @@ def replace_authorizations(*, actor, catalog, role_id, grants, menus=()):
         for rule in grants:
             permission, spec, action = _published_permission(rule.action, "ACTION", catalog)
             identity = (permission.pk, rule.scope)
-            if identity in identities or rule.scope not in spec.scopes:
+            if identity in identities or rule.scope not in spec.scopes_for(action.key):
                 raise PolicyDenied("context")
             identities.add(identity)
             if not isinstance(rule.departments, tuple) or len(set(rule.departments)) != len(rule.departments):

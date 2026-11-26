@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope)\.spec\.ts'])
 
     def test_platform_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
@@ -45,6 +45,11 @@ class FrontendBrowserTests(LiveServerTestCase):
             self.skipTest('可见预览由业务联验入口启动。')
         # 多岗位交接使用独立的数据库、会话和项目，继续经过正式登录接口。
         self.run_workflows(['project-health.spec.ts','department-transfer.spec.ts','project-hierarchy.spec.ts'])
+
+    def test_operating_scope(self):
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览由业务联验入口启动。')
+        self.run_workflows(['operating-scope.spec.ts'])
 
     def run_workflows(self, selectors):
         self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
@@ -138,6 +143,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if selectors[0]=='operating-scope.spec.ts':
+            from apps.pm.tests.operating_scope_data import seed_operating_scope
+            environment.update(seed_operating_scope(roi_seed,admin,catalog))
         from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
         environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=selectors[0] == '--grep-invert'))
         if selectors[0] == '--grep-invert':

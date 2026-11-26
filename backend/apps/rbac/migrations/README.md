@@ -1,5 +1,7 @@
 # 角色与授权迁移
 
+[0005_pm_operating_self_scope.py](0005_pm_operating_self_scope.py) 更新已发布的五份经营资源声明。已有本人授权或已批准转部门时阻止直接回退。迁移不自动分配角色。
+
 `0004_project_transfer_historical_ownership.py` 在业务表就绪后迁移结算及排班资源的归属标识。既有角色和字段授权保持原记录。回退条件见统一权限契约。
 
 保存 Django 模型的数据库结构版本及依赖顺序。

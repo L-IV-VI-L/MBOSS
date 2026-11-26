@@ -152,7 +152,7 @@ class Shifts(PMList):
     read_fields["base_revision_no"] = "current_revision_no"
 
     def queryset(self):
-        return annotated(Shift.objects.select_related("project_room__project"), "shift")
+        return annotated(Shift.objects.select_related("project_room__project", "project_version"), "shift")
 
     def create(self, context, data):
         link = room_link(context, data["project_room_id"])

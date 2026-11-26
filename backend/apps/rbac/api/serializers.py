@@ -94,9 +94,19 @@ class ModuleOutput(serializers.ModelSerializer):
 
 
 class PermissionOutput(serializers.ModelSerializer):
-    """目录不返回 Resource.definition 中的内部适配器信息。"""
+    """目录只显示动作可选的范围，不暴露适配器及其查询条件。"""
     resource = serializers.CharField(source="resource.code")
+    allowed_scopes = serializers.SerializerMethodField()
+
+    def get_allowed_scopes(self, obj):
+        definition = obj.resource.definition or {}
+        if obj.kind != "ACTION" or obj.key not in definition.get("actions", {}):
+            return []
+        scopes = definition.get("scopes", [])
+        if obj.key != "view" and definition.get("self_scope_view_only"):
+            return [scope for scope in scopes if scope != "SELF"]
+        return scopes
 
     class Meta:
         model = Permission
-        fields = ("code", "resource", "kind", "key", "name", "is_sensitive", "path", "parent_id", "sort_order")
+        fields = ("code", "resource", "kind", "key", "name", "is_sensitive", "path", "parent_id", "sort_order", "allowed_scopes")

@@ -6,7 +6,7 @@ export interface Menu { code: string; name: string; path: string; parent: string
 export interface Role { id: number; code: string; name: string; description: string; is_active: boolean; is_builtin: boolean; is_protected: boolean }
 export interface Department { id: number; code: string; name: string; parent_id: number | null; is_active: boolean; sort_order: number }
 export interface Module { code: string; name: string; enabled: boolean }
-export interface Permission { code: string; resource: string; kind: 'ACTION' | 'FIELD' | 'MENU'; key: string; name: string; is_sensitive: boolean; path: string; parent_id: number | null; sort_order: number }
+export interface Permission { code: string; resource: string; kind: 'ACTION' | 'FIELD' | 'MENU'; key: string; name: string; is_sensitive: boolean; path: string; parent_id: number | null; sort_order: number; allowed_scopes?: string[] }
 export interface FieldRule { code: string; read_state: 'HIDDEN' | 'MASKED' | 'PLAIN'; can_write: boolean }
 export interface GrantRule { action: string; scope: string; departments: number[]; fields: FieldRule[] }
 export interface Authorizations { menus: string[]; grants: GrantRule[] }
