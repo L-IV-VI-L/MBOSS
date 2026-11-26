@@ -67,10 +67,16 @@ class OperatingScopeTests(MonthlyRoiFixtures, TestCase):
         self.assertEqual(client.get(f"/api/pm/live-sessions/{hidden.pk}/").status_code, 403)
         self.assertEqual(client.get(f"/api/pm/live-sessions/{self.session.pk}/").status_code, 200)
         self.assertEqual(client.post(f"/api/pm/live-sessions/{self.session.pk}/confirm/").status_code, 403)
+        own_issue = int(self.credentials["MBOSS_E2E_SCOPE_ISSUE_A"])
+        other_issue = int(self.credentials["MBOSS_E2E_SCOPE_ISSUE_C"])
+        self.assertEqual(self.ids(client, "violations"), {own_issue})
+        self.assertEqual(client.get(f"/api/pm/violations/{other_issue}/").status_code, 403)
         # 改班撤掉该场控后，已有会话的详情和列表都重新判定。
         ShiftParticipant.objects.get(shift__shift_key="SCOPE-A", role_code="CONTROL").delete()
         self.assertEqual(client.get(f"/api/pm/live-sessions/{self.session.pk}/").status_code, 403)
         self.assertNotIn(self.session.pk, self.ids(client, "live-sessions"))
+        self.assertEqual(client.get(f"/api/pm/violations/{own_issue}/").status_code, 403)
+        self.assertEqual(self.ids(client, "violations"), set())
 
     def test_host_has_only_own_participation_and_personal_attribution(self):
         client = self.signed("host")

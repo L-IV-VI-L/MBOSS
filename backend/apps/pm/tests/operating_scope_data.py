@@ -17,6 +17,7 @@ from apps.pm.services.operations import (
     record_live_participant,
     confirm_live_participant,
 )
+from apps.pm.services.violations import confirm_violation, record_violation
 from apps.pm.services.workbench_live import register_interval, register_attribution
 from apps.rbac.services.authorization import (
     FieldRule,
@@ -73,7 +74,7 @@ def seed_operating_scope(seed, admin, catalog):
     control = hire("control", "排班场控甲")
     other = hire("other", "排班场控乙")
     host2 = hire("host2", "经营样例主播乙")
-    controls = ("pm.shift", "pm.live_session", "pm.live_interval")
+    controls = ("pm.shift", "pm.live_session", "pm.live_interval", "pm.violation")
     personals = ("pm.participant", "pm.attribution")
     passwords = {}
     for name, dept, scope, resources, employee in (
@@ -198,5 +199,16 @@ def seed_operating_scope(seed, admin, catalog):
     passwords["MBOSS_E2E_SCOPE_ROOT_SESSION"] = str(extra(parent, "SCOPE-ROOT", 94401).pk)
     passwords["MBOSS_E2E_SCOPE_OUTSIDE_SESSION"] = str(extra(sibling, "SCOPE-OTHER", 94402).pk)
     for code, slot in zip(("A", "B", "C"), slots):
-        passwords["MBOSS_E2E_SCOPE_SESSION_" + code] = str(LiveSession.objects.get(planned_shift=slot).pk)
+        session = LiveSession.objects.get(planned_shift=slot)
+        passwords["MBOSS_E2E_SCOPE_SESSION_" + code] = str(session.pk)
+        if code in ("A", "C"):
+            fact = confirm_violation(record_violation(
+                project_id=room.project_id, session_id=session.pk, occurred_at=session.actual_start_at,
+                level_code=2 if code == "A" else 5, occurrence_count=3 if code == "A" else None,
+                assessment_point="商品说明", description="核对直播告知",
+                action_code="WARNING" if code == "A" else "STOP_STREAM",
+                stop_duration_minutes=None if code == "A" else 1440, source_reference="班次原始凭据-" + code,
+                source_record_key="SCOPE-ISSUE-" + code, source_version_key="1",
+            ).pk)
+            passwords["MBOSS_E2E_SCOPE_ISSUE_" + code] = str(fact.pk)
     return passwords

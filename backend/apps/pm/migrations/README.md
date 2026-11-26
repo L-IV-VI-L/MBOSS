@@ -1,5 +1,7 @@
 # 项目管理数据库迁移
 
+`0016_violation_occurrence_count.py` 允许为违规事实保存人工核实的正整次数，旧版本无记录时保留空值。
+
 `0015_project_department_transfer.py` 新增转部门记录、当前归属区间标记、结算确认部门和排班发布部门。
 
 `0014_project_health_review.py` 新建健康灯提报记录及复核结果约束。已建项目的当前灯色与历史版本继续从项目档案读取。

@@ -4,7 +4,7 @@
 
 [shift-operating-day.spec.ts](shift-operating-day.spec.ts) 从普通账号的项目排班打开日报，逐班核对数值，并检查窄屏布局。
 
-[operating-scope.spec.ts](operating-scope.spec.ts) 使用场控、主播及部门经理账号从真实工作台核对三个班的经营数据和部门子树。
+[operating-scope.spec.ts](operating-scope.spec.ts) 使用场控、主播及部门经理核对班次经营范围，并从违规原单复查次数、等级说明及实际处理。
 
 [project-hierarchy.spec.ts](project-hierarchy.spec.ts) 从项目档案办理经理任命和负责人换任，同时复查分管的另一项目和历史名单。
 

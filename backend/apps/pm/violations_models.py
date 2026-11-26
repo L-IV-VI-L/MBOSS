@@ -37,6 +37,7 @@ class Violation(ConfirmableRecord):
     source_file = models.ForeignKey("infra.PrivateFile", on_delete=models.PROTECT, null=True, blank=True, related_name="+")
     source_fingerprint = models.CharField(max_length=64)
     occurred_at = models.DateTimeField()
+    occurrence_count = models.PositiveIntegerField(null=True, blank=True)
     level_code = models.CharField(max_length=32, choices=Level.choices)
     assessment_point = models.CharField(max_length=128, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
@@ -54,6 +55,8 @@ class Violation(ConfirmableRecord):
             models.UniqueConstraint(fields=["source_system_code", "source_record_key", "source_version_key", "source_line_key"], name="pm_violation_source_version"),
             models.CheckConstraint(condition=Q(revision_no__gt=0, level_code__in=("1", "2", "3", "4", "5", "6")), name="pm_violation_level_rev"),
             models.CheckConstraint(condition=Q(restriction_ends_at__isnull=True) | Q(restriction_ends_at__gt=F("occurred_at")), name="pm_violation_end_time"),
+            models.CheckConstraint(condition=Q(occurrence_count__isnull=True) | Q(occurrence_count__gte=1),
+                                   name="pm_violation_count_positive"),
             confirmation_time_constraint("pm_violation_confirmed_time"),
         ]
 

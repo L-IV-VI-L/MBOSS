@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_violation_workbench.py](test_violation_workbench.py) 回查次数、人工等级、实际处理及来源授权；场控跨班范围另在经营权限用例回归。
+
 [test_live_workbench.py](test_live_workbench.py) 另验累计区间的两端原数、重试、回跳、字段裁剪及更正版本。
 
 [test_shift_operating.py](test_shift_operating.py) 验证五班及全天数值、累计差额、区间缺口、跨班重复和字段可见范围。

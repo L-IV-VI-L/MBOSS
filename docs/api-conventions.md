@@ -2,6 +2,8 @@
 
 ## 经营数据本人范围
 
+`GET /api/pm/violations/` 和 `GET /api/pm/violations/{id}/` 返回明确关联排班的违规原单。次数为正整数，原单未记录时为 null。按发生时间及编号倒序分页；等级、次数、实际处理及依据分别裁剪。详情沿用同一范围。
+
 `GET /api/pm/shifts/` 的本人范围取班次里的主播、场控。`live-sessions/`、`live-intervals/` 仅通过原单的来源排班确定场控，`participants/`、`attributions/` 以实际主播的员工账号判定本人。四类实播台账支持 `GET /api/pm/{台账路径}/{id}/` 查详情。列表先按范围分页，详情和每个字段按当前权限回查。
 
 权限目录 `GET /api/rbac/permissions/` 为每个动作提供 `allowed_scopes`。上述五类经营资源的 `SELF` 仅适用于查看，其他动作由服务端独立核对。部署顺序见迁移 `rbac.0005`。

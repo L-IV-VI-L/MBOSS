@@ -33,7 +33,7 @@ def _violation_scope(project, session_id, occurred_at):
 
 @transaction.atomic
 def record_violation(*, project_id, occurred_at, level_code, source_record_key, source_version_key, session_id=None,
-                     description=None, assessment_point=None, action_code=None, stop_duration_minutes=None,
+                     occurrence_count=None, description=None, assessment_point=None, action_code=None, stop_duration_minutes=None,
                      restriction_ends_at=None, treatment_note=None, source_reference=None, source_file_id=None,
                      source_system_code="MANUAL", source_line_key="ROOT", supersedes_id=None, correction_reason=None,
                      actor_id=None):
@@ -66,6 +66,11 @@ def record_violation(*, project_id, occurred_at, level_code, source_record_key, 
         "source_reference": _optional_text(source_reference, "source_reference", 255), "source_file_id": source_file_id,
         "correction_reason": _optional_text(correction_reason, "correction_reason", 4000),
     }
+    # 早期原单从未记录次数，省略时沿用原指纹，旧来源可以安全重送。
+    if occurrence_count is not None:
+        if type(occurrence_count) is not int or not 1 <= occurrence_count < 2**31:
+            raise ValidationError({"occurrence_count": "违规次数须为正整数。"})
+        details["occurrence_count"] = occurrence_count
     fingerprint = _digest({
         **details, "occurred_at": _time(occurred_at), "restriction_ends_at": _time(restriction_ends_at), "supersedes": supersedes_id,
     })

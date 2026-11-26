@@ -66,6 +66,22 @@ class ViolationServicesTests(TestCase):
             **changes,
         })
 
+    def test_manual_count_is_versioned_and_legacy_count_remains_unknown(self):
+        old = confirm_violation(self._record().pk)
+        self.assertIsNone(old.occurrence_count)
+        self.assertEqual(self._record().pk, old.pk)
+        revision = self._record(occurrence_count=3, source_version_key="v2", supersedes_id=old.pk,
+                                correction_reason="按平台通知核实共三次")
+        self.assertEqual(confirm_violation(revision.pk).occurrence_count, 3)
+        old.refresh_from_db()
+        self.assertIsNone(old.occurrence_count)
+        with self.assertRaises(ValidationError):
+            self._record(occurrence_count=4, source_version_key="v2", supersedes_id=old.pk,
+                         correction_reason="按平台通知核实共三次")
+        for invalid in (0, -1, True, "2", 2**31):
+            with self.assertRaises(ValidationError):
+                self._record(occurrence_count=invalid, source_record_key="invalid")
+
     def test_violation_replay_preserves_version_without_applying_level_policy(self):
         violation = self._record()
         self.assertEqual(self._record().pk, violation.pk)

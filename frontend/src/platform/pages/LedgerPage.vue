@@ -254,7 +254,20 @@ const payrollAmountLabels: Record<string,string> = {
   gross_amount:'综合收入（应发）', net_amount:'实发金额',
   employee_month_gross:'个人整月综合收入', employee_month_net:'个人整月实发合计',
 }
+const violationGuidance:Record<string,string> = {
+  '1':'首次警告，不停播。', '2':'同一考核点重复违规，给予警告。',
+  '3':'停播 10 分钟。', '4':'下链接 24 小时。',
+  '5':'停播 1 至 3 天，并取消相应业绩；恰好 3 天的分级待确认。',
+  '6':'停播 3 天以上并专项处理；恰好 3 天的分级待确认。',
+}
+const violationLabels:Record<string,string> = {
+  occurred_at:'发生时间（北京时间）', occurrence_count:'本次违规次数', level_code:'违规等级',
+  assessment_point:'考核点', description:'事实说明', source_reference:'原始依据',
+  action_code:'实际处理', stop_duration_minutes:'停播分钟数', restriction_ends_at:'限制截止时间（北京时间）',
+  treatment_note:'处理说明', correction_reason:'更正原因',
+}
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
+  ?? (props.resource.menu==='pm.violation.menu.manage' ? violationLabels[key] : undefined)
   ?? (isPayroll ? payrollAmountLabels[key] : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
@@ -301,7 +314,7 @@ const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>(
     || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
 const liveLedgers = ['pm.live_session','pm.participant','pm.live_interval','pm.attribution']
-const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
+const hasDetail = props.resource.system === 'finance' || isProject || isEmployee || props.resource.menu==='pm.violation.menu.manage'
   || liveLedgers.some(code=>props.resource.menu===code+'.menu.manage')
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
 const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.value,{
@@ -1068,6 +1081,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           </template>
         </dl>
       </section>
+      <p v-if="resource.menu==='pm.violation.menu.manage' && violationGuidance[detail.level_code]">
+        等级处置参考 · {{ violationGuidance[detail.level_code] }}</p>
       <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />
       <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"
         :deducted="detail.personal_social_amount" />

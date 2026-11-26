@@ -1,5 +1,7 @@
 # 项目管理
 
+[violation_api.py](violation_api.py) 按原实播与排班交叉授权，返回已有班次违规、次数、人工等级和实际处理。
+
 [operating_scope.py](operating_scope.py) 为排班、实播及个人业绩原单声明只读本人关系。实播详情与列表共用授权和字段投影。
 
 [project_management_api.py](project_management_api.py) 在项目人员详情按日期列出分管经理及其各项目的负责人，并按来源权限裁剪行和姓名。
