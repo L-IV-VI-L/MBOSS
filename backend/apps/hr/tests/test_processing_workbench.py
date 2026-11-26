@@ -87,6 +87,45 @@ class ProcessingWorkbenchTests(TestCase):
         assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.user.pk)
         return role
 
+    def test_finance_tax_zero_missing_and_adopted_version(self):
+        """工资未收到税额时不能确认实发。明确的零可以采用，晚到税额留在自己的版本。"""
+        from apps.hr.payroll_models import PayrollRecord, TaxInput
+        from apps.hr.services.payroll import FeedbackSource, record_tax_feedback
+
+        url = "/api/hr/payroll-runs/"
+        self.post(url, {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat()})
+        row, = self.rows(url)
+        detail = f"{url}{row['id']}/"
+        feedback = {"source_record_key": "TAX-ZERO", "tax_amount": "0"}
+        self.post(detail + "register_tax/", feedback, expected=400)
+        self.post(detail + "confirm_gross/")
+        self.assertIsNone(self.rows(url)[0]["tax_amount"])
+        self.post(detail + "confirm_net/", {"social_input_id": self.social.pk, "tax_input_id": 99999}, expected=400)
+
+        self.post(detail + "register_tax/", feedback)
+        self.post(detail + "register_tax/", feedback)
+        self.post(detail + "register_tax/", {**feedback, "tax_amount": "15"}, expected=400)
+        original, = TaxInput.objects.filter(payroll_record_id=row["id"])
+        self.assertEqual(self.rows(url)[0]["tax_amount"], "0.00")
+        self.post(detail + "confirm_net/", {"social_input_id": self.social.pk, "tax_input_id": original.pk})
+        payroll = PayrollRecord.objects.get(pk=row["id"])
+        record_tax_feedback(payroll_id=payroll.pk, gross_fingerprint=payroll.gross_fingerprint, tax_amount="15",
+                            source=FeedbackSource("FINANCE", "TAX-ZERO", "2"), supersedes_id=original.pk,
+                            correction_reason="财务补发更正回执")
+        archived, = self.rows(url)
+        self.assertEqual((archived["tax_input_id"], archived["tax_amount"], archived["net_amount"]),
+                         (original.pk, "0.00", "900.00"))
+
+        # 只有读取工资的权限，并不自动获得财务回填税额的明文。
+        role = self.role("taxmasked", (GrantRule("hr.payroll_run.action.view", "CUSTOM", (self.dept.pk,),
+                          (FieldRule("hr.payroll_run.field.tax_amount", "MASKED"),)),))
+        sign_in(self.client, self.user.username)
+        with patch("apps.hr.processing_api.tax_feedback_amount", side_effect=AssertionError("未获个税明文权限")):
+            self.assertEqual(self.rows(url)[0]["tax_amount"], "***")
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk,
+                                   grants=(GrantRule("hr.payroll_run.action.view", "CUSTOM", (self.dept.pk,)),))
+            self.assertNotIn("tax_amount", self.rows(url)[0])
+
     def test_payslip_wage_source_permissions_and_frozen_version(self):
         result_id = self.payroll(self.job, self.assignment, self.social)
         url = f"/api/hr/payroll/{result_id}/"

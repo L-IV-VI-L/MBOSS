@@ -37,7 +37,7 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     """工资属一个部门，项目负责人覆盖本样本的两个部门。只把一次性密码传给本轮 Edge 进程。"""
     payroll = Department.objects.get(code="BROWSER-PAY")
     operations = Department.objects.get(code="BROWSER-OPS")
-    hr = {"hr.employee": "view", "hr.payroll": "view", "hr.payroll_run": "view create confirm_gross register_tax confirm_net",
+    hr = {"hr.employee": "view", "hr.payroll": "view", "hr.payroll_run": "view create confirm_gross confirm_net",
           "hr.employee_cost": "view create confirm_cost", "hr.attendance_month": "view create confirm"}
     hr["hr.wage_standard"] = "view create import confirm"
     hr["hr.social_bill"] = "view create import confirm"
@@ -49,6 +49,10 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
         ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month"},
          {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "position_name", "hired_on", "left_on", "effective_on"}}),
         ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
+        # 税务经办人按本部门工资回填，可以核对原应发与个税，独立于 HR 核薪和财务结算岗。
+        ("tax", {"hr.payroll_run":"view register_tax"}, (payroll.pk,), {"hr.payroll_run"},
+         {"hr.payroll_run":{"period_month","employee_name","batch_code","batch_revision","gross_amount",
+                            "gross_confirmed_at","confirmed_at","tax_input_id","tax_amount"}}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.monthly_target", "pm.labor_share", "pm.close_review", "pm.month_result"},
          {"pm.project": projects | {"effective_on", "status_code", "plan_version", "invoice_tax_rate", "expected_collection_on"},
           "hr.employee_cost": {"status_code", "revision_no"},

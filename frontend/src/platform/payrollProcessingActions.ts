@@ -15,7 +15,8 @@ export const payrollProcessingLabels: Record<string,string> = {
 export const payrollProcessingActions: ActionCatalog = {
   'hr.payroll_run.menu.manage': {
     confirm_gross:{label:'确认应发',confirm:'请核对本行采用的工资、出勤和绩效版本。'},
-    register_tax:{label:'登记税额',fields:['tax_amount','source_record_key'],labels:{source_record_key:'财务税款来源单号'}},
+    register_tax:{label:'回填个税',fields:['tax_amount','source_record_key'],labels:{source_record_key:'财务税款来源单号'},
+      confirm:'按这张已确认应发的工资单填写财务反馈。财务确认税额为零时填 0。'},
     confirm_net:{label:'确认实发',fields:['social_input_id','tax_input_id'],prefill:true},
     revise:{label:'更正试算',fields:['change_reason','performance_ids','adjustment_ids','performance_merge_basis'],
       optional:['performance_ids','adjustment_ids','performance_merge_basis']},

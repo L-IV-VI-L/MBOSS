@@ -25,6 +25,10 @@
 
 `GET /api/hr/achievements/` 要求 `period_month=YYYY-MM`，可传 `project_id`、`position_id` 与标准分页参数。`GET /api/hr/achievements/options/projects/` 分页取得可见项目和岗位筛选能力，具备岗位权限后可请求 `options/positions/`。按确认来源计算项目内名次之后才筛岗位并分页。报表字段及来源权限同时生效，缺少可靠依据的指标留空。本入口仅查询。
 
+## 财务回填工资个税
+
+`POST /api/hr/payroll-runs/{工资记录ID}/register_tax/` 要求本行的 `register_tax` 权限及 `tax_amount`、`source_record_key` 写权限。财务反馈绑定本次已确认应发指纹，相同来源与内容可重送。`GET /api/hr/payroll-runs/` 按独立字段授权返回 `tax_amount`、`tax_input_id`。税额获准明文时，尚未收到反馈返回 `null`，已反馈零税额返回 `"0.00"`；确认实发后两字段取实际采用的同一回执。
+
 ## 工资结果的综合收入与实发
 
 `GET /api/hr/payroll/` 的 `gross_amount` 是本笔已确认应发，`net_amount` 是同笔确认实发。两项分别按原字段权限返回十进制字符串、脱敏占位或省略字段。按 `project_id` 查询时，`employee_month_gross` 和 `employee_month_net` 分别合计同员工、同月、同币种的有效可见工资单，覆盖分页。某项来源金额被遮盖时，该项合计也遮盖。详情沿用 `personal_social_amount` 和 `tax_amount` 核对从应发到实发的扣款。

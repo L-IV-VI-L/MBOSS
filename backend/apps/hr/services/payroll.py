@@ -175,6 +175,11 @@ def confirmed_payroll_amount(record, *, field):
     return _amount(payload[field])
 
 
+def tax_feedback_amount(tax):
+    """只打开财务回填的税额；缺少反馈和财务明确填零是两种状态。"""
+    return _amount(_open(tax)["tax_amount"]) if tax is not None else None
+
+
 def confirmed_net_amount(record):
     """读取获准展示的实发金额，列表沿用原字段入口。"""
     return confirmed_payroll_amount(record, field="net_amount")
@@ -1040,7 +1045,7 @@ def confirm_payroll_net(payroll_id, *, social_input_id, tax_input_id, personal_s
     if reported is None:
         raise ValidationError("个人社保金额尚未确认。")
     personal, basis = _personal_share(row, social, reported, personal_social_amount, social_allocation_note)
-    tax_amount = _open(tax)["tax_amount"]
+    tax_amount = tax_feedback_amount(tax)
     net = _payroll_net_amount(row, personal, tax_amount)
     _seal(row, {"net_amount": _amount(net), "personal_social_amount": _amount(personal),
                 "social_allocation_note": basis, "tax_amount": tax_amount}, net=True)

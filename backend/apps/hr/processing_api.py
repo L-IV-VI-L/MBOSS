@@ -1,4 +1,6 @@
 """正式工作台工资和人员成本。每次写入在权限控制事务内重查记录及关联归属。"""
+from functools import cache
+
 from django.core.exceptions import ValidationError
 from django.urls import path
 
@@ -10,7 +12,7 @@ from .models import Assignment, RecordStatus
 from .payroll_models import PayrollRecord
 from .processing_declaration import COST_CREATE, RUN_COMMANDS, RUN_CREATE
 from .services.employee_costs import confirm_employee_month_cost, get_employee_month_cost_amount, prepare_employee_month_cost
-from .services.payroll import confirm_payroll_gross, confirm_payroll_net, payroll_amounts
+from .services.payroll import confirm_payroll_gross, confirm_payroll_net, payroll_amounts, tax_feedback_amount
 from .services.payroll_processing import enter_tax, latest_social, latest_tax, source_ids, trial_for_assignment, whole_month
 
 
@@ -39,9 +41,16 @@ class PayrollRuns(BusinessListView):
             "batch_code": row.batch.batch_code, "batch_revision": row.batch.revision_no, "status_code": row.status_code,
             "gross_confirmed_at": row.gross_confirmed_at, "confirmed_at": row.confirmed_at, "attendance_id": row.attendance_month_id,
             "gross_amount": "待核", "net_amount": "待核" if row.confirmed_at else None, "wage_sources": True,
-            "social_input_id": row.social_input_id, "tax_input_id": row.adopted_tax_id,
+            "social_input_id": row.social_input_id, "tax_input_id": row.adopted_tax_id, "tax_amount": "***",
             "performance_ids": True, "adjustment_ids": True,
         }
+        # 授权后才取反馈。同一行的编号与金额共用一个版本，确认实发后只展示实际采用的回执。
+        @cache
+        def tax_source():
+            if row.confirmed_at:
+                return row.adopted_tax
+            return latest_tax(row) if row.gross_confirmed_at else None
+
         latest_pk = lambda current: current.pk if current else None
         detail = self.policy.project(self.resource_code, "view", row, values, plain_loaders={
             "gross_amount": lambda r: payroll_amounts(r).get("gross_amount") if r.amount_ciphertext else None,
@@ -51,7 +60,8 @@ class PayrollRuns(BusinessListView):
             "performance_ids": lambda r: joined_ids(r.lines.values_list("performance_item_id", flat=True)),
             "adjustment_ids": lambda r: joined_ids(r.lines.values_list("adjustment_id", flat=True)),
             "social_input_id": lambda r: r.social_input_id or latest_pk(latest_social(r)),
-            "tax_input_id": lambda r: r.adopted_tax_id or latest_pk(latest_tax(r)),
+            "tax_input_id": lambda r: r.adopted_tax_id or latest_pk(tax_source()),
+            "tax_amount": lambda r: tax_feedback_amount(tax_source()),
         })
         # 只用已获明文的状态决定按钮，隐藏字段不能借操作可用性被推断。
         states = self.policy.read_fields(self.resource_code, "view", row)
