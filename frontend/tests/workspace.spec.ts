@@ -675,6 +675,13 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
     await expect(reader.getByRole('button',{name:'新建部门'})).toHaveCount(0)
     await expect(nav.getByRole('link', { name: '工资结果', exact: true })).toHaveCount(0)
     for (const name of ['项目管理','财务管理','平台设置']) await expect(nav.getByRole('button',{name,exact:true})).toHaveCount(0)
+    // HR 菜单允许经办业务。平台的角色分配、授权配置和委派页分别校验管理身份。
+    for (const path of ['/accounts', '/roles', '/delegated-roles']) {
+      await reader.goto(path)
+      await expect(reader).toHaveURL(/\/$/)
+    }
+    expect((await reader.request.get('/api/rbac/roles/')).status()).toBe(403)
+    expect((await reader.request.get('/api/rbac/delegated-roles/')).status()).toBe(403)
     await reader.goto('/hr/performance-schemes')
     await expect(reader).toHaveURL(/\/$/)
     await reader.goto('/finance/receivables')

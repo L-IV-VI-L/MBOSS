@@ -25,6 +25,38 @@ class WorkbenchMaintenanceTests(TestCase):
         self.dept = Department.objects.create(code="TDEP", name="测试部门")
         self.pos = Position.objects.create(department=self.dept, code="TPOS", name="测试岗位")
 
+    def test_hr_operator_can_do_hr_work_without_granting_access(self):
+        """HR 经办人可维护本部门资料，角色授权与成员分配仍由平台办理。"""
+        catalog = get_catalog()
+        operator = User.objects.create_user("hr_operator", PASSWORD, department=self.dept, must_change_password=False)
+        employee = User.objects.create_user("hr_recipient", PASSWORD, must_change_password=False)
+        role = create_role(actor=self.actor, catalog=catalog, code="people_operations", name="人事经办")
+        spec = catalog.resources["hr.position"]
+        grants = tuple(GrantRule(f"hr.position.action.{action.key}", "DEPT", fields=tuple(
+            FieldRule(f"hr.position.field.{field.key}", "PLAIN", action.allows_write and field.writable)
+            for field in spec.fields if field.needs_permission)) for action in spec.actions)
+        grants += (GrantRule("hr.department.action.view", "DEPT"),)
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, menus=("hr.position.menu.manage",), grants=grants)
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=operator.pk)
+        browser = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(browser, username=operator.username).status_code, 200)
+        self.assertEqual(submit(browser, "/api/hr/positions/", {
+            "department_id":self.dept.pk, "code":"HR25", "name":"人事测试岗位"}).status_code, 204)
+        self.assertFalse(browser.get("/api/core/auth/capabilities/").json()["platform_control"])
+        menus = {menu["code"] for menu in browser.get("/api/rbac/menus/").json()["menus"]}
+        self.assertIn("hr.position.menu.manage", menus)
+        self.assertNotIn("rbac.role.menu.delegated", menus)
+        account_roles = f"/api/rbac/accounts/{employee.pk}/roles/"
+        role_update = {"role_ids":[role.pk], "expected_role_ids":[]}
+        self.assertEqual(submit(browser, account_roles, role_update, method="put").status_code, 403)
+        self.assertEqual(submit(browser, f"/api/rbac/roles/{role.pk}/members/{employee.pk}/", {}, method="put").status_code, 403)
+        self.assertEqual(submit(browser, f"/api/rbac/roles/{role.pk}/authorizations/",
+                                {"menus":[], "grants":[]}, method="put").status_code, 403)
+        self.assertFalse(employee.roles.exists())
+        self.assertTrue(role.grants.exists())
+        self.assertEqual(submit(self.client, account_roles, role_update, method="put").status_code, 204)
+        self.assertTrue(employee.roles.filter(pk=role.pk).exists())
+
     def test_position_grade_is_personal_from_hire_transfer_and_rehire(self):
         base = "/api/hr/positions/"
         fields = {"department_id":self.dept.pk, "code":"GRADE", "name":"可调整岗级", "default_grade_level":5}
