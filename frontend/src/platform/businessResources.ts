@@ -53,7 +53,7 @@ export const businessResources: Resource[] = [
     'ends_on opening_status assessment_note commission_rate commission_amount commission_note','创建项目'),
   entry('pm','project_room','project-rooms','项目直播间','id project_id room_id valid_from valid_to',''),
   entry('pm','member','members','直播间成员','id project_room_id employee_id role_code valid_from valid_to','project_room_id employee_id role_code valid_from valid_to','valid_to','绑定成员'),
-  entry('pm','shift','shifts','排班','business_date shift_code project_room_id planned_start_at planned_end_at status_code',
+  entry('pm','shift','shifts','排班','business_date shift_code project_name project_room_id planned_start_at planned_end_at status_code',
     'project_room_id shift_code business_date planned_start_at planned_end_at host_id second_host_id control_id host_share_percent second_host_share_percent',
     'second_host_id control_id host_share_percent second_host_share_percent','创建排班'),
   entry('pm','reading','readings','项目经营读数','business_date project_id project_room_id captured_at gmv ad_spend gsv status_code','project_room_id business_date captured_at gmv ad_spend gsv','gmv ad_spend gsv','录入经营读数'),
@@ -162,7 +162,7 @@ export function display(key: string, value: unknown) {
   if ((key === 'requires_source_review' || key === 'needs_review') && typeof value === 'boolean') return value ? '待复核' : '有效'
   if (typeof value === 'boolean') return value ? '有效' : '停用'
   if (['status_code','kind','from_state','to_state'].includes(key)) {
-    const names: Record<string,string> = { DRAFT:'草稿',CONFIRMED:'已确认',SUPERSEDED:'已有后续版本',INCOMPLETE:'待补齐',VOID:'已作废',ONGOING:'进行中',ENDED:'已结束',ALLOCATE:'核销',REVERSE:'冲回' }
+    const names: Record<string,string> = { DRAFT:'草稿',PUBLISHED:'已发布',CONFIRMED:'已确认',SUPERSEDED:'已有后续版本',INCOMPLETE:'待补齐',VOID:'已作废',ONGOING:'进行中',ENDED:'已结束',ALLOCATE:'核销',REVERSE:'冲回' }
     const states:Record<string,string>={ACTIVE:'启用',INACTIVE:'停用',DEPARTMENT:'待部门经理审批',LEADER:'待分管领导审批',FINANCE:'待财务审批',
       GENERAL:'待总经理审批',RETURNED:'已退回',APPROVED:'审批通过',DISCARDED:'已删除',CANCELLED:'已取消',PENDING:'待审批',REJECTED:'已驳回'}
     return names[String(value)] ?? states[String(value)] ?? String(value)

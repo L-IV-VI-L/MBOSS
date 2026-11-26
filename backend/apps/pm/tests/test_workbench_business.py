@@ -169,6 +169,14 @@ class WorkbenchBusinessTests(TestCase):
         actual = next(s["rows"] for s in detail["sections"] if s["title"] == "计划参与人员")
         self.assertEqual([r["full_name"] for r in actual], ["测试主播", "同场主播", "当班场控"])
         self.assertEqual((actual[0]["host_share_percent"], actual[1]["second_host_share_percent"]), ("40","60"))
+        for name, count in (("测试主播", 2), ("同场主播", 1), ("当班场控", 1), ("主播", 2)):
+            listed = self.client.get("/api/pm/shifts/", {"employee_name": name, "project_name": "测试品牌"})
+            self.assertEqual(listed.status_code, 200, listed.content)
+            self.assertEqual(listed.json()["count"], count)
+        # 第二班延长到次日零点之后，第一名主播的成员关系不能覆盖整个计划。
+        Shift.objects.filter(pk=double.pk).update(planned_end_at=double.planned_end_at + timedelta(days=1))
+        self.assertEqual(self.client.get("/api/pm/shifts/", {"employee_name": "测试主播"}).json()["count"], 1)
+        Shift.objects.filter(pk=double.pk).update(planned_end_at=double.planned_end_at)
 
         # 同一真实账号从可见班次核对版本，发布后改班，旧快照保持原结束时刻。
         endpoint = "/api/pm/schedule-releases/"

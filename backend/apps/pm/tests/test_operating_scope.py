@@ -52,6 +52,51 @@ class OperatingScopeTests(MonthlyRoiFixtures, TestCase):
         self.assertEqual(result.status_code, 200, result.content)
         return {r["id"] for r in result.json()["results"]}
 
+    def test_shift_query_enforces_related_scopes_and_date_range_before_pagination(self):
+        endpoint = "/api/pm/shifts/"
+        first, second, third = Shift.objects.filter(shift_key__startswith="SCOPE-").order_by("business_date")
+        control = self.signed("control")
+        manager = self.signed("manager")
+        allowed = control.get(endpoint).json()["filter_fields"]
+        self.assertCountEqual(allowed, ("business_date", "end_date", "status_code"))
+        for key in ("employee_name", "project_name"):
+            self.assertEqual(control.get(endpoint, {key: "甲"}).status_code, 403)
+        self.assertEqual(control.get(endpoint, {"business_date": third.business_date}).json()["count"], 0)
+        filters = {"employee_name": "场控甲", "project_name": self.room.project.name,
+                   "business_date": first.business_date, "end_date": second.business_date,
+                   "status_code": "PUBLISHED", "page_size": 1}
+        response = manager.get(endpoint, filters)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(response.json()["results"][0]["project_name"], self.room.project.name)
+        self.assertEqual(manager.get(endpoint, filters | {"page": 2}).json()["results"][0]["id"], second.pk)
+        for changes in ({"employee_name": "场控乙"}, {"project_name": "不存在"}, {"status_code": "DRAFT"}):
+            self.assertEqual(manager.get(endpoint, filters | changes).json()["count"], 0)
+        for suffix in ("?end_date=2026-11-11", "?business_date=2026-11-31", "?status_code=UNKNOWN",
+                       "?business_date=2026-11-04&end_date=2026-11-03", "?employee_name=a&employee_name=b"):
+            self.assertEqual(manager.get(endpoint + suffix).status_code, 400)
+        # 项目调出后经理仍能见到旧班次，但不能从项目名称与人员筛选反查已转出的项目。
+        project = self.room.project
+        project.department = Department.objects.get(code="SCOPE-SIBLING")
+        project.save(update_fields=["department"])
+        result = manager.get(endpoint, {"business_date": second.business_date}).json()["results"]
+        self.assertEqual([row["id"] for row in result], [second.pk])
+        self.assertNotIn("project_name", result[0])
+        self.assertEqual(manager.get(endpoint, {"employee_name": "场控甲"}).json()["count"], 0)
+
+    def test_restricted_name_field_prevents_employee_search_even_with_room_access(self):
+        from .operating_scope_data import scope_account
+        dept = self.room.project.department
+        resources = ("pm.shift", "pm.project_room", "pm.project", "pm.member", "hr.employee")
+        password = scope_account(self.admin, get_catalog(), "query_limited", dept, "DEPT", resources,
+                                 hidden=("full_name",))
+        self.assertEqual(sign_in(self.client, "scope_query_limited", password).status_code, 200)
+        endpoint = "/api/pm/shifts/"
+        fields = self.client.get(endpoint).json()["filter_fields"]
+        self.assertIn("project_name", fields)
+        self.assertNotIn("employee_name", fields)
+        self.assertEqual(self.client.get(endpoint, {"employee_name": "甲"}).status_code, 403)
+
     def test_control_uses_planned_shift_without_actual_participation(self):
         client = self.signed("control")
         shifts = Shift.objects.filter(shift_key__in=("SCOPE-A", "SCOPE-B"))

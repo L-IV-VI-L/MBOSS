@@ -1,5 +1,10 @@
 # 后端 API 规范
 
+## 排班列表查询
+
+`GET /api/pm/shifts/` 支持 `project_name`、`employee_name` 模糊匹配、`business_date` 单日、可选 `end_date` 和 `status_code`（DRAFT、PUBLISHED、CANCELLED）。日期使用 YYYY-MM-DD，区间含首尾。条件取交集，按班次去重后分页。`filter_fields` 返回当前账号可用的条件，`project_name` 仅随可见项目关系返回。无权筛选返回 403，未知、重复或非法参数返回 400。
+
+
 ## 经营数据本人范围
 
 `GET /api/pm/violations/` 和 `GET /api/pm/violations/{id}/` 返回明确关联排班的违规原单。次数为正整数，原单未记录时为 null。按发生时间及编号倒序分页；等级、次数、实际处理及依据分别裁剪。详情沿用同一范围。

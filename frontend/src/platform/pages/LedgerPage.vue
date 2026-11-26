@@ -10,6 +10,7 @@ import { adjustmentLabels, budgetLabels, businessResources, commandFields, comma
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import MetricQueryPanel from '../MetricQueryPanel.vue'
+import ShiftQueryPanel from '../ShiftQueryPanel.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterAccountBinding from '../RosterAccountBinding.vue'
 import RosterWithdrawHire from '../RosterWithdrawHire.vue'
@@ -129,6 +130,11 @@ function emptyCumulative() {
 }
 const cumulative = ref(emptyCumulative())
 const isShift = props.resource.menu === 'pm.shift.menu.manage'
+const shiftFields = ref<string[]>([]), shiftFilter = ref<Record<string,string>>({})
+function applyShiftFilter(values:Record<string,string>) {
+  shiftFilter.value = values
+  void load(1)
+}
 const isRelease = props.resource.menu === 'pm.schedule_release.menu.manage'
 const shiftShareFields = ['host_share_percent','second_host_share_percent']
 function shiftPersonField(field:string):field is 'host_id'|'second_host_id'|'control_id' {
@@ -421,9 +427,11 @@ async function load(target = page.value, background = false) {
     }
     if (isEmployee || isPayroll) for (const [field,value] of Object.entries(isPayroll ? payrollFilter.value : rosterFilter.value)) query.set(field,value)
     if (isMonthMetric) for (const [field,value] of Object.entries(metricFilter.value)) query.set(field,value)
+    if (isShift) for (const [field,value] of Object.entries(shiftFilter.value)) query.set(field,value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
+    if (isShift) shiftFields.value = result.filter_fields ?? []
     if (isMonthMetric) {
       metricFields.value = result.filter_fields ?? []
       metricPageTotal.value = result.gmv_page_total
@@ -485,6 +493,9 @@ async function load(target = page.value, background = false) {
       }
       if (isMonthMetric && reason instanceof ApiError && [401,403].includes(reason.status)) {
         metricFields.value = []; metricFilter.value = {}; metricPageTotal.value = undefined; page.value = 1
+      }
+      if (isShift && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        shiftFields.value = []; shiftFilter.value = {}; page.value = 1
       }
       if (isPayroll && reason instanceof ApiError && [401,403].includes(reason.status)) {
         payrollFields.value=[]; payrollFilter.value={}; page.value=1
@@ -950,10 +961,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <a-button html-type="submit">查询</a-button>
       <a-button :disabled="!hasIncomeFilter" @click="searchIncome(true)">清除筛选</a-button>
     </form>
+    <ShiftQueryPanel v-if="isShift" :fields="shiftFields" :applied="shiftFilter" @apply="applyShiftFilter" />
     <MetricQueryPanel v-if="isMonthMetric" :fields="metricFields" :rows="rows" :loading="loading" :page-total="metricPageTotal" @apply="applyMetricFilter" />
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>
+    <p v-else-if="isShift && !loading && !error && !rows.length && Object.keys(shiftFilter).length" class="shift-query-empty" role="status">没有符合条件的排班</p>
     <a-table v-else v-table-scroll="resource.name+'表格'" :columns="tableColumnsWithActions"
       :class="{'room-table':isRoom}" :table-layout="isRoom ? 'auto' : undefined"
       :data-source="rows" :pagination="false" :row-key="ledgerRowKey" :loading="loading"
@@ -1114,6 +1127,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-drawer>
 </template>
 <style scoped>
+.shift-query-empty { margin:0; padding:24px 16px; text-align:center; color:var(--muted); }
 .month-total-note {margin:0 16px 12px;color:var(--muted)}
 .record-fields {display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr);gap:12px clamp(8px,3vw,24px);overflow-wrap:anywhere}
 .record-fields dt {color:var(--muted)}

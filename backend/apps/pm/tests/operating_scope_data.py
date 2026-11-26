@@ -76,16 +76,21 @@ def seed_operating_scope(seed, admin, catalog):
     host2 = hire("host2", "经营样例主播乙")
     controls = ("pm.shift", "pm.live_session", "pm.live_interval", "pm.violation")
     personals = ("pm.participant", "pm.attribution")
+    roster = ("pm.project", "pm.project_room", "pm.member", "hr.employee")
     passwords = {}
     for name, dept, scope, resources, employee in (
         ("control", child, "SELF", controls, control),
         ("host", child, "SELF", personals, seed.host.employee_id),
-        ("manager", parent, "DEPT_AND_CHILD", controls + personals, None),
+        ("manager", parent, "DEPT_AND_CHILD", controls + personals + roster, None),
     ):
         passwords["MBOSS_E2E_SCOPE_" + name.upper()] = scope_account(
             admin, catalog, name, dept, scope, resources, employee
         )
     room = seed.room
+    passwords["MBOSS_E2E_SCOPE_PROJECT_NAME"] = room.project.name
+    for person in (control, other):
+        record_project_member(project_id=room.project_id, project_room_id=room.pk, employee_id=person,
+                              role_code="CONTROL", valid_from=room.valid_from)
     version = room.project.versions.first()
     slots = []
     for i, (person, code) in enumerate(((control, "A"), (control, "B"), (other, "C"))):
@@ -103,6 +108,7 @@ def seed_operating_scope(seed, admin, catalog):
         )
         ShiftParticipant.objects.create(shift=shift, employee_id=person, role_code="CONTROL")
         slots.append(shift)
+        passwords["MBOSS_E2E_SCOPE_SHIFT_" + code] = str(shift.pk)
     LiveSession.objects.filter(pk=seed.session.pk).update(planned_shift=slots[0])
     for slot, gmv in ((slots[1], "820"), (slots[2], "905")):
         start, end = slot.planned_start_at, slot.planned_end_at

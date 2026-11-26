@@ -13,6 +13,54 @@ async function login(page:Page, name:'control'|'host'|'manager') {
   return nav
 }
 
+test('部门经理按项目、业务日期、人员和状态查排班，场控查询本人排班', async ({page, browser}) => {
+  const nav = await login(page, 'manager')
+  await nav.getByRole('link', {name:'排班', exact:true}).click()
+  const form = page.getByRole('form', {name:'排班筛选'})
+  await form.getByLabel('项目名称').fill(process.env.MBOSS_E2E_SCOPE_PROJECT_NAME!)
+  await form.getByLabel('排班人员姓名').fill('场控甲')
+  await form.getByLabel('业务日期', {exact:true}).fill('2026-11-03')
+  await form.getByLabel('结束日期（可选）').fill('2026-11-04')
+  await form.getByLabel('排班状态').selectOption('PUBLISHED')
+  const rows = page.getByRole('region', {name:'排班表格'}).locator('tbody tr.ant-table-row[data-row-key]')
+  const search = async () => {
+    const loaded = page.waitForResponse(r => r.url().includes('/api/pm/shifts/?') && r.request().method() === 'GET')
+    await form.getByRole('button', {name:'查询', exact:true}).click()
+    const response = await loaded
+    expect(response.status()).toBe(200)
+    return (await response.json()).count
+  }
+  expect(await search()).toBe(2)
+  await expect(rows).toHaveCount(2)
+  const second = page.locator('tr[data-row-key="'+process.env.MBOSS_E2E_SCOPE_SHIFT_B+'"]')
+  await expect(second).toContainText(process.env.MBOSS_E2E_SCOPE_PROJECT_NAME!)
+  await expect(second.getByRole('cell', {name:'已发布', exact:true})).toBeVisible()
+  await second.getByRole('button', {name:'查看班次详情'}).click()
+  await expect(page.getByRole('region', {name:'计划参与人员表格'}).getByRole('cell', {name:'排班场控甲'})).toBeVisible()
+  await page.getByRole('button', {name:/^Close$|^关闭$/}).click()
+  await page.setViewportSize({width:390,height:820})
+  await form.getByLabel('排班人员姓名').fill('场控乙')
+  expect(await search()).toBe(0)
+  await expect(rows).toHaveCount(0)
+  await expect(page.getByText('没有符合条件的排班', {exact:true})).toBeVisible()
+  await form.getByRole('button', {name:'清除筛选'}).click()
+  await expect(second).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+
+  const context = await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const mine = await context.newPage()
+    const ownNav = await login(mine, 'control')
+    await ownNav.getByRole('link', {name:'排班', exact:true}).click()
+    const ownForm = mine.getByRole('form', {name:'排班筛选'})
+    await expect(ownForm.getByLabel('排班人员姓名')).toHaveCount(0)
+    await ownForm.getByLabel('业务日期', {exact:true}).fill('2026-11-04')
+    await ownForm.getByRole('button', {name:'查询', exact:true}).click()
+    await expect(mine.locator('tbody tr[data-row-key]')).toHaveCount(1)
+    await expect(mine.locator('tr[data-row-key="'+process.env.MBOSS_E2E_SCOPE_SHIFT_B+'"]')).toBeVisible()
+  } finally { await context.close() }
+})
+
 test('场控查看全部已排场次、主播仅见本人业绩、部门经理查看本部门及下属部门',async({browser})=>{
   test.setTimeout(120000)
   const contexts:BrowserContext[]=[]

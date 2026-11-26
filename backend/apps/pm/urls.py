@@ -30,6 +30,7 @@ from .services.operations import record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
 from .shift_candidates import ShiftHostOptions, planned_people
+from .shift_filters import ShiftPagination, filter_shifts, shift_filters, visible_rooms
 from .workbench_params import day, instant, request_key, room_link
 from .workbench_commands import PMList, annotated, command_routes
 
@@ -145,6 +146,7 @@ class Members(PMList):
 
 class Shifts(PMList):
     resource_code = "pm.shift"
+    pagination_class = ShiftPagination
     writable_fields = SHIFT_WRITE
     required_fields = SHIFT_REQUIRED
     read_fields = {key: key for key in ("id", "project_room_id", "shift_code", "business_date",
@@ -152,11 +154,29 @@ class Shifts(PMList):
     read_fields["base_revision_no"] = "current_revision_no"
 
     def queryset(self):
-        return annotated(Shift.objects.select_related("project_room__project", "project_version"), "shift")
+        rows = annotated(Shift.objects.select_related("project_room__project", "project_version"), "shift")
+        if hasattr(self, "permitted_filters"):
+            return filter_shifts(self.policy, rows, self.request.query_params, self.permitted_filters)
+        return rows
+
+    def get(self, request):
+        validate_query(request, ShiftPagination.allowed_query_params)
+        self.permitted_filters = shift_filters(self.policy)
+        response = super().get(request)
+        response.data["filter_fields"] = self.permitted_filters
+        return response
+
+    def prepare_page(self, rows):
+        self.project_names = {}
+        if rows and "project_name" in getattr(self, "permitted_filters", ()):
+            rooms = visible_rooms(self.policy).filter(pk__in={row.project_room_id for row in rows})
+            self.project_names = dict(rooms.values_list("pk", "project__name"))
 
     def present(self, row):
         from .shift_operating_api import available
         result = super().present(row)
+        if row.project_room_id in self.project_names:
+            result["project_name"] = self.project_names[row.project_room_id]
         if available(self.policy, row):
             result.setdefault("actions", []).append("operating_day")
         return result
