@@ -28,6 +28,7 @@ const hrActions:ActionCatalog = {
     regularize:{ label:'转正', fields:['effective_on','change_reason'], optional:['change_reason'], labels:{change_reason:'转正说明'} },
     leave:{ label:'办理离职', fields:['left_on','change_reason'], optional:['change_reason'], labels:{left_on:'最后在职日',change_reason:'离职原因'} },
     rehire:{ label:'再入职', fields:['department_id','position_id','position_grade_level','hired_on','employment_type_code'], optional:['position_grade_level'] },
+    withdraw_hire:{label:'撤销误建入职',fields:['change_reason'],danger:true},
   },
   'hr.payroll.menu.manage': {
     detail:{ label:'明细与来源', detail:true, labels:{

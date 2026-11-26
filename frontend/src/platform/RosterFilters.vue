@@ -52,7 +52,9 @@ onUnmounted(()=>{++revision;window.removeEventListener('focus',load)})
         </select>
       </label>
     </template>
-    <label v-if="options.left">任职状态<select v-model="draft.employment_state" aria-label="任职状态"><option value="">在职</option><option value="left">已离职</option></select></label>
+    <label v-if="options.left || options.hired">任职状态<select v-model="draft.employment_state" aria-label="任职状态">
+      <option value="">在职</option><option v-if="options.hired" value="pending">待入职</option><option v-if="options.left" value="left">已离职</option>
+    </select></label>
     <template v-if="options.grade"><label>最低岗级<input v-model="draft.grade_min" type="number" step="1"></label><label>最高岗级<input v-model="draft.grade_max" type="number" step="1"></label></template>
     <template v-if="options.hired"><label>入职起日<input v-model="draft.hired_from" type="date"></label><label>入职止日<input v-model="draft.hired_to" type="date"></label></template>
     <template v-if="options.age">

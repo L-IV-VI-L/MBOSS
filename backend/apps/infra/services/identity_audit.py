@@ -7,7 +7,7 @@ from apps.infra.models import AuditLog
 
 logger = logging.getLogger(__name__)
 ACTIONS = frozenset({
-    "auth.login", "auth.logout", "auth.password_change", "account.create", "account.update",
+    "auth.login", "auth.logout", "auth.password_change", "auth.reauthenticate", "account.create", "account.update",
     "account.reset_password", "account.superuser", "account.bootstrap", "account.recover",
 })
 

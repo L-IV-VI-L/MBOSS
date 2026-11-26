@@ -171,7 +171,7 @@ def record_violation_party(*, violation_id, employee_id, responsibility_code, re
     """登记一份显式责任结论和待 HR 复核的建议。"""
 
     _, violation = _locked_violation(violation_id)
-    _get(Employee.objects, "employee_id", pk=employee_id)
+    _get(Employee.objects.select_for_update(), "employee_id", pk=employee_id)
     if responsibility_code not in ViolationParty.Responsibility.values or hr_effect_code not in ViolationParty.HREffect.values:
         raise ValidationError("请选择有效的责任状态和人事处理建议。")
     note = _optional_text(responsibility_note, "responsibility_note", 4000)

@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from .employee_profiles import read_employee_contacts, update_employee_profile
-from .employment import _lock_employment, _position_grade_level, record_probation_plan
+from .employment import _lock_employee, _lock_employment, _position_grade_level, record_probation_plan
 from ..models import Assignment
 from ..workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, PROBATION_PROFILE
 
@@ -24,6 +24,8 @@ def save_roster_profile(row, data, actor_id):
                 value = _position_grade_level(value)
             elif field == "manager_employee_id" and value == job.employee_id:
                 raise ValidationError("直属上级不能是员工本人。")
+            elif field == "manager_employee_id" and value is not None:
+                _lock_employee(value)
             elif field in ("job_title", "grade_code") and value is not None:
                 if not isinstance(value, str):
                     raise ValidationError("职务和职级须填写文本。")

@@ -1,5 +1,7 @@
 # 人力资源数据库迁移
 
+`0017_withdrawn_employee` 为员工档案状态增加 WITHDRAWN。误建撤销按 C-33 保留原任用工号与审计，既有记录无需回填。
+
 `0016_position_default_grade` 为 `hr_position` 增加可空整数 `default_grade_level`。旧岗位默认留空，旧任职和工资保留原值。
 
 `0015` 给工资结果增加可空的确认岗级。升级前已确认的工资，仅在原任职最后更新时间不晚于应发确认时回填岗级。

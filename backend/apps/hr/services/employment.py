@@ -163,6 +163,8 @@ def _new_assignment(
     change_reason: str | None,
     actor_id: int | None,
 ) -> Assignment:
+    if details.manager_employee_id is not None:
+        _lock_employee(details.manager_employee_id)
     grade = details.position_grade_level
     if grade is _GradeInput.OMITTED and position is not None:
         grade = position.default_grade_level

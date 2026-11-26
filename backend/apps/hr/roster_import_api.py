@@ -16,7 +16,7 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from kit.workbook_import import WORKBOOK_JSON_BYTES
 from .declaration import EMPLOYEE_REQUIRED
-from .models import Position
+from .models import Position, RecordStatus
 from .services.roster_import import (
     build_roster_import_template, commit_roster_import, preflight_roster_import,
 )
@@ -41,7 +41,7 @@ class ImportAccess:
     def require_prior(self, source, profile):
         job = source.employment
         rows = roster_rows("current") | roster_rows("left")
-        if job.hired_on > timezone.localdate():
+        if job.hired_on > timezone.localdate() or job.status_code == RecordStatus.VOID:
             rows = job.assignments.filter(valid_from=job.hired_on)
         prior = related(self.policy, RESOURCE, rows, employment_id=job.pk)
         fields = self.policy.read_fields(RESOURCE, "view", prior)

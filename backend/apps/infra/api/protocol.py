@@ -17,6 +17,7 @@ ERRORS = {
     404: ("not_found", "请求的接口或分页不存在。"),
     405: ("method_not_allowed", "接口不支持此请求方法。"),
     406: ("not_acceptable", "接口仅提供 JSON 响应。"),
+    409: ("state_conflict", "记录状态与本次操作冲突。"),
     413: ("request_too_large", "请求内容过大。"),
     415: ("unsupported_media_type", "请求内容类型不受支持。"),
     429: ("rate_limited", "请求过于频繁，请稍后重试。"),

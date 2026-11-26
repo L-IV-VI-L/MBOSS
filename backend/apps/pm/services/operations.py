@@ -132,7 +132,7 @@ def record_project_member(
     """确认项目层管理角色或实际直播间角色，允许同一人在不同房间承担同名角色。"""
     _validate_dates(valid_from, valid_to)
     project = _project_lock(project_id)
-    _get(Employee.objects, "employee_id", pk=employee_id)
+    _get(Employee.objects.select_for_update(), "employee_id", pk=employee_id)
     role_names = MANAGEMENT_ROLE_NAMES if project_room_id is None else ROOM_ROLE_NAMES
     role_code = _required_text(role_code, "role_code", 32)
     if role_code not in role_names:
@@ -410,7 +410,7 @@ def record_live_participant(
     session = _locked_session(session_id)
     if session.status_code == ConfirmationStatus.VOID:
         raise ValidationError({"session_id": "已作废实播不能记录参与人。"})
-    _get(Employee.objects, "employee_id", pk=employee_id)
+    _get(Employee.objects.select_for_update(), "employee_id", pk=employee_id)
     share = _share_value(performance_share)
     _validate_times(joined_at, left_at, "left_at")
     exact = session.participants.filter(

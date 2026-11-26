@@ -141,7 +141,7 @@ def record_reimbursement(*, company_name, department_id, applicant_id, reimburse
             raise ValidationError("仅可编辑当前部门、申请人的草稿或退回报销单。")
 
     department = _get(Department.objects.only("name"), "department_id", pk=department_id)
-    applicant = _get(Employee.objects.only("full_name"), "applicant_id", pk=applicant_id)
+    applicant = _get(Employee.objects.select_for_update().only("full_name"), "applicant_id", pk=applicant_id)
     project_ids = {row["project_id"] for row in line_values if row["project_id"] is not None}
     project_names = dict(Project.objects.filter(pk__in=project_ids).values_list("pk", "name"))
     if project_ids != project_names.keys():

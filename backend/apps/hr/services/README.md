@@ -1,5 +1,7 @@
 # 人力资源服务
 
+[withdraw_hire.py](withdraw_hire.py) 在员工锁内核对三系统引用，保留原任用、工号、导入来源及审计。
+
 [social_entry.py](social_entry.py) 校验 C-31 的六项实缴金额，手工与 Excel 共用个人和单位合计、加密和版本规则。
 
 `payroll_workbook.py` 解析工作台的两类中文表头，按 C-30 确定工资项目折算方式，按 C-31 汇总实际缴费，调用原工资标准及社保来源版本服务。

@@ -111,10 +111,12 @@ def roster_rows(state):
         return rows.filter(valid_from__lte=day, employment__hired_on__lte=day).filter(
             Q(valid_to__isnull=True) | Q(valid_to__gt=day)
         ).filter(Q(employment__left_on__isnull=True) | Q(employment__left_on__gte=day))
+    if state == "pending":
+        return rows.filter(employment__hired_on__gt=day, valid_from=F("employment__hired_on"))
     if state == "left":
         return rows.filter(employment__left_on__lt=day, valid_from__lte=F("employment__left_on")).filter(
             Q(valid_to__isnull=True) | Q(valid_to__gt=F("employment__left_on")))
-    raise ValidationError("请选择在职或离职。")
+    raise ValidationError("请选择在职、待入职或已离职。")
 
 
 def payroll_roster_assignment(policy, payroll):
@@ -143,6 +145,13 @@ def employee_available(context, resource, row, action):
         return False
     # 当状态字段向此账号隐藏时，按钮本身不能泄露离职日期或试用状态。
     states = context.read_fields(resource, "view", row)
+    if action == "withdraw_hire":
+        actor = context.current_user()
+        return (actor.is_superuser and not actor.must_change_password and job.episode_no == 1
+                and job.left_on is None and row.change_type_code == Assignment.ChangeType.HIRE
+                and all(states.get(key) == "PLAIN" for key in ("employee_id", "employee_no", "full_name", "hired_on", "left_on")))
+    if job.hired_on > timezone.localdate():
+        return False
     if action in {"bind_account", "unbind_account"}:
         actor = context.current_user()
         return actor.is_superuser and not actor.must_change_password

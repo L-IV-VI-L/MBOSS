@@ -124,7 +124,7 @@ def filter_demographics(rows, params, policy):
 
     scope = policy.scope(RESOURCE, "view")
     eligible = scope.filter(rows).order_by().values("employment__employee_id")
-    latest = scope.filter(roster_rows("current") | roster_rows("left")).filter(
+    latest = scope.filter(roster_rows("current") | roster_rows("left") | roster_rows("pending")).filter(
         employment_id=F("employment__employee__latest_employment_id")
     ).order_by().values("employment__employee_id")
     records = EmployeePrivate.objects.filter(employee_id__in=eligible, identity_type_code="CN_ID").filter(employee_id__in=latest)
@@ -184,7 +184,7 @@ def filter_roster(rows, params, state, policy):
         if key != "project_id":
             rows = rows.filter(**{key:selected.pk})
             continue
-        day = OuterRef("employment__left_on") if state == "left" else timezone.localdate()
+        day = {"left": OuterRef("employment__left_on"), "pending": OuterRef("employment__hired_on")}.get(state, timezone.localdate())
         members = dated_project_membership(selected.pk, day, employee_key="employment__employee_id")
         rows = rows.filter(Exists(visible_members(policy, members)))
     return filter_demographics(rows, params, policy)

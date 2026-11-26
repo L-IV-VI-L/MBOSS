@@ -67,12 +67,21 @@ def confirmation_time_constraint(name):
     )
 
 
+class EmployeeManager(models.Manager):
+    def get_queryset(self):
+        # 业务选人排除误建身份，原工号与审计仍可从历史任用追溯。
+        return super().get_queryset().exclude(record_state_code=Employee.State.WITHDRAWN)
+
+
 class Employee(HrRecord):
     """一次建档对应一名员工，历次任用共享稳定 ID。"""
 
     class State(models.TextChoices):
         ACTIVE = "ACTIVE", "可用"
         ARCHIVED = "ARCHIVED", "已归档"
+        WITHDRAWN = "WITHDRAWN", "误建已撤销"
+
+    objects = EmployeeManager()
 
     # SELF 权限来自显式的一对一绑定，未绑定的员工不会匹配任何登录账号。
     account = models.OneToOneField(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.PROTECT, related_name="+")

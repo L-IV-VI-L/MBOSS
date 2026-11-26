@@ -16,7 +16,7 @@ from django.views.decorators.debug import sensitive_variables
 from apps.core.middleware import SESSION_DEADLINE, SESSION_VERSION
 from apps.core.models import LoginBucket, User
 from apps.core.services.accounts import validate_new_password
-from apps.core.services.guards import current_identity
+from apps.core.services.guards import current_identity, current_superuser
 from apps.infra.services.identity_audit import record_identity, record_identity_failure
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import CatalogError
@@ -124,6 +124,26 @@ def logout_session(request):
     except (PermissionDenied, DatabaseError, CatalogError):
         record_identity_failure("auth.logout", actor=current, reason="denied")
         raise
+
+
+@sensitive_variables("password")
+def reauthenticate_admin(request, password):
+    """验证本人的当前密码。失败计数必须在通知调用方之前提交。"""
+    with transaction.atomic(durable=True), control_transaction():
+        actor = current_superuser(request.user)
+        buckets = _buckets(actor.username, str(request.META.get("REMOTE_ADDR", "unknown")))
+        wait = max(delay for _, delay in buckets)
+        if not wait:
+            for bucket, _ in buckets:
+                bucket.attempts += 1
+                bucket.save()
+            if isinstance(password, str) and 0 < len(password) <= 256 and actor.check_password(password):
+                account_bucket = buckets[0][0]
+                account_bucket.attempts = 0
+                account_bucket.save()
+                return
+    record_identity_failure("auth.reauthenticate", actor=actor, reason="throttled" if wait else "credentials")
+    raise LoginRejected(wait)
 
 
 @sensitive_variables("old_password", "password")

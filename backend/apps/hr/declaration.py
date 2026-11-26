@@ -34,7 +34,8 @@ def commands(specs):
         "leave":"任用尚未办理离职", "rehire":"晚于原有任用离职日", "supplement":"原工资为有效已确认实发版本",
     }
     conditions.update(bind_account="由当前有效超级管理员核对账号绑定", unbind_account="核对原绑定后解除")
-    return tuple(ActionSpec(key, ACTION_LABELS[key], allows_write=True, is_sensitive=key in {"supplement", "bind_account", "unbind_account"},
+    conditions["withdraw_hire"] = "管理员再次验密，仅撤销无后续业务的首次入职"
+    return tuple(ActionSpec(key, ACTION_LABELS[key], allows_write=True, is_sensitive=key in {"supplement", "bind_account", "unbind_account", "withdraw_hire"},
                             state_rule=conditions[key]) for key in specs)
 
 # 已确认工资保存计薪时的任职和部门。授予金额明文须使用受保护角色。

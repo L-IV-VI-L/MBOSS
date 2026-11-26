@@ -11,6 +11,7 @@ from functools import lru_cache
 from rest_framework.response import Response
 
 from .commission_scheme_api import urlpatterns as scheme_urls
+from .withdraw_hire_api import WithdrawHire
 from .attendance_api import urlpatterns as attendance_urls
 from .monthly_roi_api import urlpatterns as monthly_roi_urls
 from .roi_plan_api import urlpatterns as roi_plan_urls
@@ -124,7 +125,7 @@ class Employees(BusinessListView):
         validate_query(self.request, self.pagination_class.allowed_query_params)
         state = self.request.query_params.get("employment_state", "current")
         if state != "current":
-            self.policy.require_query_fields(self.resource_code, "view", ("left_on",))
+            self.policy.require_query_fields(self.resource_code, "view", ("hired_on",) if state == "pending" else ("left_on",))
         rows = filter_roster(roster_rows(state), self.request.query_params, state, self.policy)
         if self.request.user.is_superuser and not self.request.user.must_change_password:
             rows = rows.annotate(binding_login=F("employment__employee__account__username"))
@@ -197,7 +198,7 @@ class EmployeeDetail(ResourceAPIView):
 
     def get(self, request, pk):
         validate_query(request)
-        row = related(self.policy, self.resource_code, roster_rows("current") | roster_rows("left"), pk=pk)
+        row = related(self.policy, self.resource_code, roster_rows("current") | roster_rows("left") | roster_rows("pending"), pk=pk)
         job = row.employment
         values = {field: getattr(row, field) for field in ASSIGNMENT_PROFILE}
         values.update(full_name=job.employee.full_name, employee_no=job.employee_no, hired_on=job.hired_on,
@@ -228,6 +229,8 @@ class EmployeeDetail(ResourceAPIView):
                     values[key] = True
                     loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if row.employment.hired_on > timezone.localdate():
+            return Response(result)
         if readable(self.policy, self.resource_code, *GRADE_HISTORY_FIELDS):
             result["grade_history_for_assignment"] = row.pk
         if can_see_social(self.policy, row):
@@ -259,7 +262,8 @@ for prefix, resource, handler, specs in (
     ("payroll", "hr.payroll", SupplementCommand, PAYROLL_ACTIONS),
 ):
     for command in specs:
-        urlpatterns.append(path(f"{prefix}/<int:pk>/{command}/", handler.as_view(
+        command_view = WithdrawHire if handler is EmployeeCommand and command == "withdraw_hire" else handler
+        urlpatterns.append(path(f"{prefix}/<int:pk>/{command}/", command_view.as_view(
             resource_code=resource, action_map={"post": command})))
 
 urlpatterns += processing_urls

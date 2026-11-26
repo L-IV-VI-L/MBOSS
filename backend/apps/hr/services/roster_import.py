@@ -16,7 +16,7 @@ from openpyxl.styles import Font
 from openpyxl.comments import Comment
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from apps.hr.models import Assignment, EmployeePrivate, Position, RosterImportSource
+from apps.hr.models import Assignment, EmployeePrivate, Position, RecordStatus, RosterImportSource
 from apps.hr.services.employee_profiles import CONTACT_LIMITS, _contacts, _identity, _lookup_key, update_employee_profile
 from apps.hr.workbench_specs import PRIVATE_PROFILE
 from apps.hr.services.employment import AssignmentDetails, hire_employee
@@ -262,6 +262,8 @@ def _validate_rows(parsed, source_key, *, lock_catalog=False, access=None):
             if identity and identity_counts[identity] > 1:
                 raise ValidationError("同一证件在工作簿中出现多次。")
             if prior is not None:
+                if prior.employment.status_code == RecordStatus.VOID:
+                    raise ValidationError("原人员行对应的入职已撤销。如需重新建档，请使用新的原人员行标识。")
                 if digest != prior.payload_sha256:
                     raise ValidationError("该台账人员行已建立员工身份，事实不一致。请核对原任用并使用现有编辑或再入职流程。")
                 result.update(status="REUSE", **_employment_result(prior.employment))

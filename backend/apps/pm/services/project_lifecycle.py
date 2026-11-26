@@ -219,7 +219,8 @@ def replace_project_roster(*, project_id, effective_on, leader_id, host_ids, cha
         raise ValidationError("已有随后生效的项目人员安排，请先核对该安排。")
     added = selected - active.keys()
     employees = {employee_id for _, employee_id in added}
-    if Employee.objects.filter(pk__in=employees, record_state_code=Employee.State.ACTIVE).count() != len(employees):
+    available = Employee.objects.select_for_update().filter(pk__in=employees, record_state_code=Employee.State.ACTIVE)
+    if set(available.order_by("pk").values_list("pk", flat=True)) != employees:
         raise ValidationError("新增的项目人员中有不可用档案。")
     for key in active.keys() - selected:
         _cut_relation(active[key], effective_on, reason, actor_id, reason_field="exit_reason")

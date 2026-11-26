@@ -289,10 +289,10 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
             if opening.leader_id is not None:
                 roster.insert(0, (opening.leader_id, "PROJECT_LEAD", "项目负责人"))
             employee_ids = {employee_id for employee_id, _, _ in roster}
-            available_employees = Employee.objects.filter(
+            available_employees = Employee.objects.select_for_update().filter(
                 pk__in=employee_ids, record_state_code=Employee.State.ACTIVE,
-            )
-            if available_employees.count() != len(employee_ids):
+            ).order_by("pk").values_list("pk", flat=True)
+            if set(available_employees) != employee_ids:
                 raise ValidationError("所选人员中有不可用档案。")
 
             audit = {"created_by_id": actor_id, "updated_by_id": actor_id}

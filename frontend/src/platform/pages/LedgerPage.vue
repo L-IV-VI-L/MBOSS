@@ -10,6 +10,7 @@ import { budgetLabels, businessResources, commandFields, commandNames, display, 
 import LedgerField from '../LedgerField.vue'
 import RosterFilters from '../RosterFilters.vue'
 import RosterAccountBinding from '../RosterAccountBinding.vue'
+import RosterWithdrawHire from '../RosterWithdrawHire.vue'
 import RosterImport from '../RosterImport.vue'
 import RosterSocialBills from '../RosterSocialBills.vue'
 import PayrollSocialSource from '../PayrollSocialSource.vue'
@@ -281,12 +282,22 @@ function ledgerRowKey(row:Row) {
   return row.id ?? rows.value.indexOf(row)
 }
 const accountBinding = ref<{assignment:number; employee:string; mode:'bind_account'|'unbind_account'}>()
+const withdrawal = ref<{assignment:number; employee:string; number:string}>()
+function withdrawalSaved() {
+  withdrawal.value=undefined
+  message.success('误建入职已撤销，原工号已保留')
+  refreshList()
+}
 function bindingSaved() {
   accountBinding.value=undefined
   message.success('账号关联已更新')
   refreshList()
 }
 async function selectAction(cmd:string,row:Row) {
+  if (isEmployee && cmd==='withdraw_hire') {
+    withdrawal.value={assignment:row.id, employee:row.full_name, number:row.employee_no}
+    return
+  }
   if (isEmployee && (cmd==='bind_account' || cmd==='unbind_account')) {
     accountBinding.value={assignment:row.id,employee:[row.full_name,row.employee_no].filter(Boolean).join(' · ') || objectLabel(row),mode:cmd}
     return
@@ -857,6 +868,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
   </section>
   <RosterAccountBinding v-if="isEmployee && accountBinding" v-bind="accountBinding" @close="accountBinding=undefined" @saved="bindingSaved" />
+  <RosterWithdrawHire v-if="isEmployee && withdrawal" v-bind="withdrawal" @close="withdrawal=undefined" @saved="withdrawalSaved" />
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : '提交'" cancel-text="取消"
