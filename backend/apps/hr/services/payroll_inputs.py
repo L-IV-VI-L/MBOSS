@@ -376,6 +376,27 @@ def confirm_wage_standard(standard_id, *, actor_id=None):
     return _confirm(standard, actor_id)
 
 
+def effective_standard_ids_on(jobs, on):
+    """批量取指定任用当天唯一有效的版本。与工资核算共用换版截点，兼容未绑定任用的旧标准。"""
+    if not jobs:
+        return {}
+    by_employee = {}
+    for job in jobs:
+        by_employee.setdefault(job.employee_id, []).append(job.pk)
+    records = WageStandard.objects.filter(
+        employee_id__in=by_employee, status_code=RecordStatus.CONFIRMED, valid_from__lte=on,
+    ).select_related("employment")
+    matches = {}
+    for standard, start, end in _effective_windows(list(records)):
+        if end is not None and end <= on:
+            continue
+        for job_id in by_employee[standard.employee_id]:
+            if standard.employment_id in (None, job_id):
+                # 历史重叠与核算服务一致，歧义时不任取金额。
+                matches[job_id] = standard.pk if job_id not in matches else None
+    return matches
+
+
 def get_wage_standard_segments(*, employee_id, employment_id, valid_from, valid_to):
     """只返回完整覆盖所请求区间的确认标准段，按实际生效期顺序排列。"""
     _period(valid_from, valid_to, end_required=True)

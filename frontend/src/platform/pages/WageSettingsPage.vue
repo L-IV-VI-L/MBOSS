@@ -1,0 +1,115 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import type { Page } from '../../shared/types'
+import { allPages, errorMessage, request } from '../api'
+import RosterWages from '../RosterWages.vue'
+
+type Option = {id:number; name:string}
+type Row = {id:number; full_name?:string; employee_no?:string; department_id?:number|null;
+  position_name?:string|null; position_grade_level?:number|null; standard:{version:number; start:string; amount:string}|null}
+type Rights = {employee_name:boolean;department_id:boolean;position_name:boolean;position_options:boolean;grade:boolean}
+type Result = Page<Row> & {as_of:string; filters:Rights}
+
+const empty = () => ({employee_name:'',department_id:'',position_name:'',grade_min:'',grade_max:''})
+const draft = ref(empty()), applied = ref(empty()), result = ref<Result>(), rights = ref<Rights>()
+const departments = ref<Option[]>([]), positions = ref<string[]>([])
+const page = ref(1), loading = ref(false), error = ref(''), catalogError = ref(''), rangeError = ref('')
+const pageSize = 20
+let version = 0, catalogVersion = 0
+const fieldNames = {full_name:'姓名',employee_no:'工号',department_id:'部门',position_name:'岗位',position_grade_level:'岗级'}
+const departmentNames = computed(() => new Map(departments.value.map(dept => [dept.id,dept.name])))
+const columns = computed(() => [
+  ...Object.entries(fieldNames).filter(([key]) => result.value?.results.some(row => Object.hasOwn(row,key)))
+    .map(([key,title]) => ({key,title,dataIndex:key})),
+  {key:'amount',title:'标准合计（元）',align:'right' as const},{key:'start',title:'生效日'},{key:'actions',title:'操作'},
+])
+async function readCatalogs(allowed:Rights) {
+  const token = ++catalogVersion
+  const base = '/api/hr/employees/filter-options/'
+  catalogError.value = ''
+  const [depts,jobs] = await Promise.allSettled([
+    allowed.department_id ? allPages<Option>(base+'department_id/') : Promise.resolve([]),
+    allowed.position_name && allowed.position_options ? allPages<Option>(base+'position_id/') : Promise.resolve([]),
+  ])
+  if(token !== catalogVersion) return
+  departments.value = depts.status === 'fulfilled' ? depts.value : []
+  positions.value = jobs.status === 'fulfilled' ? [...new Set(jobs.value.map(job => job.name))] : []
+  if(depts.status === 'rejected' || jobs.status === 'rejected') catalogError.value = '部分筛选选项读取失败。'
+}
+async function load(number=1) {
+  const token = ++version
+  loading.value = true; error.value = ''; result.value = undefined
+  const query = new URLSearchParams({page:String(number),page_size:String(pageSize)})
+  for(const [key,value] of Object.entries(applied.value)) if(value.trim()) query.set(key,value.trim())
+  try {
+    const data = await request<Result>('/api/hr/wage-settings/?'+query)
+    if(token !== version) return
+    const changed = JSON.stringify(rights.value) !== JSON.stringify(data.filters)
+    result.value = data; rights.value = data.filters; page.value = number
+    if(changed) void readCatalogs(data.filters)
+  } catch(cause) {
+    if(token === version){
+      rights.value = undefined;departments.value = [];positions.value = [];catalogError.value='';++catalogVersion
+      error.value = errorMessage(cause)
+    }
+  } finally {if(token === version) loading.value = false}
+}
+function submit() {
+  const {grade_min,grade_max} = draft.value
+  rangeError.value = grade_min && grade_max && Number(grade_min)>Number(grade_max) ? '最低岗级不能高于最高岗级。' : ''
+  if(rangeError.value) return
+  applied.value = {...draft.value}
+  void load()
+}
+function reset() {draft.value = empty();submit()}
+onMounted(() => load())
+onUnmounted(() => {++version;++catalogVersion})
+</script>
+<template>
+  <section aria-labelledby="wage-settings-title">
+    <div class="page-heading"><h1 id="wage-settings-title">薪资设置</h1></div>
+    <div class="panel">
+      <form v-if="rights" class="filters" aria-label="薪资设置筛选" @submit.prevent="submit">
+        <label v-if="rights.employee_name">员工姓名<input v-model="draft.employee_name" type="search" maxlength="128" /></label>
+        <label v-if="rights.department_id">部门<select v-model="draft.department_id">
+          <option value="">全部部门</option><option v-for="d in departments" :key="d.id" :value="String(d.id)">{{d.name}}</option>
+        </select></label>
+        <label v-if="rights.position_name">岗位<input v-model="draft.position_name" list="wage-position-options" maxlength="128" placeholder="选择或输入岗位" /></label>
+        <datalist id="wage-position-options"><option v-for="name in positions" :key="name" :value="name" /></datalist>
+        <label v-if="rights.grade">最低岗级<input v-model="draft.grade_min" type="text" inputmode="text" pattern="-?[0-9]+" maxlength="11" /></label>
+        <label v-if="rights.grade">最高岗级<input v-model="draft.grade_max" type="text" inputmode="text" pattern="-?[0-9]+" maxlength="11" /></label>
+        <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+      </form>
+      <p v-if="rangeError" role="alert">{{rangeError}}</p>
+      <p v-if="catalogError && rights" role="alert">{{catalogError}} <a-button @click="readCatalogs(rights)">重读选项</a-button></p>
+      <p v-if="error" role="alert">{{error}} <a-button @click="reset">重新查询全部</a-button></p>
+      <p v-else-if="loading" role="status">正在读取工资标准…</p>
+      <template v-else-if="result">
+        <p class="basis">{{result.as_of}} 在职人员 · 标准合计为当日已确认的工资和补贴，尚未折算出勤。</p>
+        <p v-if="!result.count">当前条件下暂无可查看的在职人员。</p>
+        <template v-else>
+          <a-table v-table-scroll="'薪资设置表格'" row-key="id" :columns="columns" :data-source="result.results"
+            :pagination="false" :scroll="{x:'max-content'}">
+            <template #bodyCell="{column,record,text}">
+              <template v-if="column.key==='department_id'">{{departmentNames.get(text) ?? (text ? '#'+text : '—')}}</template>
+              <template v-else-if="column.key==='amount'">{{record.standard?.amount ?? '暂无可见标准'}}</template>
+              <template v-else-if="column.key==='start'">{{record.standard?.start ?? '—'}}</template>
+              <RosterWages v-else-if="column.key==='actions'" :assignment="record.id" :employee="record.full_name || '本次任用'" @changed="load(page)" />
+              <template v-else>{{text ?? '—'}}</template>
+            </template>
+          </a-table>
+          <a-pagination v-if="result.count>pageSize" :current="page" :total="result.count" :page-size="pageSize"
+            :show-size-changer="false" @change="load" />
+        </template>
+      </template>
+    </div>
+  </section>
+</template>
+<style scoped>
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
+.filters,.buttons{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.filters label{display:grid;gap:4px;min-width:0}
+.filters input,.filters select{font:inherit;color:inherit;background:var(--surface);width:10rem;max-width:100%;height:36px;padding:4px 8px;border:1px solid #a6b2c3;border-radius:8px}
+.filters input[pattern]{width:6rem}.basis{margin:16px 0;color:var(--muted)}.ant-pagination{margin-top:12px}
+@media(max-width:640px){.filters label{flex:1 1 9rem}.filters input,.filters select,.filters input[pattern]{width:100%}}
+</style>

@@ -8,6 +8,7 @@ import { refreshSession, session } from './session'
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
   'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),
   'hr.achievement.menu.manage': () => import('./pages/AchievementPage.vue'),
+  'hr.wage_standard.menu.manage': () => import('./pages/WageSettingsPage.vue'),
 }
 
 export const router = createRouter({

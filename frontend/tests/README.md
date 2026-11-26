@@ -42,6 +42,8 @@
 
 `wage-standard.spec.ts` 用普通 HR 从员工花名册登记并确认九项工资标准，核对次月换版及原月试算的 1,450 元。
 
+[wage-settings.spec.ts](wage-settings.spec.ts) 从独立薪资设置菜单办理筛选与确认，核对标准合计，并在窄屏清除筛选。
+
 [roster-import.spec.ts](roster-import.spec.ts) 使用普通 HR 导入岗位下载模板、修正重复人员行、导入两名员工并从花名册查回。
 
 [project-budget.spec.ts](project-budget.spec.ts) 从项目详情填报月预算，核对首日、最后一日、确认采用与更正后的金额。[project-team.spec.ts](project-team.spec.ts) 覆盖 HR 建绩效方案、项目关联及个人改选，并从项目详情进入排班。

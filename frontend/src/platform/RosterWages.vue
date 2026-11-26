@@ -4,6 +4,8 @@ import { onUnmounted, ref } from 'vue'
 import { ApiError, errorMessage, request } from './api'
 
 const props = defineProps<{assignment:number; employee:string}>()
+const emit = defineEmits<{changed:[]}>()
+let changed = false
 type Item = {code:string;name:string;policy:string;amount:string}
 type Standard = {id:number;version:number;start:string;end:string|null;status:string;reason:string|null;items:Item[];
   draft_replaced?:boolean;corrected_from_version?:number|null;can_confirm?:boolean;can_replace?:boolean}
@@ -25,6 +27,10 @@ async function load(n=1) {
 }
 function open(){visible.value=true;void load()}
 function close(){++generation; visible.value=false;data.value=undefined;selected.value=undefined;amounts.value={};error.value=''}
+function dismiss(){
+  close()
+  if(changed){changed=false;emit('changed')}
+}
 onUnmounted(close)
 function edit(row?:Standard) {
   selected.value=row; start.value='';end.value='';reason.value='';key.value=crypto.randomUUID();amounts.value={};error.value=''
@@ -56,7 +62,7 @@ async function save() {
         predecessor:selected.value?.id??null,...(selected.value?{predecessor_status:selected.value.status}:{}),
         reason:reason.value.trim()||null},key.value)
     }
-    amounts.value={};await load()
+    changed=true;amounts.value={};await load()
   } catch(err){
     if(err instanceof ApiError && [401,403].includes(err.status)){data.value=undefined; selected.value=undefined;amounts.value={};mode.value='list'}
     error.value=err instanceof ApiError && err.status===400 ? '请核对金额和生效日期。若前版已更新，请返回版本列表重新选择。' : errorMessage(err)
@@ -66,7 +72,7 @@ async function save() {
 <template>
   <a-button @click="open">查看工资标准</a-button>
   <a-modal :open="visible" :title="employee+' · 工资标准'" :width="690" :closable="!saving" :keyboard="!saving"
-    :mask-closable="false" destroy-on-close @cancel="close">
+    :mask-closable="false" destroy-on-close @cancel="dismiss">
     <a-alert v-if="error" :message="error" type="error" show-icon role="alert" />
     <p v-if="busy" role="status">正在读取工资标准…</p>
     <template v-if="data && mode==='list'">
@@ -103,7 +109,7 @@ async function save() {
       <dl class="items"><template v-for="i in selected.items" :key="i.code"><dt>{{ i.name }} · {{ groupName(i.policy) }}</dt><dd>{{ i.amount }} 元</dd></template></dl>
     </template>
     <template #footer>
-      <a-button v-if="mode==='list'" @click="close">关闭</a-button>
+      <a-button v-if="mode==='list'" @click="dismiss">关闭</a-button>
       <a-button v-else :disabled="saving" @click="amounts={};load(page)">返回</a-button>
       <a-button v-if="data?.can_create && mode==='list'" type="primary" @click="edit()">登记工资标准</a-button>
       <a-button v-if="mode!=='list'" type="primary" :loading="saving" @click="save">{{ mode==='edit'?'保存草稿':'确认采用' }}</a-button>

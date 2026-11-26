@@ -56,7 +56,7 @@
 
 | 编号与功能 | 功能要求 | 已开发的形式与进度 | 实现与验收要点 |
 | --- | --- | --- | --- |
-| HR-22 查询薪资、绩效及综合收入 | 按部门、岗位、岗级、项目、入职日、性别或姓名查询，按期间核对工资与社保。 | 本地支持单月和跨月查询。项目按当月参与关系选人，个人整月综合收入与实发按币种分别汇总。原单可核对工资构成、社保及个税。 | 5184 待复验。[项目筛选](../../plans/stability-and-next-iteration.md#hr-payroll-project-filter) · [应发和实发](../../plans/stability-and-next-iteration.md#hr-gross-income) |
+| HR-22 查询薪资、绩效及综合收入 | 按部门、岗位、岗级区间、姓名查薪资设置，按项目等条件查询期间工资。 | 薪资设置可查在职人员的有效标准、明细与版本。工资结果支持单月及跨月查询，可按当月参与项目选人，核对整月应发、实发及原单。 | 5184 待发布复验。[薪资设置](../../plans/stability-and-next-iteration.md#hr-wage-settings) · [项目筛选](../../plans/stability-and-next-iteration.md#hr-payroll-project-filter) · [应发和实发](../../plans/stability-and-next-iteration.md#hr-gross-income) |
 | HR-23 查询项目业绩与排名 | 按岗位、项目看 GSV、投产、出勤总时长及业绩排名。 | 本地新增项目人员业绩页，可按月份、历史岗位、品牌查询。项目内主播按确认 GSV 并列跳号；主播出勤为项目参播小时，其他人员沿用 HR 月计薪量及单位。 | 覆盖 1、1、3 排名、岗位筛选、缺失归因、两类出勤及字段权限。5184 待复验。[验收](../../plans/stability-and-next-iteration.md#hr-project-achievements) |
 
 ## 账号与权限（3 项）

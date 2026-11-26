@@ -24,6 +24,7 @@ export const adjustmentLabels:Record<string,string> = {
   submitted_by:'登记人',approved_by:'确认人',original_payroll_id:'原工资单号',
 }
 export const businessResources: Resource[] = [
+  entry('hr','wage_standard','wage-settings','薪资设置','full_name employee_no department_id position_name position_grade_level',''),
   entry('hr','performance_adjustment','performance-adjustments','手工绩效调整',
     'id employee_name business_month result_id original_amount amount reason period_month status_code submitted_by approved_by original_payroll_id',
     'result_id amount reason','','登记绩效调整'),

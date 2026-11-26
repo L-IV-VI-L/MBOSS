@@ -35,6 +35,7 @@ from .roster_projects import RosterProjects, can_read_projects
 from .roster_project_links import RosterProjectLinks, can_link_projects
 from .roster_import_api import can_import, urlpatterns as roster_import_urls
 from .wage_api import permitted as wage_permitted, urlpatterns as wage_urls
+from .wage_settings_api import WageSettings
 from .payroll_workbook_api import available_imports, urlpatterns as workbook_urls
 from .social_bill_access import can_see_social
 from .manual_adjustment_api import urlpatterns as manual_adjustment_urls
@@ -248,6 +249,7 @@ class EmployeeDetail(ResourceAPIView):
 
 urlpatterns = [
     *attendance_urls, *roi_plan_urls, *monthly_roi_urls, *project_plan_urls,
+    path("wage-settings/", WageSettings.as_view()),
     path("achievements/", ProjectAchievements.as_view()),
     path("achievements/options/<str:kind>/", ReportOptions.as_view()),
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),

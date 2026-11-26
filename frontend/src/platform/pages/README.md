@@ -2,6 +2,7 @@
 
 新增和调整页面先按[统一 UI 设计规范](../../../../docs/ui-design-spec.md)选择页面模式，实际可用能力以 API 和权限契约为准。
 
+- [WageSettingsPage.vue](WageSettingsPage.vue) 从工资与成本分组按四项条件查询有效工资标准，可在员工行打开分项和办理版本。
 - [LoginPage.vue](LoginPage.vue)：账号密码登录，提交后清空密码，不持久保存凭证。
 - [PasswordPage.vue](PasswordPage.vue)：本人改密及强制改密流程。
 - [HomePage.vue](HomePage.vue)：本人身份、真实存活状态、当前菜单和平台管理入口。

@@ -68,6 +68,19 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     # 用 ROI 样本所属部门的普通经办人发布方案，读取项目与成员只为选择适用范围。
     roi_department = Department.objects.get(code="ops")
     if include_scheme_link:
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.hr.services.employment import AssignmentDetails, hire_employee
+        hire_employee(full_name="薪资设置联验", employee_no="WAGE-LIST", hired_on=timezone.localdate()-timedelta(days=2),
+                      assignment=AssignmentDetails(payroll.pk, "薪资核对员", "REGULAR", position_grade_level=0))
+        wage_password = secrets.token_urlsafe(24) + "Aa1!"
+        create_operator(admin=admin, catalog=catalog, username="browser_wage_settings", password=wage_password,
+                        department=payroll, department_ids=(payroll.pk,), menus=("hr.wage_standard",),
+                        rights={"hr.wage_standard":"view create confirm", "hr.employee":"view",
+                                "hr.department":"view", "hr.position":"view"},
+                        read_fields={"hr.employee":{"full_name","employee_no","department_id","position_id",
+                                                    "position_name","position_grade_level"}})
+        credentials["MBOSS_E2E_WAGE_SETTINGS_PASSWORD"] = wage_password
         # 核薪人员可读两个项目的人员关系，导航只需工资结果入口。
         month_password = secrets.token_urlsafe(24) + "Aa1!"
         create_operator(admin=admin, catalog=catalog, username="browser_pay_projects", password=month_password,

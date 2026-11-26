@@ -77,6 +77,8 @@
 
 ## 员工工资标准
 
+`GET /api/hr/wage-settings/` 接受 `employee_name`、`department_id`、`position_name`、`grade_min`、`grade_max` 及标准分页参数。姓名和岗位为子串匹配，岗级区间含两端。响应含北京时间业务日 `as_of`、当前账号可用的 `filters` 及当日在职任用。行内 `standard` 含有效版本、起始日和两位小数的标准合计；没有可见有效版本时返回 null。详情及写操作沿用下列接口。
+
 `GET /api/hr/employees/{任职ID}/wage-standards/` 分页返回可见版本、指定任用当前（离职时为离职日）的有效标准及各版可办理动作。`POST` 同一路径用 `Idempotency-Key` 登记完整草稿。必填 `start`、`amounts`，可选 `end`（不含）、`predecessor` 和 `reason`。`amounts` 按项目代码传金额，折算规则由服务端确定。`POST .../{版本ID}/confirm/` 提交空对象进行确认。两项写入成功均返回 204。[九项口径](system-planning/05-薪资核算规则.md)
 
 更正草稿和已确认标准均提交 `predecessor` 与 `reason`。工作台同时提交 `predecessor_status` 核对选中时的状态。分页记录的 `draft_replaced` 表示旧草稿已有后继，`corrected_from_version` 按可见范围提供原草稿版本号。旧草稿不能再确认或产生第二份直接更正版。

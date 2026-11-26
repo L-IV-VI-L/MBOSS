@@ -45,11 +45,15 @@ def roster_row(policy, pk):
     return related(policy, "hr.employee", roster_rows("current") | roster_rows("left"), pk=pk)
 
 
+def readable_assignments(policy, rows):
+    return policy.scope("hr.employee", "view").filter(rows).filter(
+        department_id__in=policy.departments_with_access(RESOURCE, "view", plain_fields=("standard",))
+    )
+
+
 def assignments(policy, employee_id):
-    # 在数据库中限定可读取薪标的部门，避免由分页条数推知其他部门的历史工资。
-    return policy.scope("hr.employee", "view").filter(Assignment.objects.filter(
-        employment__employee_id=employee_id, status_code=RecordStatus.CONFIRMED,
-        department_id__in=policy.departments_with_access(RESOURCE, "view", plain_fields=("standard",))))
+    return readable_assignments(policy, Assignment.objects.filter(
+        employment__employee_id=employee_id, status_code=RecordStatus.CONFIRMED))
 
 
 def origin_on(policy, job, start):
