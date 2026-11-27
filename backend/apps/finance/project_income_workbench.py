@@ -1,5 +1,4 @@
 """项目月收入只读台账。先限定当月项目，再按各来源的实际归属和字段投影。"""
-from datetime import date
 from functools import lru_cache
 from itertools import groupby
 import re
@@ -11,11 +10,11 @@ from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.pm.models import Project, ProjectVersion
 from apps.pm.services.close_review import month_versions
+from apps.pm.workbench_params import MAX_RANGE_MONTHS, report_months
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from kit import money
-from .income_workbench import report_month
 from .project_income_declaration import RESOURCE
 from .services.maintenance import date_value
 from .services.project_income_finance import currently_allocatable, finance_sources, receivable_values, settlement_values
@@ -38,23 +37,6 @@ def _can_filter(policy, report_field, source_field):
             raise
         return False
     return True
-
-
-MAX_RANGE_MONTHS = 24
-
-
-def _report_months(request, start):
-    """限制一次查询展开的月末快照数；月末版本还需计算下月首日。"""
-    if "end_month" in request.query_params and "period_month" not in request.query_params:
-        raise ValidationError("请选择起始月份。")
-    end = report_month(request, "end_month") if "end_month" in request.query_params else start
-    if start.year < 1000 or end >= date(9999, 12, 1):
-        raise ValidationError("月份超出可用期间。")
-    first = start.year * 12 + start.month - 1
-    last = end.year * 12 + end.month - 1
-    if not 0 <= last - first < MAX_RANGE_MONTHS:
-        raise ValidationError("结束月份须在起始月之后或与其相同，单次最多查询 24 个月。")
-    return [date(index // 12, index % 12 + 1, 1) for index in range(first, last + 1)]
 
 
 def _union(parts):
@@ -306,7 +288,7 @@ class ProjectIncomeLedger(ResourceAPIView):
             if error.reason != "field" or "period_month" in request.query_params or "end_month" in request.query_params:
                 raise
             can_query_month = False
-        months = _report_months(request, report_month(request))
+        months = report_months(request)
         # 独立截至日只用于回款余额和来源回查；项目归属、经营和收入仍取所选业务月。
         cutoff = request.query_params.get("as_of")
         as_of = date_value(cutoff) if cutoff is not None else None

@@ -314,6 +314,7 @@ urlpatterns = [
     path("", include("apps.pm.project_management_api")),
     path("", include("apps.pm.live_workbench")),
     path("", include("apps.pm.host_report_api")),
+    path("", include("apps.pm.revenue_board_api")),
     path("", include("apps.pm.shift_operating_api")),
     path("", include("apps.pm.violation_api")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),

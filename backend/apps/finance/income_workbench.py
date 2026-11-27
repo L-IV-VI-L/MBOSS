@@ -1,8 +1,6 @@
 """正式财务结算台账。写入及确认在项目归属、动作和字段权限内完成。"""
-from datetime import date
 from django.core.exceptions import ValidationError
 from django.urls import path
-from django.utils import timezone
 from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_change
@@ -11,6 +9,7 @@ from apps.pm.models import Project
 from apps.pm.services.finance_inputs import confirm_settlement_feedback, with_current_settlement_feedback
 from apps.pm.services.metrics import _digest
 from apps.pm.services.operations import _required_text
+from apps.pm.workbench_params import report_month
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import check_target, positive_id, related
 from apps.rbac.api.row_commands import command_projection
@@ -23,20 +22,6 @@ from .models import FinancialAction
 from .services.income import record_income
 from .services.maintenance import version
 from .workbench import _data, _project
-
-
-def report_month(request, key="period_month"):
-    """读取指定参数中的业务月，未指定时沿用本月。"""
-    value = request.query_params.get(key)
-    if value is None:
-        return timezone.localdate().replace(day=1)
-    try:
-        month = date.fromisoformat(value + "-01")
-        if month.strftime("%Y-%m") != value:
-            raise ValueError
-        return month
-    except (TypeError, ValueError):
-        raise ValidationError("月份格式应为年和月。") from None
 
 
 class IncomeLedger(ResourceAPIView):

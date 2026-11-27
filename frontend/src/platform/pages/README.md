@@ -1,5 +1,7 @@
 # 页面
 
+[RevenueBoard.vue](RevenueBoard.vue) 提供按业务月及项目条件查询确认收入和回查结算原单的入口。
+
 [HostReport.vue](HostReport.vue) 是「项目管理 → 经营数据与业绩 → 主播数据查询」，按业务日起止查询每人实播总时长并保留翻页条件。
 
 新增和调整页面先按[统一 UI 设计规范](../../../../docs/ui-design-spec.md)选择页面模式，实际可用能力以 API 和权限契约为准。

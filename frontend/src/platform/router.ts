@@ -8,6 +8,7 @@ import { refreshSession, session } from './session'
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
   'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),
   'pm.host_report.menu.manage': () => import('./pages/HostReport.vue'),
+  'pm.revenue_board.menu.manage': () => import('./pages/RevenueBoard.vue'),
   'hr.achievement.menu.manage': () => import('./pages/AchievementPage.vue'),
   'hr.wage_standard.menu.manage': () => import('./pages/WageSettingsPage.vue'),
 }
