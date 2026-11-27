@@ -1,22 +1,25 @@
 """HR 创建方案与项目软关联的正式入口。项目和来源方案分别执行授权。"""
 
 import json
+from hashlib import sha256
 
 from django.core.exceptions import ValidationError
 from django.urls import path
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from apps.pm.models import Project, ProjectRoom
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.services.policy import PolicyDenied
 from apps.rbac.services.declarations import Ownership
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from .models import (
     CommissionScheme,
     Position,
     ProjectSchemeOption,
     PersonalSchemeChoice,
 )
+from .workbench_actions import employee_labels
 from .scheme_declaration import SCHEME, BIND, CONFIG, BIND_FIELDS
 from .services.commission_schemes import (
     create_scheme,
@@ -103,6 +106,27 @@ def can_choose_project(policy):
         return caps["can_create"] and set(LINK_FIELDS).issubset(caps["create_fields"])
     except PolicyDenied:
         return False
+
+
+def binding_departments(policy, department_ids):
+    """项目入口按当前项目的绑定读取和方案识别权限显示。"""
+    try:
+        policy.require_query_fields(SCHEME, "view", ("id", "plan_name"))
+        departments = policy.departments_with_access(BIND, "view", plain_fields=("scheme_id",))
+    except PolicyDenied:
+        return set()
+    return set(departments.filter(pk__in=department_ids).values_list("pk", flat=True))
+
+
+def member_snapshot(project, employees):
+    """冻结经办人看到的全员名单，重复岗位归并到同一人。"""
+    source = json.dumps([project.pk, sorted(employees)], separators=(",", ":"))
+    return sha256(source.encode()).hexdigest()
+
+
+class MemberListChanged(APIException):
+    status_code = 409
+    default_detail = "项目人员名单已变化，请重新核对。"
 
 
 def binding_write_fields(policy, department_id):
@@ -219,11 +243,11 @@ def visible_members(context, project):
     scoped = context.scope("pm.member", "view").filter(members)
     project_fields = context.read_fields("pm.project", "view", project)
     try:
-        rooms = set(
-            context.scope("pm.project_room", "view")
-            .filter(ProjectRoom.objects.filter(project=project))
-            .values_list("pk", flat=True)
-        )
+        # 查得房间记录还须能辨认它所属的项目，保持与项目详情一致。
+        room_rows = context.scope("pm.project_room", "view").filter(
+            ProjectRoom.objects.select_related("project").filter(project=project, status_code="CONFIRMED"))
+        rooms = {room.pk for room in room_rows
+                 if context.read_fields("pm.project_room", "view", room).get("project_id") == "PLAIN"}
     except PolicyDenied:
         rooms = set()
     visible = set()
@@ -249,13 +273,13 @@ def visible_members(context, project):
 class SchemeBindings(BusinessListView):
     resource_code = BIND
     required_fields = ("scheme_id", "audience")
-    writable_fields = (*required_fields, "employee_id")
+    writable_fields = (*required_fields, "employee_id", "member_snapshot")
 
-    def project(self, context):
-        return related(
-            context, "pm.project", Project.objects.all(), pk=self.kwargs["pk"]
-        )
+    def project(self, context, *, lock=False):
+        rows = Project.objects.select_for_update() if lock else Project.objects.all()
+        return related(context, "pm.project", rows, pk=self.kwargs["pk"])
 
+    @report_snapshot()
     def get(self, request, pk):
         validate_query(request)
         project = self.project(self.policy)
@@ -314,16 +338,31 @@ class SchemeBindings(BusinessListView):
                     }
                 )
         fields = binding_write_fields(self.policy, project.department_id)
-        return Response(
-            {"options": options, "choices": choices, "write_fields": fields}
-        )
+        selectable = (set(BIND_FIELDS).issubset(fields)
+                      and project.department_id in binding_departments(self.policy, (project.department_id,)))
+        ids = valid_ids if selectable else {c["employee_id"] for c in choices}
+        labels = employee_labels(self.policy, ids, with_number=True) if ids else {}
+        members = [{"employee_id": employee, **labels.get(employee, {})}
+                   for employee in sorted(ids)]
+        # 只在整组都可办理时返回名单快照。部分可见时只提供可选个人。
+        snapshot = None
+        if selectable and valid_ids and not current_members(project).exclude(employee_id__in=valid_ids).exists():
+            snapshot = member_snapshot(project, valid_ids)
+        return Response({"options": options, "choices": choices, "write_fields": fields,
+                         "members": members, "all_members_snapshot": snapshot},
+                        headers={"Cache-Control": "private, no-store"})
 
     def post(self, request, pk):
         return super().post(request)
 
     def create(self, context, data):
-        project = self.project(context)
-        Project.objects.select_for_update().get(pk=project.pk)
+        project = self.project(context, lock=True)
+        # 名单快照是提交前置条件，单人和项目软关联均不能传入。
+        snapshot = data.get("member_snapshot")
+        if "member_snapshot" in data:
+            if data["audience"] != "ALL" or not isinstance(snapshot, str) or len(snapshot) != 64:
+                raise ValidationError("全员名单核对值无效。")
+            del data["member_snapshot"]
         check_target(
             context, BIND, project.department_id, {**data, "project_id": project.pk}
         )
@@ -349,10 +388,12 @@ class SchemeBindings(BusinessListView):
                 employees = set(
                     current_members(project).values_list("employee_id", flat=True)
                 )
-                if not employees:
-                    raise ValidationError("项目还没有当前成员。")
                 if employees - visible:
                     raise PolicyDenied()
+                if snapshot is not None and snapshot != member_snapshot(project, employees):
+                    raise MemberListChanged()
+                if not employees:
+                    raise ValidationError("项目还没有当前成员。")
         return choose_scheme(project, scheme, employees, context.current_user().pk)
 
 

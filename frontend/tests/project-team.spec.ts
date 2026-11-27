@@ -35,8 +35,8 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
     const selectInput = modal.locator('#'+id+'[role="combobox"]')
     await expect(selectInput).toBeEnabled({timeout:30000})
     await selectInput.click()
-    // 项目数超过虚拟列表首屏时，按名称搜索，避免滚动期间目标选项重建。
-    if (id==='business-project_id') await selectInput.fill(text)
+    // 项目或员工数超过虚拟列表首屏时，按名称搜索，避免滚动期间目标选项重建。
+    if (id==='business-project_id' || id==='team-employee') await selectInput.fill(text)
     const dropdown=page.locator('.ant-select-dropdown:visible').filter({has:page.locator('[id="'+id+'_list"]')})
     await dropdown.locator('.ant-select-item-option').filter({hasText:text}).first().click()
     if (id==='business-room_ids' || id==='business-host_ids') await modal.locator('#'+id).press('Escape')
@@ -102,12 +102,14 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
     await page.locator('.ant-pagination-next button').click(); await next
   }
   await row.getByRole('button',{name:'绩效方案',exact:true}).click()
-  await drawer.getByRole('combobox',{name:'绩效方案',exact:true}).selectOption({label:'联验平分方案'})
+  const plans=drawer.getByRole('combobox',{name:'绩效方案',exact:true})
+  await plans.selectOption(await plans.getByRole('option',{name:/^联验平分方案 · #/}).getAttribute('value') as string)
   await drawer.getByLabel('关联范围').selectOption('PERSON')
-  await drawer.getByRole('combobox',{name:'项目人员',exact:true}).selectOption({label:'测试经理'})
+  const employeeSelect=drawer.getByRole('combobox',{name:'项目人员',exact:true})
+  await employeeSelect.selectOption(await employeeSelect.getByRole('option',{name:/^测试经理 ·/}).getAttribute('value') as string)
   await drawer.getByRole('button',{name:'保存关联'}).click()
-  await expect(drawer.locator('dt').filter({hasText:'测试经理'}).locator('+ dd')).toHaveText('联验平分方案')
-  await expect(drawer.locator('dt').filter({hasText:'测试主播'}).locator('+ dd')).toHaveText('联验排名方案')
+  await expect(drawer.locator('dt').filter({hasText:'测试经理'}).locator('+ dd')).toHaveText(/^联验平分方案 · #\d+$/)
+  await expect(drawer.locator('dt').filter({hasText:'测试主播'}).locator('+ dd')).toHaveText(/^联验排名方案 · #\d+$/)
   await drawer.getByRole('tab',{name:'项目人员',exact:true}).click()
   await expect(drawer.getByRole('listitem').filter({hasText:'测试经理'}).first()).toContainText('本项目当前个人方案 · 联验平分方案')
   await expect(drawer.getByRole('listitem').filter({hasText:'测试主播'}).first()).toContainText('本项目当前个人方案 · 联验排名方案')

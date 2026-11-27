@@ -130,6 +130,68 @@ class CommissionSchemeTests(TestCase):
         )
         self.assertFalse(PersonalSchemeChoice.objects.exists())
 
+    def test_reviewed_recipient_set_and_individual_choice(self):
+        """同名的个人和同名方案按主键办理，名单变化后旧批次没有任何写入。"""
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.pm.services.operations import record_project_member
+        project = self.projects[0]
+        path = f"/api/hr/scheme-bindings/{project.pk}/"
+        self.host.employee.full_name = self.manager.employee.full_name
+        self.host.employee.save(update_fields=["full_name"])
+        first = submit(self.client, self.api, self.data)["Location"]
+        second = submit(self.client, self.api, self.data | {"rule": {"kind": "EQUAL", "rate": "4"}})["Location"]
+        a, b = (self.client.get(url).json()["id"] for url in (first, second))
+        today = timezone.localdate()
+        self.room_member.valid_to = today
+        self.room_member.save(update_fields=["valid_to"])
+        before = self.client.get(path).json()
+        self.assertEqual([p["employee_id"] for p in before["members"]], [self.manager.employee_id])
+        record_project_member(project_id=project.pk, project_room_id=self.room.pk, employee_id=self.host.employee_id,
+                              role_code="HOST", valid_from=today)
+        record_project_member(project_id=project.pk, project_room_id=self.room.pk, employee_id=self.manager.employee_id,
+                              role_code="CONTROL", valid_from=today + timedelta(days=1))
+        payload = {"audience":"ALL", "scheme_id":a, "member_snapshot":before["all_members_snapshot"]}
+        self.assertEqual(submit(self.client, path, payload).status_code, 409)
+        self.assertFalse(ProjectSchemeOption.objects.exists())
+        self.assertFalse(PersonalSchemeChoice.objects.exists())
+        now = self.client.get(path)
+        self.assertIn("no-store", now["Cache-Control"])
+        current = now.json()
+        self.assertCountEqual(current["members"], [
+            {"employee_id":job.employee_id, "name":self.manager.employee.full_name, "employee_no":job.employee_no}
+            for job in (self.manager, self.host)
+        ])
+        self.assertEqual(submit(self.client, path, payload | {"member_snapshot":current["all_members_snapshot"]}).status_code, 204)
+        self.assertEqual(submit(self.client, path, {"audience":"PERSON", "scheme_id":b, "employee_id":self.host.employee_id}).status_code, 204)
+        self.assertCountEqual(self.client.get(path).json()["choices"], [
+            {"scheme_id":a, "employee_id":self.manager.employee_id}, {"scheme_id":b, "employee_id":self.host.employee_id},
+        ])
+        self.assertEqual(submit(self.client, path, payload | {"member_snapshot":None}).status_code, 400)
+
+    def test_pm_only_menu_with_partial_team_can_choose_visible_person(self):
+        """项目岗位无 HR 菜单，房间不可见时只办理名单中可见的单人。"""
+        project = self.projects[0]
+        dept = project.department
+        scheme = self.client.get(submit(self.client, self.api, self.data)["Location"]).json()["id"]
+        person = create_operator(admin=self.admin, catalog=self.catalog, username="scheme_pm_only", password=PASSWORD,
+            department=dept, department_ids=(dept.pk,), menus=("pm.project",),
+            rights={"pm.project":"view", "pm.member":"view", "pm.project_room":"view", "hr.scheme_choice":"view create",
+                    "hr.commission_scheme":"view"}, read_fields={"pm.project_room":("room_id",)})
+        self.client = Client(enforce_csrf_checks=True)
+        sign_in(self.client, person.username)
+        endpoint = f"/api/hr/scheme-bindings/{project.pk}/"
+        self.assertTrue(self.client.get(f"/api/pm/projects/{project.pk}/").json()["scheme_binding_link"])
+        self.assertTrue(self.client.get("/api/pm/projects/").json()["results"][0]["scheme_binding_link"])
+        preview = self.client.get(endpoint).json()
+        self.assertEqual(preview["members"], [{"employee_id":self.manager.employee_id}])
+        self.assertIsNone(preview["all_members_snapshot"])
+        data = {"scheme_id":scheme, "audience":"PERSON", "employee_id":self.manager.employee_id}
+        self.assertEqual(submit(self.client, endpoint, data).status_code, 204)
+        self.assertEqual(submit(self.client, endpoint, data | {"employee_id":self.host.employee_id}).status_code, 403)
+        self.assertEqual(submit(self.client, endpoint, {"scheme_id":scheme, "audience":"ALL"}).status_code, 403)
+        self.assertEqual(PersonalSchemeChoice.objects.count(), 1)
+
     def test_scheme_creator_can_work_without_project_access(self):
         dept = self.managed_members[0].project.department
         user = create_operator(

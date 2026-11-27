@@ -8,7 +8,8 @@ from apps.hr.services.roi_plans import room_plan_rows
 from apps.hr.project_plan_declaration import REQUIRED as PAID_REQUIRED, RESOURCE as PAID_RESOURCE, WRITE as PAID_WRITE
 from apps.hr.project_plan_api import projected as paid_projection
 from apps.hr.services.project_role_plans import paid_rows
-from apps.hr.workbench_actions import roster_rows
+from apps.hr.workbench_actions import employee_names
+from apps.hr.commission_scheme_api import binding_departments
 from apps.infra.api.pagination import validate_query
 from apps.org.models import Department
 from apps.rbac.api.base import ResourceAPIView
@@ -111,16 +112,10 @@ class ProjectDetail(ResourceAPIView):
             if "project_room_id" in data and data["project_room_id"] == member.project_room_id:
                 members.append(data)
         employee_ids = {row["employee_id"] for row in members if type(row.get("employee_id")) is int}
-        employee_names = {}
-        for state in ("left", "current"):
-            for job in visible(policy, "hr.employee", roster_rows(state).filter(employment__employee_id__in=employee_ids)):
-                data = policy.project("hr.employee", "view", job, {
-                    "employee_id": job.employment.employee_id, "full_name": job.employment.employee.full_name})
-                if type(data.get("employee_id")) is int and "full_name" in data:
-                    employee_names[data["employee_id"]] = data["full_name"]
+        member_names = employee_names(policy, employee_ids) if employee_ids else {}
         for row in members:
-            if row.get("employee_id") in employee_names:
-                row["employee_name"] = employee_names[row["employee_id"]]
+            if row.get("employee_id") in member_names:
+                row["employee_name"] = member_names[row["employee_id"]]
 
         plans = []
         plan_query = room_plan_rows().filter(project_room_id__in=room_ids)
@@ -145,6 +140,7 @@ class ProjectDetail(ResourceAPIView):
         except PolicyDenied:
             budget_link = False
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
+            "scheme_binding_link": bool(binding_departments(policy, (project.department_id,))),
             "budget_link": budget_link, "income_plan_link": can_read_plan(project_fields),
             "penalty_link": all(project_fields.get(key) == "PLAIN" for key in ("penalty_month", "project_penalty")),
             "sales_expense_link": all(project_fields.get(key) == "PLAIN" for key in ("expense_month", "sales_expense")),

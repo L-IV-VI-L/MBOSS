@@ -385,3 +385,5 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 `GET/POST /api/hr/performance-schemes/` 使用 hr.commission_scheme。创建需 plan_name、basis、rule、manual_adjustment。basis 为 GSV、NET_SETTLEMENT 或 NET_PROFIT。RANK 使用 rates 百分数文本数组，按同项目主播 GSV 名次从第一名依次录入。EQUAL 使用 rate，POSITION 使用可读有效岗位的 position_id 及 rate。
 
 `GET/POST /api/hr/scheme-bindings/<项目主键>/` 使用 hr.scheme_choice 的项目部门范围。POST 提交 scheme_id、audience。PROJECT 只登记备选，PERSON 另传 employee_id，ALL 为当前成员逐人设置。个人在同项目的选择唯一。GET 返回授权的 options、choices 和 write_fields。写入在事务内核验来源方案和目标范围。新方案当前不产生工资金额。
+
+GET 还返回 `members`（去重的可办理人员或已获准读取的绑定人员）与 `all_members_snapshot`。姓名和当前任用工号按花名册授权提供。完整名单可办理时，工作台把快照作为 `member_snapshot` 随 ALL 提交。服务端在项目锁内复核，人员集合变化返回 409；既有 API 调用可继续不传。项目列表与详情根据 `scheme_binding_link` 提示可查看关联方案。

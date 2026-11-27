@@ -3,7 +3,7 @@
 from django.db.models import Q
 from django.urls import path
 from django.utils import timezone
-from apps.hr.workbench_actions import roster_rows
+from apps.hr.workbench_actions import employee_names
 from apps.infra.api.pagination import APIPagination
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
@@ -28,28 +28,6 @@ def management_visible(policy, project):
 
 class ManagementPagination(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, "effective_on")
-
-
-def employee_names(policy, ids):
-    """姓名经过花名册字段与任用范围授权，有成员编号权的读者亦可只核对编号。"""
-    names = {}
-    for state in ("current", "left"):
-        try:
-            scoped = policy.scope("hr.employee", "view").filter(
-                roster_rows(state).filter(employment__employee_id__in=ids)
-            )
-            for job in scoped:
-                data = policy.project(
-                    "hr.employee",
-                    "view",
-                    job,
-                    {"employee_id": job.employment.employee_id, "full_name": job.employment.employee.full_name},
-                )
-                if type(data.get("employee_id")) is int and data.get("full_name"):
-                    names[data["employee_id"]] = data["full_name"]
-        except PolicyDenied:
-            break
-    return names
 
 
 class ProjectManagement(ResourceAPIView):

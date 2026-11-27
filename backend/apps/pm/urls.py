@@ -7,6 +7,7 @@ from django.urls import include, path
 from rest_framework.response import Response
 from kit import money
 
+from apps.hr.commission_scheme_api import binding_departments
 from apps.hr.urls import active_assignments, department
 from apps.infra.api.pagination import report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_change
@@ -80,6 +81,15 @@ class Projects(PMList):
 
     def queryset(self):
         return Project.objects.all()
+
+    def prepare_page(self, rows):
+        self.scheme_departments = binding_departments(self.policy, {row.department_id for row in rows})
+
+    def present(self, row):
+        result = super().present(row)
+        if type(result.get("id")) is int and row.department_id in self.scheme_departments:
+            result["scheme_binding_link"] = True
+        return result
 
     def created_headers(self, context, record):
         """仅向有该项目读取权的建档人提供详情入口。"""

@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from './api'
-import { readProjectBindings } from './schemeBindings'
+import { boundSchemeLabel, readProjectBindings } from './schemeBindings'
 import { display, roomMemberRoles } from './businessResources'
 import LedgerField from './LedgerField.vue'
 import SchemeBinding from './SchemeBinding.vue'
@@ -21,7 +21,7 @@ import { session } from './session'
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; penalty_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean}
+type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; penalty_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean; scheme_binding_link:boolean}
 const router = useRouter()
 const tab = ref<typeof props.initialTab | 'income' | 'sales' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
@@ -56,15 +56,21 @@ const period = (row:Row) => ('valid_from' in row ? display('valid_from',row.vali
 const team = computed(() => detail.value?.members ?? [])
 const personalPlans = ref(new Map<number,string>())
 const personalPlansError = ref('')
+const selectableEmployees = ref(new Set<number>())
+const employeeNumbers = ref(new Map<number,string>())
 let planRevision = 0
 async function refreshPersonalPlans() {
   const token = ++planRevision
-  personalPlans.value=new Map(); personalPlansError.value=''
-  if(tab.value!=='people' || !canSee('hr.commission_scheme')) return
+  personalPlans.value=new Map(); selectableEmployees.value=new Set(); employeeNumbers.value=new Map(); personalPlansError.value=''
+  if(tab.value!=='people' || !detail.value?.scheme_binding_link) return
   try {
     const bindings=await readProjectBindings(props.projectId)
     if(token!==planRevision) return
-    const names=new Map(bindings.options.map(option=>[option.scheme_id,option.plan_name]))
+    for(const person of bindings.members) if(person.employee_no) employeeNumbers.value.set(person.employee_id,person.employee_no)
+    if(['project_id','scheme_id','audience','employee_id'].every(key=>bindings.write_fields.includes(key))){
+      selectableEmployees.value=new Set(bindings.members.map(person=>person.employee_id))
+    }
+    const names=new Map(bindings.options.map(option=>[option.scheme_id,boundSchemeLabel(option)]))
     const byEmployee=new Map<number,string>()
     for(const choice of bindings.choices) {
       const name=names.get(choice.scheme_id)
@@ -75,7 +81,7 @@ async function refreshPersonalPlans() {
     if(token===planRevision && !(error instanceof ApiError && error.status===403)) personalPlansError.value=errorMessage(error)
   }
 }
-watch(()=>[props.projectId,tab.value,canSee('hr.commission_scheme')],refreshPersonalPlans,{immediate:true})
+watch(()=>[props.projectId,tab.value,detail.value?.scheme_binding_link],refreshPersonalPlans,{immediate:true})
 onMounted(()=>window.addEventListener('focus',refreshPersonalPlans))
 onBeforeUnmount(()=>{++planRevision;window.removeEventListener('focus',refreshPersonalPlans)})
 function knownPeriod(row:Row) {
@@ -181,16 +187,19 @@ async function save() {
       <ul v-else class="team-list"><li v-for="row in team" :key="row.id">
         <div><strong>{{ row.employee_name ?? (row.employee_id ? '员工 #'+row.employee_id : '—') }}</strong>
           · {{ display('role_code',row.role_code) }}
+          <div v-if="row.employee_name && Number.isSafeInteger(row.employee_id)">
+            <span v-if="employeeNumbers.has(row.employee_id)">工号 {{employeeNumbers.get(row.employee_id)}} · </span>员工 #{{row.employee_id}}
+          </div>
           <div>{{ row.project_room_id===null ? '项目名单' : roomLabel(row.project_room_id) }} · {{ period(row) }}</div>
           <div v-if="personalPlans.has(row.employee_id)">本项目当前个人方案 · {{personalPlans.get(row.employee_id)}}</div>
           <div v-for="plan in paidFor(row)" :key="'pay'+plan.id">历史计薪方案 · {{ plan.plan_name }}（{{ period(plan) }}）
             <a-button v-if="plan.month_fields?.length" size="small" @click="payReview={member:row,plan}">核对月度绩效</a-button></div>
         </div>
-        <a-button v-if="canSee('hr.commission_scheme') && Number.isSafeInteger(row.employee_id)" @click="selectedEmployee=row.employee_id;tab='plans'">选择绩效方案</a-button>
+        <a-button v-if="detail.scheme_binding_link && selectableEmployees.has(row.employee_id)" @click="selectedEmployee=row.employee_id;tab='plans'">选择绩效方案</a-button>
       </li></ul>
       </a-tab-pane>
-      <a-tab-pane v-if="canSee('hr.commission_scheme')" key="plans" tab="绩效方案">
-        <SchemeBinding :key="projectId+'-'+selectedEmployee" :project-id="projectId" :initial-employee="selectedEmployee" :members="team" />
+      <a-tab-pane v-if="detail.scheme_binding_link" key="plans" tab="绩效方案">
+        <SchemeBinding v-if="tab==='plans'" :key="projectId+'-'+selectedEmployee" :project-id="projectId" :initial-employee="selectedEmployee" />
       </a-tab-pane>
       </a-tabs>
     </template>

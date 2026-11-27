@@ -123,6 +123,36 @@ def roster_rows(state):
     raise ValidationError("请选择在职、待入职或已离职。")
 
 
+def employee_labels(policy, ids, *, with_number=False):
+    """姓名按可见任用投影；只有当前任用的明文工号可作为办理时的核对依据。"""
+    labels = {}
+    try:
+        scoped = policy.scope("hr.employee", "view")
+    except PolicyDenied:
+        return labels
+    for state in ("left", "current"):
+        rows = scoped.filter(roster_rows(state).filter(employment__employee_id__in=ids))
+        for job in rows:
+            employee = job.employment.employee
+            values = {"employee_id": employee.pk, "full_name": employee.full_name}
+            if with_number and state == "current" and policy.read_fields("hr.employee", "view", job).get("employee_no") == "PLAIN":
+                values["employee_no"] = job.employment.employee_no
+            item = policy.project("hr.employee", "view", job, values)
+            if item.get("employee_id") != employee.pk:
+                continue
+            label = labels.setdefault(employee.pk, {})
+            if item.get("full_name"):
+                label["name"] = item["full_name"]
+            if item.get("employee_no"):
+                label["employee_no"] = item["employee_no"]
+    return labels
+
+
+def employee_names(policy, ids):
+    """项目人员及管理关系沿用获准的姓名。"""
+    return {pk: label["name"] for pk, label in employee_labels(policy, ids).items() if "name" in label}
+
+
 def payroll_roster_assignment(policy, payroll):
     """读取工资来源前，复核计薪任职与当前或离职任职的员工标识权限。"""
     if policy.read_fields("hr.employee", "view", payroll.assignment)["employee_id"] != "PLAIN":

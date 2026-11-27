@@ -57,6 +57,8 @@
 
 [ProjectTeam.vue](ProjectTeam.vue) 按当前项目的授权显示房间、成员角色及本项目已选的个人方案。它与 [SchemeBinding.vue](SchemeBinding.vue) 通过 [schemeBindings.ts](schemeBindings.ts) 共用 HR 绑定查询。方案创建在 HR 办理，工作台步骤见[使用指南](../../../docs/platform-user-guide.md)。
 
+[commissionSchemes.ts](commissionSchemes.ts) 为 HR 方案库和项目选择器提供同一套规则说明。绑定名单与可办理的范围来自项目绑定接口。
+
 [RosterFilters.vue](RosterFilters.vue) 按字段授权加载花名册条件和分页目录；[RosterProjects.vue](RosterProjects.vue) 在所选任用详情中分页显示项目经历，并可打开项目档案。
 
 [RosterProjectLinkForm.vue](RosterProjectLinkForm.vue) 从在职员工详情多选项目，按品牌和直播间分别选角色后整批提交。

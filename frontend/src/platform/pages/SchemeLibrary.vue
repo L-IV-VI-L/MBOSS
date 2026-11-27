@@ -4,12 +4,9 @@ import { computed,onMounted,ref,watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
 import SchemeBinding from '../SchemeBinding.vue'
-type SchemePosition={id:number;name:string;department_name?:string;code?:string;is_active?:boolean}
-type Row={id:number;plan_name:string;basis:string;rule?:{kind:string;rates?:string[];rate?:string;position_id?:number}|string;position?:SchemePosition;manual_adjustment?:boolean}
+import { bases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition } from '../commissionSchemes'
 type Place={id:number;name:string;is_active?:boolean;project_code?:string}
 const endpoint='/api/hr/performance-schemes/'
-const bases:Record<string,string>={GSV:'GSV',NET_SETTLEMENT:'净结款',NET_PROFIT:'净利润'}
-const kinds:Record<string,string>={RANK:'同项目主播 GSV 排名',EQUAL:'平分佣金',POSITION:'按岗位自定义佣金'}
 const rows=ref<Row[]>([]), projects=ref<Place[]>([])
 const positions=ref<SchemePosition[]>([]), loadingPositions=ref(false), positionError=ref('')
 let positionRequest=0
@@ -29,19 +26,6 @@ const saveKey=ref('')
 const loading=ref(false),saving=ref(false),canCreate=ref(false),error=ref(''),dialogError=ref('')
 const numbersOk=computed(()=> (kind.value==='RANK'?rates.value:[rate.value]).every(v=>/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v) && Number(v)<=100))
 const validDraft = computed(()=>!!name.value.trim() && numbersOk.value && (kind.value!=='POSITION' || !!positionId.value))
-function positionLabel(position:SchemePosition) {
-  return ['#'+position.id, position.department_name, position.name, position.code].filter(Boolean).join(' · ')
-}
-function ruleText(row:Row){
-  const r=row.rule
-  if(!r || typeof r==='string')return r || '—'
-  if(r.kind==='RANK')return (r.rates??[]).map((p,i)=>'第 '+(i+1)+' 名 '+p+'%').join('，')
-  if(r.kind==='POSITION') {
-    const label=row.position ? positionLabel(row.position) : '岗位信息不可见'
-    return label+(row.position?.is_active===false ? '（已停用）' : '')+' · '+r.rate+'%'
-  }
-  return '全员平分 · '+r.rate+'%'
-}
 async function load(){
   loading.value=true;error.value='';canCreate.value=false;canLink.value=false
   try{
@@ -112,7 +96,7 @@ onMounted(load)
   <header class="page-heading"><h1>绩效方案</h1><a-button v-if="canCreate" type="primary" @click="openCreate">创建绩效方案</a-button></header>
   <a-alert v-if="error" type="error" :message="error" role="alert" show-icon><template #action><a-button @click="load">重试</a-button></template></a-alert>
   <section class="panel library" aria-label="方案库"><p v-if="loading" role="status">正在读取方案…</p><p v-else-if="!rows.length && !error">暂无绩效方案</p>
-    <article v-for="s in rows" :key="s.id"><div><h2>{{ s.plan_name || '绩效方案' }}</h2><p>{{ bases[s.basis] || '—' }} · {{ typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
+    <article v-for="s in rows" :key="s.id"><div><h2>{{ s.plan_name || '绩效方案' }}</h2><p><span v-if="Number.isSafeInteger(s.id)">方案 #{{ s.id }} · </span>{{ bases[s.basis] || '—' }} · {{ typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
       <p>{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p></div>
       <a-button v-if="canLink && s.id && s.plan_name && s.basis && s.rule && typeof s.rule==='object'" @click="bind(s)">关联项目</a-button></article>
   </section>
@@ -144,7 +128,7 @@ onMounted(load)
     </fieldset>
   </a-modal>
   <a-modal :open="!!binding" :title="'关联项目 · '+(binding?.plan_name || '')" :footer="null" @cancel="closeBinding">
-    <p v-if="binding" class="binding-rule">{{ bases[binding.basis] }} · {{ ruleText(binding) }}</p>
+    <p v-if="binding" class="binding-rule">方案 #{{ binding.id }} · {{ bases[binding.basis] }} · {{ ruleText(binding) }}</p>
     <a-alert v-if="dialogError" type="error" :message="dialogError" role="alert"/>
     <label class="project-select">项目<select aria-label="项目" v-model="projectId" :disabled="loadingProjects || !projects.length"><option :value="undefined" disabled>选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}{{ duplicateNames.has(p.name) ? ' · '+(p.project_code || '#'+p.id) : '' }}</option></select></label>
     <p v-if="loadingProjects" role="status">正在读取项目…</p><p v-else-if="!projects.length && !dialogError">当前没有可关联的项目。已保存的方案可以稍后关联。</p>

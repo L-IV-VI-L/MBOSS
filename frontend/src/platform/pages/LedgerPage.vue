@@ -986,7 +986,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
         <div v-else-if="isProject && column.key==='name' && Number.isSafeInteger(record.id)" class="project-cell">
           <button type="button" class="project-name" @click="openProject(record.id,'overview')">{{ displayedValue('name',record.name) }}</button>
-          <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="session.menus.some(m=>m.code==='hr.commission_scheme.menu.manage')" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
+          <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="record.scheme_binding_link" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
         </div>
         <HealthLight v-else-if="isProject && column.key==='health_code'" :value="record.health_code" />
         <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
