@@ -40,6 +40,94 @@ class ProcessingWorkbenchTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["results"]
 
+    def test_wage_entry_version_adoption_and_original(self):
+        url = "/api/hr/wage-entries/"
+        run_url = "/api/hr/payroll-runs/"
+        source = {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat(), "entry_kind": "PENALTY",
+                  "entry_amount": "30.15", "reason": "核对考勤扣罚", "source_record_key": "HR-NOV-L3"}
+        self.post(url, source)
+        self.post(url, source)
+        original, = self.rows(url)
+        self.assertEqual(original["entry_amount"], "-30.15")
+        self.post(url, {**source, "entry_amount": "31.00"}, expected=400)
+        query = {"assignment_id": self.assignment.pk, "period_month": "2026-11"}
+        choices = lambda: self.client.get(url+"choices/", query).json()["results"]
+        self.assertEqual(choices(), [])
+        trial = {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat()}
+        self.post(run_url, {**trial, "adjustment_ids": [original["id"]]}, expected=400)
+        detail = f"{url}{original['id']}/"
+        self.post(detail+"confirm/")
+        change = {"entry_kind": "OTHER_PENALTY", "entry_amount": "10.03", "reason": "原单核实为十元零三分"}
+        self.post(detail+"revise/", change)
+        self.post(detail+"revise/", change)
+        self.assertEqual([r["id"] for r in choices()], [original["id"]])
+        current = next(r for r in self.rows(url) if r["supersedes_id"] == original["id"])
+        self.assertEqual(current["entry_kind"], "OTHER_PENALTY")
+        self.post(f"{url}{current['id']}/confirm/")
+        self.assertEqual([r["id"] for r in choices()], [current["id"]])
+        self.post(run_url, {**trial, "adjustment_ids": [original["id"]]}, expected=400)
+        self.post(run_url, {**trial, "adjustment_ids": [current["id"]]})
+        row, = self.rows(run_url)
+        self.assertEqual(row["gross_amount"], "989.97")
+        run = f"{run_url}{row['id']}/"
+        self.post(run+"confirm_gross/")
+        self.assertEqual(choices(), [])
+        self.assertEqual(next(r for r in self.rows(url) if r["id"] == current["id"])["actions"], [])
+        self.post(url, source)  # 原单重送不会改动已确认应发。
+        self.post(f"{url}{current['id']}/revise/", change, expected=400)
+        self.post(url, {**source, "source_record_key": "LATE"}, expected=400)
+        self.post(run+"register_tax/", {"source_record_key": "TAX-WAGE", "tax_amount": "0"})
+        row, = self.rows(run_url)
+        self.post(run+"confirm_net/", {"tax_input_id": row["tax_input_id"], "social_input_id": self.social.pk})
+        line, = [line for line in self.client.get(f"/api/hr/payroll/{row['id']}/").json()["payroll_lines"]
+                 if line["adjustment_id"]]
+        self.assertEqual((line["amount"], line["wage_entry_reference"], line["wage_entry_reason"]),
+                         ("-10.03", source["source_record_key"], change["reason"]))
+
+    def test_wage_entry_selects_historical_payroll_assignment(self):
+        # 月中调岗后仍选工资开始日的任职，下月才采用新任职。
+        new = transfer_assignment(employment_id=self.job.pk, effective_on=date(2026, 11, 12), change_reason="调岗",
+            assignment=AssignmentDetails(self.other.pk, "运营", Assignment.EmploymentType.REGULAR))
+        path = "/api/hr/wage-entries/assignments/"
+        for month, expected in (("2026-11", self.assignment.pk), ("2026-12", new.pk)):
+            result = self.client.get(path, {"period_month": month})
+            self.assertEqual(result.status_code, 200, result.content)
+            self.assertEqual([row["id"] for row in result.json()["results"]], [expected])
+        self.post("/api/hr/wage-entries/", {"assignment_id": new.pk, "period_month": MONTH.isoformat(),
+            "entry_kind": "REWARD", "entry_amount": "1", "source_record_key": "WRONG-JOB", "reason": "月份不符"}, expected=403)
+
+    def test_wage_entry_limits_and_source_read_access(self):
+        url = "/api/hr/wage-entries/"
+        data = {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat(), "entry_kind": "REWARD",
+                "entry_amount": "20.31", "reason": "考评奖励", "source_record_key": "SHARED"}
+        for value in ("0", "-12", "0.001"):
+            self.post(url, {**data, "entry_amount": value}, expected=400)
+        self.post(url, {**data, "entry_kind": "CORRECTION"}, expected=400)
+        self.post(url, data)
+        _, other_job, _ = create_employee("WAGE-OTHER", self.other)
+        self.post(url, {**data, "assignment_id": other_job.pk})
+        entries = self.rows(url)
+        for entry in entries:
+            self.post(f"{url}{entry['id']}/confirm/")
+        self.role("wage_entry_masked", (GrantRule("hr.wage_entry.action.view", "CUSTOM", (self.dept.pk,),
+            (FieldRule("hr.wage_entry.field.entry_amount", "MASKED"),)),))
+        self.assertEqual(sign_in(self.client, self.user.username).status_code, 200)
+        with patch("apps.hr.wage_entry_api.payroll_adjustment_amount", side_effect=AssertionError("受限金额不应解密")):
+            row, = self.rows(url)
+        self.assertEqual(row["entry_amount"], "***")
+        self.assertNotIn("reason", row)
+        self.post(f"{url}{row['id']}/confirm/", expected=403)
+        self.assertEqual(self.client.get(url+"choices/", {"assignment_id": self.assignment.pk,
+                                                         "period_month": "2026-11"}).status_code, 403)
+        # 即使知道原单编号且可试算工资，也不能采用无原单明文查看权的新来源。
+        grants = (GrantRule("hr.employee.action.view", "CUSTOM", (self.dept.pk,)),
+                  GrantRule("hr.payroll_run.action.create", "CUSTOM", (self.dept.pk,), tuple(
+                      FieldRule("hr.payroll_run.field."+k, can_write=True) for k in ("assignment_id", "period_month", "adjustment_ids"))))
+        self.role("limited_wage_trial", grants, protected=True)
+        for entry_id in (row["id"], next(r["id"] for r in entries if r["id"] != row["id"]), 999999):
+            self.post("/api/hr/payroll-runs/", {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat(),
+                                               "adjustment_ids": [entry_id]}, expected=403)
+
     def test_payroll_uses_confirmed_attendance_from_workbench(self):
         """应出勤先登记，待实际数确认后按 18/20 折算，工资保存采用版本。"""
         _, assignment, _ = create_employee("ATTEND-B", self.dept, with_attendance=False)

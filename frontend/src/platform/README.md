@@ -23,6 +23,8 @@
 
 [RosterAccountBinding.vue](RosterAccountBinding.vue) 从花名册行操作按登录名选择账号，核对当前关联后更换或解除。
 
+[PayrollAdjustmentChoices.vue](PayrollAdjustmentChoices.vue) 在试算和更正工资时按任职及月份选择确认奖扣，兼容其他来源编号。[AttendanceAssignment.vue](AttendanceAssignment.vue) 在奖扣登记时按计薪起日选择历史任职。
+
 [PayrollGrossComposition.vue](PayrollGrossComposition.vue) 按本笔已确认工资的项目核对加项、减项和综合收入。
 
 [PayrollWageSource.vue](PayrollWageSource.vue) 在工资详情按计薪段展示月标准各项、出勤折算和本段计入应发。

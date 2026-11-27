@@ -113,7 +113,7 @@ const labels: Record<Action, string> = {
   net: '确认实发', payment: '登记付款回执', close: '封账',
   performanceDelta: '登记绩效补差', roleGroupDelta: '登记角色组补差', attendanceDelta: '登记出勤补差',
 }
-const codes: Record<string, string> = { ATTENDANCE: '出勤工资', PERFORMANCE: '绩效', REWARD: '奖励', PENALTY: '扣罚', BUSINESS: '经营调整', CORRECTION: '补差' }
+const codes: Record<string, string> = { ATTENDANCE: '出勤工资', PERFORMANCE: '绩效', REWARD: '奖励', PENALTY: '扣罚', OTHER_PENALTY: '其他扣罚', BUSINESS: '经营调整', CORRECTION: '补差' }
 const columns = [
   { key: 'person', title: '员工及任用', width: 180 }, { key: 'gross', title: '应发（元）', width: 120 },
   { key: 'net', title: '实发（元）', width: 120 }, { key: 'status', title: '进度', width: 165 },

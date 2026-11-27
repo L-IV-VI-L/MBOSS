@@ -96,6 +96,7 @@ class PayrollAdjustment(EncryptedPayrollAmounts, AttendanceSourceFields, Reviewa
     class Category(models.TextChoices):
         REWARD = "REWARD", "奖励"
         PENALTY = "PENALTY", "扣罚"
+        OTHER_PENALTY = "OTHER_PENALTY", "其他扣罚"
         BUSINESS = "BUSINESS", "经营调整"
         CORRECTION = "CORRECTION", "历史补差"
 

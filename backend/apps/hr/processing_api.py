@@ -13,6 +13,7 @@ from .payroll_models import PayrollRecord
 from .processing_declaration import COST_CREATE, RUN_COMMANDS, RUN_CREATE
 from .services.employee_costs import confirm_employee_month_cost, get_employee_month_cost_amount, prepare_employee_month_cost
 from .services.payroll import confirm_payroll_gross, confirm_payroll_net, payroll_amounts, tax_feedback_amount
+from .services.wage_entries import require_adoption
 from .services.payroll_processing import enter_tax, latest_social, latest_tax, source_ids, trial_for_assignment, whole_month
 
 
@@ -80,7 +81,9 @@ class PayrollRuns(BusinessListView):
         assignment = related(context, "hr.employee", Assignment.objects.filter(status_code=RecordStatus.CONFIRMED),
                              pk=positive_id(data["assignment_id"]))
         check_target(context, self.resource_code, assignment.department_id, data)
-        result = trial_for_assignment(assignment, whole_month(data["period_month"]), data, context.current_user().pk)
+        month = whole_month(data["period_month"])
+        require_adoption(context, source_ids(data.get("adjustment_ids", [])), assignment.employment_id, month)
+        result = trial_for_assignment(assignment, month, data, context.current_user().pk)
         if result.department_id != assignment.department_id:
             raise PolicyDenied()
         return result
@@ -113,6 +116,7 @@ class PayrollCommand(RowCommand):
             data.setdefault("performance_ids", prior[1])
             data.setdefault("adjustment_ids", prior[2])
             data.setdefault("performance_merge_basis", prior[4])
+        require_adoption(context, source_ids(data.get("adjustment_ids", [])), row.employment_id, row.batch.period_month)
         return trial_for_assignment(row.assignment, row.batch.period_month, data, actor, prior=row)
 
 

@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[test_processing_workbench.py](test_processing_workbench.py) 通过正式会话核对工资奖扣原单重送、更正、冻结月份、试算、原单依据及跨部门限制。
+
 [test_manual_performance_adjustment.py](test_manual_performance_adjustment.py) 验证权限分工、原单不变、跨月及跨年补扣、重送与试算后新增调整。
 
 [test_project_achievements.py](test_project_achievements.py) 验证同品牌排名、字段权限与两类出勤。[achievement_report_data.py](achievement_report_data.py) 为真实工作台准备两个并列第一和一个第三名。

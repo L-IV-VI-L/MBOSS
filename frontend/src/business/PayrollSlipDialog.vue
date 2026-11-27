@@ -21,7 +21,7 @@ const failure = ref('')
 let generation = 0
 const kindLabels: Record<string, string> = { REGULAR: '常规批次', SUPPLEMENT: '补差批次', ADHOC: '独立核算批次' }
 const lineLabels: Record<string, string> = {
-  ATTENDANCE: '出勤工资', PERFORMANCE: '绩效', REWARD: '奖励', PENALTY: '扣罚', BUSINESS: '经营调整', CORRECTION: '补差',
+  ATTENDANCE: '出勤工资', PERFORMANCE: '绩效', REWARD: '奖励', PENALTY: '扣罚', OTHER_PENALTY: '其他扣罚', BUSINESS: '经营调整', CORRECTION: '补差',
 }
 const paymentLabels: Record<string, string> = { RECEIVED: '已接收', SUBMITTED: '已提交', FAILED: '付款失败', PAID: '已付款' }
 const payment = computed(() => slip.value?.payment_status_code ? paymentLabels[slip.value.payment_status_code] : '暂无回执')

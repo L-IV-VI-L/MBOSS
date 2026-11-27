@@ -39,6 +39,7 @@ from .wage_settings_api import WageSettings
 from .payroll_workbook_api import available_imports, urlpatterns as workbook_urls
 from .social_bill_access import can_see_social
 from .manual_adjustment_api import urlpatterns as manual_adjustment_urls
+from .wage_entry_api import urlpatterns as wage_entry_urls
 from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail
 from .account_binding_api import AccountBindingOptions
@@ -275,7 +276,7 @@ for prefix, resource, handler, specs in (
         urlpatterns.append(path(f"{prefix}/<int:pk>/{command}/", command_view.as_view(
             resource_code=resource, action_map={"post": command})))
 
-urlpatterns += processing_urls + manual_adjustment_urls
+urlpatterns += processing_urls + manual_adjustment_urls + wage_entry_urls
 urlpatterns += scheme_urls
 urlpatterns += roster_import_urls + workbook_urls
 urlpatterns += wage_urls

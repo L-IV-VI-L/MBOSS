@@ -6,7 +6,7 @@ import { message } from 'ant-design-vue'
 import { allPages, ApiError, createProject, errorMessage, request } from '../api'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
-import { adjustmentLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, roomMemberRoles, type Resource } from '../businessResources'
+import { adjustmentLabels, wageEntryLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, roomMemberRoles, type Resource } from '../businessResources'
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import MetricQueryPanel from '../MetricQueryPanel.vue'
@@ -27,6 +27,7 @@ import ShiftHostField from '../ShiftHostField.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
+import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
 import HealthLight from '../HealthLight.vue'
@@ -120,6 +121,8 @@ const pendingOnly = computed(() => isReimbursement && route.query.pending_approv
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
+const isWageEntry = props.resource.menu === 'hr.wage_entry.menu.manage'
+const isPayrollRun = props.resource.menu === 'hr.payroll_run.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
 const isManualAdjustment = props.resource.menu === 'hr.performance_adjustment.menu.manage'
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
@@ -286,6 +289,7 @@ const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目�
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isBudget ? budgetLabels[key] : undefined)
   ?? (isManualAdjustment ? adjustmentLabels[key] : undefined)
+  ?? (isWageEntry ? wageEntryLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
 const projectIncomeLabels:Record<string,string> = {
@@ -538,7 +542,7 @@ async function loadChoices() {
   const token = ++formGeneration
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
-  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !(isAttendance && k==='assignment_id')
+  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry) && k==='assignment_id')
     && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
@@ -640,7 +644,7 @@ function openIncomeAllocation(receivable:Row) {
 function cleaned(field:string, value:any):any {
   if (field.endsWith('_ids')) {
     const ids = Array.isArray(value) ? value : String(value).split(/[,，]/).map(v=>Number(v.trim()))
-    if (!ids.length || !ids.every(id=>Number.isSafeInteger(id) && id>0)) throw new Error('编号须为正整数。')
+    if ((!ids.length && field!=='adjustment_ids') || !ids.every(id=>Number.isSafeInteger(id) && id>0)) throw new Error('编号须为正整数。')
     return ids
   }
   if (field.endsWith('_month')) return String(value) + '-01'
@@ -1027,6 +1031,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     </p>
     <p v-if="activeSpec?.confirm">{{ activeSpec.confirm }}</p>
     <p v-if="isManualAdjustment && action==='confirm' && current">{{current.employee_name}} · {{current.business_month}} · 原绩效 {{current.original_amount}} 元 · 本次增减 {{current.amount}} 元<br />{{current.reason}}</p>
+    <p v-if="isWageEntry && (action==='create' || action==='revise')">奖励和扣罚都填写正数，系统按类型计入工资。同一员工的每笔奖扣使用独立原单行号。</p>
+    <p v-if="isWageEntry && action==='confirm' && current">{{current.employee_name}} · {{current.period_month}} · {{display('entry_kind',current.entry_kind)}} {{current.entry_amount}} 元<br />{{current.source_record_key}} · {{current.reason}}</p>
     <p v-if="isManualAdjustment && action==='create'">增加填正数，扣减填负数。保存后由另一名审批人确认。</p>
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
@@ -1052,7 +1058,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
         <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'" v-model="form.result_id" :disabled="saving" />
-        <AttendanceAssignment v-else-if="isAttendance && field==='assignment_id' && action" v-model="form.assignment_id" :month="form.period_month" :disabled="saving" />
+        <PayrollAdjustmentChoices v-else-if="isPayrollRun && field==='adjustment_ids'" v-model="form.adjustment_ids"
+          :assignment="form.assignment_id ?? current?.assignment_id" :month="form.period_month ?? current?.period_month"
+          :initial="action==='revise' ? current?.adjustment_ids : undefined" :disabled="saving"
+          :can-query="session.menus.some(m=>m.code==='hr.wage_entry.menu.manage')" />
+        <AttendanceAssignment v-else-if="(isAttendance || isWageEntry) && field==='assignment_id' && action"
+          v-model="form.assignment_id" :month="form.period_month" :wage-entry="isWageEntry" :disabled="saving" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
           :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"
           @select="selectInvoiceSource" />

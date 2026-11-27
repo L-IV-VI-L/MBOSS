@@ -301,7 +301,7 @@ def _confirmed(queryset, pk, **scope):
 @transaction.atomic
 def record_payroll_adjustment(*, employment_id, period_month, category_code, amount, reason, source,
                               special_event_id=None, violation_party_id=None, original_payroll_id=None,
-                              supersedes_id=None, actor_id=None):
+                              supersedes_id=None, actor_id=None, wage_department_id=None):
     """登记明确有符号的工资层调整，工资确认前单独核对。"""
     from apps.hr.services.payroll_attendance_corrections import ATTENDANCE_DELTA_SOURCE
     from apps.hr.services.payroll_corrections import PERFORMANCE_DELTA_SOURCE
@@ -319,6 +319,9 @@ def record_payroll_adjustment(*, employment_id, period_month, category_code, amo
         raise ValidationError("请填写手工来源，或选择已确认的专项或违规责任。")
     source_fields = _source(source) if source is not None else None
     from apps.hr.services.manual_adjustments import SOURCE as MANUAL_PERFORMANCE_SOURCE
+    from apps.hr.wage_entry_declaration import SOURCE as WAGE_ENTRY_SOURCE
+    if bool(source_fields and source_fields["source_system_code"] == WAGE_ENTRY_SOURCE) != (wage_department_id is not None):
+        raise ValidationError("工资奖扣原单须从正式登记入口保存。")
     if source_fields and source_fields["source_system_code"] == MANUAL_PERFORMANCE_SOURCE:
         raise ValidationError("手工绩效调整须从已确认绩效原单登记。")
     if source_fields and source_fields["source_system_code"] == ATTENDANCE_DELTA_SOURCE:
@@ -328,7 +331,7 @@ def record_payroll_adjustment(*, employment_id, period_month, category_code, amo
     reference = _text(source.reference, "来源说明", 255) if source is not None and source.reference else None
     reason = _text(reason, "调整依据", 2000)
     amount = _amount(amount, signed=True)
-    if (category_code == "REWARD" and money.d(amount) <= 0) or (category_code == "PENALTY" and money.d(amount) >= 0):
+    if (category_code == "REWARD" and money.d(amount) <= 0) or (category_code in ("PENALTY", "OTHER_PENALTY") and money.d(amount) >= 0):
         raise ValidationError("奖励须为正数，扣罚须为负数。")
     if special_event_id:
         event = _lock_special_adjustment_source(special_event_id, beneficiary_employment=job, period_month=period_month)
@@ -360,6 +363,8 @@ def record_payroll_adjustment(*, employment_id, period_month, category_code, amo
     facts = {"employment_id": job.pk, "period_month": period_month, "adjustment_category_code": category_code,
              "reason": reason, "source_reference": reference, "special_event_id": special_event_id,
              "violation_party_id": violation_party_id, "original_payroll_record_id": original_payroll_id}
+    if wage_department_id is not None:
+        facts["manual_department_id"] = wage_department_id
     prior = PayrollAdjustment.objects.filter(adjustment_key=key).order_by("-revision_no").first()
     if source_fields is None:
         # 生成来源编号及版本时使用经办人明确选中的前版，保证相同提交可安全重送。
@@ -396,6 +401,10 @@ def confirm_payroll_adjustment(adjustment_id, *, actor_id=None):
     _lock_payroll_source_projects(adjustment_ids=[row.pk])
     Employee.objects.select_for_update().get(pk=row.employment.employee_id)
     row.refresh_from_db()
+    from apps.hr.wage_entry_declaration import SOURCE as WAGE_ENTRY_SOURCE
+    if row.source_system_code == WAGE_ENTRY_SOURCE:
+        from apps.hr.services.wage_entries import require_confirmation
+        require_confirmation(row, actor_id)
     if row.manual_result_id:
         from apps.hr.services.manual_adjustments import approve_locked
         return approve_locked(row, actor_id)

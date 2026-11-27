@@ -36,7 +36,7 @@
 
 工资月结场景用九项原工资标准和 18/20 天实操核对薪资构成，包括 390 像素窄屏。
 
-[payroll-processing.spec.ts](payroll-processing.spec.ts) 从工资试算办到实发，核对应发加减项。三岗月结后由 HR 更正社保，再打开原工资核对版本、账单合计与实发金额。
+[payroll-processing.spec.ts](payroll-processing.spec.ts) 从三类工资奖扣原单办到试算、实发和原单回查。三岗月结后由 HR 更正社保，再打开原工资核对版本、账单合计和实发。
 
 同一流程还以获准跨两个项目查询的核薪账号，逐项核对整月实发 880 元与项目成本分摊。
 

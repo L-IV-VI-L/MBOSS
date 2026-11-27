@@ -39,6 +39,7 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     operations = Department.objects.get(code="BROWSER-OPS")
     hr = {"hr.employee": "view", "hr.payroll": "view", "hr.payroll_run": "view create confirm_gross confirm_net",
           "hr.employee_cost": "view create confirm_cost", "hr.attendance_month": "view create confirm"}
+    hr["hr.wage_entry"] = "view create confirm revise"
     hr["hr.wage_standard"] = "view create import confirm"
     hr["hr.social_bill"] = "view create import confirm"
     finance = {"pm.project": "view", "finance.income": "view create confirm"}
@@ -46,7 +47,7 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
     projects = {"name", "project_code"}
     roles = (
-        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month"},
+        ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month", "hr.wage_entry"},
          {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "position_name", "hired_on", "left_on", "effective_on"}}),
         ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
         # 税务经办人按本部门工资回填，可以核对原应发与个税，独立于 HR 核薪和财务结算岗。

@@ -1,5 +1,12 @@
 # 后端 API 规范
 
+## 工资奖扣原单
+
+`GET/POST /api/hr/wage-entries/` 查询、登记工资级手工奖扣。提交工资月首、计薪任职、奖扣类型、正数金额、原单行号和依据。`REWARD` 为奖励，`PENALTY` 为扣罚，`OTHER_PENALTY` 为其他扣罚。后两类在工资中采用负金额，列表保留原类型。按任用及稳定原单行号防重。
+
+`GET assignments/?period_month=YYYY-MM` 在花名册和登记授权范围内选当月计薪起日的任职。`POST {id}/confirm/` 确认，`POST {id}/revise/` 对同一原单追加更正草稿。应发确认后，普通调整走原工资补差。`GET choices/?assignment_id=…&period_month=YYYY-MM` 返回该任用当月可读的当前确认原单，排除已用于有效应发的记录。工资试算继续用 `adjustment_ids` 显式选择。工资详情在工资明细和原奖扣字段均授权时回显原单行号及依据。
+
+
 ## 确认工资的加项与减项
 
 `GET /api/hr/payroll/{id}/` 在同一张确认工资的应发金额及工资明细均获明文授权时返回 `gross_composition`。其中 `items` 按冻结明细的工资项目列出 `category_code`、`additions` 和 `deductions`，外层同名金额为本单两列合计。金额为两位小数字符串，减项以正数展示。加项减去减项等于本单 `gross_amount`。个人实扣社保与个税沿用各自的实发字段和授权。

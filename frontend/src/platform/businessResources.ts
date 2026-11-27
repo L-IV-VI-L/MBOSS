@@ -23,7 +23,12 @@ export const adjustmentLabels:Record<string,string> = {
   original_amount:'原绩效金额（元）',amount:'增减金额（元）',reason:'调整原因',period_month:'发放月',
   submitted_by:'登记人',approved_by:'确认人',original_payroll_id:'原工资单号',
 }
+export const wageEntryLabels:Record<string,string> = {id:'奖扣编号',period_month:'工资所属月',assignment_id:'计薪任职',
+  revision_no:'版本',supersedes_id:'前版编号',entry_kind:'奖扣类型', entry_amount:'奖扣金额（元）',reason:'奖扣依据',source_record_key:'原单行号'}
 export const businessResources: Resource[] = [
+  {...entry('hr','wage_entry','wage-entries','工资奖扣',
+    'id period_month employee_name entry_kind entry_amount source_record_key reason revision_no supersedes_id status_code confirmed_at',
+    'period_month assignment_id entry_kind entry_amount source_record_key reason','','登记工资奖扣'),supportsPeriodFilter:true},
   entry('hr','wage_standard','wage-settings','薪资设置','full_name employee_no department_id position_name position_grade_level',''),
   entry('hr','performance_adjustment','performance-adjustments','手工绩效调整',
     'id employee_name business_month result_id original_amount amount reason period_month status_code submitted_by approved_by original_payroll_id',
@@ -131,6 +136,7 @@ export const options: Record<string, Record<string,string>> = {
   shift_code:{ A:'A 班',B:'B 班',C:'C 班',D:'D 班',E:'E 班' },
   level_code:{'1':'1 级','2':'2 级','3':'3 级','4':'4 级','5':'5 级','6':'6 级'},
   action_code:{WARNING:'警告',STOP_STREAM:'停播',REMOVE_LINK:'下链接',CANCEL_PERFORMANCE:'取消业绩',TARGETED:'专项处理'},
+  entry_kind:{REWARD:'奖励',PENALTY:'扣罚',OTHER_PENALTY:'其他扣罚'},
   category_code:{ LABOR:'人工成本',BUSINESS:'主营业务成本',MANAGEMENT:'管理费用',SALES:'销售费用',FINANCIAL:'财务费用',TAX:'营业税金及附加',NON_OPERATING:'营业外支出' },
   subcategory_code:{ EQUIPMENT:'设备采购',TRAVEL:'差旅费用',OFFICE:'办公费用',ENTERTAINMENT:'招待费用',RENT_UTILITIES:'房租水电',BENEFITS:'福利及补贴',
     ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',OTHER:'其他费用' },

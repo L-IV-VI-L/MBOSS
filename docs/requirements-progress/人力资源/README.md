@@ -45,7 +45,7 @@
 
 | 编号与功能 | 功能要求 | 已开发的形式与进度 | 实现与验收要点 |
 | --- | --- | --- | --- |
-| HR-16 个人薪资构成 | 按员工任用登记三项工资、六类补贴，核对绩效及奖扣来源。 | 本地员工详情可逐项登记、确认和换版，工资核算按 C-30 取数。原 5184 盘点为**未见实现**。 | 5184 待发布复验。新个人绩效方案计薪口径另行确认。[工资标准验收](../../plans/stability-and-next-iteration.md#hr-wage-entry) |
+| HR-16 个人薪资构成 | 按人登记三项工资、六类补贴及工资奖扣，核对绩效来源。 | 本地可从工资奖扣登记奖励、扣罚和其他扣罚，逐笔确认、换版、在试算中选用。已确认工资详情可核对原单行号和依据。工资标准按 C-30 采用。 | 5184 待发布。新个人绩效方案计薪口径另行确认。[工资奖扣](../../plans/stability-and-next-iteration.md#hr-wage-entries) · [工资标准](../../plans/stability-and-next-iteration.md#hr-wage-entry) |
 | HR-17 社保基数与金额 | 核对个人和单位的养老、医疗、失业及各自合计。 | 本地员工详情支持按月手工登记、分别汇总、核对确认及更正。Excel 与手工来源共用人月版本。 | 按 C-31 登记实际缴费。5184 待复验。[单人办理](../../plans/stability-and-next-iteration.md#hr-social-entry) · [批量办理](../../plans/stability-and-next-iteration.md#hr-payroll-workbook) |
 | HR-18 批量导入薪资及社保 | 用固定 Excel 模板批量录入多名员工的工资标准与社保资料。 | 本地花名册可下载两类模板，预检错误行、整批登记草稿，员工详情可确认并回查。 | 复验两人、重送、跨部门及更正。5184 待发布。[批量办理](../../plans/stability-and-next-iteration.md#hr-payroll-workbook) |
 | HR-19 更正个人薪资 | 按 C-34，草稿及已确认工资标准均通过新版本更正。已确认工资差错按补差办理。 | 本地员工详情可更正草稿或从已确认标准调整，Excel 可填前版版本号及原因。原稿、原工资及补差各自留存。 | 复验旧草稿、同键重送、跨月生效与原工资来源。5184 待发布。[更正验收](../../plans/stability-and-next-iteration.md#hr-wage-correction) |

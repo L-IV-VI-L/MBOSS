@@ -1,5 +1,7 @@
 # 人力资源数据库迁移
 
+[0020_other_wage_penalty.py](0020_other_wage_penalty.py) 在现有工资调整类别中增加「其他扣罚」，保留既有记录。
+
 `0019_performance_manual_adjustment` 为原工资调整表增加可空的绩效版本及历史计薪部门关联。旧记录保留原处理路径。
 
 `0018_wage_draft_correction` 为工资标准增加可空、唯一的草稿来源。旧记录沿用原生效前版及确认日期。

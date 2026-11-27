@@ -5,7 +5,7 @@ import type { Page } from '../shared/types'
 import { allPages, ApiError, errorMessage, request } from './api'
 import LedgerField from './LedgerField.vue'
 
-const props = defineProps<{ month?:string; disabled?:boolean }>()
+const props = defineProps<{ month?:string; disabled?:boolean; wageEntry?:boolean }>()
 const assignment = defineModel<number>()
 type Choice = {id:number; full_name?:string; employee_no?:string; effective_on?:string; position_name?:string}
 const choices = ref<{value:number;label:string}[]>([])
@@ -17,7 +17,7 @@ async function load() {
   if (!props.month) return
   loading.value = true
   try {
-    const path = '/api/hr/attendance-months/assignments/'
+    const path = props.wageEntry ? '/api/hr/wage-entries/assignments/' : '/api/hr/attendance-months/assignments/'
     const first = await request<Page<Choice>>(path+'?'+new URLSearchParams({period_month:props.month,page_size:'100'}))
     const rows = await allPages(path, first)
     if (token !== generation) return
@@ -43,6 +43,6 @@ watch(() => props.month,load,{immediate:true})
     <span v-else-if="loading" role="status">正在读取当月任职…</span>
     <span v-else-if="failure" role="alert">{{ failure }} <a-button @click="load">重试</a-button></span>
     <span v-else-if="knownNumber">当前账号没有当月任职候选查询权限。可填写已知的任职编号，提交时核对办理权限。</span>
-    <span v-else-if="!choices.length">该月没有可登记出勤的任职。</span>
+    <span v-else-if="!choices.length">{{ wageEntry ? '该月没有可登记工资奖扣的任职。' : '该月没有可登记出勤的任职。' }}</span>
   </div>
 </template>

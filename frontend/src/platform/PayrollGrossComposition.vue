@@ -4,7 +4,7 @@ type Item = {category_code:string; additions:string; deductions:string}
 type Composition = {items:Item[]; additions:string; deductions:string}
 defineProps<{composition:Composition; gross:string}>()
 const names:Record<string,string> = {
-  ATTENDANCE:'出勤工资', PERFORMANCE:'绩效', REWARD:'奖励', PENALTY:'扣罚',
+  ATTENDANCE:'出勤工资', PERFORMANCE:'绩效', REWARD:'奖励', PENALTY:'扣罚', OTHER_PENALTY: '其他扣罚',
   BUSINESS:'经营调整', CORRECTION:'历史补差',
 }
 </script>

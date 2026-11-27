@@ -7,10 +7,13 @@ from rest_framework.response import Response
 from apps.infra.api.pagination import validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.row_commands import command_projection
+from apps.rbac.services.policy import PolicyDenied
 from .payroll_filters import PayrollPagination, filter_payroll, query_fields
 from .payroll_models import PayrollAdjustment
 from .payroll_month_totals import add_month_totals
 from .payroll_wage_source import adopted_wages
+from .services.wage_entries import rows as wage_entries
+from .wage_entry_declaration import RESOURCE as WAGE_ENTRY
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import gross_composition, read_confirmed_payroll_amounts
 from .social_bill_access import payroll_social_bill
@@ -26,6 +29,25 @@ def read_lines(row, lines):
     amounts = read_confirmed_payroll_amounts(row, lines)["lines"]
     return [{**item, "wage_standard_id": line.wage_standard_id, "performance_item_id": line.performance_item_id,
              "adjustment_id": line.adjustment_id} for line, item in zip(lines, amounts, strict=True)]
+
+
+def add_wage_entry_sources(policy, lines):
+    """工资包含正式手工奖扣时，按原单的字段权限回读行号和依据。"""
+    ids = [line["adjustment_id"] for line in lines if line["adjustment_id"]]
+    if not ids:
+        return
+    try:
+        scoped = policy.scope(WAGE_ENTRY, "view")
+    except PolicyDenied:
+        return
+    sources = {row.pk: policy.project(WAGE_ENTRY, "view", row, {"source_record_key": row.source_record_key,
+               "reason": row.reason}) for row in scoped.filter(wage_entries()).filter(pk__in=ids)}
+    for line in lines:
+        item = sources.get(line["adjustment_id"], {})
+        if "source_record_key" in item:
+            line["wage_entry_reference"] = item["source_record_key"]
+        if "reason" in item:
+            line["wage_entry_reason"] = item["reason"]
 
 
 def read_supplements(row):
@@ -98,6 +120,7 @@ class PayrollDetail(ResourceAPIView):
         if detail.get("payroll_lines") is True:
             lines = list(row.lines.order_by("line_no"))
             detail["payroll_lines"] = read_lines(row, lines)
+            add_wage_entry_sources(self.policy, detail["payroll_lines"])
             # 汇总可反推出本笔应发，因此要求明细和应发均获当前行明文授权。
             if states.get("gross_amount") == "PLAIN":
                 detail["gross_composition"] = gross_composition(detail["payroll_lines"])
