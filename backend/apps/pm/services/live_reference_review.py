@@ -9,7 +9,7 @@ from apps.hr.performance_result_models import PerformanceItem, PerformanceItemSo
 from apps.pm.models import (
     ConfirmationStatus, LiveParticipant, LiveSession, MetricCapture, MonthlyMetric, PerformanceAttribution, SessionMetric,
 )
-from apps.pm.services.operating_rollups import LEGACY_ROLLUP_METHOD, ROLLUP_METHOD, SOURCE_SYSTEM
+from apps.pm.services.operating_rollups import LEGACY_ROLLUP_METHOD, ROLLUP_METHOD, LIVE_SOURCES, SOURCE_SYSTEM
 from apps.pm.violations_models import Violation, ViolationParty
 
 
@@ -82,7 +82,7 @@ def _monthly_rollups(project_id, session):
     if session.business_date is not None:
         month = session.business_date.replace(day=1)
         rows = MonthlyMetric.objects.filter(
-            project_id=project_id, period_month=month, source_system_code=SOURCE_SYSTEM,
+            project_id=project_id, period_month=month, source_system_code__in=LIVE_SOURCES,
             status_code=ConfirmationStatus.CONFIRMED,
         ).order_by("-revision_no").values("id", "revision_no", "input_manifest")
         remaining = rows

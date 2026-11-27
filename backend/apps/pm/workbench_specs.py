@@ -19,6 +19,9 @@ HEALTH_COMMANDS = {
 SALES_ACTION = "register_sales_expense"
 SALES_COMMAND = command("登记月度销售费用", "expense_month sales_expense sales_reference expense_version")
 
+STATEMENT_ACTION = "register_brand_gsv"
+STATEMENT_COMMAND = command("登记品牌对账 GSV", "statement_month statement_amount statement_reference statement_received statement_baseline")
+
 PENALTY_ACTION = "register_project_penalty"
 PENALTY_COMMAND = command("登记项目扣罚", "penalty_month project_penalty penalty_reference penalty_version")
 
@@ -74,6 +77,8 @@ LABELS = {
     "proposed_health_code": "提报灯色", "health_reason": "健康灯提报原因", "health_request_id": "健康灯提报编号",
     "health_review_note": "健康灯驳回原因", "health_review_status": "健康灯复核状态",
     "health_proposed_at": "提报时间", "health_reviewed_at": "复核时间", "health_applied_revision": "生效项目版本",
+    "statement_month":"对账归属月", "statement_amount":"品牌确认最终 GSV", "statement_reference":"品牌账单号及版本",
+    "statement_received":"收单日期", "statement_baseline":"核对的月报记录",
     "source_document":"原单及行号",
     "status_code":"状态", "is_active":"启用状态", "expected_revision_no":"当前项目版本",
     "base_revision_no":"当前排班版本", "pending_change_id":"待审申请编号", "review_note":"审核说明",
@@ -99,14 +104,15 @@ def extend(resource):
     """为动作声明独立授权，包括写表单中只用于乐观并发检查的版本号。"""
     commands = CATALOG[resource.key]
     if resource.key == "project":
-        commands = {**commands, **HEALTH_COMMANDS, SALES_ACTION: SALES_COMMAND, PENALTY_ACTION: PENALTY_COMMAND}
+        commands = {**commands, **HEALTH_COMMANDS, SALES_ACTION: SALES_COMMAND, PENALTY_ACTION: PENALTY_COMMAND,
+                    STATEMENT_ACTION: STATEMENT_COMMAND}
     writes = {field for _, (required, optional) in commands.values() for field in required + optional}
     fields = {f.key:f for f in resource.fields}
     if any(not fields[key].writable for key in writes & fields.keys()):
         raise ValueError(f"{resource.key} 行动作须用独立输入字段，不能改变原字段写权限。")
     for key in sorted(writes.union(DISPLAY.get(resource.key, ())) - fields.keys()):
         fields[key] = FieldSpec(key, LABELS[key], FieldClass.CONTROLLED, writable=key in writes,
-                                is_sensitive=key in {"project_penalty", "penalty_reference"})
+                                is_sensitive=key in {"project_penalty", "penalty_reference", "statement_amount", "statement_reference"})
     state_rules = {
         "client":"删除前检查业务引用，启停校验当前状态。",
         "room":"删除前检查业务引用，停用前结束有效房间绑定。",

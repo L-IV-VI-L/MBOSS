@@ -1,0 +1,57 @@
+/** 两个独立岗位从项目详情登记上月品牌确认单，核对跨月更正及历史月报。 */
+import { expect, test, type Page } from '@playwright/test'
+
+test('部门经理按品牌对账单确认和跨月更正最终 GSV，原版可回查', async({page,browser},info)=>{
+  test.setTimeout(120000)
+  const period=process.env.MBOSS_E2E_BRAND_PERIOD!, received=process.env.MBOSS_E2E_BRAND_RECEIVED!
+  async function open(target:Page, role:'manager'|'lead') {
+    await target.goto('/login')
+    await target.getByLabel('登录名',{exact:true}).fill('health_'+role)
+    await target.getByLabel('密码',{exact:true}).fill(process.env['MBOSS_E2E_HEALTH_'+role.toUpperCase()+'_PASSWORD']!)
+    await target.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(target.getByRole('navigation',{name:'主导航'})).toBeVisible()
+    await target.goto('/pm/projects')
+    await target.getByRole('row').filter({hasText:'品牌月结对账样例'}).getByRole('button',{name:'查看项目详情'}).click()
+    await target.getByRole('tab',{name:'月度 GSV',exact:true}).click()
+    const panel=target.getByRole('region',{name:'品牌月度对账'})
+    await expect(panel.getByLabel('业务月份')).not.toHaveValue('')
+    await panel.getByLabel('业务月份').fill(period)
+    await panel.getByRole('button',{name:'查询',exact:true}).click()
+    await expect(panel.getByText('100,000 元',{exact:true})).toBeVisible()
+    return panel
+  }
+  const panel=await open(page,'manager')
+  await panel.getByRole('button',{name:'登记品牌对账单'}).click()
+  const save=panel.getByRole('button',{name:'确认登记'})
+  await expect(save).toBeDisabled()
+  await panel.getByLabel('品牌确认的最终 GSV（元）').fill('80000')
+  await panel.getByLabel('品牌对账单号及版本').fill('品牌回签 A-01')
+  await panel.getByLabel('收单日期').fill(period+'-25')
+  await save.click()
+  await expect(panel.getByText('20%',{exact:true})).toBeVisible()
+  await panel.getByRole('button',{name:'登记品牌更正单'}).click()
+  await panel.getByLabel('品牌确认的最终 GSV（元）').fill('75000')
+  await panel.getByLabel('品牌更正单号及版本').fill('品牌更正 A-02')
+  await panel.getByLabel('收单日期').fill(received)
+  await save.click()
+  await expect(panel.getByText('25%',{exact:true})).toBeVisible()
+  await expect(panel.getByText('品牌更正 A-02',{exact:true})).toBeVisible()
+  await page.setViewportSize({width:390,height:844})
+  expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
+  await expect(page.locator('.ant-message-notice')).toHaveCount(0)
+  await panel.screenshot({path:info.outputPath('brand-statement-mobile.png')})
+  const second=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const reader=await second.newPage()
+    const seen=await open(reader,'lead')
+    await expect(seen.getByText('75,000 元',{exact:true})).toBeVisible()
+    await expect(seen.getByRole('button',{name:'登记品牌更正单'})).toHaveCount(0)
+    await reader.goto('/pm/monthly-metrics')
+    const row=reader.getByRole('row').filter({hasText:'品牌月结对账样例'})
+    await row.getByRole('button',{name:'查看来源和版本'}).click()
+    await expect(reader.getByText(/品牌对账单 品牌更正 A-02/)).toBeVisible()
+    await reader.getByRole('button',{name:'查看月报版本 2',exact:true}).click()
+    await expect(reader.getByText(/品牌对账单 品牌回签 A-01/)).toBeVisible()
+    await expect(reader.getByText('20%',{exact:true}).last()).toBeVisible()
+  } finally {await second.close()}
+})

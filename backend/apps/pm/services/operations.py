@@ -604,7 +604,8 @@ def record_monthly_metric(
     """按同版 GMV 与有依据的最终 GSV 推算退款率，保留缺失金额和来源版本。"""
     if type(period_month) is not date or period_month.day != 1:
         raise ValidationError({"period_month": "业务月份须以当月第一天表示。"})
-    if type(live_duration_seconds) is not int or not 0 <= live_duration_seconds <= 2147483647:
+    unknown_duration = live_duration_seconds is None and source_system_code == MonthlyMetric.BRAND_STATEMENT
+    if not unknown_duration and (type(live_duration_seconds) is not int or not 0 <= live_duration_seconds <= 2147483647):
         raise ValidationError({"live_duration_seconds": "实播时长须为可存储的非负整秒。"})
     project = _project_lock(project_id)
     version = _get(ProjectVersion.objects, "project_version_id", pk=project_version_id, project=project)
@@ -682,6 +683,13 @@ def confirm_monthly_metric(metric_id, *, actor_id=None):
     current = _current_metric(MonthlyMetric.objects.filter(project=project, period_month=metric.period_month))
     if current is not None and (metric.supersedes_id != current.pk or metric.revision_no <= current.revision_no):
         raise ValidationError({"metric_id": "月度指标已有更新版本，请从当前版本重新登记更正。"})
+    if metric.source_system_code != MonthlyMetric.BRAND_STATEMENT:
+        # 后续汇总可更新实播数据。品牌已确认的 GSV 只能由另一张品牌更正单替换。
+        brand = project.monthly_metrics.filter(period_month=metric.period_month, status_code=ConfirmationStatus.CONFIRMED,
+            source_system_code=MonthlyMetric.BRAND_STATEMENT).order_by("-revision_no").first()
+        if brand and (metric.source_system_code != "PM_ROLLUP" or (brand.final_gsv, brand.gsv_confirmation_note)
+                      != (metric.final_gsv, metric.gsv_confirmation_note)):
+            raise ValidationError("请采用该月最新的品牌方对账单。")
     if metric.source_system_code == "PM_ROLLUP":
         # 只对由区间汇总生成的新草稿重核清单，保留人工录入的确认行为。
         from apps.pm.services.operating_rollups import verify_monthly_operating_rollup

@@ -24,6 +24,8 @@ from kit.money import sum_money
 
 
 SOURCE_SYSTEM = "PM_ROLLUP"
+# 品牌更正沿用原实播清单，两种来源均须跟随实际场次和无实播日失效。
+LIVE_SOURCES = (SOURCE_SYSTEM, MonthlyMetric.BRAND_STATEMENT)
 LEGACY_ROLLUP_METHOD = "CONFIRMED_BUSINESS_DAY_ROOM_SUM_V1"
 ROLLUP_METHOD = "CONFIRMED_BUSINESS_DAY_ROOM_SUM_V2"
 REFUND_RATE_METHOD = "GMV_MINUS_FINAL_GSV_OVER_GMV_V1"
@@ -178,9 +180,14 @@ def _build_rollup(project, month):
 
 
 def _gsv_options(rows):
-    return rows.filter(status_code=CONFIRMED, final_gsv__isnull=False, gsv_confirmation_note__isnull=False).exclude(
+    options = rows.filter(status_code=CONFIRMED, final_gsv__isnull=False, gsv_confirmation_note__isnull=False).exclude(
         gsv_confirmation_note="",
     ).order_by("-revision_no")
+    brand = options.filter(source_system_code=MonthlyMetric.BRAND_STATEMENT).first()
+    if brand:
+        # 经营来源可以重算。当月已有更正单时，历史账单只供回查。
+        return options.filter(pk=brand.pk)
+    return options
 
 
 def _adopted_session_ids(row):
@@ -190,7 +197,7 @@ def _adopted_session_ids(row):
 
 def stale_rollup_session_ids(rows):
     """定位月报实际采用的失效场次版本，保留历史清单及独立确认的 GSV。"""
-    adopted_by_monthly_metric = {row.pk: _adopted_session_ids(row) for row in rows if row.source_system_code == SOURCE_SYSTEM}
+    adopted_by_monthly_metric = {row.pk: _adopted_session_ids(row) for row in rows if row.source_system_code in LIVE_SOURCES}
     adopted_ids = set().union(*adopted_by_monthly_metric.values())
     current_ids = set(with_current_live_sessions(LiveSession.objects.filter(pk__in=adopted_ids)).values_list("pk", flat=True))
     return {metric_id: sorted(adopted - current_ids) for metric_id, adopted in adopted_by_monthly_metric.items()}
@@ -202,7 +209,7 @@ def invalidate_rollups_for_live_session(session):
         return
     rows = MonthlyMetric.objects.filter(
         project_id=session.project_room.project_id, period_month=session.business_date.replace(day=1),
-        source_system_code=SOURCE_SYSTEM, live_fact_invalidated_at__isnull=True,
+        source_system_code__in=LIVE_SOURCES, live_fact_invalidated_at__isnull=True,
     )
     affected = [row.pk for row in rows.only("pk", "input_manifest").iterator(chunk_size=200)
                 if session.pk in _adopted_session_ids(row)]
@@ -223,7 +230,7 @@ def _selected_gsv(rows, current, selected_id):
     if selected_id is not None:
         chosen = options.filter(pk=selected_id).first()
     elif current is not None and current.final_gsv is not None:
-        chosen = options.filter(pk=current.pk).first()
+        chosen = options.filter(pk=current.pk).first() or options.filter(source_system_code=MonthlyMetric.BRAND_STATEMENT).first()
     elif options.exists():
         raise ValidationError({"gsv_source_id": "本月有已确认的 GSV 依据，请明确选择。"})
     else:

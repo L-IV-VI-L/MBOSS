@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[brand-statements.spec.ts](brand-statements.spec.ts) 验证部门经理品牌对账、跨月更正、负责人查阅及旧月报。
+
 [revenue-board.spec.ts](revenue-board.spec.ts) 用财务与经理账号从项目管理入口筛选收入并打开结算原单。
 
 [operating-scope.spec.ts](operating-scope.spec.ts) 包含部门经理组合筛选主播时长和本人账号在手机宽度核对本人实播的操作。

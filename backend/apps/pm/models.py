@@ -552,6 +552,8 @@ class LiveParticipant(LiveFactVersion):
 class MonthlyMetric(ConfirmableRecord):
     """保存品牌项目一版月度经营结果及其输入清单。"""
 
+    BRAND_STATEMENT = "BRAND_STATEMENT"
+
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="monthly_metrics")
     project_version = models.ForeignKey(ProjectVersion, on_delete=models.PROTECT, related_name="+")
     period_month = models.DateField()
@@ -569,7 +571,8 @@ class MonthlyMetric(ConfirmableRecord):
     total_ad_spend = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
     final_gsv = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
     implied_refund_rate = models.DecimalField(max_digits=12, decimal_places=8, null=True, blank=True)
-    live_duration_seconds = models.IntegerField()
+    # 品牌先确认 GSV、实播尚未汇总时，时长未知。
+    live_duration_seconds = models.IntegerField(null=True, blank=True)
     input_manifest_digest = models.CharField(max_length=64)
     input_manifest = models.JSONField()
     gsv_confirmation_note = models.TextField(null=True, blank=True)

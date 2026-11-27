@@ -1,5 +1,7 @@
 # 项目管理数据库迁移
 
+[0019_monthly_metric_optional_duration.py](0019_monthly_metric_optional_duration.py) 允许只收到品牌账单时将实播时长留空。
+
 [0018_project_penalty_report.py](0018_project_penalty_report.py) 新建经理登记的项目月扣罚表。
 
 [0017_project_sales_expense.py](0017_project_sales_expense.py) 新建按项目、业务月和版本唯一的手工费用表，保留首版项目归属、填报人、金额和依据。已有财务来源继续保留在原表。

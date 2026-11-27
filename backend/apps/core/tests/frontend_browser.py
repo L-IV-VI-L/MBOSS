@@ -44,7 +44,7 @@ class FrontendBrowserTests(LiveServerTestCase):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
             self.skipTest('可见预览由业务联验入口启动。')
         # 多岗位交接使用独立的数据库、会话和项目，继续经过正式登录接口。
-        self.run_workflows(['project-health.spec.ts','department-transfer.spec.ts','project-hierarchy.spec.ts'])
+        self.run_workflows(['project-health.spec.ts','department-transfer.spec.ts','project-hierarchy.spec.ts','brand-statements.spec.ts'])
 
     def test_operating_scope(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':

@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[品牌对账](brand_statements.py) 保留更正前后的月报，沿用原实播时长、金额和失效依据。
+
 [revenue_board.py](revenue_board.py) 读取有效确认结算与项目业务月版本，计算同一筛选范围的收入合计和月均。
 
 [host_report.py](host_report.py) 将获准查看的实际主播参与段按员工聚合，复用 HR 的实播时长并集和历史任职查询逻辑。

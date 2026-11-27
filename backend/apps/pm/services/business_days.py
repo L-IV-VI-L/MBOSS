@@ -188,13 +188,13 @@ def _adopted_no_live_proofs(monthly_rollup):
 
 def _invalidate_dependent_monthly_rollups(project_id, versions, invalidated_at):
     """在项目锁内只标记确切采用日结论版本的月报，保留原清单与确认状态。"""
-    from apps.pm.services.operating_rollups import SOURCE_SYSTEM
+    from apps.pm.services.operating_rollups import LIVE_SOURCES
 
     proofs_by_month = defaultdict(set)
     for review_id, day in versions:
         proofs_by_month[day.replace(day=1)].add(review_id)
     rows = MonthlyMetric.objects.filter(
-        project_id=project_id, period_month__in=proofs_by_month, source_system_code=SOURCE_SYSTEM,
+        project_id=project_id, period_month__in=proofs_by_month, source_system_code__in=LIVE_SOURCES,
         no_live_invalidated_at__isnull=True,
     )
     affected = [

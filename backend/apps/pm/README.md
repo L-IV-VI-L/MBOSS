@@ -1,5 +1,7 @@
 # 项目管理
 
+[品牌账单接口](brand_statement_api.py) 按归属月查询、登记和更正项目的最终 GSV，核对当前经理及历史字段权限。
+
 [场次指标接口](funnel_api.py) 按实播权限登记、查看、确认和更正来源，另行核对全局口径维护权限。
 
 [收入看板接口](revenue_board_api.py) 在获准的结算范围内查询收入、月均及原单。[看板声明](revenue_board_declaration.py) 沿用确认时部门。

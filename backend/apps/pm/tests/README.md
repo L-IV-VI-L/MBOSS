@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_brand_statements.py](test_brand_statements.py) 验证品牌月报换版、跨月收单、重复提交、字段权限及原实播来源失效。
+
 [test_revenue_board.py](test_revenue_board.py) 核对收入跨页汇总、空月与零额、历史项目字段、更正及来源权限。
 
 [test_operating_scope.py](test_operating_scope.py) 覆盖主播报告及参与段权限交集、重叠与更正、按员工分页、历史项目名称及主播账号解绑。

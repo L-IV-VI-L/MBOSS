@@ -12,11 +12,22 @@ from .operating_rollups import get_monthly_operating_rollup, record_operating_ro
 from .operations import _project_lock, confirm_monthly_metric
 
 
+def statement_reference(row):
+    """生成对账凭据摘要，使用处按当前月报和所采用品牌原单的字段权限投影。"""
+    received = row.input_manifest.get("brand_statement", {}).get("received_on")
+    if not received:
+        return row.source_reference or row.source_system_code
+    return f"品牌对账单 {row.source_reference} · 收单日 {received}"
+
+
 def month_sources(row):
     """仅返回项目级依据与版本；原件、原始凭证和个人成本仍由各来源的专门接口读取。"""
     if isinstance(row, MonthlyMetric):
         review = get_monthly_operating_rollup(project_id=row.project_id, period_month=row.period_month)
-        return {"source_summary": row.source_reference or row.source_system_code, "source_version": row.source_version_key,
+        summary = row.source_reference or row.source_system_code
+        if row.source_system_code == MonthlyMetric.BRAND_STATEMENT:
+            summary = statement_reference(row)
+        return {"source_summary": summary, "source_version": row.source_version_key,
                 "review_summary": "经营日来源已齐" if review["is_ready"] else "经营日来源待补齐"}
     reviews = month_result_source_reviews([row.pk]).get(row.pk, [])
     sources = sorted({MonthResultSource.Kind(kind).label for kind in row.sources.values_list("source_kind_code", flat=True)})

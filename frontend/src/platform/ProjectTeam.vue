@@ -10,6 +10,7 @@ import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
 import ProjectManagement from './ProjectManagement.vue'
 import ProjectIncomePlan from './ProjectIncomePlan.vue'
+import BrandStatement from './BrandStatement.vue'
 import ProjectPenalties from './ProjectPenalties.vue'
 import ProjectSalesExpenses from './ProjectSalesExpenses.vue'
 import ProjectHealth from './ProjectHealth.vue'
@@ -21,9 +22,9 @@ import { session } from './session'
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; penalty_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean; scheme_binding_link:boolean}
+type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; penalty_link:boolean; brand_statement_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean; scheme_binding_link:boolean}
 const router = useRouter()
-const tab = ref<typeof props.initialTab | 'income' | 'sales' | 'transfer'>(props.initialTab)
+const tab = ref<typeof props.initialTab | 'income' | 'sales' | 'gsv' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
@@ -163,6 +164,9 @@ async function save() {
       </template><div v-if="rooms.length"><dt>直播间</dt><dd>{{ rooms.map(r=>r.label).join('、') }}</dd></div></dl>
       <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code) && (code!=='pm.monthly_target' || detail.budget_link)" @click="navigate(code)">{{ text }}</a-button></template></div>
       <ProjectHealth v-if="detail.health_link && tab==='overview'" :key="projectId" :project-id="projectId" @current="updateHealth" />
+      </a-tab-pane>
+      <a-tab-pane v-if="detail.brand_statement_link" key="gsv" tab="月度 GSV">
+        <BrandStatement v-if="tab==='gsv'" :project-id="projectId" />
       </a-tab-pane>
       <a-tab-pane v-if="detail.income_plan_link || detail.penalty_link" key="income" tab="收入约定">
         <ProjectIncomePlan v-if="detail.income_plan_link && tab==='income'" :project-id="projectId" />

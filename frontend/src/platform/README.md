@@ -1,5 +1,7 @@
 # 平台前端
 
+[BrandStatement.vue](BrandStatement.vue) 在项目详情按业务月查询、登记品牌确认的最终 GSV 及更正单。
+
 [主播数据查询](pages/HostReport.vue) 在经营数据与业绩分组，按本次报告及历史人事资料的授权展示筛选条件。
 
 [ProjectMonthClose.vue](ProjectMonthClose.vue) 在所选项目月份逐行核对实际费用与共享份额，提交经办人核准的用途及来源版本。

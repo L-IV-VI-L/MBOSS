@@ -18,7 +18,7 @@ from .services.scheduling import review_shift_change, revise_shift
 from .shift_candidates import PERSON_FIELDS, shift_crew_detail
 from .services.workbench_changes import catalog_change, member_change, room_change
 from .close_source_detail import adopted_project_sources, evidence_lines, management_summary
-from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources
+from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources, statement_reference
 from .income_plan_api import PLAN_FIELDS, readable_command
 from .services.income_plan import set_collection_day, set_invoice_rate, set_settlement_terms
 from .workbench_specs import specs
@@ -278,6 +278,18 @@ class PMDetail(ResourceAPIView):
                     evidence = adopted_project_sources(self.policy, row, lines)
                 else:
                     evidence = [self.policy.project(self.resource_code,"view",row,values) for values in adopted_operating_days(row)]
+                    basis = row.input_manifest.get("gsv_basis")
+                    if isinstance(basis, dict) and type(basis.get("id")) is int:
+                        # 实播汇总可引用另一部门的历史版。只有两版均可见的字段才能带出。
+                        sources = MonthlyMetric.objects.filter(pk=basis["id"], project_id=row.project_id, period_month=row.period_month,
+                            source_system_code=MonthlyMetric.BRAND_STATEMENT, status_code=ConfirmationStatus.CONFIRMED)
+                        brand = self.policy.scope(self.resource_code,"view").filter(sources).first()
+                        if brand:
+                            values = self.policy.project(self.resource_code, "view", brand, {
+                                "source_summary": statement_reference(brand), "source_version": brand.source_version_key})
+                            permitted = {k:v for k,v in values.items() if k in ("source_summary","source_version") and states[k]=="PLAIN"}
+                            if permitted:
+                                evidence.insert(0, permitted)
                 if evidence:
                     sections.append({"title":"本版采用的来源记录", "rows":evidence})
             if "revision_no" in result:

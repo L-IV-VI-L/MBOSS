@@ -123,6 +123,39 @@ class OperatingRollupTests(TestCase):
         manual.refresh_from_db()
         self.assertEqual((manual.revision_no, manual.final_gsv, manual.total_gmv), (1, Decimal("7345.123456"), None))
 
+    def test_operating_refresh_only_adopts_latest_brand_correction_across_repeated_rollups(self):
+        """连续刷新实播时每版均指回同一张品牌原单，更新品牌后旧 GSV 不可重新选用。"""
+        from apps.core.models import User
+        from apps.pm.services.brand_statements import register_statement
+        from unittest.mock import patch
+
+        session = self.session(self.room1)
+        self.interval(session, self.capture("brand-gmv", session, "100000", "200"))
+        actor = User.objects.create_user("brand_source_operator")
+        def statement(current, previous, amount, key):
+            data = {"statement_amount": amount, "statement_reference": key,
+                    "statement_received": "2026-12-03", "statement_baseline": current.pk if current else 0}
+            # 正式接口用真实任用单独覆盖经理权限；此处固定收单日，只验证跨来源版本链。
+            with patch("apps.pm.services.brand_statements.actor_memberships", return_value={"MANAGER": True}), \
+                 patch("apps.pm.services.brand_statements.timezone.localdate", return_value=date(2026, 12, 3)):
+                return register_statement(self.project, self.month, self.version, current, previous, data, actor.pk, key)
+
+        first = statement(None, None, "80000", "first-statement")
+        rollup = confirm_monthly_metric(record_operating_rollup(**self.payload(self.context(), "first-summary")).pk)
+        self.assertEqual((rollup.implied_refund_rate, rollup.input_manifest["gsv_basis"]["id"]), (Decimal("0.2"), first.pk))
+        again = confirm_monthly_metric(record_operating_rollup(**self.payload(self.context(), "second-summary")).pk)
+        self.assertEqual(again.input_manifest["gsv_basis"]["id"], first.pk)
+        changed = statement(again, first, "75000", "brand-correction")
+        self.assertEqual((changed.total_gmv, changed.implied_refund_rate), (Decimal("100000"), Decimal("0.25")))
+        self.assertEqual(changed.input_manifest["rollup"], again.input_manifest["rollup"])
+        context = self.context()
+        self.assertEqual([row["id"] for row in context["gsv_options"]], [changed.pk])
+        with self.assertRaises(ValidationError):
+            record_operating_rollup(**self.payload(context, "out-of-date"), gsv_source_id=first.pk)
+        adopted = confirm_monthly_metric(record_operating_rollup(**self.payload(context, "new-summary")).pk)
+        self.assertEqual(adopted.input_manifest["gsv_basis"]["id"], changed.pk)
+        self.assertEqual(adopted.implied_refund_rate, Decimal("0.25"))
+
     def test_missing_coverage_or_amount_cannot_be_saved_as_zero(self):
         session = self.session(self.room1)
         self.interval(session, self.capture("partial", session, "30", "0", end=self.start + timedelta(hours=1)))

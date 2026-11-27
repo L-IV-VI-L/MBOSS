@@ -1,5 +1,7 @@
 # 角色权限与模块接入契约 v1
 
+品牌月度 GSV 在项目面板交叉核对项目字段及原月报读权。登记须有 `pm.project.register_brand_gsv`、完整表单字段写权和当前项目部门经理身份，历史来源与当前归属分别检查。月报原单的品牌凭据沿用 `pm.month_metric.source_summary`，反算退款率还需同版两项金额明文。
+
 场次高阶指标沿用 `pm.live_session.view` 的历史部门和排班本人范围。状态和 `funnel_source` 均须明文，后者覆盖原表内容、凭据及采用的口径版本。登记和更正要求同场次的 `register_funnel` 及来源字段写权，确认单独检查 `confirm_funnel`。全局指标口径库按 `pm.funnel_definition` 授权；已采用的定义随该场来源回读，查看其他可选定义及登记新定义分别核对目录读写权。
 
 项目收入看板 `pm.revenue_board.view` 与 `finance.income.view` 取行范围交集，以确认时部门归属。项目名、状态和部门筛选还要求 `pm.project` 对应字段可明读。结算金额按行投影，汇总须在看板和收入来源的查询范围内均获金额明文权限。结算原单重新按财务详情权限读取。

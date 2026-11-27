@@ -8,6 +8,7 @@ from apps.hr.models import Assignment, Employee
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
 from apps.pm.models import Client, Project, ProjectMember, ProjectTerms, ProjectVersion
+from apps.pm.services.operations import record_monthly_metric, confirm_monthly_metric
 from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
 from apps.pm.services.revenue_estimates import confirm_project_revenue_estimate, get_revenue_estimate_context, record_project_revenue_estimate
 
@@ -49,15 +50,30 @@ def seed_health_browser(admin, catalog):
         department_ids=(department.pk,), menus=("finance.project_income",),
         rights={"finance.project_income":"view", "pm.project":"view", "finance.income":"view"})
     credentials = {"MBOSS_E2E_PENALTY_LEDGER_PASSWORD": password}
+    # 对账使用独立品牌和上月经营报表，不与健康灯、扣罚或转部门场景共用项目。
+    last_month = (business_month - timedelta(days=1)).replace(day=1)
+    brand = Project.objects.create(project_code="GSV-DEMO", code_month=month, sequence_no=94501,
+        name="品牌月结对账样例", starts_on=last_month, department=department, client=client,
+        create_request_key="brand-statement-demo", create_request_fingerprint="a"*64)
+    version = brand.versions.create(revision_no=1, department=department, department_name_snapshot=department.name,
+        project_name_snapshot=brand.name, project_status_code=brand.status_code, recorded_at=now,
+        effective_from_at=now.replace(year=last_month.year, month=last_month.month, day=1))
+    confirm_monthly_metric(record_monthly_metric(project_id=brand.pk, project_version_id=version.pk, period_month=last_month,
+        source_system_code="MANUAL", source_record_key="BRAND-GMV", source_version_key="1", source_line_key="ROOT",
+        total_gmv="100000", total_ad_spend="300", live_duration_seconds=3600, input_manifest={}).pk)
+    credentials.update(MBOSS_E2E_BRAND_PERIOD=last_month.strftime("%Y-%m"), MBOSS_E2E_BRAND_RECEIVED=timezone.localdate().isoformat())
     for key, role, label in (("lead","PROJECT_LEAD","项目负责人"), ("manager","MANAGER","部门经理")):
         password = secrets.token_urlsafe(24)+"Aa1!"
         user = create_operator(admin=admin, catalog=catalog, username="health_"+key, password=password,
-            department=department, department_ids=(department.pk,), menus=("pm.project",),
-            rights={"pm.project":"view propose_health approve_health reject_health register_sales_expense register_project_penalty"})
+            department=department, department_ids=(department.pk,), menus=("pm.project","pm.month_metric"),
+            rights={"pm.project":"view propose_health approve_health reject_health register_sales_expense register_project_penalty register_brand_gsv",
+                    "pm.month_metric":"view"})
         job = hire_employee(full_name="健康灯"+label, employee_no="HL-"+key, hired_on=start,
                             assignment=AssignmentDetails(department.pk,label,Assignment.EmploymentType.REGULAR))
         Employee.objects.filter(pk=job.employee_id).update(account=user)
         ProjectMember.objects.create(project=project, employee_id=job.employee_id, role_code=role, role_name_snapshot=label,
                                      valid_from=start, status_code="CONFIRMED", confirmed_at=now)
+        brand.members.create(employee_id=job.employee_id, role_code=role, role_name_snapshot=label, valid_from=start,
+                             status_code="CONFIRMED", confirmed_at=now)
         credentials["MBOSS_E2E_HEALTH_"+key.upper()+"_PASSWORD"] = password
     return credentials

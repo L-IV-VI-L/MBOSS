@@ -6,7 +6,7 @@ from django.db.models import Count, Q, Sum
 
 from apps.rbac.services.declarations import Ownership
 from kit import money
-from .operating_rollups import SOURCE_SYSTEM, stale_rollup_session_ids
+from .operating_rollups import LIVE_SOURCES, stale_rollup_session_ids
 
 
 def filtered_metric_totals(rows, policy):
@@ -38,7 +38,7 @@ def filtered_metric_totals(rows, policy):
 
     if totals.get("total_gmv") is not None:
         # 历史实播汇总可能尚无失效标记，按列表相同的场次版本核验，独立 GSV 继续可用。
-        rollups = rows.filter(source_system_code=SOURCE_SYSTEM).select_related(None).order_by("pk").only(
+        rollups = rows.filter(source_system_code__in=LIVE_SOURCES).select_related(None).order_by("pk").only(
             "pk", "source_system_code", "input_manifest")
         for batch in batched(rollups.iterator(chunk_size=100), 100):
             if any(stale_rollup_session_ids(batch).values()):
