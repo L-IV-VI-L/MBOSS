@@ -40,6 +40,7 @@ import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
 import ShiftOperatingDay from '../ShiftOperatingDay.vue'
+import FunnelSourcesPanel from '../../business/FunnelSourcesPanel.vue'
 import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
@@ -147,6 +148,8 @@ function openProject(id:number, tab:'overview'|'people'|'plans') {
 }
 const shiftProject = ref<number>()
 const operatingShift = ref<number>()
+const funnelSession = ref<number>()
+const funnelDialogOpen = ref(false)
 const openingStep = ref(1)
 const commissionKinds = ['commission_rate','commission_amount','commission_note']
 const commissionField = ref('commission_rate')
@@ -339,6 +342,7 @@ function rowButtons(row:Row) {
     return label ? [{key,label,danger:actions[key]?.danger}] : []
   })
   if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProject ? '查看项目详情' : isProjectIncome ? '查看依据' : '查看详情',danger:false})
+  if (row.can_view_funnel === true) buttons.unshift({key:'funnel', label:'高阶指标', danger:false})
   return buttons
 }
 // 月份来自实际返回的项目行；单月旧响应未提供该字段时沿用单月查询上下文。
@@ -362,6 +366,7 @@ function bindingSaved() {
   refreshList()
 }
 async function selectAction(cmd:string,row:Row) {
+  if (cmd==='funnel') { funnelSession.value=row.id; return }
   if (cmd==='operating_day') { operatingShift.value=row.id; return }
   if (isEmployee && cmd==='withdraw_hire') {
     withdrawal.value={assignment:row.id, employee:row.full_name, number:row.employee_no}
@@ -1082,6 +1087,13 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     </a-form>
   </a-modal>
   <ShiftOperatingDay v-if="operatingShift" :shift-id="operatingShift" @close="operatingShift=undefined" />
+  <a-drawer v-if="funnelSession" open :title="'场次 #'+funnelSession+' · 高阶指标'" :width="'min(820px,100vw)'"
+    :keyboard="!funnelDialogOpen" :closable="!funnelDialogOpen" :mask-closable="!funnelDialogOpen" @close="funnelSession=undefined">
+    <FunnelSourcesPanel :key="funnelSession" :fixed-session="funnelSession" today="" :rooms="[]" @dialog="value=>funnelDialogOpen=value"
+      :sessions="[{id:funnelSession,label:'场次 #'+funnelSession}]"
+      :source-path="'/api/pm/live-sessions/'+funnelSession+'/funnel-sources/'"
+      :definition-path="'/api/pm/live-sessions/'+funnelSession+'/funnel-definitions/'" />
+  </a-drawer>
   <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>

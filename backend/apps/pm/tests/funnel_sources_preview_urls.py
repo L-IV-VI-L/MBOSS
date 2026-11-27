@@ -4,45 +4,22 @@ from django.http import JsonResponse
 from django.urls import path
 from django.utils import timezone
 
-from apps.pm.metrics_models import MetricDefinition
 from apps.pm.models import ConfirmationStatus
-from apps.pm.services.funnel_sources import funnel_definitions, funnel_sources, record_funnel_definition, record_funnel_source
+from apps.pm.services.funnel_sources import (definition_data, funnel_definitions, funnel_sources, record_funnel_definition,
+                                             record_funnel_source, source_fields)
 from apps.pm.services.metrics import confirm_metric_capture
 from apps.pm.tests.business_preview_urls import MAX_ROWS, PreviewRequestError, _body, _date, _id, _query, _text, preview_endpoint
 from apps.pm.tests.schedule_preview_urls import _local_datetime
 
 
-def _definition(row):
-    return {"id": row.pk, "metric_code": row.metric_code, "name": row.name, "unit_code": row.unit_code,
-            "value_kind_code": row.value_kind_code, "definition_version": row.definition_version,
-            "definition_text": row.definition_text}
-
-
 def _source(row):
-    by_definition = {value.metric_definition_id: value for value in row.values.all()}
-    fields = []
-    for position, raw in enumerate(row.raw_payload["fields"], start=1):
-        value = by_definition.get(raw["metric_definition_id"])
-        adopted = None
-        if value is not None:
-            adopted = {
-                MetricDefinition.Kind.DECIMAL: value.decimal_value,
-                MetricDefinition.Kind.INTEGER: value.integer_value,
-                MetricDefinition.Kind.TEXT: value.text_value,
-            }[value.metric_definition.value_kind_code]
-        fields.append({
-            "position": position, "raw_label": raw["raw_label"], "raw_value": raw["raw_value"], "raw_unit": raw["raw_unit"],
-            "mapping_status": "MAPPED" if value is not None else "UNMAPPED",
-            "metric_definition": _definition(value.metric_definition) if value is not None else None,
-            "value": str(adopted) if adopted is not None else None,
-        })
     can_correct = not row.has_newer and row.is_fact_current and row.status_code != ConfirmationStatus.VOID
     return {
         "id": row.pk, "project_id": row.project_id, "scope_code": row.scope_code, "session_id": row.session_id,
         "project_room_id": row.project_room_id, "room_name": row.project_room.room.name, "business_date": row.business_date,
         "captured_at": timezone.localtime(row.captured_at).isoformat(), "source_record_key": row.source_record_key,
         "source_version_key": row.source_version_key, "source_reference": row.source_reference, "revision_no": row.revision_no,
-        "supersedes_id": row.supersedes_id, "status_code": row.status_code, "fields": fields,
+        "supersedes_id": row.supersedes_id, "status_code": row.status_code, "fields": source_fields(row),
         "correction_reason": row.correction_reason, "is_current": row.is_current,
         "can_confirm": can_correct and row.status_code == ConfirmationStatus.DRAFT, "can_correct": can_correct,
     }
@@ -67,10 +44,10 @@ def _lookup(project_id, record_id):
 def definitions(request):
     _query(request, set())
     if request.method == "GET":
-        return JsonResponse({"items": [_definition(row) for row in funnel_definitions()[:MAX_ROWS]]})
+        return JsonResponse({"items": [definition_data(row) for row in funnel_definitions()[:MAX_ROWS]]})
     payload = _body(request, {"metric_code", "name", "unit_code", "value_kind_code", "definition_version", "definition_text"})
     row = record_funnel_definition(**payload)
-    return JsonResponse(_definition(row), status=201)
+    return JsonResponse(definition_data(row), status=201)
 
 
 @preview_endpoint("GET", "POST")

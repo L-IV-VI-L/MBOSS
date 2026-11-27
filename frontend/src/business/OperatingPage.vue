@@ -1121,6 +1121,7 @@ onMounted(initialize)
         </a-tab-pane>
         <a-tab-pane key="funnel" tab="漏斗与高阶指标">
           <FunnelSourcesPanel v-if="projectId && data" :key="projectId" :project-id="projectId" :today="today"
+            source-path="/api/preview/operating/funnel-sources/" definition-path="/api/preview/operating/funnel-definitions/"
             :rooms="data.rooms" :sessions="confirmedSessions" />
         </a-tab-pane>
       </a-tabs>

@@ -33,7 +33,7 @@
 - `PerformancePage.vue` 可为单品牌整月的结款方案选择确认结款及同月目标，并填写覆盖说明。历史依据可查看原单据和版本，来源更正后提示重新复核。
 - `OperatingPage.vue` 与 `AttendanceImportDialog.vue` 使用 `CsvColumnMapping.vue` 选择原表列或固定值，`WorkbookImportSource.vue` 用于选择 XLSX 文件、工作表和表头。逐行预检展示采用值，提交后在各自列表确认。
 - 经营读数导入可选择场次或直播间业务日范围。房间业务日支持原表列或固定房间关联及日期。
-- `FunnelSourcesPanel.vue` 登记有明确口径的高阶指标定义和漏斗原始来源，逐行查看映射、确认值及更正版本。
+- `FunnelSourcesPanel.vue` 在正式实播场次及隔离预览中共用原表录入、口径选择和历史详情。正式入口固定场次，按服务端返回的操作能力提供登记、确认和定义维护。
 - `PerformanceResultsPage.vue` 的方案表单使用 `RoleMergePolicyEditor.vue` 设置同直播间的角色组和互斥优先顺序。`PayrollPage.vue` 可预览整组采用和排除依据，复核互斥角色组补差，并查询工资确认时的明细。
 - `PayrollGrossHandoff.vue` 检查所选工资批次版本的应发确认状态，下载供财务核税和回填的整批 CSV。
 - `SocialTotalsImport.vue` 提供社保合计模板、员工编号查询、逐行预检、整批登记与逐人确认入口。个人和单位的缺失值及确认零分别显示。

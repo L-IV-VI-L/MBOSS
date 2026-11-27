@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 from apps.core.models import User
+from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Assignment, Employee
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
@@ -86,6 +87,12 @@ def seed_operating_scope(seed, admin, catalog):
         passwords["MBOSS_E2E_SCOPE_" + name.upper()] = scope_account(
             admin, catalog, name, dept, scope, resources, employee
         )
+    # 场次来源登记及口径维护分别赋权，浏览器使用普通业务账号办理。
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    create_operator(admin=admin, catalog=catalog, username="funnel_editor", password=password, department=child,
+                    department_ids=(child.pk,), menus=("pm.live_session",),
+                    rights={"pm.live_session":"view register_funnel confirm_funnel", "pm.funnel_definition":"view create"})
+    passwords["MBOSS_E2E_FUNNEL_EDITOR"] = password
     room = seed.room
     passwords["MBOSS_E2E_SCOPE_PROJECT_NAME"] = room.project.name
     for person in (control, other):

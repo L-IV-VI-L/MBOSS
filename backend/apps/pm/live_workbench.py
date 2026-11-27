@@ -72,6 +72,13 @@ class Sessions(LiveLedger):
     def queryset(self):
         return LiveSession.objects.select_related("project_room__project","project_version")
 
+    def present(self, row):
+        data = super().present(row)
+        if data.get("status_code") == "CONFIRMED" and self.policy.read_fields(
+                self.resource_code, "view", row).get("funnel_source") == "PLAIN":
+            data["can_view_funnel"] = True
+        return data
+
     def create(self, context, data):
         room = room_link(context, data["project_room_id"])
         check_target(context, self.resource_code, room.project.department_id, data)

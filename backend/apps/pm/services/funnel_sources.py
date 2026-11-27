@@ -20,6 +20,35 @@ SOURCE_FORMAT = "mboss-funnel-fields-v1"
 FIELD_KEYS = {"raw_label", "raw_value", "raw_unit", "metric_definition_id", "value"}
 
 
+def definition_data(row):
+    """输出登记时使用的指标口径版本。"""
+    return {"id": row.pk, "metric_code": row.metric_code, "name": row.name, "unit_code": row.unit_code,
+            "value_kind_code": row.value_kind_code, "definition_version": row.definition_version,
+            "definition_text": row.definition_text}
+
+
+def source_fields(row):
+    """保留原表顺序、原始单位和实际采用值。"""
+    by_definition = {value.metric_definition_id: value for value in row.values.all()}
+    fields = []
+    for position, raw in enumerate(row.raw_payload["fields"], start=1):
+        value = by_definition.get(raw["metric_definition_id"])
+        adopted = None
+        if value is not None:
+            adopted = {
+                MetricDefinition.Kind.DECIMAL: value.decimal_value,
+                MetricDefinition.Kind.INTEGER: value.integer_value,
+                MetricDefinition.Kind.TEXT: value.text_value,
+            }[value.metric_definition.value_kind_code]
+        fields.append({
+            "position": position, "raw_label": raw["raw_label"], "raw_value": raw["raw_value"], "raw_unit": raw["raw_unit"],
+            "mapping_status": "MAPPED" if value is not None else "UNMAPPED",
+            "metric_definition": definition_data(value.metric_definition) if value is not None else None,
+            "value": str(adopted) if adopted is not None else None,
+        })
+    return fields
+
+
 def funnel_definitions():
     """只提供明确记录的定义，固定指标继续使用各自专用字段。"""
     return MetricDefinition.objects.filter(is_active=True).exclude(metric_code__in=FIXED_READING_CODES).exclude(
@@ -97,7 +126,7 @@ def _source_fields(fields):
 
 @transaction.atomic
 def record_funnel_source(*, project_id, scope_code, source_record_key, source_version_key, source_reference, captured_at,
-                         fields, session_id=None, project_room_id=None, business_date=None, supersedes_id=None,
+                         fields, session_id=None, project_room_id=None, business_date=None, source_line_key="ROOT", supersedes_id=None,
                          correction_reason=None, confirm=False, actor_id=None):
     """以独立时点来源保存原文，追加修订时保持同一业务归属。"""
     if scope_code == MetricCapture.Scope.SESSION:
@@ -120,7 +149,7 @@ def record_funnel_source(*, project_id, scope_code, source_record_key, source_ve
     row = record_metric_capture(
         project_id=project_id, scope_code=scope_code, session_id=session_id, project_room_id=project_room_id,
         business_date=business_date, source_system_code=FUNNEL_SOURCE_SYSTEM, source_record_key=source_record_key,
-        source_version_key=source_version_key, source_reference=_required_text(source_reference, "source_reference", 255),
+        source_version_key=source_version_key, source_line_key=source_line_key, source_reference=_required_text(source_reference, "source_reference", 255),
         captured_at=captured_at, reading_kind_code=MetricCapture.ReadingKind.SNAPSHOT, parser_version=SOURCE_FORMAT,
         raw_payload={"fields": originals}, extension_values=extensions, supersedes_id=supersedes_id,
         correction_reason=correction_reason, actor_id=actor_id,

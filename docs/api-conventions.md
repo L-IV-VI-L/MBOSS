@@ -1,5 +1,13 @@
 # 后端 API 规范
 
+## 场次高阶指标来源
+
+从 `/api/pm/live-sessions/{id}/` 进入。`GET funnel-sources/` 分页返回该实播版本的来源概况和登记能力，`GET funnel-sources/{source_id}/` 返回原始行、原单位、归一化值、所用定义和更正依据。高阶来源与普通经营读数单独保存。
+
+`POST funnel-sources/` 提交来源编号、来源版本、依据、带时区的读取时间及 1～50 行原表数据。每行可选 `metric_definition_id` 和标准值。更正须附同场来源的 `supersedes_id` 和原因。相同来源版本及内容重送沿用原记录。原表可先待映射，已有可采用的标准值后由有权人员调用 `POST funnel-sources/{source_id}/confirm/` 确认。同名来源编号可在不同场次分别登记。
+
+`GET funnel-definitions/` 分页返回可选全局定义及创建能力，`POST funnel-definitions/` 登记具名口径版本、类型、单位及说明。原实播被更正后可回看旧场次来源，新增、更正和确认须选择当前实播。
+
 ## 工资奖扣原单
 
 `GET/POST /api/hr/wage-entries/` 查询、登记工资级手工奖扣。提交工资月首、计薪任职、奖扣类型、正数金额、原单行号和依据。`REWARD` 为奖励，`PENALTY` 为扣罚，`OTHER_PENALTY` 为其他扣罚。后两类在工资中采用负金额，列表保留原类型。按任用及稳定原单行号防重。

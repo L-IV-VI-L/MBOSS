@@ -3,7 +3,8 @@
 from dataclasses import replace
 
 from apps.rbac.services.business_resources import form_resource
-from apps.rbac.services.declarations import ActionSpec
+from apps.rbac.services.declarations import ActionSpec, FieldClass, FieldSpec
+from .metrics_models import MetricDefinition
 from .models import LiveParticipant, LiveSession, PerformanceAttribution, SessionMetric
 from .operating_scope import live_view
 
@@ -36,9 +37,28 @@ def live_resource(key, title, model, slug, path, inputs, extra=(), *, revise=Fal
                                           for f in resource.fields)))
 
 
+# 定义库由全局授权维护。场次原表连同采用的口径作为一份来源单独授权。
+DEFINITION_LABELS = {"metric_code": "指标代码", "name": "指标名称", "unit_code": "标准单位",
+                     "value_kind_code": "值类型", "definition_version": "口径版本", "definition_text": "口径说明"}
+FUNNEL_DEFINITIONS = replace(form_resource(
+    "funnel_definition", "高阶指标口径", MetricDefinition, "/pm/live-sessions",
+    {"id": "编号", **DEFINITION_LABELS}, writable=DEFINITION_LABELS,
+), menus=())
+
+
+def session_resource():
+    """场次经营原表沿用实播历史部门与本人排班的只读范围。"""
+    base = live_resource("live_session", "实播场次", LiveSession, "live-sessions", ROOM_DEPT, SESSION, revise=True)
+    return replace(base, fields=(*base.fields, FieldSpec("funnel_source", "高阶指标来源及映射",
+                                                        FieldClass.CONTROLLED, writable=True)),
+                   actions=(*base.actions, ActionSpec("register_funnel", "登记或更正高阶指标", allows_write=True,
+                                                   state_rule="在当前确认的实播版本登记或更正最新来源"),
+                            ActionSpec("confirm_funnel", "确认高阶指标来源", state_rule="采用当前实播的最新可确认来源")))
+
+
 ROOM_DEPT = "project_room.project.department_id"
 LIVE_RESOURCES = (
-    live_resource("live_session", "实播场次", LiveSession, "live-sessions", ROOM_DEPT, SESSION, revise=True),
+    session_resource(), FUNNEL_DEFINITIONS,
     live_resource("participant", "实播参与段", LiveParticipant, "participants", "session." + ROOM_DEPT,
                   PARTICIPANT, ("employee_id", "role_code"), revise=True),
     live_resource("live_interval", "场次经营区间", SessionMetric, "live-intervals", "session." + ROOM_DEPT,

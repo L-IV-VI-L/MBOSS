@@ -1,5 +1,7 @@
 # 项目管理
 
+[场次指标接口](funnel_api.py) 按实播权限登记、查看、确认和更正来源，另行核对全局口径维护权限。
+
 [收入看板接口](revenue_board_api.py) 在获准的结算范围内查询收入、月均及原单。[看板声明](revenue_board_declaration.py) 沿用确认时部门。
 
 [主播数据查询接口](host_report_api.py) 按开播业务日从当前确认的参播段查询每位主播时长。[报表权限声明](host_report_declaration.py) 定义独立菜单、本人和历史项目部门范围。
