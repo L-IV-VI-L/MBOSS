@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 按明确的财务来源和品牌金额登记共享费用分摊。 */
 import { computed, reactive, ref, watch } from 'vue'
+import { cents, money } from '../shared/money'
 import { ApiError, errorMessage, request } from '../platform/api'
 
 interface Source {
@@ -53,18 +54,6 @@ const columns = [
   { key: 'actions', title: '操作', width: 220 },
 ]
 const popup = (trigger: HTMLElement) => trigger.closest<HTMLElement>('.ant-modal-content') ?? document.body
-
-function cents(value: string) {
-  const match = /^(-?)(\d{1,16})(?:\.(\d{1,2}))?$/.exec(value.trim())
-  if (!match) return undefined
-  const units = BigInt(match[2]!) * 100n + BigInt((match[3] ?? '').padEnd(2, '0'))
-  return match[1] ? -units : units
-}
-
-function money(units: bigint) {
-  const absolute = units < 0n ? -units : units
-  return `${units < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`
-}
 
 const amounts = computed(() => {
   const total = selected.value ? cents(selected.value.amount) : undefined

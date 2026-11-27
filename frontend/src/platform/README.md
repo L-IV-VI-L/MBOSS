@@ -5,7 +5,7 @@
 [ProjectPenalties.vue](ProjectPenalties.vue) 在收入约定内按月显示结款预估、扣罚与扣罚后预估，支持经理登记与更正。
 
 [payrollProcessingActions.ts](payrollProcessingActions.ts) 在人工分摊表中仅按本行可读的方式显示秒数或项目个数。
-[CountShares.vue](CountShares.vue) 提供岗位人工的选人、选部门、逐项核对、金额及尾差确认。
+[CountShares.vue](CountShares.vue) 提供岗位人工的选人、选部门、逐项核对和尾差确认。月中变动时经办人可核对每项有效期间、承担金额、已填合计和差额。
 
 [ProjectSalesExpenses.vue](ProjectSalesExpenses.vue) 在项目详情按月登记、更正和回查销售费用。表单与历史依据按服务器投影显示。
 

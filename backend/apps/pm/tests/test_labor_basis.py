@@ -1,4 +1,7 @@
 """项目人工分摊列表保留原单依据，范围、名称、人员分类和金额分别授权。"""
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
 from django.test import TestCase, override_settings
 
 from apps.core.models import User
@@ -77,6 +80,37 @@ class LaborBasisTests(TestCase):
         member.valid_from=member.valid_from.replace(day=19)
         member.save(update_fields=["valid_from"])
         self.assertEqual(self.submit_share(data,report,["800","400"]),400)
+
+    def test_member_dates_and_project_lifetime_must_overlap(self):
+        """按项目结束日当天仍可承担；任期从次日开始时排除该项目。"""
+        project = Project.objects.get(project_code="LB-2")
+        Project.objects.filter(pk=project.pk).update(ends_on=date(2026, 8, 20))
+        data, response = self.prepare("月中场控", "CONTROLLER")
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertTrue(report["manual"])
+        self.assertEqual(report["projects"][1]["periods"], [["2026-08-20", "2026-08-21"]])
+        Project.objects.filter(pk=project.pk).update(ends_on=date(2026, 8, 19))
+        self.assertEqual(self.submit_share(data, report, ["900", "300"]), 400)
+        current = self.client.post(self.url+"count-review/", data, content_type="application/json").json()
+        self.assertEqual([p["name"] for p in current["projects"]], ["均摊甲品牌"])
+        self.assertFalse(current["manual"])
+        self.assertEqual(current["projects"][0]["suggested"], "1200.00")
+
+    def test_manager_range_clipped_to_project_open_days(self):
+        """选定部门内的项目也按业务月的实际运营期间核对。"""
+        Project.objects.filter(project_code="LB-2").update(starts_on=date(2026, 8, 6), ends_on=date(2026, 8, 21))
+        departments = [Department.objects.get(code="LB-LOCAL").pk]
+        data, response = self.prepare("选部门经理", "DEPT_MANAGER", "basis_admin", departments)
+        self.assertEqual(response.status_code, 200)
+        report = response.json()
+        self.assertEqual(len(report["projects"]), 2)
+        self.assertTrue(report["manual"])
+        pair, = report["projects"][1]["periods"]
+        zone = ZoneInfo("Asia/Shanghai")
+        self.assertEqual([datetime.fromisoformat(value).astimezone(zone) for value in pair],
+                         [datetime(2026, 8, day, tzinfo=zone) for day in (6, 22)])
+        self.assertEqual(self.submit_share(data, report, ["1200.00", "0.00"]), 204)
 
     def test_missing_destination_cannot_shrink_denominator(self):
         data, response = self.prepare("整月内容","CONTENT")

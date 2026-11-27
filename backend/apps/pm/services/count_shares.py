@@ -42,8 +42,8 @@ def project_basis(cost, group, departments):
     periods = {}
     for pk, _, left, right in selected:
         periods.setdefault(pk, []).append((max(start,left), min(end,right or end)))
-    manual = any(not _whole_period(parts,start,end) for parts in periods.values())
-    if group == "DEPT_MANAGER":
+    manager = group == "DEPT_MANAGER"
+    if manager:
         # 同一项目转部门虽可多次出现在历史中，进入所选范围的项目只计一次。
         left, right = _midnight(start), _midnight(end)
         versions = ProjectVersion.timeline.filter(department_id__in=departments, project_status_code="ONGOING",
@@ -51,17 +51,26 @@ def project_basis(cost, group, departments):
         windows = {}
         for pk, a, b in versions.values_list("project_id","effective_from_at","effective_to_at"):
             windows.setdefault(pk, []).append((max(left,a),min(right,b or right)))
-        manual |= any(not _whole_period(parts,left,right) for parts in windows.values())
-        project_ids = windows.keys()
     else:
-        project_ids = periods.keys()
-    projects = list(Project.objects.filter(pk__in=project_ids,starts_on__lt=end)
-        .filter(Q(ends_on__isnull=True) | Q(ends_on__gte=start)).order_by("pk"))
+        windows = periods
+    # 月内参与过、月内开办过须在同一天重叠，才是本次可承担人工的项目。
+    candidates = Project.objects.filter(pk__in=windows, starts_on__lt=end).filter(
+        Q(ends_on__isnull=True) | Q(ends_on__gte=start)).order_by("pk")
+    projects, ranges = [], {}
+    manual = manager and any(not _whole_period(spans, start, end) for spans in periods.values())
+    month_start, month_end = (_midnight(start), _midnight(end)) if manager else (start, end)
+    for project in candidates:
+        left = max(start, project.starts_on)
+        right = min(end, project.ends_on + timedelta(days=1)) if project.ends_on and project.ends_on < end else end
+        if manager:
+            left, right = _midnight(left), _midnight(right)
+        spans = [(max(a, left), min(b, right)) for a, b in windows[project.pk] if a < right and left < b]
+        if spans:
+            projects.append(project)
+            ranges[project.pk] = sorted({(a.isoformat(), b.isoformat()) for a, b in spans})
+            manual |= not _whole_period(spans, month_start, month_end)
     if not 1 <= len(projects) <= MAX_DESTINATIONS:
         raise ValidationError("请核对本月可分摊项目范围。")
-    manual |= any(p.starts_on > start or p.ends_on and p.ends_on < end-timedelta(days=1) for p in projects)
-    windows_by_project = windows if group == "DEPT_MANAGER" else periods
-    ranges = {pk: sorted({(a.isoformat(), b.isoformat()) for a,b in spans}) for pk,spans in windows_by_project.items()}
     facts = [(pk,role,left.isoformat(),right.isoformat() if right else None) for pk,role,left,right in selected]
     return projects, manual, ranges, facts
 
