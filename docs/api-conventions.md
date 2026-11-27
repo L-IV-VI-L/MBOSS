@@ -8,6 +8,12 @@
 
 `GET /api/pm/projects/{id}/brand-statements/?period_month=YYYY-MM` 查询归属月的有效版、可见金额和办理能力。获准写入时返回 `baseline`。向同一地址的 `register/` 提交 `statement_month`、`statement_amount`、`statement_reference`、`statement_received`、`statement_baseline` 和 Idempotency-Key，成功返回 204。金额允许零及六位小数，收单日可跨月。更正须有可区分的账单号或版本。相同请求重送沿用原记录，基线变化后需重新查询。
 
+## HR 月度出勤查询
+
+`GET /api/hr/attendance-months/` 支持 `period_month`、姓名关键词 `employee_name`、完整工号 `employee_no`。`work_state=pending_actual` 查实际数为空的末版待补记录，`pending_confirmation` 查实际数已填的末版草稿。省略办理进度时可查历史版本。返回的 `filter_fields` 是该账号能使用的筛选项。条件在分页前应用，任职候选接口仍按月份查询。
+
+办理进度只包含已匹配任用的出勤。未匹配任用的旧导入可在全部记录中核对。
+
 ## 场次高阶指标来源
 
 从 `/api/pm/live-sessions/{id}/` 进入。`GET funnel-sources/` 分页返回该实播版本的来源概况和登记能力，`GET funnel-sources/{source_id}/` 返回原始行、原单位、归一化值、所用定义和更正依据。高阶来源与普通经营读数单独保存。

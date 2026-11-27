@@ -29,6 +29,7 @@ import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
+import AttendanceFilters from '../AttendanceFilters.vue'
 import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
@@ -117,6 +118,12 @@ const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isWageEntry = props.resource.menu === 'hr.wage_entry.menu.manage'
 const isPayrollRun = props.resource.menu === 'hr.payroll_run.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
+const attendanceFields = ref<string[]>([])
+const attendanceFilter = ref<Record<string, string>>({})
+function applyAttendanceFilter(values: Record<string, string>) {
+  attendanceFilter.value = values
+  void load(1)
+}
 const isManualAdjustment = props.resource.menu === 'hr.performance_adjustment.menu.manage'
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
@@ -440,11 +447,13 @@ async function load(target = page.value, background = false) {
     if (isEmployee || isPayroll) for (const [field,value] of Object.entries(isPayroll ? payrollFilter.value : rosterFilter.value)) query.set(field,value)
     if (isMonthMetric) for (const [field,value] of Object.entries(metricFilter.value)) query.set(field,value)
     if (isShift) for (const [field,value] of Object.entries(shiftFilter.value)) query.set(field,value)
+    if (isAttendance) for (const [key, value] of Object.entries(attendanceFilter.value)) query.set(key, value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     canCountShare.value=result.count_share===true
     chooseShareDepartments.value=result.choose_departments===true
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
+    if (isAttendance) attendanceFields.value = result.filter_fields ?? []
     if (isShift) shiftFields.value = result.filter_fields ?? []
     if (isMonthMetric) {
       metricFields.value = result.filter_fields ?? []
@@ -503,6 +512,11 @@ async function load(target = page.value, background = false) {
   } catch (reason) {
     if (token === generation) {
       error.value = errorMessage(reason)
+      if (isAttendance && reason instanceof ApiError && [401, 403].includes(reason.status)) {
+        attendanceFields.value = []
+        attendanceFilter.value = {}
+        page.value = 1
+      }
       if (isBudget && reason instanceof ApiError && [401,403].includes(reason.status)) {
         budgetMonthFilter.value=false
         periodMonth.value=''
@@ -595,6 +609,9 @@ async function open(kind:string, row?:Row) {
     form.value.period_month = periodMonth.value || new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7)
     if (budgetProject.value) form.value.project_id = budgetProject.value
   }
+  if (isAttendance && kind === 'create' && attendanceFilter.value.period_month) {
+    form.value.period_month = attendanceFilter.value.period_month
+  }
   if (openingProject.value) {
     openingStep.value=1
     commissionField.value=commissionKinds.find(k=>fields.value.includes(k)) ?? ''
@@ -626,6 +643,7 @@ async function open(kind:string, row?:Row) {
     for (const field of fields.value) {
       if (rosterForm.value && field==='identity_type_code') continue
       if (isBudget && field==='change_reason') continue
+      if (isAttendance && field==='adjustment_reason') continue
       const val=values[field]
       if (val==null || val==='***') continue
       if(field==='lines' && Array.isArray(val)) form.value.lines=val.map(line=>({...line,uiKey:crypto.randomUUID()}))
@@ -971,7 +989,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
-      <label v-if="resource.supportsPeriodFilter && !isPayroll && (!isBudget || budgetMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" @apply="applyAttendanceFilter" />
+      <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
@@ -1032,6 +1051,14 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
+    <dl v-if="isAttendance && current && (action==='confirm' || action==='revise')" class="record-fields">
+      <template v-for="field in ['employee_name','employee_no','period_month','unit_code','required_units','credited_units','source_reference']" :key="field">
+        <template v-if="Object.hasOwn(current, field)">
+          <dt>{{ fieldLabel(field) }}</dt>
+          <dd>{{ field === 'credited_units' && current[field] == null ? '待补录' : displayedValue(field, current[field]) }}</dd>
+        </template>
+      </template>
+    </dl>
     <p v-if="isBudget && (action==='create' || action==='revise')">GSV 和结款按项目当月有效自然日均分，尾差计入最后一天。ROI 按整月填写。</p>
     <dl v-if="isBudget && current && action==='confirm'" class="record-fields">
       <template v-for="field in ['target_gsv','target_settlement','target_roi']" :key="field">

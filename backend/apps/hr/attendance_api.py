@@ -15,6 +15,7 @@ from apps.rbac.services.declarations import Ownership
 from .attendance_declaration import COMMANDS, CREATE, REQUIRED, RESOURCE
 from .attendance_models import AttendanceMonth
 from .models import Assignment, RecordStatus
+from .roster_filters import readable
 from .services.attendance import confirm_attendance_month
 from .services.attendance_ownership import covered_department, month_department
 from .services.attendance_workbench import enrolled_in_month, record_workbench_attendance
@@ -35,6 +36,19 @@ def reviewable(context, row):
 
 class AttendancePagination(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, "period_month")
+
+
+# 候选任职接口仍只接受月份。待补条件涉及的每个字段均须在出勤查询范围明文可见。
+LIST_FILTERS = {
+    "period_month": ("period_month",),
+    "employee_name": ("employee_name",),
+    "employee_no": ("employee_no",),
+    "work_state": ("employee_no", "credited_units", "status_code", "supersedes_id"),
+}
+
+
+class AttendanceListPagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, *LIST_FILTERS)
 
 
 def query_month(value):
@@ -91,14 +105,39 @@ class AttendanceList(BusinessListView):
     resource_code = RESOURCE
     writable_fields = CREATE
     required_fields = ("assignment_id", "period_month", *REQUIRED)
-    pagination_class = AttendancePagination
+    pagination_class = AttendanceListPagination
+
+    def get(self, request):
+        response = super().get(request)
+        response.data["filter_fields"] = [
+            key for key, fields in LIST_FILTERS.items() if readable(self.policy, RESOURCE, *fields)
+        ]
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     def queryset(self):
         records = rows()
-        month = self.request.query_params.get("period_month")
-        if month is not None:
-            self.policy.require_query_fields(RESOURCE, "view", ("period_month",))
-            records = records.filter(period_month=query_month(month))
+        params = self.request.query_params
+        for key, fields in LIST_FILTERS.items():
+            if key in params:
+                self.policy.require_query_fields(RESOURCE, "view", fields)
+        if "period_month" in params:
+            records = records.filter(period_month=query_month(params["period_month"]))
+        for key, lookup in (("employee_name", "employee__full_name__icontains"), ("employee_no", "employment__employee_no")):
+            if key in params:
+                value = params[key].strip()
+                if not value or len(value) > 128:
+                    raise ValidationError("姓名或工号须为 1 至 128 个字符。")
+                records = records.filter(**{lookup: value})
+        if "work_state" in params:
+            # 未匹配任用的旧导入不能在此补数；已交后版办理的记录也只留在历史中。
+            records = records.filter(employment__isnull=False, newer=False)
+            if params["work_state"] == "pending_actual":
+                records = records.filter(status_code=RecordStatus.INCOMPLETE, credited_units__isnull=True)
+            elif params["work_state"] == "pending_confirmation":
+                records = records.filter(status_code=RecordStatus.DRAFT, credited_units__isnull=False)
+            else:
+                raise ValidationError("请选择有效的出勤办理进度。")
         return records
 
     def present(self, row):

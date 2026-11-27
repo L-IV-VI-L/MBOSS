@@ -92,6 +92,48 @@ class AttendanceWorkbenchTests(TestCase):
         self.assertEqual(corrected.evidence.get().source_record_key, "签到表")
         self.assertEqual((corrected.credited_units, corrected.department_id), (8, self.first.pk))
 
+    def test_find_monthly_work_by_name_number_and_current_progress(self):
+        self.post(URL, self.form)
+        other = hire_employee(full_name="合成出勤二", employee_no="ATT002", hired_on=date(2026, 10, 1),
+            assignment=AssignmentDetails(self.second.pk, "场控", Assignment.EmploymentType.REGULAR))
+        self.post(URL, {**self.form, "assignment_id": other.assignments.get().pk})
+        # 未匹配任用的旧导入保留在历史中，须在来源侧核定任用后才可办理。
+        from apps.hr.models import Employee
+        legacy = Employee.objects.create(full_name="旧导入出勤")
+        record_attendance_month(employee_id=legacy.pk, period_month=date(2026, 11, 1),
+            source=AttendanceSource("IMPORT", "缺少任用", "1"))
+
+        def search(**params):
+            response = self.client.get(URL, {"period_month": "2026-11", **params})
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()
+
+        first = AttendanceMonth.objects.get(employment=self.job)
+        self.assertEqual(search(employee_name="旧导入")["count"], 1)
+        self.assertEqual(search(employee_name="旧导入", work_state="pending_actual")["count"], 0)
+        self.assertEqual(search(employee_name="出勤", work_state="pending_actual", page_size="1")["count"], 2)
+        self.enter(self.operator(self.first, "attendance-clerk"))
+        self.assertEqual(search(employee_name="出勤", work_state="pending_actual")["count"], 1)
+        self.assertEqual(search(employee_no="ATT00")["count"], 0)
+        self.assertEqual(search(employee_no="ATT002")["count"], 0)
+        self.post(f"{URL}{first.pk}/revise/", {
+            "unit_code": "DAY", "required_units": "20", "credited_units": "0",
+            "source_reference": "签字单", "adjustment_reason": "核实本月实际为零",
+        })
+        self.assertEqual(search(employee_no="ATT001", work_state="pending_actual")["count"], 0)
+        current, = search(employee_name="出勤", work_state="pending_confirmation")["results"]
+        self.post(f"{URL}{current['id']}/confirm/", {})
+        self.assertEqual(search(work_state="pending_confirmation")["count"], 0)
+        self.assertEqual(search(employee_no=" ATT001 ")["count"], 2)
+        for params in ({"employee_name": " "}, {"employee_no": "x"*129}, {"work_state": "unknown"}):
+            self.assertEqual(self.client.get(URL, params).status_code, 400)
+        self.assertEqual(self.client.get(URL+"assignments/", {"period_month":"2026-11", "employee_no":"ATT001"}).status_code, 400)
+        self.enter(self.operator(self.first, "only-number", {"period_month", "employee_no"}))
+        limited = search(employee_no="ATT001")
+        self.assertEqual(set(limited["filter_fields"]), {"employee_no", "period_month"})
+        for params in ({"employee_name": "出勤"}, {"work_state": "pending_actual"}):
+            self.assertEqual(self.client.get(URL, params).status_code, 403)
+
     def test_transfer_month_scopes_for_existing_and_migrated_versions(self):
         transfer_assignment(employment_id=self.job.pk, effective_on=date(2026, 11, 15),
             assignment=AssignmentDetails(self.second.pk, "主播", Assignment.EmploymentType.REGULAR))

@@ -98,4 +98,6 @@
 
 payrollProcessingActions.ts 定义工资、成本及分摊的表单与字段标签，动作由后端按行授权返回。
 
+[AttendanceFilters.vue](AttendanceFilters.vue) 按可用字段筛选待补实际出勤和待确认草稿。已选月份带入登记表。
+
 月度出勤使用 LedgerPage 的登记、确认和更正表单。AttendanceAssignment.vue 按所属月选择当时有效的任职。RoiPlanScope.vue 属于历史方案实现。现行方案入口及个人绑定按 C-26 维护。[决策记录](../../../docs/system-planning/03-待确认事项与决策记录.md)
