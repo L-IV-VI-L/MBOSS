@@ -4,7 +4,7 @@ import { ref, onMounted, onUnmounted } from 'vue'
 import { ApiError, request, errorMessage } from './api'
 import SocialBillEntry from './SocialBillEntry.vue'
 
-const props=defineProps<{assignment:number;employee:string;lastDay?:string;sourceId?:number;sourceMonth?:string}>()
+const props=defineProps<{assignment:number;employee:string;lastDay?:string;sourceId?:number;sourceMonth?:string;openOnMount?:boolean}>()
 const emit=defineEmits<{closed:[]; denied:[]}>()
 type Bill={id:number;version:number;status:string;reason:string|null;reference:string|null;contribution_base:string|null;
   personal:string|null;employer:string|null;can_confirm:boolean;can_replace:boolean;effective:boolean;
@@ -19,7 +19,7 @@ function close(){++generation;visible.value=false;editing.value=false;saving.val
 function edit(bill?:Bill){selected.value=bill;editing.value=true;notice.value='';error.value=''}
 function denied(message:string){editing.value=false;result.value=undefined;selected.value=undefined;error.value=message}
 async function saved(){await load();if(result.value)notice.value='草稿已保存，可核对并确认。'}
-onMounted(()=>{ if(props.sourceId) open() })
+onMounted(()=>{ if(props.sourceId || props.openOnMount) open() })
 onUnmounted(close)
 async function load(n=1) {
   const token=++generation
@@ -53,7 +53,7 @@ async function confirm(){
 const money=(amount:string|null)=>amount===null?'未登记':amount+' 元'
 </script>
 <template>
-  <a-button v-if="!sourceId" @click="open">查看社保账单</a-button>
+  <a-button v-if="!sourceId && !openOnMount" @click="open">查看社保账单</a-button>
   <a-modal :open="visible" :title="employee+' · 社保账单'" :width="660" :mask-closable="false"
     :closable="!busy && !saving" :keyboard="!busy && !saving" destroy-on-close @cancel="close" :after-close="()=>emit('closed')">
     <label>账单所属月 <input type="month" v-model="month" :disabled="!!sourceId || busy || editing || !!selected" @change="load()" /></label>

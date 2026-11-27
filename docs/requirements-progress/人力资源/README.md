@@ -46,7 +46,7 @@
 | 编号与功能 | 功能要求 | 已开发的形式与进度 | 实现与验收要点 |
 | --- | --- | --- | --- |
 | HR-16 个人薪资构成 | 按人登记三项工资、六类补贴及工资奖扣，核对绩效来源。 | 本地可从工资奖扣登记奖励、扣罚和其他扣罚，逐笔确认、换版、在试算中选用。已确认工资详情可核对原单行号和依据。工资标准按 C-30 采用。 | 5184 待发布。新个人绩效方案计薪口径另行确认。[工资奖扣](../../plans/stability-and-next-iteration.md#hr-wage-entries) · [工资标准](../../plans/stability-and-next-iteration.md#hr-wage-entry) |
-| HR-17 社保基数与金额 | 核对个人和单位的养老、医疗、失业及各自合计。 | 本地员工详情支持按月手工登记、分别汇总、核对确认及更正。Excel 与手工来源共用人月版本。 | 按 C-31 登记实际缴费。5184 待复验。[单人办理](../../plans/stability-and-next-iteration.md#hr-social-entry) · [批量办理](../../plans/stability-and-next-iteration.md#hr-payroll-workbook) |
+| HR-17 社保基数与金额 | 核对个人和单位的养老、医疗、失业及各自合计。 | 本地可从薪资设置的员工行或花名册详情登记同一人月实际账单，核对双方合计、确认及更正。Excel 与手工来源共用人月版本。 | 按 C-31 登记实际缴费。5184 待复验。[薪资设置办理社保](../../plans/stability-and-next-iteration.md#hr-salary-social) · [单人办理](../../plans/stability-and-next-iteration.md#hr-social-entry) · [批量办理](../../plans/stability-and-next-iteration.md#hr-payroll-workbook) |
 | HR-18 批量导入薪资及社保 | 用固定 Excel 模板批量录入多名员工的工资标准与实际社保账单。 | 本地可核对每行期间、工资项目和出勤口径，或缴费基数、三险各方缴费及合计。错误按 Excel 行定位。 | 整批登记草稿后可从行内回查并确认原版本。重送沿用原版，更正显示前版及原因。5184 待发布。[逐行核对及原单](../../plans/stability-and-next-iteration.md#hr-payroll-workbook-review) · [导入验收](../../plans/stability-and-next-iteration.md#hr-payroll-workbook) |
 | HR-19 更正个人薪资 | 按 C-34，草稿及已确认工资标准均通过新版本更正。已确认工资差错按补差办理。 | 本地员工详情可更正草稿或从已确认标准调整，Excel 可填前版版本号及原因。原稿、原工资及补差各自留存。 | 复验旧草稿、同键重送、跨月生效与原工资来源。5184 待发布。[更正验收](../../plans/stability-and-next-iteration.md#hr-wage-correction) |
 | HR-20 个人所得税 | 财务对每张已确认应发工资单回填税额，HR 核对后确认实发。 | 本地按 C-42 实现。「工资核算」可回填金额和财务来源单号，并按权限查看反馈金额与版本。 | 未反馈时暂停确认，财务填零可正常采用；工资更正须匹配新版应发。5184 待发布。[回填及原单验收](../../plans/stability-and-next-iteration.md#hr-finance-tax) |

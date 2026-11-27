@@ -13,6 +13,7 @@ from .payroll_input_models import WageStandard
 from .roster_filters import assignment_position_names, filter_roster, readable, require_catalog_filter
 from .services.payroll_inputs import effective_standard_ids_on, get_wage_standard_item_amount
 from .wage_api import RESOURCE, readable_assignments
+from .wage_declaration import SOCIAL_RESOURCE
 from .workbench_actions import roster_rows
 
 
@@ -95,6 +96,13 @@ class WageSettings(ResourceAPIView):
         pagination = SettingsPagination()
         page = pagination.paginate_queryset(rows.order_by("pk"), request)
         standards = page_standards(policy, page, on)
+        # 列表只判断当前任职能否打开社保入口，选定账单月后由原接口逐段核验任职和办理权限。
+        try:
+            social_departments = set(policy.departments_with_access(
+                SOCIAL_RESOURCE, "view", plain_fields=("bill",)
+            ).filter(pk__in={row.department_id for row in page}).values_list("pk", flat=True))
+        except PolicyDenied:
+            social_departments = set()
         result = []
         for row in page:
             values = policy.project("hr.employee", "view", row, {
@@ -103,6 +111,7 @@ class WageSettings(ResourceAPIView):
                 "position_name": row.position_name, "position_grade_level": row.position_grade_level,
             })
             standard = standards.get(row.employment_id)
+            values["can_view_social_bill"] = row.department_id in social_departments
             values["standard"] = None
             if standard:
                 total = sum_money(get_wage_standard_item_amount(item) for item in standard.items.all())

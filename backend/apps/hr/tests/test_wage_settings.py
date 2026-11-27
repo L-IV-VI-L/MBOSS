@@ -1,5 +1,5 @@
 """薪资设置的组合筛选、任职边界、版本与原部门授权。"""
-from datetime import timedelta
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
@@ -160,3 +160,30 @@ class WageSettingsTests(TestCase):
         self.assertEqual(self.client.get(self.url, {"position_name":"主播", "position_match":"exact"}).status_code, 403)
         for query in ({"grade_min":"0"}, {"position_name":"主播"}, {"department_id":self.dept.pk}):
             self.assertEqual(self.client.get(self.url, query).status_code, 403)
+
+    def test_social_bill_entry_requires_its_own_plain_field_and_checks_each_month_again(self):
+        """列表中的工资经办资格与社保独立。跨部门调动月须逐段核对，账单在打开时才读取。"""
+        job = hire_employee(full_name="跨部门核薪", employee_no="W-SOC", hired_on=date(2020, 12, 1),
+                            assignment=AssignmentDetails(self.other.pk, "运营", "REGULAR"))
+        transfer_assignment(employment_id=job.pk, effective_on=date(2020, 12, 15),
+                            assignment=AssignmentDetails(self.dept.pk, "运营", "REGULAR"))
+        def entry():
+            return self.client.get(self.url, {"employee_name":"跨部门核薪"}).json()["results"][0]
+
+        self.assertFalse(entry()["can_view_social_bill"])
+        for name, allowed_fields, permitted in (("socialHidden", set(), False), ("socialViewer", {"bill"}, True)):
+            create_operator(admin=self.admin, catalog=self.catalog, username=name, password=PASSWORD,
+                department=self.dept, department_ids=(self.dept.pk,), menus=("hr.wage_standard",),
+                rights={"hr.employee":"view", "hr.wage_standard":"view", "hr.social_bill":"view"},
+                read_fields={"hr.social_bill":allowed_fields})
+            sign_in(self.client, name)
+            row = entry()
+            self.assertEqual(row["can_view_social_bill"], permitted)
+            self.assertNotIn("bill", row)
+            url = f"/api/hr/employees/{row['id']}/social-bills/"
+            self.assertEqual(self.client.get(url, {"month":"2020-12"}).status_code, 403)
+            history = self.client.get(url, {"month":"2021-01"})
+            self.assertEqual(history.status_code, 200 if permitted else 403)
+            if permitted:
+                self.assertEqual(history.json()["count"], 0)
+                self.assertFalse(history.json()["can_create"])

@@ -4,9 +4,11 @@ import { AutoComplete } from 'ant-design-vue'
 import type { Page } from '../../shared/types'
 import { allPages, errorMessage, request } from '../api'
 import RosterWages from '../RosterWages.vue'
+import RosterSocialBills from '../RosterSocialBills.vue'
+import LedgerRowActions from '../LedgerRowActions.vue'
 
 type Option = {id:number; name:string}
-type Row = {id:number; full_name?:string; employee_no?:string; department_id?:number|null;
+type Row = {id:number; full_name?:string; employee_no?:string; department_id?:number|null; can_view_social_bill:boolean;
   position_name?:string|null; position_grade_level?:number|null; standard:{version:number; start:string; amount:string}|null}
 type Rights = {employee_name:boolean;department_id:boolean;position_name:boolean;grade:boolean}
 type Result = Page<Row> & {as_of:string; filters:Rights}
@@ -17,6 +19,11 @@ const departments = ref<Option[]>([]), positions = ref<string[]>([])
 const page = ref(1), loading = ref(false), error = ref(''), catalogError = ref(''), rangeError = ref('')
 const positionOptions = computed(()=>positions.value.map(value=>({value})))
 const namesError = ref('')
+const panel = ref<HTMLElement>(), compact = ref(false)
+const selected = ref<{row:Row; kind:string}>()
+let observer:ResizeObserver | undefined
+const wageAction = {key:'wage',label:'查看工资标准'}
+const billAction = {key:'social',label:'查看社保账单'}
 const pageSize = 20
 let version = 0, catalogVersion = 0, namesVersion = 0
 const fieldNames = {full_name:'姓名',employee_no:'工号',department_id:'部门',position_name:'岗位',position_grade_level:'岗级'}
@@ -24,7 +31,8 @@ const departmentNames = computed(() => new Map(departments.value.map(dept => [de
 const columns = computed(() => [
   ...Object.entries(fieldNames).filter(([key]) => result.value?.results.some(row => Object.hasOwn(row,key)))
     .map(([key,title]) => ({key,title,dataIndex:key})),
-  {key:'amount',title:'标准合计（元）',align:'right' as const},{key:'start',title:'生效日'},{key:'actions',title:'操作'},
+  {key:'amount',title:'标准合计（元）',align:'right' as const},{key:'start',title:'生效日'},
+  {key:'actions',title:'操作',fixed:compact.value ? 'right' as const : undefined,width:compact.value ? 80 : undefined},
 ])
 async function readDepartments(allowed:Rights) {
   const token = ++catalogVersion
@@ -86,13 +94,18 @@ function submit() {
   void load()
 }
 function reset() {draft.value = empty();submit()}
-onMounted(() => load())
-onUnmounted(() => {++version;++catalogVersion;++namesVersion})
+onMounted(() => {
+  // 以表格可用宽度决定是否收合操作，包括桌面侧栏占用的空间。
+  observer = new ResizeObserver(([entry])=>{compact.value = entry.contentRect.width <= 720})
+  if(panel.value) observer.observe(panel.value)
+  void load()
+})
+onUnmounted(() => {observer?.disconnect();++version;++catalogVersion;++namesVersion})
 </script>
 <template>
   <section aria-labelledby="wage-settings-title">
     <div class="page-heading"><h1 id="wage-settings-title">薪资设置</h1></div>
-    <div class="panel">
+    <div ref="panel" class="panel">
       <form v-if="rights" class="filters" aria-label="薪资设置筛选" @submit.prevent="submit">
         <label v-if="rights.employee_name">员工姓名<input v-model="draft.employee_name" type="search" maxlength="128" /></label>
         <label v-if="rights.department_id">部门<select v-model="draft.department_id">
@@ -126,7 +139,9 @@ onUnmounted(() => {++version;++catalogVersion;++namesVersion})
               <template v-if="column.key==='department_id'">{{departmentNames.get(text) ?? (text ? '#'+text : '—')}}</template>
               <template v-else-if="column.key==='amount'">{{record.standard?.amount ?? '暂无可见标准'}}</template>
               <template v-else-if="column.key==='start'">{{record.standard?.start ?? '—'}}</template>
-              <RosterWages v-else-if="column.key==='actions'" :assignment="record.id" :employee="record.full_name || '本次任用'" @changed="load(page)" />
+              <LedgerRowActions v-else-if="column.key==='actions'" :compact="compact"
+                :buttons="record.can_view_social_bill ? [wageAction,billAction] : [wageAction]"
+                @select="kind=>selected={row:record,kind}" />
               <template v-else>{{text ?? '—'}}</template>
             </template>
           </a-table>
@@ -135,6 +150,10 @@ onUnmounted(() => {++version;++catalogVersion;++namesVersion})
         </template>
       </template>
     </div>
+    <RosterWages v-if="selected?.kind==='wage'" open-on-mount :assignment="selected.row.id"
+      :employee="selected.row.full_name || '本次任用'" @closed="selected=undefined" @changed="load(page)" />
+    <RosterSocialBills v-if="selected?.kind==='social'" open-on-mount :assignment="selected.row.id"
+      :employee="selected.row.full_name || '本次任用'" @closed="selected=undefined" />
   </section>
 </template>
 <style scoped>

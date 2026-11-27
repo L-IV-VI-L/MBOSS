@@ -86,7 +86,7 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
         create_operator(admin=admin, catalog=catalog, username="browser_wage_settings", password=wage_password,
                         department=payroll, department_ids=(payroll.pk,), menus=("hr.wage_standard",),
                         rights={"hr.wage_standard":"view create confirm", "hr.employee":"view",
-                                "hr.department":"view"},
+                                "hr.department":"view", "hr.social_bill":"view create confirm"},
                         read_fields={"hr.employee":{"full_name","employee_no","department_id","position_id",
                                                     "position_name","position_grade_level"}})
         credentials["MBOSS_E2E_WAGE_SETTINGS_PASSWORD"] = wage_password

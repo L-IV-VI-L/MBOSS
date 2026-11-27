@@ -3,7 +3,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, errorMessage, request } from './api'
 
-const props = defineProps<{assignment:number; employee:string; sourceId?:number}>()
+const props = defineProps<{assignment:number; employee:string; sourceId?:number; openOnMount?:boolean}>()
 const emit = defineEmits<{changed:[]; closed:[]; denied:[]}>()
 let changed = false
 type Item = {code:string;name:string;policy:string;amount:string}
@@ -36,7 +36,7 @@ function dismiss(){
   close()
   if(changed){changed=false;emit('changed')}
 }
-onMounted(()=>{ if(props.sourceId) open() })
+onMounted(()=>{ if(props.sourceId || props.openOnMount) open() })
 onUnmounted(close)
 function edit(row?:Standard) {
   selected.value=row; start.value='';end.value='';reason.value='';key.value=crypto.randomUUID();amounts.value={};error.value=''
@@ -76,7 +76,7 @@ async function save() {
 }
 </script>
 <template>
-  <a-button v-if="!sourceId" @click="open">查看工资标准</a-button>
+  <a-button v-if="!sourceId && !openOnMount" @click="open">查看工资标准</a-button>
   <a-modal :open="visible" :title="employee+' · 工资标准'" :width="690" :closable="!saving" :keyboard="!saving"
     :mask-closable="false" destroy-on-close @cancel="dismiss" :after-close="()=>emit('closed')">
     <a-alert v-if="error" :message="error" type="error" show-icon role="alert" />
