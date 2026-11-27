@@ -14,7 +14,7 @@ from apps.hr.services.employment import AssignmentDetails, hire_employee, transf
 from apps.hr.services.employee_profiles import update_employee_profile
 from apps.hr.services.payroll import (
     FeedbackSource, confirm_payroll_gross, confirm_payroll_net, confirmed_net_amount, confirmed_payroll_amount, create_payroll_batch,
-    prepare_payroll, record_tax_feedback,
+    confirm_payroll_adjustment, prepare_payroll, record_payroll_adjustment, record_tax_feedback,
 )
 from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
 from apps.infra.models import AuditLog
@@ -278,6 +278,40 @@ class WorkbenchPayrollTests(TestCase):
         self.assertIsNone(self.row.position_grade_level_snapshot)
         self.assertEqual(self.outside.position_grade_level_snapshot, 0)
 
+    def test_confirmed_gross_composition_separates_signed_lines_and_respects_field_access(self):
+        # 同类经营调整互相抵扣时，两个方向仍须各自可复核。
+        adjustments = []
+        for source, category, value in (("reward", "REWARD", "25.31"), ("penalty", "PENALTY", "-9.08"),
+                                         ("extra", "BUSINESS", "4.22"), ("less", "BUSINESS", "-4.20")):
+            item = record_payroll_adjustment(employment_id=self.job.pk, period_month=self.month,
+                category_code=category, amount=value, reason="已核对原始金额", source=FeedbackSource("MANUAL", source, "1"))
+            adjustments.append(confirm_payroll_adjustment(item.pk).pk)
+        batch = self.new_batch(previous=self.batch)
+        trial = prepare_payroll(batch_id=batch.pk, employment_id=self.job.pk,
+                                attendance_id=self.attendance.pk, adjustment_ids=adjustments)
+        row = self.confirm_net(confirm_payroll_gross(trial.pk), self.social)
+        url = f"{self.path}{row.pk}/"
+        self.assertEqual(sign_in(self.client, username=self.root.username).status_code, 200)
+        detail = self.client.get(url).json()
+        summary = detail["gross_composition"]
+        self.assertEqual((summary["additions"], summary["deductions"], detail["gross_amount"], detail["net_amount"]),
+                         ("679.53", "13.28", "666.25", "616.25"))
+        self.assertEqual({item["category_code"]: (item["additions"], item["deductions"]) for item in summary["items"]},
+                         {"ATTENDANCE": ("650.00", "0.00"), "REWARD": ("25.31", "0.00"),
+                          "PENALTY": ("0.00", "9.08"), "BUSINESS": ("4.22", "4.20")})
+
+        role = create_role(actor=self.root, catalog=self.catalog, code="composition_reader", name="工资核对")
+        assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.reader.pk)
+        self.assertEqual(sign_in(self.client, username=self.reader.username).status_code, 200)
+        for gross, lines in (("MASKED", "PLAIN"), ("PLAIN", "MASKED"), ("HIDDEN", "PLAIN"), ("PLAIN", "HIDDEN")):
+            rule = GrantRule("hr.payroll.action.view", "CUSTOM", (self.dept.pk,), (
+                FieldRule("hr.payroll.field.gross_amount", gross), FieldRule("hr.payroll.field.payroll_lines", lines)))
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=(rule,))
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("gross_composition", response.json())
+        self.assertNotEqual(self.client.get(f"{self.path}{self.outside.pk}/").status_code, 200)
+
     def test_supplement_keeps_frozen_amount_and_deduplicates_source(self):
         detail_url = f"{self.path}{self.row.pk}/"
         command = detail_url + "supplement/"
@@ -308,4 +342,6 @@ class WorkbenchPayrollTests(TestCase):
         self.assertEqual([detail[key] for key in ("gross_amount","personal_social_amount","tax_amount","net_amount")],
                          ["650.00","30.00","20.00","600.00"])
         self.assertTrue(any(line["wage_standard_id"] for line in detail["payroll_lines"]))
+        self.assertEqual((detail["gross_composition"]["additions"], detail["gross_composition"]["deductions"]),
+                         ("650.00", "0.00"))
         self.assertEqual([(r["status_code"], r["adjustment_amount"]) for r in detail["supplements"]], [("DRAFT", "-10.00")])

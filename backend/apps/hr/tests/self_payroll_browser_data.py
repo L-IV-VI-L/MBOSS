@@ -7,7 +7,7 @@ from apps.hr.models import Assignment
 from apps.hr.services.attendance import AttendanceSource, record_attendance_month
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.hr.services.payroll import (FeedbackSource, confirm_payroll_gross, confirm_payroll_net, create_payroll_batch,
-                                      prepare_payroll, record_tax_feedback)
+                                      confirm_payroll_adjustment, prepare_payroll, record_payroll_adjustment, record_tax_feedback)
 from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
 from apps.org.models import Department
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
@@ -41,7 +41,15 @@ def seed_self_payroll(admin, catalog):
             key = f"{job.employee_no}-{month:%Y%m}"
             attendance = record_attendance_month(employee_id=job.employee_id, employment_id=job.pk, period_month=month,
                 unit_code="DAY", required_units="20",credited_units="20",source=AttendanceSource("MANUAL",key,"1"),confirm=True)
-            trial = prepare_payroll(batch_id=batch.pk,employment_id=job.pk,attendance_id=attendance.pk)
+            adjustments = []
+            if code == "a" and month == may:
+                # 真实正负两笔均计入，便于核对原工资和汇总方向。
+                for category, value in (("REWARD", "25.31"), ("PENALTY", "-25.31")):
+                    item = record_payroll_adjustment(employment_id=job.pk, period_month=month, category_code=category,
+                        amount=value, reason="核对本笔工资加减项", source=FeedbackSource("MANUAL", key+"-"+category, "1"))
+                    adjustments.append(confirm_payroll_adjustment(item.pk).pk)
+            trial = prepare_payroll(batch_id=batch.pk,employment_id=job.pk,attendance_id=attendance.pk,
+                                    adjustment_ids=adjustments)
             if code=="b" and month==june:
                 continue  # 乙的六月工资保持草稿，不能进入个人工资结果。
             gross = confirm_payroll_gross(trial.pk)

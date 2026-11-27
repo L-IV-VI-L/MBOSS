@@ -32,11 +32,11 @@
 
 [project-health.spec.ts](project-health.spec.ts) 还使用同一组真实项目成员分别验收经理登记销售费用和负责人只读回查。
 
-[payroll-self.spec.ts](payroll-self.spec.ts) 从管理员绑定登录账号开始，以同部门两名员工核对本人历史工资、解除和更换关联。
+[payroll-self.spec.ts](payroll-self.spec.ts) 核对含奖励、扣罚的历史工资，以及两名员工的本人明细权限、解除和更换绑定。
 
 工资月结场景用九项原工资标准和 18/20 天实操核对薪资构成，包括 390 像素窄屏。
 
-`payroll-processing.spec.ts` 在三岗月结后由 HR 更正社保，再打开原工资验证版本、账单合计及实发金额。
+[payroll-processing.spec.ts](payroll-processing.spec.ts) 从工资试算办到实发，核对应发加减项。三岗月结后由 HR 更正社保，再打开原工资核对版本、账单合计与实发金额。
 
 同一流程还以获准跨两个项目查询的核薪账号，逐项核对整月实发 880 元与项目成本分摊。
 

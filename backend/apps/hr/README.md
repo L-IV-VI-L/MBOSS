@@ -24,6 +24,8 @@
 
 [payroll_filters.py](payroll_filters.py) 按确认工资的历史任职、工号及部门查询。[payroll_api.py](payroll_api.py) 独立投影工资详情金额。
 
+确认工资的「应发加减项」沿用本笔应发和明细的字段权限。两项均获明文授权后，从已核对的工资行按项目汇总。
+
 [payroll_month_totals.py](payroll_month_totals.py) 在项目筛选中汇总同一人同月同币种的获准实发，沿用工资来源的明文、脱敏及敏感访问审计。
 
 本目录维护员工、任用、任职和绩效方案。员工 ID 跨任用周期稳定，每次入职的工号保存在任用记录中。

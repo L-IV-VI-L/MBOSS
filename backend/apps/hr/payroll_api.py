@@ -12,7 +12,7 @@ from .payroll_models import PayrollAdjustment
 from .payroll_month_totals import add_month_totals
 from .payroll_wage_source import adopted_wages
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
-from .services.payroll_slip import read_confirmed_payroll_amounts
+from .services.payroll_slip import gross_composition, read_confirmed_payroll_amounts
 from .social_bill_access import payroll_social_bill
 from .workbench_actions import net_rows
 from .workbench_specs import PAYROLL_ACTIONS
@@ -98,6 +98,9 @@ class PayrollDetail(ResourceAPIView):
         if detail.get("payroll_lines") is True:
             lines = list(row.lines.order_by("line_no"))
             detail["payroll_lines"] = read_lines(row, lines)
+            # 汇总可反推出本笔应发，因此要求明细和应发均获当前行明文授权。
+            if states.get("gross_amount") == "PLAIN":
+                detail["gross_composition"] = gross_composition(detail["payroll_lines"])
             if all(states.get(key) == "PLAIN" for key in ("employee_no", "period_month")):
                 wages = adopted_wages(self.policy, row, lines)
                 if wages:

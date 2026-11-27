@@ -38,6 +38,24 @@ async function accountForm(page:Page, employee:string, action:string) {
 test('管理员按登录名绑定后，同部门员工分别查询自己的确认工资及历史月',async({page,browser})=>{
   test.setTimeout(120000)
   await login(page,'browser_admin',process.env.MBOSS_E2E_ADMIN_PASSWORD!)
+  // 先按原工资单核对真实奖扣，两笔在应发中已一并采用。
+  await page.goto('/hr/payroll')
+  const payrollFilter = page.getByRole('form',{name:'工资结果筛选'})
+  await payrollFilter.getByLabel('所属月份').fill('2025-05')
+  await payrollFilter.getByLabel('员工姓名').fill('本人查询甲')
+  await payrollFilter.getByRole('button',{name:'查询',exact:true}).click()
+  const adminRow = page.getByRole('row').filter({hasText:'本人查询甲'})
+  await adminRow.getByRole('button',{name:'明细与来源',exact:true}).click()
+  const summary = page.getByRole('region',{name:'应发加减项'})
+  for (const line of ['出勤工资 1600.00 0.00','奖励 25.31 0.00','扣罚 0.00 25.31','合计 1625.31 25.31']) {
+    await expect(summary.getByRole('row',{name:line,exact:true})).toBeVisible()
+  }
+  await expect(summary).toContainText('1625.31 − 25.31 ＝ 1600.00 元')
+  await page.setViewportSize({width:390,height:844})
+  const table = summary.getByRole('table')
+  expect(await table.evaluate(el=>el.getBoundingClientRect().right<=window.innerWidth)).toBeTruthy()
+  await page.setViewportSize({width:1440,height:1000})
+  await page.locator('.ant-drawer-content:visible').getByRole('button',{name:/关闭|Close/}).click()
   await page.goto('/hr/employees')
   for(const [name,loginName] of [['本人查询甲','browser_self_a'],['本人查询乙','browser_self_b']]) {
     const form=await accountForm(page,name,'绑定登录账号')
@@ -79,6 +97,7 @@ test('管理员按登录名绑定后，同部门员工分别查询自己的确�
     const drawer=first.locator('.ant-drawer-content:visible')
     await expect(drawer.getByText('确认实发（元）',{exact:true}).locator('+ dd')).toHaveText('1480.00')
     await expect(drawer.getByRole('region',{name:'本笔工资采用的社保账单'})).toHaveCount(0)
+    await expect(drawer.getByRole('region',{name:'应发加减项'})).toHaveCount(0)
     const unlink=await accountForm(page,'本人查询甲','解除账号绑定')
     await expect(unlink).toContainText('browser_self_a')
     await unlink.getByRole('button',{name:'确认解除'}).click()

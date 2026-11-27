@@ -56,6 +56,26 @@ def _confirmed_amounts(row, lines):
             "net_amount": net_amount, "lines": printed_lines}
 
 
+def gross_composition(lines):
+    """按已核对工资明细的实际方向汇总。同类加减逐行分开，社保和个税在实发环节另列。"""
+    groups = {}
+    additions = deductions = money.ZERO
+    for line in lines:
+        group = groups.setdefault(line["category_code"], {"additions": money.ZERO, "deductions": money.ZERO})
+        amount = money.d(line["amount"])
+        if amount < 0:
+            group["deductions"] -= amount
+            deductions -= amount
+        else:
+            group["additions"] += amount
+            additions += amount
+    return {
+        "items": [{"category_code": code, "additions": money.fmt(group["additions"]),
+                   "deductions": money.fmt(group["deductions"])} for code, group in groups.items()],
+        "additions": money.fmt(additions), "deductions": money.fmt(deductions),
+    }
+
+
 def read_confirmed_payroll_amounts(row, lines):
     """核对原应发与实发密文及固定来源，供核对单和批次归档共用。"""
     try:

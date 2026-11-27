@@ -17,6 +17,7 @@ import RosterWithdrawHire from '../RosterWithdrawHire.vue'
 import RosterImport from '../RosterImport.vue'
 import RosterSocialBills from '../RosterSocialBills.vue'
 import PayrollSocialSource from '../PayrollSocialSource.vue'
+import PayrollGrossComposition from '../PayrollGrossComposition.vue'
 import PayrollWageSource from '../PayrollWageSource.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
@@ -1115,6 +1116,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </section>
       <p v-if="resource.menu==='pm.violation.menu.manage' && violationGuidance[detail.level_code]">
         等级处置参考 · {{ violationGuidance[detail.level_code] }}</p>
+      <PayrollGrossComposition v-if="isPayroll && detail.gross_composition" :composition="detail.gross_composition" :gross="detail.gross_amount" />
       <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />
       <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"
         :deducted="detail.personal_social_amount" />

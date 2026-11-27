@@ -118,6 +118,8 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
       ['本笔采用个税（元）','20.00'],['确认实发（元）','880.00']]) {
     await expect(detail.getByText(label,{exact:true}).locator('+ dd')).toHaveText(amount)
   }
+  const summary = detail.getByRole('region',{name:'应发加减项'})
+  await expect(summary.getByRole('row',{name:'合计 1000.00 0.00',exact:true})).toBeVisible()
   const composition = detail.getByRole('region',{name:'薪资构成'})
   await expect(composition.getByRole('row')).toHaveCount(10)
   for (const name of ['基本工资 按出勤 700.00','岗位工资 按出勤 200.00','考核工资 按出勤 100.00',

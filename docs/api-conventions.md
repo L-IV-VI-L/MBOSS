@@ -1,5 +1,10 @@
 # 后端 API 规范
 
+## 确认工资的加项与减项
+
+`GET /api/hr/payroll/{id}/` 在同一张确认工资的应发金额及工资明细均获明文授权时返回 `gross_composition`。其中 `items` 按冻结明细的工资项目列出 `category_code`、`additions` 和 `deductions`，外层同名金额为本单两列合计。金额为两位小数字符串，减项以正数展示。加项减去减项等于本单 `gross_amount`。个人实扣社保与个税沿用各自的实发字段和授权。
+
+
 ## 项目人工分摊明细
 
 `GET /api/pm/labor-shares/` 的 `personnel_group_code` 和 `method_code` 来自确认批次。`numerator`、`denominator` 为十进制字符串或空值，单位由同一行的分摊方式确定。`project_name` 表示当前档案名称，要求分摊行字段及对应项目名称均获准读取。原成本版本、分摊批次及金额可分别授权。
