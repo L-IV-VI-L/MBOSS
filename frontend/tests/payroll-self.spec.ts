@@ -153,3 +153,38 @@ test('管理员按登录名绑定后，同部门员工分别查询自己的确�
     await b.close()
   }
 })
+
+test('薪资经办从花名册按月核对个人收入并打开原工资单',async({page})=>{
+  await login(page,'browser_calendar_reviewer',process.env.MBOSS_E2E_CALENDAR_PASSWORD!)
+  const nav=page.getByRole('navigation',{name:'主导航'})
+  await nav.getByRole('button',{name:'人力资源',exact:true}).click()
+  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  const drawer=page.locator('.ant-drawer-content:visible')
+  const calendar=drawer.getByRole('region',{name:'按月查询个人收入'})
+  async function openPerson(name:string) {
+    const row=page.getByRole('row').filter({hasText:name})
+    await row.getByRole('button',{name:'查看详情',exact:true}).click()
+    await drawer.getByText('个人收入日历',{exact:true}).click()
+  }
+  async function chooseMonth(month:string) {
+    await calendar.getByLabel('工资月份').fill(month)
+    await calendar.getByRole('button',{name:'查询收入'}).click()
+  }
+  await openPerson('本人查询乙')
+  await chooseMonth('2025-06')
+  await expect(calendar.getByRole('status')).toHaveText('2025-06 没有可查看的已确认工资单。')
+  await drawer.getByRole('button',{name:/关闭|Close/}).click()
+  await openPerson('本人查询甲')
+  await chooseMonth('2025-05')
+  await expect(calendar.getByRole('heading',{name:'2025-05 可见工资合计（CNY）'})).toBeVisible()
+  await expect(calendar.getByText('综合收入（应发）',{exact:true}).locator('+ dd')).toHaveText('1600.00')
+  await expect(calendar.getByText('实发',{exact:true}).first().locator('+ dd')).toHaveText('1480.00')
+  await page.setViewportSize({width:390,height:844})
+  await chooseMonth('2025-06')
+  await expect(calendar.getByText('实发',{exact:true}).first().locator('+ dd')).toHaveText('1460.00')
+  expect(await calendar.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+  await calendar.getByRole('link',{name:'查看工资单'}).click()
+  await expect(page).toHaveURL(/\/hr\/payroll\?view_payroll=\d+$/)
+  await expect(drawer.getByText('确认实发（元）',{exact:true}).locator('+ dd')).toHaveText('1460.00')
+  await expect(drawer.getByText('SELF-A',{exact:true})).toBeVisible()
+})

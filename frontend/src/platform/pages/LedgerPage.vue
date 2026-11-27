@@ -919,6 +919,10 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 async function loadLanding() {
   const from = route.query
   await load()
+  if (isPayroll && route.path === props.resource.path && typeof from.view_payroll==='string' && /^[1-9]\d*$/.test(from.view_payroll)) {
+    const id = Number(from.view_payroll)
+    if (Number.isSafeInteger(id)) await showDetail({id})
+  }
   if (isProject && typeof from.view_project==='string' && route.path===props.resource.path) {
     const id = Number(from.view_project)
     if (Number.isSafeInteger(id) && id>0) openProject(id,'overview')
@@ -1120,6 +1124,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </section>
         <RosterGradeHistory v-if="detailOpen && detail.grade_history_for_assignment" :key="'grade-'+detail.grade_history_for_assignment" :assignment="detail.grade_history_for_assignment" />
         <RosterWages v-if="detailOpen && detail.wages_for_assignment" :key="detail.wages_for_assignment" :assignment="detail.wages_for_assignment" :employee="detail.full_name || '本次任用'" />
+        <PayrollIncomeCalendar v-if="detailOpen && detail.income_calendar" :key="'income-'+detail.income_calendar.assignment_id"
+          :source="'/api/hr/employees/'+detail.income_calendar.assignment_id+'/income-calendar/'" :initial-month="detail.income_calendar.period_month" />
         <RosterSocialBills v-if="detailOpen && detail.social_for_assignment" :key="'social-'+detail.social_for_assignment" :assignment="detail.social_for_assignment" :last-day="detail.left_on" :employee="detail.full_name || '本次任用'" />
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment"
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
@@ -1143,7 +1149,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <p v-if="resource.menu==='pm.violation.menu.manage' && violationGuidance[detail.level_code]">
         等级处置参考 · {{ violationGuidance[detail.level_code] }}</p>
       <PayrollIncomeCalendar v-if="isPayroll && detailOpen && detail.income_calendar" :key="detail.id"
-        :payroll="detail.id" :initial-month="detail.income_calendar.period_month" @open="id=>showDetail({id})" />
+        :source="'/api/hr/payroll/'+detail.id+'/income-calendar/'" :payroll="detail.id"
+        :initial-month="detail.income_calendar.period_month" @open="id=>showDetail({id})" />
       <PayrollGrossComposition v-if="isPayroll && detail.gross_composition" :composition="detail.gross_composition" :gross="detail.gross_amount" />
       <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />
       <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"

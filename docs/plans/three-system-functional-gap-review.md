@@ -591,6 +591,8 @@
 
 #### HR-22 查询薪资、绩效及综合收入 · 部分实现
 
+2026-11-27 花名册人员详情新增「个人收入日历」。按原图可就地选择工资月，核对个人收入，再打开有权读取的工资原单。[办理与验收](stability-and-next-iteration.md#hr-roster-income-calendar)
+
 2026-11-27 补齐薪资设置的实际在职岗位候选，恢复按关键词筛选。只有名称的旧任职也能选，岗位目录读取权限独立。[操作与验收](stability-and-next-iteration.md#hr-wage-position-search)
 
 11 月 27 日本地工资详情已接入原图「员工综合收入 → 按照日历进行查询」。可以选工资月，回查同人不同任用的可见工资及各月原单。[收入日历验收](stability-and-next-iteration.md#hr-income-calendar)

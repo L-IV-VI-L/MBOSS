@@ -2,10 +2,14 @@
 
 from functools import partial
 
+from django.db.models import Q
+from django.utils import timezone
 from rest_framework.response import Response
 
 from apps.infra.api.pagination import report_snapshot, validate_query
 from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import related
+from apps.rbac.services.declarations import Ownership
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.services.policy import PolicyDenied
 from .payroll_filters import PAY, PayrollPagination, _month, filter_payroll, query_fields, readable_payroll_jobs
@@ -18,7 +22,7 @@ from .wage_entry_declaration import RESOURCE as WAGE_ENTRY
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import gross_composition, read_confirmed_payroll_amounts
 from .social_bill_access import payroll_social_bill
-from .workbench_actions import net_rows
+from .workbench_actions import net_rows, roster_rows
 from .workbench_specs import PAYROLL_ACTIONS
 
 
@@ -152,6 +156,61 @@ class CalendarPagination(PayrollPagination):
     allowed_query_params = ("period_month", "page", "page_size")
 
 
+def employee_month_income(policy, request, employee_id, month):
+    """同人可能多次入职，各笔工资始终按自身计薪部门、本人绑定及字段权限读取。"""
+    rows = policy.scope(PAY, "view").filter(net_rows().select_related("employee")).filter(
+        employee_id=employee_id, batch__period_month=month)
+    pagination = CalendarPagination()
+    page = pagination.paginate_queryset(rows.order_by("pk"), request)
+    loaders = {"gross_amount": partial(confirmed_payroll_amount, field="gross_amount"), "net_amount": confirmed_net_amount}
+    results = []
+    for row in page:
+        values = salary_values(row)
+        # 本页只展示工资来源与金额。按各笔独立投影、解密及审计。
+        results.append(policy.project(PAY, "view", row, {
+            key: values[key] for key in ("id", "employee_no", "batch_code", "currency_code", "gross_amount", "net_amount")
+        }, plain_loaders=loaders))
+    response = pagination.get_paginated_response(results)
+    response.data["totals"] = calendar_totals(policy, rows, page, results)
+    response.data["period_month"] = month.isoformat()[:7]
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
+def can_read_roster_income(policy, assignment):
+    if policy.read_fields("hr.employee", "view", assignment).get("employee_id") != "PLAIN":
+        return False
+    if not readable(policy, PAY, "employee_no", "period_month"):
+        return False
+    # 当前任职可读工资时即可查空月。旧部门的历史工资仍须以真实的已确认原单为依据。
+    target = Ownership(department_id=assignment.department_id, owner_user_id=assignment.employment.employee.account_id)
+    try:
+        if can_read_calendar(policy.read_fields(PAY, "view", target)):
+            return True
+    except PolicyDenied:
+        pass
+    history = policy.scope(PAY, "view").filter(net_rows()).filter(employee_id=assignment.employment.employee_id)
+    gross = policy.departments_with_access(PAY, "view", plain_fields=("gross_amount",))
+    net = policy.departments_with_access(PAY, "view", plain_fields=("net_amount",))
+    return history.filter(Q(department_id__in=gross) | Q(department_id__in=net)).exists()
+
+
+class RosterIncomeCalendar(ResourceAPIView):
+    """从获准查看的任职解析员工，不接受客户端指定员工或工资归属。"""
+    resource_code = "hr.employee"
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request, pk):
+        validate_query(request, CalendarPagination.allowed_query_params)
+        assignment = related(self.policy, self.resource_code,
+                             roster_rows("current") | roster_rows("left") | roster_rows("pending"), pk=pk)
+        if not can_read_roster_income(self.policy, assignment):
+            raise PolicyDenied("field")
+        value = request.query_params.get("period_month", timezone.localdate().strftime("%Y-%m"))
+        return employee_month_income(self.policy, request, assignment.employment.employee_id, _month(value))
+
+
 class PayrollIncomeCalendar(ResourceAPIView):
     """从获准查看的工资单解析稳定员工身份，按指定月份复核当时归属和金额权限。"""
     resource_code = PAY
@@ -167,20 +226,4 @@ class PayrollIncomeCalendar(ResourceAPIView):
         if not can_read_calendar(self.policy.read_fields(PAY, "view", origin)):
             raise PolicyDenied("field")
         month = _month(request.query_params["period_month"]) if "period_month" in request.query_params else origin.batch.period_month
-        # 工号随再入职变化，姓名可能重复；逐月按服务端解析的稳定员工主键和工资自己的历史部门查询。
-        rows = scoped.filter(payrolls).filter(employee_id=origin.employee_id, batch__period_month=month)
-        pagination = CalendarPagination()
-        page = pagination.paginate_queryset(rows.order_by("pk"), request)
-        loaders = {"gross_amount": partial(confirmed_payroll_amount, field="gross_amount"), "net_amount": confirmed_net_amount}
-        results = []
-        for row in page:
-            values = salary_values(row)
-            # 本页只展示工资来源与金额。按各笔独立投影、解密及审计。
-            results.append(self.policy.project(PAY, "view", row, {
-                key: values[key] for key in ("id", "employee_no", "batch_code", "currency_code", "gross_amount", "net_amount")
-            }, plain_loaders=loaders))
-        response = pagination.get_paginated_response(results)
-        response.data["totals"] = calendar_totals(self.policy, rows, page, results)
-        response.data["period_month"] = month.isoformat()[:7]
-        response["Cache-Control"] = "private, no-store"
-        return response
+        return employee_month_income(self.policy, request, origin.employee_id, month)

@@ -1,13 +1,15 @@
 <script setup lang="ts">
-/** 通过当前工资单选择同一员工的工资月，每笔及整月金额均由服务器按权限返回。 */
+/** 从人事档案或工资单选择同一员工的工资月，每笔及整月金额均由服务器按权限返回。 */
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { errorMessage, request } from './api'
+import { session } from './session'
 
 type Amounts = {gross_amount?:string; net_amount?:string}
 type Slip = Amounts & {id:number; employee_no?:string; batch_code?:string; currency_code?:string}
 type Month = {period_month:string; results:Slip[]; totals:(Amounts & {currency_code:string})[]
   count:number; previous:string|null; next:string|null}
-const props = defineProps<{payroll:number; initialMonth:string}>()
+const props = defineProps<{source:string; payroll?:number; initialMonth:string}>()
+const payrollMenu = computed(()=>session.menus.find(menu=>menu.code==='hr.payroll.menu.manage'))
 const emit = defineEmits<{open:[id:number]}>()
 const selected = ref(props.initialMonth), data = ref<Month>(), page = ref(1)
 const busy = ref(false), error = ref('')
@@ -20,7 +22,7 @@ async function read(number=1) {
   busy.value = true
   try {
     const query = new URLSearchParams({period_month:selected.value,page:String(number),page_size:'10'})
-    const result = await request<Month>('/api/hr/payroll/'+props.payroll+'/income-calendar/?'+query)
+    const result = await request<Month>(props.source+'?'+query)
     if(token === generation) { data.value = result; page.value = number }
   } catch(err) { if(token === generation) error.value = errorMessage(err) }
   finally { if(token === generation) busy.value = false }
@@ -56,7 +58,8 @@ onBeforeUnmount(()=>{ ++generation })
                   <div v-if="slip.net_amount !== undefined"><dt>实发</dt><dd>{{slip.net_amount}}</dd></div>
                   <div v-if="slip.currency_code"><dt>币种</dt><dd>{{slip.currency_code}}</dd></div></dl></div>
               <span v-if="slip.id===payroll">当前工资单</span>
-              <a-button v-else size="small" @click="emit('open',slip.id)">查看工资单</a-button>
+              <a-button v-else-if="payroll" size="small" @click="emit('open',slip.id)">查看工资单</a-button>
+              <router-link v-else-if="payrollMenu" :to="{path:payrollMenu.path,query:{view_payroll:String(slip.id)}}">查看工资单</router-link>
             </li>
           </ul>
           <div v-if="active.previous || active.next" class="controls">

@@ -1,6 +1,6 @@
 # 人力资源
 
-[payroll_api.py](payroll_api.py) 在有效已确认工资详情提供个人收入日历。月份查询按稳定员工定位工资单，[payroll_month_totals.py](payroll_month_totals.py) 按授权及币种汇总。
+[payroll_api.py](payroll_api.py) 从有效工资详情或可见人事档案提供个人收入日历，按稳定员工定位各月工资单。[payroll_month_totals.py](payroll_month_totals.py) 按行授权与币种汇总。
 
 [手工绩效调整](manual_adjustment_api.py) 提供结果候选、登记与独立复核，工资采用规则见[调整服务](services/manual_adjustments.py)。
 

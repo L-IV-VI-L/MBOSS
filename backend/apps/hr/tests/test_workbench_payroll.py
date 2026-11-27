@@ -1,10 +1,11 @@
 """正式 Session 下验证工资历史归属、有效实发、按行字段授权与成功审计。"""
 
-from datetime import date
+from datetime import date, timedelta
 from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.test import Client, TestCase, override_settings
+from django.utils import timezone
 
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
@@ -166,6 +167,57 @@ class WorkbenchPayrollTests(TestCase):
             grant(*fields)
             self.assertNotIn("income_calendar", self.client.get(base).json())
             self.assertEqual(self.client.get(url).status_code, 403)
+
+    @patch("django.utils.timezone.localdate", return_value=date(2026, 11, 27))
+    def test_roster_calendar_requires_both_resources_and_uses_original_payroll_department(self, _today):
+        moved = transfer_assignment(employment_id=self.job.pk, effective_on=self.end,
+                                    assignment=AssignmentDetails(self.other.pk, "临时调岗", "REGULAR"))
+        base = f"/api/hr/employees/{moved.pk}/"
+        url = base+"income-calendar/"
+        role = create_role(actor=self.root, catalog=self.catalog, code="roster_income", name="档案工资", protected=True)
+        def grants(hr_keys, pay_keys, *, pay_scope="CUSTOM", pay_dept=None):
+            rules = (GrantRule("hr.employee.action.view", "CUSTOM", (self.other.pk,),
+                               tuple(FieldRule("hr.employee.field."+key, "PLAIN") for key in hr_keys)),)
+            if pay_keys:
+                rules += (GrantRule("hr.payroll.action.view", pay_scope, (pay_dept or self.dept.pk,) if pay_scope=="CUSTOM" else (),
+                                    tuple(FieldRule("hr.payroll.field."+key, "PLAIN") for key in pay_keys)),)
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=rules)
+        identity = ("employee_no", "period_month")
+        income = (*identity, "net_amount", "currency_code")
+        grants(("employee_id",), income)
+        assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.reader.pk)
+        self.assertEqual(self.client.get(base).json()["income_calendar"]["assignment_id"], moved.pk)
+        with patch("apps.hr.payroll_api.confirmed_payroll_amount", side_effect=AssertionError("隐藏应发不能解密")):
+            response = self.client.get(url, {"period_month":"2026-10"})
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertIn("no-store", response["Cache-Control"])
+            month = response.json()
+            self.assertEqual([(r["id"], r["net_amount"]) for r in month["results"]], [(self.row.pk, "600.00")])
+            self.assertEqual(month["totals"], [{"currency_code":"CNY", "net_amount":"600.00"}])
+        for query in ("?period_month=2026-13", "?period_month=2026-10&period_month=2026-11", "?employee_id=1"):
+            self.assertEqual(self.client.get(url+query).status_code, 400)
+        self.assertEqual(self.client.get(f"/api/hr/employees/{self.row.assignment_id}/income-calendar/").status_code, 403)
+        for hr_keys, pay_keys in ((("full_name",), income), (("employee_id",), identity), (("employee_id",), ())):
+            grants(hr_keys, pay_keys)
+            self.assertNotIn("income_calendar", self.client.get(base).json())
+            self.assertEqual(self.client.get(url, {"period_month":"2026-10"}).status_code, 403)
+        # 当前部门可查看工资但不能读取原部门旧工资；有权查的新员工可以正常查看空月。
+        grants(("employee_id",), income, pay_dept=self.other.pk)
+        self.assertEqual(self.client.get(url, {"period_month":"2026-10"}).json()["count"], 0)
+        pending = hire_employee(full_name="尚未计薪", employee_no="FUTURE-CAL", hired_on=timezone.localdate()+timedelta(days=2),
+                                assignment=AssignmentDetails(self.other.pk, "运营", "REGULAR"))
+        fresh = f"/api/hr/employees/{pending.assignments.get().pk}/"
+        self.assertIn("income_calendar", self.client.get(fresh).json())
+        empty = self.client.get(fresh+"income-calendar/").json()
+        self.assertEqual((empty["period_month"], empty["results"], empty["totals"]),
+                         (timezone.localdate().strftime("%Y-%m"), [], []))
+        # 本人范围按当前员工账号绑定判定，同部门花名册读取权不扩大本人工资范围。
+        self.job.employee.account = self.reader
+        self.job.employee.save(update_fields=["account"])
+        grants(("employee_id",), income, pay_scope="SELF")
+        self.assertEqual(self.client.get(url, {"period_month":"2026-10"}).json()["count"], 1)
+        self.assertNotIn("income_calendar", self.client.get(fresh).json())
+        self.assertEqual(self.client.get(f"/api/hr/employees/{self.outside.assignment_id}/income-calendar/").status_code, 403)
 
     def test_net_replacement_is_per_employment_and_month_is_strict(self):
         self.assertEqual(sign_in(self.client, username=self.root.username).status_code, 200)

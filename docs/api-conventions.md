@@ -140,6 +140,8 @@
 
 工资详情返回 `income_calendar.period_month` 时可使用 `GET /api/hr/payroll/{pk}/income-calendar/`。可选 `period_month=YYYY-MM`、`page` 和 `page_size`。省略月份使用起点工资所属月。身份仅从获准访问的有效工资单解析，返回所选月、分页工资行和各币种可见合计。同月每笔独立授权，金额、工号及批次等字段按权限投影。
 
+花名册详情返回 `income_calendar` 时，使用其中的 `assignment_id` 请求 `GET /api/hr/employees/{assignment_id}/income-calendar/`。日期按工资月指定，省略时取北京时间当前月。分页及金额结构同工资详情日历。每次查询核对档案的员工标识明文权及工资权限，以稳定员工身份读取各工资单；没有可见的有效实发版本返回空列表和空合计。
+
 ## 工资结果的综合收入与实发
 
 `GET /api/hr/payroll/` 的 `gross_amount` 是本笔已确认应发，`net_amount` 是同笔确认实发。两项分别按原字段权限返回十进制字符串、脱敏占位或省略字段。按 `project_id` 查询时，`employee_month_gross` 和 `employee_month_net` 分别合计同员工、同月、同币种的有效可见工资单，覆盖分页。某项来源金额被遮盖时，该项合计也遮盖。详情沿用 `personal_social_amount` 和 `tax_amount` 核对从应发到实发的扣款。

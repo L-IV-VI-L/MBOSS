@@ -97,7 +97,8 @@ class EmployeeMonthPayrollTests(TestCase):
             self.assertEqual(result["adopted_social_bill"]["personal"],"10.00")
             self.assertEqual(result["adopted_social_bill"]["employer"],"0.00")
 
-    def test_project_month_total_covers_both_employments_with_one_matching_project(self):
+    @patch("django.utils.timezone.localdate", return_value=date(2026, 11, 27))
+    def test_project_month_total_covers_both_employments_with_one_matching_project(self, _today):
         from apps.core.models import User
         from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
         from apps.pm.models import Client as BrandClient, Project
@@ -129,6 +130,14 @@ class EmployeeMonthPayrollTests(TestCase):
         self.assertEqual(month_rows["count"], 2)
         self.assertCountEqual([row["employee_no"] for row in month_rows["results"]], ["OLD0001", "NEW0002"])
         self.assertEqual(month_rows["totals"], [{"currency_code":"CNY", "gross_amount":"200.00", "net_amount":"190.00"}])
+        roster_url = f"/api/hr/employees/{self.old.assignments.get().pk}/income-calendar/"
+        new_url = f"/api/hr/employees/{self.new.assignments.get().pk}/income-calendar/"
+        for endpoint in (roster_url, new_url):
+            for page_no in (1, 2):
+                page = self.client.get(endpoint, {"page_size":1,"page":page_no,"period_month":"2026-11"}).json()
+                self.assertEqual(page["count"], 2)
+                self.assertEqual(page["totals"], month_rows["totals"])
+                self.assertEqual(page["results"], [month_rows["results"][page_no-1]])
         self.assertEqual((item["employee_no"],item["net_amount"],item["employee_month_net"]),("OLD0001","95.00","190.00"))
         self.assertEqual((item["gross_amount"], item["employee_month_gross"]), ("100.00", "200.00"))
         record_project_member(project_id=project.pk,employee_id=self.new.employee_id,role_code="MANAGER",
@@ -150,6 +159,8 @@ class EmployeeMonthPayrollTests(TestCase):
         self.assertEqual(page["results"][0]["employee_month_net"],"95.00")
         self.assertEqual(page["results"][0]["employee_month_gross"], "100.00")
         self.assertEqual(self.client.get(calendar).json()["totals"][0]["net_amount"], "95.00")
+        self.assertEqual(self.client.get(roster_url, {"period_month":"2026-11"}).json()["totals"][0]["net_amount"], "95.00")
+        self.assertEqual(self.client.get(new_url, {"period_month":"2026-11"}).status_code, 403)
 
         # 可查两份实发，但只有原部门应发可读。跨页合计不能据此反推出另一笔应发。
         from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations

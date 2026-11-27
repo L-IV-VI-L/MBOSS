@@ -3,6 +3,7 @@ import secrets
 from datetime import date
 
 from apps.core.models import User
+from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Assignment
 from apps.hr.services.attendance import AttendanceSource, record_attendance_month
 from apps.hr.services.employment import AssignmentDetails, hire_employee
@@ -21,7 +22,13 @@ def seed_self_payroll(admin, catalog):
     replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=("hr.payroll.menu.manage",),
         grants=(GrantRule("hr.payroll.action.view","SELF",fields=tuple(FieldRule("hr.payroll.field."+key,"PLAIN")
                                                                       for key in fields)),))
-    credentials = {}
+    reviewer_password = secrets.token_urlsafe(24)+"Aa1!"
+    create_operator(admin=admin, catalog=catalog, username="browser_calendar_reviewer", password=reviewer_password,
+                    department=department, department_ids=(department.pk,), menus=("hr.employee", "hr.payroll"),
+                    rights={"hr.employee":"view", "hr.payroll":"view"},
+                    read_fields={"hr.employee":{"full_name","employee_no","employee_id"},
+                                 "hr.payroll":{"employee_no","period_month","currency_code","gross_amount","net_amount"}})
+    credentials = {"MBOSS_E2E_CALENDAR_PASSWORD":reviewer_password}
     may, june, july = date(2025,5,1), date(2025,6,1), date(2025,7,1)
     batches = [create_payroll_batch(batch_code=f"SELF-PAY-{month:%m}",period_month=month,business_period_start=month,
                                     business_period_end=end) for month,end in ((may,june),(june,july))]

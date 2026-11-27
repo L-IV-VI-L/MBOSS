@@ -6,7 +6,7 @@
 
 [operating-scope.spec.ts](operating-scope.spec.ts) 包含部门经理组合筛选主播时长和本人账号在手机宽度核对本人实播的操作。
 
-[payroll-self.spec.ts](payroll-self.spec.ts) 以管理员和本人账号从工资详情切月，核对金额、无记录月份、打开其他月份原单以及解除绑定后的读取结果。
+[payroll-self.spec.ts](payroll-self.spec.ts) 验证管理员和本人从工资详情切月、账号解绑后的范围，以及普通薪资经办从花名册选月、核对金额和打开原单。
 
 [project-health.spec.ts](project-health.spec.ts) 使用项目部门经理和负责人分别验收扣罚登记、更正、零金额与只读核对。
 

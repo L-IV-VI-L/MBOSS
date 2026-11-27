@@ -39,7 +39,7 @@
 
 [PayrollGrossComposition.vue](PayrollGrossComposition.vue) 按本笔已确认工资的项目核对加项、减项和综合收入。
 
-[PayrollIncomeCalendar.vue](PayrollIncomeCalendar.vue) 在工资详情选择个人工资月，显示可见合计、分页原单和原单入口。
+[PayrollIncomeCalendar.vue](PayrollIncomeCalendar.vue) 从员工档案或工资单详情选择工资月，展示可见合计、分页原单和获准的原单入口。
 
 [PayrollWageSource.vue](PayrollWageSource.vue) 在工资详情按计薪段展示月标准各项、出勤折算和本段计入应发。
 

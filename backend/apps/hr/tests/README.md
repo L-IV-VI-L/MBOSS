@@ -2,7 +2,7 @@
 
 [scheme_binding_data.py](scheme_binding_data.py) 提供 HR 与项目两个经办账号、同名成员和隔离品牌，配合工作台验证方案软关联及个人改选。
 
-[test_workbench_payroll.py](test_workbench_payroll.py) 验证个人收入日历的月份、来源版本和字段权限。[test_payroll_employee_summary.py](test_payroll_employee_summary.py) 验证同月两次任用、跨页合计和历史部门范围。
+[test_workbench_payroll.py](test_workbench_payroll.py) 验证工资单及员工档案两个收入日历入口的月份、来源版本、本人绑定及字段权限。[test_payroll_employee_summary.py](test_payroll_employee_summary.py) 核对两次任用、跨页合计与历史部门。
 
 [test_processing_workbench.py](test_processing_workbench.py) 通过正式会话核对工资奖扣原单重送、更正、冻结月份、试算、原单依据及跨部门限制。
 

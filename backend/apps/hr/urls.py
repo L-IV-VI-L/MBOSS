@@ -41,7 +41,7 @@ from .social_bill_access import can_see_social
 from .manual_adjustment_api import urlpatterns as manual_adjustment_urls
 from .wage_entry_api import urlpatterns as wage_entry_urls
 from .processing_api import urlpatterns as processing_urls
-from .payroll_api import ConfirmedPayroll, PayrollDetail, PayrollIncomeCalendar
+from .payroll_api import ConfirmedPayroll, PayrollDetail, PayrollIncomeCalendar, RosterIncomeCalendar, can_read_roster_income
 from .account_binding_api import AccountBindingOptions
 from .services.employment import AssignmentDetails, hire_employee
 from .services.positions import create_position
@@ -232,8 +232,10 @@ class EmployeeDetail(ResourceAPIView):
                     values[key] = True
                     loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if can_read_roster_income(self.policy, row):
+            result["income_calendar"] = {"assignment_id":row.pk, "period_month":timezone.localdate().strftime("%Y-%m")}
         if row.employment.hired_on > timezone.localdate():
-            return Response(result)
+            return Response(result, headers={"Cache-Control":"private, no-store"})
         if readable(self.policy, self.resource_code, *GRADE_HISTORY_FIELDS):
             result["grade_history_for_assignment"] = row.pk
         if can_see_social(self.policy, row):
@@ -243,7 +245,7 @@ class EmployeeDetail(ResourceAPIView):
         if can_read_projects(self.policy, row):
             result["projects_for_assignment"] = row.pk
             result["can_link_projects"] = can_link_projects(self.policy, row)
-        return Response(result)
+        return Response(result, headers={"Cache-Control":"private, no-store"})
 
 
 urlpatterns = [
@@ -257,6 +259,7 @@ urlpatterns = [
     path("employees/filter-options/position-names/", RosterPositionNames.as_view()),
     path("employees/filter-options/<str:kind>/", RosterCatalogOptions.as_view()),
     path("employees/<int:pk>/", EmployeeDetail.as_view()),
+    path("employees/<int:pk>/income-calendar/", RosterIncomeCalendar.as_view()),
     path("employees/<int:pk>/bind_account/options/", AccountBindingOptions.as_view(action_map={"get":"bind_account"})),
     path("employees/<int:pk>/unbind_account/options/", AccountBindingOptions.as_view(action_map={"get":"unbind_account"})),
     path("employees/<int:pk>/projects/", RosterProjects.as_view()),

@@ -56,7 +56,7 @@
 
 | 编号与功能 | 功能要求 | 已开发的形式与进度 | 实现与验收要点 |
 | --- | --- | --- | --- |
-| HR-22 查询薪资、绩效及综合收入 | 按部门、岗位、岗级区间、姓名查薪资设置，按项目等条件查工资，在个人详情按日历查综合收入。 | 薪资设置可选择有权查看的在职岗位或输入关键词，组合查询有效工资标准。工资结果可按参与项目选人，从「个人收入日历」按月查看获准的应发、实发及原单。 | 同月多次任用按稳定员工、币种和工资权限核对。5184 待发布。[岗位查询](../../plans/stability-and-next-iteration.md#hr-wage-position-search) · [收入日历](../../plans/stability-and-next-iteration.md#hr-income-calendar) · [薪资设置](../../plans/stability-and-next-iteration.md#hr-wage-settings) · [项目筛选](../../plans/stability-and-next-iteration.md#hr-payroll-project-filter) |
+| HR-22 查询薪资、绩效及综合收入 | 按部门、岗位、岗级区间、姓名查薪资设置，按项目等条件查工资，在个人详情按日历查综合收入。 | 薪资设置可查在职人员和有效标准，工资结果可按参与项目选人。从花名册人员详情或工资单都能按工资月核对应发、实发、分币种合计及可见原单。 | 再入职、历史部门及本人绑定分别核验。5184 待发布。[档案收入日历](../../plans/stability-and-next-iteration.md#hr-roster-income-calendar) · [工资单日历](../../plans/stability-and-next-iteration.md#hr-income-calendar) · [岗位查询](../../plans/stability-and-next-iteration.md#hr-wage-position-search) · [薪资设置](../../plans/stability-and-next-iteration.md#hr-wage-settings) · [项目筛选](../../plans/stability-and-next-iteration.md#hr-payroll-project-filter) |
 | HR-23 查询项目业绩与排名 | 按岗位、项目看 GSV、投产、出勤总时长及业绩排名。 | 本地可按业务月和品牌，选择岗位档案或当月任职名称。只有岗位名称的旧记录和月中更名的任职都可查询。 | 项目内主播按确认 GSV 并列跳号，筛选后保留原名次；主播显示项目参播小时，其他人员显示 HR 月计薪量及单位。5184 待发布。[岗位查询](../../plans/stability-and-next-iteration.md#hr-achievement-position-history) · [业绩取数](../../plans/stability-and-next-iteration.md#hr-project-achievements) |
 
 ## 账号与权限（3 项）
