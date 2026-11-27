@@ -19,10 +19,13 @@ def seed_roster_import(admin, catalog, dept):
                                                  "employment_type_code", "hired_on", "left_on", "mobile", "home_address",
                                                  "identity_type_code", "position_grade_level"}})
     outputs = {"MBOSS_E2E_ROSTER_PASSWORD": password}
-    for suffix, second in (("VALID", "002"), ("INVALID", "001"), ("PHONE", "002")):
-        book = load_workbook(BytesIO(build_roster_import_template(with_profile=True, with_grade=True)))
+    for suffix, second in (("VALID", "002"), ("INVALID", "001"), ("PHONE", "002"), ("LEGACY", "002")):
+        localized = suffix != "LEGACY"
+        book = load_workbook(BytesIO(build_roster_import_template(with_profile=True, with_grade=True, chinese=localized)))
         for key, name in (("001", "批量入职甲"), (second, "批量入职乙")):
-            book.active.append((key, name, dept.code, position.code, "REGULAR", "2024-01-10",
+            # 同一台账先用中文建档，再用旧版编码重送。两个员工采用不同用工类型。
+            kind = ("正式员工" if localized else "REGULAR") if name.endswith("甲") else ("实习生" if localized else "INTERN")
+            book.active.append((key, name, dept.code, position.code, kind, "2024-01-10",
                                 "13900000001", "样例地址", "样例联系人",
                                 "1234567" if suffix == "PHONE" and key == "002" else "13900000002", "OTHER",
                                 "SAMPLE-"+name[-1:].encode().hex(), None if key == "001" else 0))

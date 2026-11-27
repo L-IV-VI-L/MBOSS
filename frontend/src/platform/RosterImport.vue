@@ -2,6 +2,7 @@
 /** 花名册和薪资工作簿共用上传、预检和结果表。切换模板时清空本次文件与报告。 */
 import { computed, ref } from 'vue'
 import { downloadAttachment, errorMessage, request } from './api'
+import { display } from './businessResources'
 
 type Kind = 'roster'|'wage'|'social'
 const props = defineProps<{kinds?:('wage'|'social')[]}>()
@@ -10,6 +11,7 @@ const labels = {roster:'首次入职', wage:'工资标准', social:'社保账单
 const payroll = computed(()=>Boolean(props.kinds?.length))
 type Report = {ok:boolean; committed:boolean; preview_token:string|null; file_error:string|null;
   rows:{line:number; full_name?:string; employee_no?:string; personal_amount?:string;employer_amount?:string;
+    department_code?:string;position_code?:string;employment_type_code?:string;hired_on?:string;
     status:'READY'|'REUSE'|'ERROR'; messages:string[]}[]}
 const emit = defineEmits<{ saved:[] }>()
 const opened = ref(false), busy = ref(false), source = ref(''), file = ref<File>(), report = ref<Report>(), error = ref('')
@@ -24,7 +26,7 @@ function open() {
   select(props.kinds?.[0]??'roster'); opened.value=true
 }
 async function download() {
-  try { await downloadAttachment(base.value+'template/', 'mboss-'+kind.value+(payroll.value ? '-v2.xlsx' : '-v3.xlsx'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') }
+  try { await downloadAttachment(base.value+'template/', 'mboss-'+kind.value+(payroll.value ? '-v2.xlsx' : '-v4.xlsx'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') }
   catch (err) { error.value = errorMessage(err) }
 }
 async function submit(commit:boolean) {
@@ -60,7 +62,7 @@ async function submit(commit:boolean) {
     <p v-else>每行填写一名员工的{{labels[kind]}}。导入后，在员工详情核对并确认。</p>
     <a-button @click="download">下载 Excel 模板</a-button>
     <details class="instructions"><summary>模板填写说明</summary>
-      <template v-if="!payroll"><p>前六列填写原人员行标识、姓名、部门编码、岗位编码、用工类型和入职日期。用工类型从模板选择，系统生成工号。每批最多 200 人。</p>
+      <template v-if="!payroll"><p>前六列填写原人员行标识、姓名、部门编码、岗位编码、用工类型和入职日期。用工类型可选正式员工、试用期、实习生或兼职。每批最多 200 人，工号由系统生成。旧版英文模板也可继续使用。</p>
       <p>本人和紧急联系人手机号填写 11 位中国大陆手机号。手机号、证件号码均用文本格式，居民身份证类型填 CN_ID。末列可填个人岗级，留空按办理时的岗位默认值登记。底薪在工资标准中维护。</p></template>
       <p v-else-if="kind==='wage'">工号使用文本格式。填写生效日及适用的工资和补贴，截止日可留空。调薪时填前版版本号及更正原因。每批最多 200 行。</p>
       <p v-else>所属月填 YYYY-MM。按实际账单逐项填个人和单位的养老、医疗、失业，确认为零填 0。基数可按账单填写。更正时填写前版版本号和原因，每批最多 200 行。</p>
@@ -72,10 +74,15 @@ async function submit(commit:boolean) {
     <a-alert v-if="error || report?.file_error" type="error" show-icon :message="error || report?.file_error" role="alert" />
     <div v-if="report?.rows.length" class="results" aria-live="polite">
       <strong>{{ report.committed ? '导入完成' : report.ok ? '预检通过' : '请修正错误行并重新预检' }}</strong>
-      <table><thead><tr><th>Excel 行</th><th>{{payroll?'工号':'姓名'}}</th><th v-if="kind==='social'">账单合计（元）</th><th>处理结果</th></tr></thead>
-        <tbody><tr v-for="row in report.rows" :key="row.line"><td>{{ row.line }}</td><td>{{ row.employee_no || row.full_name || '—' }}</td>
+      <table :class="{'roster-results':!payroll}"><thead><tr><th scope="col">Excel 行</th><th scope="col">{{payroll?'工号':'姓名'}}</th>
+        <th v-if="!payroll" scope="col">部门 / 岗位编码</th><th v-if="!payroll" scope="col">用工类型 / 入职日</th>
+        <th v-if="kind==='social'" scope="col">账单合计（元）</th><th scope="col">处理结果</th></tr></thead>
+        <tbody><tr v-for="row in report.rows" :key="row.line"><td class="line"><span v-if="!payroll" class="mobile-label" aria-hidden="true">Excel 行 </span>{{ row.line }}</td>
+          <td class="person">{{ row.employee_no || row.full_name || '—' }}</td>
+          <template v-if="!payroll"><td><span class="mobile-label" aria-hidden="true">部门 / 岗位编码</span>{{ row.department_code || '—' }}<br/>{{ row.position_code || '—' }}</td>
+            <td><span class="mobile-label" aria-hidden="true">用工类型 / 入职日</span>{{ display('employment_type_code',row.employment_type_code) }}<br/><time v-if="row.hired_on" :datetime="row.hired_on">{{ row.hired_on }}</time></td></template>
           <td v-if="kind==='social'"><template v-if="row.personal_amount">个人 {{row.personal_amount}}<br/>单位 {{row.employer_amount}}</template></td>
-          <td>{{ row.status==='ERROR' ? row.messages.join(' ') : row.status==='REUSE' ? (payroll?'沿用原版本':'已导入，沿用原任用') :
+          <td class="outcome">{{ row.status==='ERROR' ? row.messages.join(' ') : row.status==='REUSE' ? (payroll?'沿用原版本':'已导入，沿用原任用') :
             payroll ? (report.committed?'已登记草稿':'待登记草稿') : report.committed ? '已建档' : '待建档' }}</td></tr></tbody>
       </table>
     </div>
@@ -88,5 +95,19 @@ async function submit(commit:boolean) {
 .instructions,.inputs,.results{margin-block:16px}.inputs{display:grid;gap:12px}.inputs label{display:grid;gap:4px}
 .results{max-height:38vh;overflow:auto}.results table{width:100%;border-collapse:collapse;margin-top:8px}
 .results th,.results td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.results time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.mobile-label{display:none}
+/* 窄屏逐人核对，姓名与行号在首行。保留表头供读屏按列理解任职资料。 */
+@media(max-width:560px){
+  .roster-results thead{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+  .roster-results tbody{display:block}
+  .roster-results tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;border-bottom:1px solid var(--line);padding:10px 0}
+  .roster-results tbody td{padding:0;border:0}
+  .roster-results .person{grid-area:1 / 1;font-weight:600}
+  .roster-results .line{grid-area:1 / 2;text-align:end;color:var(--muted)}
+  .roster-results .mobile-label{display:block;color:var(--muted);font-size:13px}
+  .roster-results .line .mobile-label{display:inline}
+  .roster-results .outcome{grid-column:1 / -1}
+}
 .kinds{border:0;padding:0;margin:0 0 12px}.kinds legend{font-weight:600;margin-bottom:5px}.kinds label{display:inline-flex;align-items:center;gap:4px;padding:5px 12px 5px 0}
 </style>

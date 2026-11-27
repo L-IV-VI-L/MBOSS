@@ -71,6 +71,10 @@ class RosterImportTests(TestCase):
             self.assertFalse(submit(client, path+"preflight/", bad).json()["ok"])
             preview = submit(client, path+"preflight/", inputs).json()
             self.assertTrue(preview["ok"], preview)
+            self.assertEqual(preview["rows"][0], {
+                "line": 2, "full_name": "导入同名样例", "department_code": "OPS", "position_code": "HOST",
+                "employment_type_code": "REGULAR", "hired_on": self.start.isoformat(), "status": "READY", "messages": [],
+            })
             self.assertFalse(Employment.objects.exists())
             body = dict(inputs, preview_token=preview["preview_token"])
             for expected in ("READY", "REUSE"):
@@ -101,6 +105,7 @@ class RosterImportTests(TestCase):
             self.assertTrue(saved["committed"], saved)
             replay = submit(client, path+"preflight/", v2).json()
             self.assertTrue(replay["ok"], replay)
+            self.assertTrue(set(PRIVATE_PROFILE).isdisjoint(replay["rows"][0]))
             reused = submit(client, path+"commit/", dict(v2, preview_token=replay["preview_token"])).json()
             self.assertTrue(reused["committed"], reused)
             self.assertEqual(reused["rows"][0]["status"], "REUSE")
@@ -221,6 +226,7 @@ class RosterImportTests(TestCase):
         report = preflight_roster_import(**inputs)
         self.assertIsNone(report["preview_token"])
         self.assertFalse(report["ok"])
+        self.assertEqual(report["rows"][3]["full_name"], "导入同名样例")
         self.assertEqual([row["line"] for row in report["rows"]], list(range(2, 12)))
         for row, message in zip(report["rows"], ["只能出现一次", "只能出现一次", "岗位编码", "用工类型", "YYYY-MM-DD",
                                                   "含公式", "部门编码", "模板列以外", "员工姓名", "前导零"], strict=True):
@@ -236,6 +242,26 @@ class RosterImportTests(TestCase):
         for invalid in invalid_files:
             self.assertTrue(preflight_roster_import(**invalid)["file_error"])
         self.assertFalse(Employee.objects.exists())
+
+    def test_chinese_labels_and_old_codes_refer_to_the_same_hire(self):
+        """四种用工类型按同一稳定编码登记，旧表重送沿用原任用，错列表头整批拒绝。"""
+        chinese = ("原人员行标识", "姓名", "部门编码", "岗位编码", "用工类型", "入职日期")
+        labels = ("正式员工", "试用期", "实习生", "兼职")
+        codes = ("REGULAR", "PROBATION", "INTERN", "PART_TIME")
+        rows = [self._row(code, employment_type_code=label) for code, label in zip(codes, labels, strict=True)]
+        current = self._inputs(*rows, columns=chinese)
+        saved = self._submit(current)
+        self.assertTrue(saved["committed"], saved)
+        self.assertEqual(list(Assignment.objects.order_by("pk").values_list("employment_type_code", flat=True)), list(codes))
+        legacy = self._inputs(*(self._row(code, employment_type_code=code.lower()) for code in codes))
+        self.assertFalse(commit_roster_import(**legacy, preview_token=saved["preview_token"])["committed"])
+        replay = self._submit(legacy)
+        self.assertEqual([row["status"] for row in replay["rows"]], ["REUSE"] * 4)
+        self.assertEqual([row["employee_no"] for row in replay["rows"]], [row["employee_no"] for row in saved["rows"]])
+        for columns in ((chinese[0], *ROSTER_IMPORT_COLUMNS[1:]), (*chinese[:2], chinese[3], chinese[2], *chinese[4:])):
+            invalid = preflight_roster_import(**self._inputs(*rows, columns=columns))
+            self.assertIn("表头", invalid["file_error"])
+        self.assertEqual(Employment.objects.count(), 4)
 
     def test_commit_revalidates_catalog_and_rolls_back_employee_assignment_and_number_on_late_error(self):
         inputs = self._inputs(self._row("first"), self._row("second", department_code="SUP", position_code="CONTROL"))

@@ -28,6 +28,14 @@ from kit.workbook_import import MAX_PHYSICAL_ROWS, _cell_text, _nonblank, _open_
 ROSTER_IMPORT_SHEET = "首次入职"
 ROSTER_IMPORT_COLUMNS = ("source_line_key", "full_name", "department_code", "position_code", "employment_type_code", "hired_on")
 ROSTER_IMPORT_FILENAME = "mboss-roster-v1.xlsx"
+CURRENT_TEMPLATE_FILENAME = "mboss-roster-v4.xlsx"
+# 中文表头的顺序对应正式模板十三列。解析后仍按同一套任用事实计算原人员行摘要。
+ROSTER_TITLES = ("原人员行标识", "姓名", "部门编码", "岗位编码", "用工类型", "入职日期",
+                 "本人手机号", "家庭住址", "紧急联系人姓名", "紧急联系人手机号", "证件类型", "证件号码", "个人岗级")
+EMPLOYMENT_LABELS = {
+    "正式员工": Assignment.EmploymentType.REGULAR, "试用期": Assignment.EmploymentType.PROBATION,
+    "实习生": Assignment.EmploymentType.INTERN, "兼职": Assignment.EmploymentType.PART_TIME,
+}
 MAX_ROWS = 200
 _SOURCE_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]*")
 _CATALOG_CODE = re.compile(r"[A-Za-z0-9_-]+")
@@ -39,7 +47,8 @@ class _RejectedRow(Exception):
         self.messages = messages
 
 
-def build_roster_import_template(*, with_profile=False, with_grade=False):
+def build_roster_import_template(*, with_profile=False, with_grade=False, chinese=False):
+    """生成固定列的首次入职模板，保留独立预览使用的英文版。"""
     with_profile = with_profile or with_grade
     workbook = Workbook()
     sheet = workbook.active
@@ -47,7 +56,7 @@ def build_roster_import_template(*, with_profile=False, with_grade=False):
     columns = (*ROSTER_IMPORT_COLUMNS, *PRIVATE_PROFILE) if with_profile else ROSTER_IMPORT_COLUMNS
     if with_grade:
         columns = (*columns, "position_grade_level")
-    sheet.append(columns)
+    sheet.append(ROSTER_TITLES[:len(columns)] if chinese else columns)
     sheet.freeze_panes = "A2"
     for header in sheet[1]:
         header.font = Font(bold=True)
@@ -63,7 +72,10 @@ def build_roster_import_template(*, with_profile=False, with_grade=False):
         dimension = sheet.column_dimensions[column]
         dimension.width = 28 if column in ("I", "J", "K") else 24
         dimension.number_format = "yyyy-mm-dd" if column == "F" else "@"
-    types = DataValidation(type="list", formula1='"' + ",".join(Assignment.EmploymentType.values) + '"', showErrorMessage=True)
+    options = EMPLOYMENT_LABELS if chinese else Assignment.EmploymentType.values
+    types = DataValidation(type="list", formula1='"' + ",".join(options) + '"', showErrorMessage=True)
+    types.errorTitle = "用工类型无效"
+    types.error = "请从下拉列表中选择用工类型。"
     types.add(f"E2:E{MAX_ROWS + 1}")
     sheet.add_data_validation(types)
     output = BytesIO()
@@ -89,10 +101,13 @@ def _parse_hire(values, result):
     result["source_line_key"] = _source_key(line_key, label="原人员行标识", maximum=64)
     if not full_name or len(full_name) > 64 or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in full_name):
         raise ValidationError("请填写不超过 64 字的员工姓名。")
+    # 即使后面的岗位、类型或日期填错，经办人仍可按行号及本次填写的姓名定位。
+    result["full_name"] = full_name
     department_code = _catalog_code(department, label="部门", maximum=64)
     position_code = _catalog_code(position, label="岗位", maximum=32)
-    if kind.upper() not in Assignment.EmploymentType.values:
-        raise ValidationError("请选择模板中已有的用工类型编码。")
+    kind_code = EMPLOYMENT_LABELS.get(kind, kind.upper())
+    if kind_code not in Assignment.EmploymentType.values:
+        raise ValidationError("用工类型请选择正式员工、试用期、实习生或兼职。")
     try:
         hired_on = date.fromisoformat(raw_date)
     except ValueError:
@@ -103,7 +118,7 @@ def _parse_hire(values, result):
         "full_name": full_name,
         "department_code": department_code,
         "position_code": position_code,
-        "employment_type_code": kind.upper(),
+        "employment_type_code": kind_code,
         "hired_on": raw_date,
     }
     result.update(facts)
@@ -133,6 +148,13 @@ def _read_workbook(workbook_data, *, with_profile):
         columns = tuple(_cell_text(cell, 1, index).strip() for index, cell in enumerate(header, 1))
         expected = ROSTER_IMPORT_COLUMNS
         extended = (*expected, *PRIVATE_PROFILE)
+        # 整组识别表头，防止插入列或混用语言后错位导入。旧模板继续用原编码解析。
+        if columns and columns[0] == ROSTER_TITLES[0]:
+            keys = dict(zip(ROSTER_TITLES, (*extended, "position_grade_level"), strict=True))
+            try:
+                columns = tuple(keys[title] if title else "" for title in columns)
+            except KeyError:
+                raise ValidationError("第 1 行表头须与 MBOSS 首次入职模板一致。") from None
         if with_profile and columns[:len(extended)] == extended:
             expected = extended
         private_columns = expected == extended

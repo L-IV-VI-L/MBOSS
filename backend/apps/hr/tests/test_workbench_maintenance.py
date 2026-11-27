@@ -134,9 +134,13 @@ class WorkbenchMaintenanceTests(TestCase):
         self.command("positions",self.pos.pk,"edit",{"default_grade_level":5})
         path = "/api/hr/employees/import/"
         template = self.client.get(path+"template/")
-        self.assertIn("mboss-roster-v3.xlsx",template["Content-Disposition"])
+        self.assertIn("mboss-roster-v4.xlsx",template["Content-Disposition"])
         book = load_workbook(BytesIO(template.content))
-        self.assertEqual(book.active[1][-1].value,"position_grade_level")
+        self.assertEqual([c.value for c in book.active[1]], [
+            "原人员行标识", "姓名", "部门编码", "岗位编码", "用工类型", "入职日期",
+            "本人手机号", "家庭住址", "紧急联系人姓名", "紧急联系人手机号", "证件类型", "证件号码", "个人岗级"])
+        choices, = book.active.data_validations.dataValidation
+        self.assertEqual((str(choices.sqref), choices.formula1), ("E2:E201", '"正式员工,试用期,实习生,兼职"'))
         for key, grade in (("01", None),("02", 0)):
             book.active.append([key,"岗级导入"+key,self.dept.code,self.pos.code,"REGULAR","2026-10-01", *([None]*6),grade])
         out = BytesIO()

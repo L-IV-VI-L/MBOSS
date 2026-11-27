@@ -1,7 +1,7 @@
 /** 普通 HR 在正式花名册下载模板，定位错行，整批导入并重复核对同一台账。 */
 import { expect, test } from '@playwright/test'
 
-test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) => {
+test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, testInfo) => {
   await page.goto('/login')
   await page.getByRole('textbox',{name:'登录名',exact:true}).fill('browser_roster_import')
   await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_ROSTER_PASSWORD!)
@@ -14,7 +14,7 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
     await page.getByRole('button',{name:'批量导入',exact:true}).click()
     await form.getByLabel('来源台账标识').fill('HR-EDGE')
   }
-  async function preview(kind:'VALID'|'INVALID'|'PHONE') {
+  async function preview(kind:'VALID'|'INVALID'|'PHONE'|'LEGACY') {
     await form.getByLabel('首次入职工作簿').setInputFiles({name:'首次入职.xlsx',
       mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer:Buffer.from(process.env['MBOSS_E2E_ROSTER_'+kind]!, 'base64')})
@@ -23,7 +23,7 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
   await open()
   const download = page.waitForEvent('download')
   await form.getByRole('button',{name:'下载 Excel 模板'}).click()
-  expect((await download).suggestedFilename()).toBe('mboss-roster-v3.xlsx')
+  expect((await download).suggestedFilename()).toBe('mboss-roster-v4.xlsx')
   await preview('PHONE')
   await expect(form.getByRole('row').filter({hasText:'批量入职乙'})).toContainText('紧急联系人手机号请填写 11 位中国大陆手机号。')
   await expect(form.getByRole('button',{name:'确认导入'})).toHaveCount(0)
@@ -31,11 +31,24 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
   await expect(form.getByRole('row').filter({hasText:'批量入职乙'})).toContainText('只能出现一次')
   await expect(form.getByRole('button',{name:'确认导入'})).toHaveCount(0)
   await preview('VALID')
+  const entered = form.getByRole('row').filter({hasText:'批量入职乙'})
+  await expect(entered).toContainText('实习生')
+  await expect(entered).toContainText('BATCH')
+  await expect(entered).toContainText('2024-01-10')
+  await expect(form.getByRole('row').filter({hasText:'批量入职甲'})).toContainText('正式员工')
+  await form.screenshot({path:testInfo.outputPath('中文入职预检.png')})
+  const viewport = page.viewportSize()!
+  await page.setViewportSize({width:390,height:844})
+  await expect(form.getByRole('button',{name:'确认导入'})).toBeInViewport()
+  await expect(entered.getByText('部门 / 岗位编码',{exact:true})).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await form.screenshot({path:testInfo.outputPath('手机入职预检.png')})
+  await page.setViewportSize(viewport)
   await form.getByRole('button',{name:'确认导入'}).click()
   await expect(form.getByText('已建档',{exact:true})).toHaveCount(2)
   await form.getByRole('button',{name:'关闭',exact:true}).last().click()
   await open()
-  await preview('VALID')
+  await preview('LEGACY')
   await expect(form.getByText('已导入，沿用原任用')).toHaveCount(2)
   await form.getByRole('button',{name:'确认导入'}).click()
   await expect(form.getByText('导入完成')).toBeVisible()
@@ -53,4 +66,5 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
   await page.keyboard.press('Escape')
   await page.getByRole('row').filter({hasText:'批量入职乙'}).getByRole('button',{name:'查看详情'}).click()
   await expect(grade).toHaveText('0')
+  await expect(details).toContainText('实习生')
 })

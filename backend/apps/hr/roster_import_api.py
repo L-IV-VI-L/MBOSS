@@ -18,7 +18,7 @@ from kit.workbook_import import WORKBOOK_JSON_BYTES
 from .declaration import EMPLOYEE_REQUIRED
 from .models import Position, RecordStatus
 from .services.roster_import import (
-    build_roster_import_template, commit_roster_import, preflight_roster_import,
+    CURRENT_TEMPLATE_FILENAME, build_roster_import_template, commit_roster_import, preflight_roster_import,
 )
 from .workbench_actions import roster_rows
 
@@ -85,8 +85,9 @@ class RosterImport(ResourceAPIView):
                     record_change(actor=request.user, action="policy.write", resource="hr.employee.action.import", count=count)
         else:
             report = preflight_roster_import(**request.data, access=ImportAccess(self.policy))
-        # 只返回上传行号、经办人提供的姓名和处理结果。历史身份及自动工号通过授权花名册查阅。
-        report["rows"] = [{k: row[k] for k in ("line", "full_name", "status", "messages") if k in row} for row in report["rows"]]
+        # 回显本次上传的任职资料，供经办人逐行核对。历史档案及私密资料从授权花名册查看。
+        echo = ("line", "full_name", "department_code", "position_code", "employment_type_code", "hired_on", "status", "messages")
+        report["rows"] = [{k: row[k] for k in echo if k in row} for row in report["rows"]]
         return Response(report, headers={"Cache-Control": "private, no-store"})
 
 
@@ -97,9 +98,9 @@ class RosterTemplate(ResourceAPIView):
     def get(self, request):
         validate_query(request)
         return HttpResponse(
-            build_roster_import_template(with_profile=True, with_grade=True),
+            build_roster_import_template(with_profile=True, with_grade=True, chinese=True),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": 'attachment; filename="mboss-roster-v3.xlsx"', "Cache-Control": "private, no-store"},
+            headers={"Content-Disposition": f'attachment; filename="{CURRENT_TEMPLATE_FILENAME}"', "Cache-Control": "private, no-store"},
         )
 
 
