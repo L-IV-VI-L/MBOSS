@@ -76,7 +76,7 @@ export const businessResources: Resource[] = [
   { ...entry('finance','reconciliation','reconciliation','项目月度对账','project_name period_month month_income month_invoiced month_cash month_applied closing_balance',''), supportsPeriodFilter:true },
   entry('finance','receivable','receivables','正式应收','receivable_no project_id amount balance recognized_on due_on age_days overdue_days aging_bucket status_code source_record_key settlement_feedback_id','project_id receivable_no amount recognized_on due_on source_record_key settlement_feedback_id','settlement_feedback_id','登记应收'),
   entry('finance','receipt','receipts','回款记录','financial_record_key project_id collection_amount occurred_at business_period_month settlement_period_month status_code revision_no','project_id financial_record_key collection_amount occurred_at business_period_month settlement_period_month','','添加回款'),
-  entry('finance','reimbursement','reimbursements','费用报销','voucher_no company_name department_id applicant_id reimbursement_date total_amount status_code','company_name department_id applicant_id reimbursement_date voucher_no attachment_count over_budget_reason lines','over_budget_reason','填写报销单'),
+  entry('finance','reimbursement','reimbursements','费用报销','voucher_no company_name department_id applicant_id reimbursement_date total_amount status_code','company_name reimbursement_date department_id applicant_id voucher_no attachment_count over_budget_reason lines','over_budget_reason','填写报销单'),
   entry('finance','invoice','invoices','开票台账','invoice_no project_id buyer_name issued_on gross_amount status_code revision_no original_file','project_id business_period_month settlement_feedback_id settlement_period_month issued_on subject_code issuer_name invoice_type invoice_code invoice_no net_amount tax_amount gross_amount initial_adjustment_reason source_record_key','settlement_feedback_id initial_adjustment_reason invoice_code net_amount tax_amount','登记开票'),
 ]
 export const labels: Record<string,string> = {
@@ -111,6 +111,7 @@ export const labels: Record<string,string> = {
   age_days:'账龄（天）',overdue_days:'逾期天数',aging_bucket:'账龄区间',
   financial_record_key:'到账凭证号', collection_amount:'到账金额（元）',occurred_at:'实际到账时间（北京时间）', business_period_month:'业务月份',settlement_period_month:'结算月份',revision_no:'版本',
   company_name:'公司名称',applicant_id:'报销人',reimbursement_date:'报销日期',voucher_no:'报销单号',attachment_count:'附单张数',over_budget_reason:'超支原因',
+  applicant_name_snapshot:'登记时的报销人姓名',department_name_snapshot:'登记时的部门名称',
   total_amount:'合计金额（元）',lines:'费用明细',category_code:'一级科目',subcategory_code:'二级科目',description:'费用事由',invoice_count:'发票张数',
   remark:'备注',month_reimbursement_total:'本月报销总额（元）',month_budget:'本月预算（元）',used_budget:'已使用预算（元）',
   receipt_id:'到账凭证',allocation_id:'原核销流水',effective_on:'生效日期',refund_id:'退款凭证',kind:'流水类型',line_no:'行号',

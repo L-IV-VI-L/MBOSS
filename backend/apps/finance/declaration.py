@@ -28,6 +28,7 @@ LABELS = {
     "financial_record_key": "到账单号", "collection_amount": "到账金额", "business_period_month": "业务月份",
     "settlement_period_month": "结算月份", "occurred_at": "到账时间", "company_name": "报销公司",
     "department_id": "归属部门", "applicant_id": "申请人", "reimbursement_date": "报销日期",
+    "applicant_name_snapshot": "单据报销人姓名", "department_name_snapshot": "单据部门名称",
     "voucher_no": "报销单号", "attachment_count": "附单张数", "total_amount": "报销合计",
     "over_budget_reason": "超支原因", "lines": "报销明细", "category_code": "一级科目",
     "subcategory_code": "二级科目", "description": "事由", "invoice_count": "发票张数", "remark": "备注",
@@ -82,6 +83,7 @@ MODULE = ModuleSpec("finance", "财务管理", (
     _resource("reimbursement", "费用报销", Reimbursement, (*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS),"correction_reason",
               "approved_line_no","paid_on","payment_reference","paid_amount","expense_category_code","payment_line_id","project_id","share_amount"),
               ("status_code", "total_amount","approval_history","approval_round","payment_history","approval_id",
+               "applicant_name_snapshot", "department_name_snapshot",
                "assignment","expense_input_id","expense_allocation_id"), (), "/finance/reimbursements"),
     INVOICE, INCOME, RECONCILIATION, PROJECT_INCOME,
 ))

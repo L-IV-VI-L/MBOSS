@@ -30,6 +30,7 @@ import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
+import ReimbursementApplicant from '../ReimbursementApplicant.vue'
 import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
@@ -313,7 +314,17 @@ function displayedValue(key:string, value:unknown) {
 }
 // 直播间编号和状态是短值。给这两列保留稳定比例，名称使用其余空间并可换行。
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
+function reimbursementParty(row: Row, key: 'department_id' | 'applicant_id') {
+  const name = row[key === 'department_id' ? 'department_name_snapshot' : 'applicant_name_snapshot']
+  const id = row[key]
+  if (name && name !== '***') return Number.isSafeInteger(id) ? name + ' · #' + id : name
+  return Number.isSafeInteger(id) ? '#' + id : displayedValue(key, id ?? name)
+}
 function visibleColumn(key:string) {
+  if (isReimbursement && (key==='department_id' || key==='applicant_id')) {
+    const name = key==='department_id' ? 'department_name_snapshot' : 'applicant_name_snapshot'
+    return rows.value.some(row => Object.hasOwn(row, key) || Object.hasOwn(row, name))
+  }
   if (isMonthMetric && key === 'project_id' && rows.value.every(row => typeof row.project_name === 'string')) return false
   if (isProjectIncome && ['received_amount','remaining_amount'].includes(key)) return false
   if (isProjectIncome && key==='payment_status') return rows.value.some(row=>
@@ -560,7 +571,8 @@ async function loadChoices() {
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
   const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry) && k==='assignment_id')
-    && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id'))
+    && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id')
+    && !(isReimbursement && k==='applicant_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
@@ -584,6 +596,7 @@ async function loadChoices() {
           if (!Number.isSafeInteger(id) || seen.has(id)) return []
           if (budgetProject.value && path===relations.project_id && id!==budgetProject.value) return []
           if (isEmployee && [relations.position_id,relations.department_id].includes(path) && row.is_active === false) return []
+          if (isReimbursement && path===relations.department_id && row.is_active === false) return []
           const defaultGrade = path === relations.position_id && (Number.isInteger(row.default_grade_level) || row.default_grade_level === null)
             ? row.default_grade_level : undefined
           seen.add(id); return [{ value:id, label:choiceLabel(row,id), department:row.department_id, defaultGrade }]
@@ -876,6 +889,23 @@ function detailValue(key:string,value:unknown) {
   return displayedValue(key,value)
 }
 const detailKeys = computed(()=>Object.keys(detail.value ?? {}).filter(k=>k!=='reading_mode' && !internalFields.has(k) && (detail.value![k]===null || typeof detail.value![k]!=='object')))
+const detailItems = computed(() => {
+  const record = detail.value
+  if (!record) return []
+  const keys = new Set(detailKeys.value)
+  // 姓名和编号独立授权，任一可见就显示一行。审批快照另按该次原单的字段显示。
+  if (isReimbursement) {
+    if (keys.delete('applicant_name_snapshot')) keys.add('applicant_id')
+    if (keys.delete('department_name_snapshot')) keys.add('department_id')
+  }
+  return [...keys].map(key => {
+    if (isReimbursement && (key === 'department_id' || key === 'applicant_id')) {
+      const label = key === 'department_id' ? '登记时的部门' : '登记时的报销人'
+      return { key, label, value: reimbursementParty(record, key) }
+    }
+    return { key, label: detailLabel(key), value: detailValue(key, record[key]) }
+  })
+})
 const detailTables = computed(()=> {
   const record=detail.value ?? {}
   const sections=Object.entries(record).filter(([key,val])=>!internalFields.has(key)&&Array.isArray(val)).map(([key,rows])=>({title:detailLabel(key),rows:rows as Row[]}))
@@ -1036,6 +1066,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
         <span v-else-if="isEmployee && column.key==='account_id' && record.account_login" class="ledger-cell">{{record.account_login}}</span>
+        <span v-else-if="isReimbursement && (column.key==='department_id' || column.key==='applicant_id')" class="ledger-cell">
+          {{ reimbursementParty(record, column.key) }}
+        </span>
         <span v-else-if="resource.menu==='pm.labor_share.menu.manage' && (column.key==='numerator' || column.key==='denominator')" class="ledger-cell">{{ laborWeight(record[column.key],record.method_code) }}</span>
         <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
@@ -1107,6 +1140,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :can-query="session.menus.some(m=>m.code==='hr.wage_entry.menu.manage')" />
         <AttendanceAssignment v-else-if="(isAttendance || isWageEntry) && field==='assignment_id' && action"
           v-model="form.assignment_id" :month="form.period_month" :wage-entry="isWageEntry" :disabled="saving" />
+        <ReimbursementApplicant v-else-if="isReimbursement && field==='applicant_id' && action==='create'"
+          v-model="form.applicant_id" :date="form.reimbursement_date" :department="form.department_id" :disabled="saving || choiceBusy" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
           :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"
           @select="selectInvoiceSource" />
@@ -1163,7 +1198,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment"
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
-      <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <dl v-else class="record-fields"><template v-for="item in detailItems" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></template></dl>
       <InvoiceProjectBasis v-if="isInvoice && detailOpen && invoiceBasisAllowed && Number.isSafeInteger(detail.project_id) && detail.business_period_month"
         :key="detail.id" :project-id="detail.project_id" :month="detail.business_period_month" />
       <p v-if="isMonthMetric && typeof detail.implied_refund_rate === 'string' && detail.implied_refund_rate !== '***'">

@@ -30,4 +30,10 @@ def seed_approval_inbox(admin, catalog):
                     reimbursement_date=date(2026, 11, 20), voucher_no=voucher, attachment_count=0,
                     request_key="edge-" + voucher, actor_id=user.pk,
                     lines=[{"category_code":"MANAGEMENT", "subcategory_code":"TRAVEL", "amount":"12.34"}])
+    payroll = Department.objects.get(code="BROWSER-PAY")
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    create_operator(admin=admin, catalog=catalog, username="browser_fin09_forms", password=password,
+                    department=dept, department_ids=(payroll.pk, dept.pk), menus={resource, "hr.department"},
+                    rights={resource: "view create", "hr.department": "view", "hr.employee": "view"})
+    credentials["MBOSS_E2E_FIN09_PASSWORD"] = password
     return credentials

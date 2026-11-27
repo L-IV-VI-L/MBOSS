@@ -8,7 +8,7 @@ from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import Receivable, ReceivableAllocation, Reimbursement
 from apps.finance.tests.test_receivables import ReceivableFixtures
 from apps.hr.models import Assignment, Employee
-from apps.hr.services.employment import AssignmentDetails, hire_employee
+from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee, transfer_assignment
 from apps.org.models import Department
 from apps.pm.models import Client as BrandClient, Project
 from apps.pm.finance_input_models import SettlementFeedback
@@ -183,3 +183,71 @@ class FinanceWorkbenchTests(TestCase):
         row=Reimbursement.objects.get()
         self.assertEqual(row.created_by_id,self.admin.pk)
         self.assertEqual(self.client.get(f"{url}{row.pk}/").json()["lines"][0]["amount"],"25.40")
+
+    def test_applicants_follow_dated_department_and_employment_before_pagination(self):
+        url = "/api/finance/reimbursements/"
+        first, second = [hire_employee(full_name="同名样本", employee_no=code, hired_on=date(2026, 8, 1),
+                                      assignment=AssignmentDetails(self.department.pk, employment_type_code="REGULAR"))
+                         for code in ("EXP-A", "EXP-B")]
+        transfer_assignment(employment_id=first.pk, effective_on=date(2026, 8, 15),
+                            assignment=AssignmentDetails(self.other.pk, employment_type_code="REGULAR"))
+        leave_employment(employment_id=first.pk, left_on=date(2026, 8, 20))
+        rehire_employee(employee_id=first.employee_id, employee_no="EXP-RETURN", hired_on=date(2026, 9, 1),
+                       assignment=AssignmentDetails(self.other.pk, employment_type_code="REGULAR"))
+
+        def choices(department, day, **extra):
+            response = self.client.get(url + "applicants/", {"department_id": department.pk,
+                                       "reimbursement_date": day, **extra})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response["Cache-Control"])
+            return response.json()
+
+        self.assertEqual(choices(self.department, "2026-07-31")["count"], 0)
+        early = choices(self.department, "2026-08-14", page_size=1)
+        self.assertEqual((early["count"], early["results"][0]["employee_no"]), (2, "EXP-A"))
+        self.assertEqual(choices(self.department, "2026-08-14", page_size=1, page=2)["results"][0]["employee_id"],
+                         second.employee_id)
+        self.assertEqual(choices(self.department, "2026-08-15")["results"][0]["employee_id"], second.employee_id)
+        for day in ("2026-08-15", "2026-08-20"):
+            self.assertEqual(choices(self.other, day)["results"],
+                             [{"employee_id": first.employee_id, "employee_no": "EXP-A", "full_name": "同名样本"}])
+        self.assertEqual(choices(self.other, "2026-08-21")["count"], 0)
+        self.assertEqual(choices(self.other, "2026-09-01")["results"],
+                         [{"employee_id": first.employee_id, "employee_no": "EXP-RETURN", "full_name": "同名样本"}])
+        body = {"company_name": "样例主体", "request_key": "dated-applicant", "applicant_id": first.employee_id,
+                "department_id": self.department.pk, "reimbursement_date": "2026-08-20", "voucher_no": "DATED",
+                "attachment_count": 0, "lines": [{"category_code": "MANAGEMENT", "subcategory_code": "OFFICE", "amount": "1"}]}
+        self.assertEqual(submit(self.client, url, body).status_code, 403)
+        self.assertFalse(Reimbursement.objects.exists())
+        self.assertEqual(submit(self.client, url, {**body, "department_id": self.other.pk}).status_code, 204)
+
+    def test_applicants_require_scoped_source_fields_and_number_entry_preserves_original_access(self):
+        job = hire_employee(full_name="报销人甲", employee_no="EXP-LIMIT", hired_on=date(2026, 8, 1),
+                            assignment=AssignmentDetails(self.department.pk, employment_type_code="REGULAR"))
+        url = "/api/finance/reimbursements/"
+        params = {"department_id": self.department.pk, "reimbursement_date": "2026-08-03"}
+        for query in ({**params, "reimbursement_date": "20260803"}, {**params, "department_id": "oops"},
+                      {**params, "department_id": [self.department.pk, self.other.pk]}):
+            self.assertEqual(self.client.get(url + "applicants/", query).status_code, 400)
+        source_fields = {"employee_id", "department_id", "hired_on", "left_on", "effective_on", "full_name"}
+        for username, allowed in (("exp_lookup", source_fields), ("exp_number", source_fields - {"left_on"})):
+            operator = create_operator(admin=self.admin, catalog=get_catalog(), username=username, password=PASSWORD,
+                department=self.department, department_ids=(self.department.pk,), menus={"finance.reimbursement"},
+                rights={"finance.reimbursement": "view create", "hr.employee": "view"},
+                read_fields={"hr.employee": allowed, "finance.reimbursement": {"applicant_id", "department_id"}})
+            self.assertEqual(sign_in(self.client, operator.username).status_code, 200)
+            response = self.client.get(url + "applicants/", params)
+            if username == "exp_lookup":
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["results"], [{"employee_id": job.employee_id, "full_name": "报销人甲"}])
+                self.assertEqual(self.client.get(url + "applicants/", {**params, "department_id": self.other.pk}).status_code, 403)
+            else:
+                self.assertEqual(response.status_code, 403)
+        body = {**params, "applicant_id": job.employee_id, "company_name": "样例主体", "voucher_no": "KNOWN-ID",
+                "request_key": "known-id", "attachment_count": 0,
+                "lines": [{"category_code": "MANAGEMENT", "subcategory_code": "OFFICE", "amount": "9"}]}
+        self.assertEqual(submit(self.client, url, body).status_code, 204)
+        row = self.client.get(url + str(Reimbursement.objects.get().pk) + "/").json()
+        self.assertEqual(row["applicant_id"], job.employee_id)
+        self.assertNotIn("applicant_name_snapshot", row)
+        self.assertNotIn("department_name_snapshot", row)

@@ -9,6 +9,7 @@ from django.db import IntegrityError, transaction
 
 from apps.finance.models import Reimbursement, ReimbursementCategory, ReimbursementLine, ReimbursementSubcategory
 from apps.hr.models import Employee
+from apps.hr.services.employment import active_assignments_on
 from apps.org.models import Department
 from apps.pm.models import Project
 from apps.pm.services.metrics import _digest
@@ -23,6 +24,14 @@ REQUIRED_LINE_FIELDS = {"category_code", "subcategory_code", "amount"}
 REFERENCE_AMOUNTS = ("month_reimbursement_total", "month_budget", "used_budget")
 OPTIONAL_LINE_FIELDS = {"project_id", "description", "invoice_count", "remark", *REFERENCE_AMOUNTS}
 DECIMAL_TEXT = re.compile(r"[+-]?[0-9]+(?:\.[0-9]{1,2})?")
+
+
+def applicant_belongs_on(employee_id, department_id, day):
+    """写入事务先取得与调岗、离职相同的员工锁，再核对报销当天的任职。"""
+    employee = Employee.objects.select_for_update().only("pk").filter(pk=employee_id).first()
+    return employee is not None and active_assignments_on(day).filter(
+        employment__employee_id=employee_id, department_id=department_id,
+    ).exists()
 
 
 def _optional_text(value, field):
@@ -151,10 +160,11 @@ def record_reimbursement(*, company_name, department_id, applicant_id, reimburse
     try:
         with transaction.atomic():
             values = dict(**head, reimbursement_date=reimbursement_date, total_amount=total,
-                department_name_snapshot=department.name, applicant_name_snapshot=applicant.full_name,
                 voucher_identity=voucher_identity, updated_by_id=actor_id)
             if draft is None:
-                record = Reimbursement.objects.create(**values, request_key=request_key,
+                # 部门及报销人不能在原单换人，编辑草稿也保留首次登记的名称。
+                record = Reimbursement.objects.create(**values, department_name_snapshot=department.name,
+                    applicant_name_snapshot=applicant.full_name, request_key=request_key,
                     request_fingerprint=fingerprint, created_by_id=actor_id)
             else:
                 record = draft

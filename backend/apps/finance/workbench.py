@@ -11,8 +11,7 @@ from apps.finance.commands import APPROVAL, RULES
 from apps.finance.models import FinancialAction, Receivable, Reimbursement, ReimbursementLine
 from apps.finance.services import maintenance, payments
 from apps.finance.services import receivables as ar
-from apps.finance.services.reimbursements import record_reimbursement
-from apps.hr.models import Assignment
+from apps.finance.services.reimbursements import applicant_belongs_on, record_reimbursement
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_change
 from apps.org.models import Department
@@ -241,7 +240,8 @@ class Reimbursements(FinanceRows):
     model = Reimbursement
     resource_code = "finance.reimbursement"
     create_keys = (*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS))
-    read_keys = ("id", *(k for k in EXPENSE_CREATE if k != "lines"), "total_amount", "status_code","approval_round")
+    read_keys = ("id", *(k for k in EXPENSE_CREATE if k != "lines"), "total_amount", "status_code","approval_round",
+                 "applicant_name_snapshot", "department_name_snapshot")
     commands = tuple(RULES[resource_code])
 
     def queryset(self):
@@ -256,10 +256,6 @@ class Reimbursements(FinanceRows):
         self.authorize_create(dept, set(fields) - {"request_key"})
         on = fields["reimbursement_date"] = _date(fields["reimbursement_date"])
         applicant = _positive_key(fields["applicant_id"])
-        if not Assignment.objects.filter(employment__employee_id=applicant, department_id=dept,
-                                         status_code="CONFIRMED", valid_from__lte=on).filter(
-                Q(valid_to__isnull=True) | Q(valid_to__gt=on)).exists():
-            raise PolicyDenied()
         lines = fields["lines"]
         if not isinstance(lines, list) or not 1 <= len(lines) <= 100:
             raise ValidationError("需填写报销明细。")
@@ -269,6 +265,8 @@ class Reimbursements(FinanceRows):
             self.authorize_create(dept, ["line_" + k for k in item])
             if item.get("project_id") is not None:
                 self.authorize_create(_project(item["project_id"]).department_id, ["lines", *("line_" + k for k in item)])
+        if not applicant_belongs_on(applicant, dept, on):
+            raise PolicyDenied()
         return record_reimbursement(**fields, actor_id=request.user.pk)
 
     def detail(self, row):
@@ -528,16 +526,7 @@ class FinanceCommand(ResourceAPIView):
                     if part.get("project_id") is not None:
                         projects.add(_positive_key(part["project_id"]))
                 on = body["reimbursement_date"] = _date(body["reimbursement_date"])
-                if (
-                    not Assignment.objects.filter(
-                        employment__employee_id=row.applicant_id,
-                        department_id=row.department_id,
-                        status_code="CONFIRMED",
-                        valid_from__lte=on,
-                    )
-                    .filter(Q(valid_to__isnull=True) | Q(valid_to__gt=on))
-                    .exists()
-                ):
+                if not applicant_belongs_on(row.applicant_id, row.department_id, on):
                     raise ValidationError("报销日期的员工任用与单据部门不一致。")
             if not _full_expense_access(self.policy, row, projects, action=action):
                 raise PolicyDenied()

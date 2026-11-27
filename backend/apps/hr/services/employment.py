@@ -65,6 +65,13 @@ def _effective_assignments(as_of: date):
     ).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=as_of))
 
 
+def active_assignments_on(day: date):
+    """按业务日取已确认任用及其有效任职。离职当天仍在职，调岗当天归新部门。"""
+    return _effective_assignments(day).filter(
+        employment__status_code=RecordStatus.CONFIRMED, employment__hired_on__lte=day,
+    ).filter(Q(employment__left_on__isnull=True) | Q(employment__left_on__gte=day))
+
+
 def get_roster(*, as_of: date):
     """读取指定业务日已确认的在职任用及当日任职快照。"""
 

@@ -1,12 +1,14 @@
 """正式财务接口，同源 Session 与每个动作的资源策略同时生效。"""
 from django.urls import include, path
 from .reconciliation_workbench import Reconciliation
+from .reimbursement_applicants import ReimbursementApplicants
 from .project_income_workbench import InvoiceProjectBasis, ProjectIncomeLedger
 from .workbench import AllocationPreview, FinanceCommand, PendingApprovalCount, Receipts, Receivables, Reimbursements
 from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOptions, Original, SPECS
 
 urlpatterns = [
     path("reimbursements/pending-approval-count/", PendingApprovalCount.as_view()),
+    path("reimbursements/applicants/", ReimbursementApplicants.as_view()),
     path("receivables/<int:pk>/allocation-preview/", AllocationPreview.as_view()),
     path("project-income/", ProjectIncomeLedger.as_view()),
     path("project-income/<int:pk>/", ProjectIncomeLedger.as_view()),

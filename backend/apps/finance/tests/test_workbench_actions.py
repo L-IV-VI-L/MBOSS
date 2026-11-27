@@ -75,6 +75,18 @@ class FinancialActionTests(TestCase):
         self.do(path, "discard", "bad-discard", expected=400)
         self.assertEqual(self.client.get(path).json()["status_code"], "DRAFT")
 
+    def test_edit_keeps_registered_names_after_renaming_and_validates_changed_date(self):
+        path, body = self.expense()
+        Employee.objects.filter(pk=body["applicant_id"]).update(full_name="新姓名")
+        self.department.name = "新部门名称"
+        self.department.save(update_fields=["name"])
+        edit = {k: v for k, v in body.items() if k not in ("request_key", "department_id", "applicant_id")}
+        self.do(path, "edit", "before-hire", {**edit, "reimbursement_date": "2026-07-31"}, expected=400)
+        self.do(path, "edit", "valid-date", {**edit, "reimbursement_date": "2026-08-04"})
+        detail = self.client.get(path).json()
+        self.assertEqual((detail["applicant_name_snapshot"], detail["department_name_snapshot"],
+                          detail["reimbursement_date"]), ("演练申请人", "业务一部", "2026-08-04"))
+
     def test_delete_unused_draft_releases_voucher_and_keeps_audit(self):
         path, body = self.expense()
         token = self.do(path, "discard", "discard")

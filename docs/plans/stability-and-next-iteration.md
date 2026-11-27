@@ -4,6 +4,14 @@
 
 首轮交付目标是让项目运营、HR 和财务用各自的工作台账号办完同一项目、同一月份的业务。运营确认实际上播和来源读数，HR 确认工资及人工成本，财务核对收款和费用，最终能从项目月结金额逐笔查回采用的版本和单据。11 月 21 日盘点的 80 项原图要求中，4 项整项通过、35 项部分覆盖、41 项尚缺完整工作台路径。首个迭代集中于会改变金额和确认结果的环节。[需求差距清单](three-system-functional-gap-review.md) · [三系统首轮交接](three-system-first-round-handoff.md)
 
+<a id="fin-dated-applicant"></a>
+
+## FIN-09 补录历史报销单
+
+财务原图「报销管理 → 填写项目报销单」要求登记部门、报销人和报销日期。本地工作台按这一天的有效任职取人。同名人员用当次工号或员工编号区分。报销人选择和保存共用相同的日期规则。单据保留首次登记时取得的姓名、部门名称，草稿改日期和明细后仍可查回。
+
+验收时用一人在 8 月 15 日调岗、8 月 20 日离职的记录，分别核对两个部门及最后在职日前后的人选。用受限经办账号核对可见字段与部门范围，再用浏览器为已离职员工补填离职当天的 25.40 元办公费，查看原单。[接口边界](../../backend/apps/finance/tests/test_workbench.py) · [原单更正](../../backend/apps/finance/tests/test_workbench_actions.py) · [浏览器操作](../../frontend/tests/reimbursement-applicant.spec.ts)
+
 <a id="fin-invoice-project-basis"></a>
 
 ## FIN-03 在开票页核对当月项目收费和经营依据

@@ -15,6 +15,7 @@ from .account_binding import bind_employee_account
 from .models import Assignment, CommissionScheme, Position, RecordStatus
 from .payroll_models import PayrollRecord
 from .services.roster_profile import save_roster_profile
+from .services.employment import active_assignments_on
 from .services.positions import validate_grade_level
 from .services.employment import AssignmentDetails, leave_employment, regularize_employment, rehire_employee, transfer_assignment
 from .services.payroll import FeedbackSource, record_payroll_adjustment
@@ -108,13 +109,11 @@ class DepartmentCommand(CatalogCommand):
 def roster_rows(state):
     """每次任用按当日有效任职或其实际离职日的最后一段归属授权。"""
     day = timezone.localdate()
+    if state == "current":
+        return active_assignments_on(day).select_related("employment__employee")
     rows = Assignment.objects.select_related("employment__employee").filter(
         status_code=RecordStatus.CONFIRMED, employment__status_code=RecordStatus.CONFIRMED,
     )
-    if state == "current":
-        return rows.filter(valid_from__lte=day, employment__hired_on__lte=day).filter(
-            Q(valid_to__isnull=True) | Q(valid_to__gt=day)
-        ).filter(Q(employment__left_on__isnull=True) | Q(employment__left_on__gte=day))
     if state == "pending":
         return rows.filter(employment__hired_on__gt=day, valid_from=F("employment__hired_on"))
     if state == "left":
