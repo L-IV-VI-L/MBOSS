@@ -1,15 +1,15 @@
 <script setup lang="ts">
 /** 工资金额只在主动打开工资标准时加载，关闭或切换任职即释放本次数据。 */
-import { onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { ApiError, errorMessage, request } from './api'
 
-const props = defineProps<{assignment:number; employee:string}>()
-const emit = defineEmits<{changed:[]}>()
+const props = defineProps<{assignment:number; employee:string; sourceId?:number}>()
+const emit = defineEmits<{changed:[]; closed:[]; denied:[]}>()
 let changed = false
 type Item = {code:string;name:string;policy:string;amount:string}
 type Standard = {id:number;version:number;start:string;end:string|null;status:string;reason:string|null;items:Item[];
   draft_replaced?:boolean;corrected_from_version?:number|null;can_confirm?:boolean;can_replace?:boolean}
-type Data = {count:number;results:Standard[];active:Standard|null;as_of:string;choices:Omit<Item,'amount'>[];can_create:boolean}
+type Data = {count:number;results:Standard[];active?:Standard|null;as_of?:string;choices?:Omit<Item,'amount'>[];can_create?:boolean}
 const visible=ref(false), busy=ref(false), saving=ref(false), error=ref(''), data=ref<Data>(), page=ref(1)
 const mode=ref<'list'|'edit'|'confirm'>('list'), selected=ref<Standard>(), start=ref(''), end=ref(''), reason=ref('')
 const amounts=ref<Record<string,string>>({}), key=ref('')
@@ -20,9 +20,14 @@ async function load(n=1) {
   const token=++generation
   data.value=undefined; selected.value=undefined; busy.value=true; error.value=''; mode.value='list'
   try {
-    const response=await request<Data>(base()+'?page_size=5&page='+n)
+    const query = new URLSearchParams({page_size:'5', page:String(n)})
+    if (props.sourceId) query.set('source_id', String(props.sourceId))
+    const response=await request<Data>(base()+'?'+query)
     if(token===generation){data.value=response;page.value=n}
-  } catch(err){if(token===generation) error.value=errorMessage(err)}
+  } catch(err){if(token===generation) {
+    error.value=errorMessage(err)
+    if(props.sourceId && err instanceof ApiError && [401,403].includes(err.status)) emit('denied')
+  }}
   finally {if(token===generation) busy.value=false}
 }
 function open(){visible.value=true;void load()}
@@ -31,13 +36,14 @@ function dismiss(){
   close()
   if(changed){changed=false;emit('changed')}
 }
+onMounted(()=>{ if(props.sourceId) open() })
 onUnmounted(close)
 function edit(row?:Standard) {
   selected.value=row; start.value='';end.value='';reason.value='';key.value=crypto.randomUUID();amounts.value={};error.value=''
   if(row?.status==='DRAFT') { start.value=row.start; end.value=row.end??'' }
   // 仅在已知的相同项目上带入旧值；界面列明新版本须包含全部适用项目。
   for (const item of row?.items??[]) {
-    const choice=data.value?.choices.find(c=>c.code===item.code || c.name===item.name)
+    const choice=data.value?.choices?.find(c=>c.code===item.code || c.name===item.name)
     const code=choice?.code ?? (item.code==='BASE' || item.name==='底薪'?'BASIC':undefined)
     if (code) amounts.value[code]=item.amount
   }
@@ -55,7 +61,7 @@ async function save() {
       }
       const invalid=tuple.find(([,amount])=>!/^\d{1,16}(?:\.\d{1,2})?$/.test(amount))
       if(invalid){
-        const label=data.value?.choices.find(c=>c.code===invalid[0])?.name
+        const label=data.value?.choices?.find(c=>c.code===invalid[0])?.name
         error.value=(label??'金额')+'须填写非负金额，整数最多 16 位，小数最多两位。';return
       }
       await request(base(),'POST',{start:start.value,end:end.value||null,amounts:Object.fromEntries(tuple),
@@ -70,27 +76,27 @@ async function save() {
 }
 </script>
 <template>
-  <a-button @click="open">查看工资标准</a-button>
+  <a-button v-if="!sourceId" @click="open">查看工资标准</a-button>
   <a-modal :open="visible" :title="employee+' · 工资标准'" :width="690" :closable="!saving" :keyboard="!saving"
-    :mask-closable="false" destroy-on-close @cancel="dismiss">
+    :mask-closable="false" destroy-on-close @cancel="dismiss" :after-close="()=>emit('closed')">
     <a-alert v-if="error" :message="error" type="error" show-icon role="alert" />
     <p v-if="busy" role="status">正在读取工资标准…</p>
     <template v-if="data && mode==='list'">
-      <h3>有效工资标准 · {{ data.as_of }}</h3>
+      <template v-if="!sourceId"><h3>有效工资标准 · {{ data.as_of }}</h3>
       <template v-if="data.active"><p>版本 {{ data.active.version }} · {{ data.active.start }} 起</p>
         <dl class="items"><template v-for="i in data.active.items" :key="i.code">
           <dt>{{ i.name }} · {{ groupName(i.policy) }}</dt><dd>{{ i.amount }} 元</dd></template></dl></template>
       <p v-else>该日暂无可查看的有效工资标准。</p>
-      <h3>登记记录</h3>
-      <p v-if="!data.count">暂无登记记录。</p>
+      <h3>登记记录</h3></template>
+      <p v-if="!data.count">{{sourceId?'当前无可查看的原单版本。':'暂无登记记录。'}}</p>
       <div v-for="r in data.results" :key="r.id" class="version">
-        <details><summary>版本 {{ r.version }} · {{ r.draft_replaced?'已更正的草稿':r.status==='CONFIRMED'?'已确认':r.status==='DRAFT'?'草稿':r.status }} · {{ r.start }} 起</summary>
+        <details :open="!!sourceId"><summary>版本 {{ r.version }} · {{ r.draft_replaced?'已更正的草稿':r.status==='CONFIRMED'?'已确认':r.status==='DRAFT'?'草稿':r.status }} · {{ r.start }} 起</summary>
           <p v-if="r.corrected_from_version">更正自草稿版本 {{ r.corrected_from_version }}</p>
           <p v-if="r.end">登记截止日（不含） {{ r.end }}</p><p v-if="r.reason">换版原因 · {{ r.reason }}</p>
           <dl class="items"><template v-for="i in r.items" :key="i.code"><dt>{{ i.name }} · {{ groupName(i.policy) }}</dt><dd>{{ i.amount }} 元</dd></template></dl>
         </details>
         <a-button v-if="r.can_confirm" type="link" @click="selected=r;mode='confirm';error=''">确认标准</a-button>
-        <a-button v-if="r.can_replace" type="link" @click="edit(r)">{{ r.status==='DRAFT'?'更正草稿':'从此版调整' }}</a-button>
+        <a-button v-if="!sourceId && r.can_replace" type="link" @click="edit(r)">{{ r.status==='DRAFT'?'更正草稿':'从此版调整' }}</a-button>
       </div>
       <a-pagination v-if="data.count>5" :total="data.count" :page-size="5" :current="page" :show-size-changer="false" @change="load" />
     </template>
@@ -99,7 +105,7 @@ async function save() {
       <div class="grid" @input="error=''"><label>生效日<input v-model="start" type="date" /></label>
         <label>截止日（不含，可留空）<input v-model="end" type="date" /></label></div>
       <section v-for="p in ['PRORATE','NOT_PRORATE']" :key="p"><h3>{{ groupName(p) }}（元）</h3>
-        <div class="grid pay-items" @input="error=''"><label v-for="choice in data.choices.filter(c=>c.policy===p)" :key="choice.code">{{ choice.name }}
+        <div class="grid pay-items" @input="error=''"><label v-for="choice in data.choices?.filter(c=>c.policy===p)" :key="choice.code">{{ choice.name }}
           <input :value="amounts[choice.code]" type="text" inputmode="decimal" placeholder="未设置"
             @input="amounts[choice.code]=($event.target as HTMLInputElement).value.trim()" /></label></div></section>
       <label v-if="selected" @input="error=''">换版原因<a-input v-model:value="reason" maxlength="4000" /></label>
@@ -111,7 +117,7 @@ async function save() {
     <template #footer>
       <a-button v-if="mode==='list'" @click="dismiss">关闭</a-button>
       <a-button v-else :disabled="saving" @click="amounts={};load(page)">返回</a-button>
-      <a-button v-if="data?.can_create && mode==='list'" type="primary" @click="edit()">登记工资标准</a-button>
+      <a-button v-if="!sourceId && data?.can_create && mode==='list'" type="primary" @click="edit()">登记工资标准</a-button>
       <a-button v-if="mode!=='list'" type="primary" :loading="saving" @click="save">{{ mode==='edit'?'保存草稿':'确认采用' }}</a-button>
     </template>
   </a-modal>

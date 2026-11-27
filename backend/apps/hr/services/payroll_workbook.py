@@ -13,6 +13,7 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 
 from apps.hr.models import Employee, RecordStatus, WageStandard
+from kit import money
 from kit.workbook_import import MAX_PHYSICAL_ROWS, _cell_text, _nonblank, _open_workbook, _selected_sheet
 from .payroll_inputs import (
     _check_wage_standard_windows, _confirmed_standards, _prepare_wage_standard,
@@ -115,6 +116,26 @@ def _read(kind, encoded):
         return rows, sha256(raw).hexdigest()
 
 
+def _wage_review(entry):
+    """核对整份工资标准；未填项目不计入，明确零金额也保留。"""
+    items = [{"name": item["item_name_snapshot"], "policy": item["attendance_policy_code"],
+              "amount": money.fmt(item["amount"])} for item in entry.items.values()]
+    end = entry.values["valid_to"]
+    return {"kind": "wage", "valid_from": entry.values["valid_from"].isoformat(),
+            "valid_to": end.isoformat() if end else None, "items": items,
+            "total": money.fmt(money.sum_money(item["amount"] for item in entry.items.values()))}
+
+
+def _social_review(entry):
+    """以提交时采用的六笔账单事实按险种对照个人与单位金额。"""
+    base = entry.totals.contribution_base
+    return {"kind": "social", "period_month": entry.values["period_month"].strftime("%Y-%m"),
+            "contribution_base": money.fmt(base) if base is not None else None,
+            "items": [{"name": name, "personal": money.fmt(entry.items[code, "PERSONAL"].amount),
+                       "employer": money.fmt(entry.items[code, "EMPLOYER"].amount)}
+                      for code, name in INSURANCES.items()]}
+
+
 def _check_wage_rows(groups):
     """复用原草稿时保留原版本。仅验证新行是否与已确认或本文件内其他草稿冲突。"""
     for employee_id, entries in groups.items():
@@ -197,25 +218,37 @@ def process(kind, *, source_record_key, workbook_data, access, preview_token=Non
                           for payer, label in PAYERS.items()}
                 entry = prepare_social_bill(**scope, period_month=start, source_reference=source,
                     contribution_base=amounts.get("缴费基数"), amounts=values)
-                row.update(personal_amount=format(entry.totals.personal_amount, ".2f"),
-                           employer_amount=format(entry.totals.employer_amount, ".2f"))
+                row.update(personal_amount=money.fmt(entry.totals.personal_amount),
+                           employer_amount=money.fmt(entry.totals.employer_amount))
             row["status"] = "REUSE" if entry.existing else "READY"
-            prepared.append(entry)
+            prepared.append((row, entry))
         except ValidationError as exc:
             row["messages"] = exc.messages
     _check_wage_rows(wage_groups)
-    report["rows"] = [{k: v for k, v in row.items() if k != "facts"} for row in rows]
+    for row, entry in prepared:
+        if row["status"] != "ERROR":
+            row["review"] = _wage_review(entry) if kind == "wage" else _social_review(entry)
+            _, _, previous_version, _, _ = row["facts"]
+            if previous_version is not None:
+                row["review"].update(previous_version=previous_version, reason=entry.values["change_reason"])
+    for row in rows:
+        row.pop("facts", None)
+    report["rows"] = rows
     if any(row["status"] == "ERROR" for row in rows):
         return report
     if kind == "wage":
-        token = draft_preview_token(token, {e.values["corrects_draft_id"] for e in prepared if e.values["corrects_draft_id"]})
+        token = draft_preview_token(token, {entry.values["corrects_draft_id"] for _, entry in prepared
+                                           if entry.values["corrects_draft_id"]})
     if commit and preview_token != token:
         report["file_error"] = "文件、来源或所选前版已变化，请重新预检。"
         return report
     if commit:
         save = _save_prepared_wage_standard if kind == "wage" else _save_prepared_social_input
         with transaction.atomic():
-            for entry in prepared:
-                save(entry, actor_id=actor_id)
+            for row, entry in prepared:
+                saved = save(entry, actor_id=actor_id)
+                # 记录实际落库或沿用的版本，原单入口还要重新检查当时的读取权限。
+                row["origin"] = {"assignment_id": jobs[row["employee_no"]].pk, "id": saved.pk,
+                                 "version": saved.version_no if kind == "wage" else saved.revision_no}
     report.update(ok=True, committed=commit, preview_token=token)
     return report

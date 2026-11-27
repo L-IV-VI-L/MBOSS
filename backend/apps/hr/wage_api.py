@@ -108,6 +108,19 @@ def describe(standard):
                       for item in standard.items.all()]}
 
 
+class SourcePagination(APIPagination):
+    """工资与社保历史共用的原单筛选，只能在已经授权的查询集合中定位。"""
+    allowed_query_params = (*APIPagination.allowed_query_params, "source_id")
+
+    def paginate_queryset(self, queryset, request, view=None):
+        value = request.query_params.get("source_id")
+        if value is not None:
+            if not value.isascii() or not value.isdecimal() or len(value) > 19:
+                raise ValidationError("原单编号无效。")
+            queryset = queryset.filter(pk=positive_id(int(value)))
+        return super().paginate_queryset(queryset, request, view)
+
+
 class Wages(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view", "post": "create"}
@@ -123,14 +136,8 @@ class Wages(ResourceAPIView):
             corrected_from_version=Subquery(readable.filter(pk=OuterRef("corrects_draft_id")).values("version_no")[:1]),
         ).prefetch_related(Prefetch(
             "items", queryset=WageStandardItem.objects.order_by("display_order", "pk")))
-        pagination = APIPagination()
+        pagination = SourcePagination()
         page = pagination.paginate_queryset(versions, request)
-        try:
-            current = get_wage_standard_segments(employee_id=job.employee_id, employment_id=job.pk,
-                        valid_from=on, valid_to=on+timedelta(days=1))[0].standard.pk
-        except ValidationError:
-            current = None
-        active = versions.filter(pk=current).first() if current else None
         record_read(actor=request.user, resource=RESOURCE, action="view", target=row.pk)
         rows = []
         for standard in page:
@@ -143,9 +150,16 @@ class Wages(ResourceAPIView):
                     and not standard.draft_replaced and can_act(self.policy, row, standard, "create"),
             })
         response = pagination.get_paginated_response(rows)
-        response.data.update(as_of=on, active=describe(active) if active else None,
-            can_create=permitted(self.policy, row, "create"), choices=[
-                {"code": key, "name": value[0], "policy": value[1]} for key, value in ITEMS.items()])
+        if "source_id" not in request.query_params:
+            try:
+                current = get_wage_standard_segments(employee_id=job.employee_id, employment_id=job.pk,
+                            valid_from=on, valid_to=on+timedelta(days=1))[0].standard.pk
+            except ValidationError:
+                current = None
+            active = versions.filter(pk=current).first() if current else None
+            response.data.update(as_of=on, active=describe(active) if active else None,
+                can_create=permitted(self.policy, row, "create"), choices=[
+                    {"code": key, "name": value[0], "policy": value[1]} for key, value in ITEMS.items()])
         response["Cache-Control"] = "private, no-store"
         return response
 

@@ -125,6 +125,10 @@
 
 `/api/hr/payroll-import/{wage|social}/` 下的 `template/` 用 GET 下载空模板，`preflight/` 用 POST 提交 `source_record_key`、base64 的 `workbook_data`，`commit/` 还须提交预检返回的 `preview_token`。报告按物理行返回 `line`、工号、状态和错误消息。社保预检返回个人与单位两方合计。`committed=true` 表示整批登记完成。
 
+通过当前行权限、字段及业务校验后返回 `rows[].review`。工资含 `valid_from`、`valid_to`（不含当日）、`total` 和 `items`（名称、出勤口径、金额）。社保含 `period_month`、可空的 `contribution_base` 和按险种配对的个人及单位金额，原有行级两方合计保留。金额为两位小数字符串。更正行附 `previous_version`、`reason`，错误行省略 `review`。
+
+整批成功时每行附 `origin`（`assignment_id`、已保存的 `id`、`version`）。重送返回实际沿用的同一版本。工资标准与人月社保账单的既有 GET 列表可传 `source_id` 只读指定原单。社保还须传 `month`。目标不在本人获准查询集合时返回空列表。原单的确认动作复用个人详情接口并重新授权。
+
 `GET /api/hr/employees/{任职ID}/social-bills/?month=YYYY-MM` 分页返回可见的人月账单。`POST .../social-bills/{版本ID}/confirm/` 以空对象确认，经办人可以按月核回版本、账单依据、缴费基数、分项及合计。
 
 同一人月路径接受 `POST` 手工登记，成功返回 204。请求使用 `Idempotency-Key`，必填 `month`、`reference` 及 `amounts`。后者按 `PERSONAL`、`EMPLOYER` 各传 `PENSION`、`MEDICAL`、`UNEMPLOYMENT` 三个实际金额，金额以十进制字符串表示。可选 `contribution_base`。更正时传当前版本 ID `predecessor` 和非空 `reason`。GET 的 `can_create` 及每行 `can_replace` 决定该月可用的登记或更正入口。 `effective` 标识该月当前已确认版本，在更新的草稿确认前仍指向前版。

@@ -27,6 +27,8 @@ def seed_workbooks():
             assignment=AssignmentDetails(department.pk, "专员", Assignment.EmploymentType.REGULAR))
     wages = [[no, "2026-11-01", None, amount, None, None, "50.00"]
              for no, amount in (("XLSX-A", "2800"), ("XLSX-B", "3200"))]
-    bills = [[no, "2026-11", "5000", "100", "15", "2", "210", "40", "5"] for no in ("XLSX-A", "XLSX-B")]
+    # 两人合计相同但分项不同，用于识别预检界面误用另一行的明细。
+    bills = [["XLSX-A", "2026-11", "5000", "100", "15", "2", "210", "40", "5"],
+             ["XLSX-B", "2026-11", None, "99", "16", "2", "208", "40", "7"]]
     return {"MBOSS_E2E_WAGE_BOOK": encoded_book("wage", wages), "MBOSS_E2E_SOCIAL_BOOK": encoded_book("social", bills),
             "MBOSS_E2E_BAD_SOCIAL_BOOK": encoded_book("social", [bills[0], bills[1][:-1]])}

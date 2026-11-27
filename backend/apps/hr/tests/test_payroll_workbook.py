@@ -44,6 +44,75 @@ class PayrollWorkbookTests(TestCase):
         self.assertEqual(data.status_code,200)
         return url+"commit/", body, data.json()
 
+    def test_review_uses_prepared_dates_amounts_and_keeps_explicit_zero(self):
+        from apps.infra.models import AuditLog
+        amounts = ["90071992547409.91", "0", "15.19", "10.00", None, "1.01", "2.02", "3.03", "4.04"]
+        url, body, data = self.preview("wage", [["0001", "2026-01-01", "2026-02-01", *amounts]])
+        review = data["rows"][0]["review"]
+        self.assertEqual((review["valid_from"], review["valid_to"], review["total"]),
+                         ("2026-01-01", "2026-02-01", "90071992547445.20"))
+        self.assertEqual(review["items"][1], {"name": "岗位工资", "policy": "PRORATE", "amount": "0.00"})
+        self.assertNotIn("餐费补贴", [item["name"] for item in review["items"]])
+        self.assertEqual(review["items"][-1]["policy"], "NOT_PRORATE")
+        audit = AuditLog.objects.get(action="policy.read", resource_code="hr.wage_standard",
+                                     detail__operation="workbook.review")
+        self.assertEqual(audit.detail, {"operation": "workbook.review"})
+        for expected in ("READY", "REUSE"):
+            result = submit(self.client, url, {**body, "preview_token": data["preview_token"]}).json()["rows"][0]
+            self.assertEqual((result["status"], result["review"]), (expected, review))
+        self.assertEqual(WageStandard.objects.count(), 1)
+        for base in ("0", None):
+            row = self.preview("social", [["0001", "2026-01", base, "100.05", "0", "1", "210", "20", "0"]])[2]["rows"][0]
+            self.assertEqual(row["review"]["contribution_base"], "0.00" if base else None)
+            self.assertEqual(row["review"]["period_month"], "2026-01")
+            self.assertEqual(row["review"]["items"][1], {"name": "医疗", "personal": "0.00", "employer": "20.00"})
+            self.assertEqual((row["personal_amount"], row["employer_amount"]), ("101.05", "230.00"))
+
+    def test_committed_origin_is_exact_for_person_period_replay_and_superseded_draft(self):
+        for kind, rows, path, query in [
+            ("wage", [["0001", "2026-01-01", None, "1100"], ["0002", "2026-01-01", None, "2000"]],
+             "wage-standards", {}),
+            ("social", [[n, "2026-01", None, 1, 2, 3, 4, 5, 6] for n in ("0001", "0002")],
+             "social-bills", {"month":"2026-01"}),
+        ]:
+            url, body, preview = self.preview(kind, rows)
+            self.assertNotIn("origin", preview["rows"][0])
+            params = {**body, "preview_token":preview["preview_token"]}
+            fresh = submit(self.client, url, params).json()["rows"]
+            again = submit(self.client, url, params).json()["rows"]
+            origin = fresh[0]["origin"]
+            self.assertEqual(again[0]["origin"], origin)
+            self.assertEqual(origin["assignment_id"], self.job.assignments.get().pk)
+            endpoint = f"/api/hr/employees/{origin['assignment_id']}/{path}/"
+            params = {**query, "source_id":origin["id"]}
+            saved = self.client.get(endpoint, params).json()["results"][0]
+            self.assertEqual((saved["id"], saved["version"], saved["status"]), (origin["id"], 1, "DRAFT"))
+            self.assertTrue(saved["can_confirm"])
+            for other in (fresh[1]["origin"]["id"], 999999999):
+                self.assertEqual(self.client.get(endpoint, {**params, "source_id":other}).json()["count"], 0)
+            self.assertEqual(self.client.get(endpoint, {**params, "source_id":"-1"}).status_code, 400)
+            if kind == "social":
+                self.assertEqual(self.client.get(endpoint, {**params, "month":"2026-02"}).json()["count"], 0)
+                correction = [*rows[0], 1, "核签更正"]
+            else:
+                correction = [*rows[0], *([None] * 8), 1, "核签更正"]
+            correction_url, payload, report = self.preview(kind, [correction], "更正来源")
+            changed = submit(self.client, correction_url, {**payload, "preview_token":report["preview_token"]}).json()
+            self.assertTrue(changed["committed"], changed)
+            original = self.client.get(endpoint, params).json()["results"][0]
+            self.assertEqual(original["version"], 1)
+            self.assertFalse(original["can_confirm"])
+
+    def test_review_omits_amounts_for_outside_unknown_and_invalid_windows(self):
+        rows = [[n, "2026-01-01", None, "1200"] for n in ("0001", "0003", "UNKNOWN")]
+        url, body, data = self.preview("wage", rows)
+        self.assertEqual([("review" in row) for row in data["rows"]], [True, False, False])
+        self.assertFalse(submit(self.client, url, {**body, "preview_token": ""}).json()["committed"])
+        _, _, result = self.preview("wage", [rows[0], ["0001", "2026-02-01", None, "9999"]])
+        self.assertFalse(result["ok"])
+        self.assertNotIn("review", next(row for row in result["rows"] if row["status"] == "ERROR"))
+        self.assertFalse(WageStandard.objects.exists())
+
     def test_wage_draft_correction_preflight_commit_retry_and_changed_predecessor(self):
         def commit(rows, source):
             url, body, report = self.preview("wage", rows, source)
@@ -68,6 +137,8 @@ class PayrollWorkbookTests(TestCase):
         path = f"/api/hr/employees/{self.job.assignments.get().pk}/wage-standards/{corrected.pk}/confirm/"
         self.assertEqual(submit(self.client, path, {}).status_code, 204)
         stale = submit(self.client, url, body | {"preview_token": preview["preview_token"]}).json()
+        self.assertEqual(preview["rows"][0]["review"]["previous_version"], corrected.version_no)
+        self.assertEqual(preview["rows"][0]["review"]["reason"], "更正基本工资")
         self.assertFalse(stale["committed"])
         self.assertIn("重新预检", stale["file_error"])
         self.assertEqual(WageStandard.objects.count(), 2)

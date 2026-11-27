@@ -6,7 +6,7 @@ from django.http import HttpResponse
 from django.urls import path
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import validate_query, APIPagination
+from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.workbench_params import request_key
 from apps.rbac.api.base import ResourceAPIView
@@ -21,7 +21,7 @@ from .services.payroll_inputs import _save_prepared_social_input, confirm_social
 from .services.payroll_workbook import bill_month, process, template
 from .services.social_entry import describe_social_bill, prepare_social_bill
 from .social_bill_access import check_month, month_segments, social_access
-from .wage_api import check_access, check_sources, origin_on, roster_row, visible
+from .wage_api import SourcePagination, check_access, check_sources, origin_on, roster_row, visible
 from .wage_declaration import RESOURCE, SOCIAL_RESOURCE
 from .workbench_actions import roster_rows
 
@@ -117,13 +117,20 @@ class WorkbookView(ResourceAPIView):
         if self.commit:
             with transaction.atomic(durable=True), control_transaction():
                 access = WorkbookAccess(for_user(request.user), self.kind)
-                report = process(self.kind, **request.data, access=access, commit=True, actor_id=request.user.pk)
+                report = self.review(request, access)
                 if report["committed"]:
                     record_change(actor=request.user, action="policy.write", resource=self.resource_code+".action.import",
                                   count=sum(row["status"] == "READY" for row in report["rows"]))
         else:
-            report = process(self.kind, **request.data, access=WorkbookAccess(self.policy, self.kind))
+            report = self.review(request, WorkbookAccess(self.policy, self.kind))
         return Response(report, headers={"Cache-Control":"private, no-store"})
+
+    def review(self, request, access):
+        """记录已返回的薪保明细读取，同一批只写一条审计，不记录工号和金额。"""
+        report = process(self.kind, **request.data, access=access, commit=self.commit, actor_id=request.user.pk)
+        if any("review" in row for row in report["rows"]):
+            record_read(actor=request.user, resource=self.resource_code, action="workbook.review")
+        return report
 
 
 class SocialBills(ResourceAPIView):
@@ -132,7 +139,9 @@ class SocialBills(ResourceAPIView):
     action_map = {"get": "view", "post": "create"}
 
     def get(self, request, pk):
-        validate_query(request, ("month", "page", "page_size"))
+        pager = SourcePagination()
+        pager.allowed_query_params = (*pager.allowed_query_params, "month")
+        validate_query(request, pager.allowed_query_params)
         month = bill_month(request.query_params.get("month"))
         row = roster_row(self.policy, pk)
         check_month(self.policy, row, month, "view")
@@ -144,8 +153,6 @@ class SocialBills(ResourceAPIView):
             except PolicyDenied:
                 pass
         history = SocialInput.objects.filter(employee_id=row.employment.employee_id, period_month=month).order_by("-revision_no")
-        pager = APIPagination()
-        pager.allowed_query_params = ("month", "page", "page_size")
         page = pager.paginate_queryset(history.prefetch_related("items"), request)
         current = history.values_list("pk", flat=True).first()
         effective = history.filter(status_code=RecordStatus.CONFIRMED).values_list("pk", flat=True).first()

@@ -57,7 +57,7 @@ test('员工详情手工登记、更正并确认所属月社保账单', async ({
   await expect(bill.locator('article').filter({hasText:'当前有效账单'})).toContainText('版本 2 · 已确认')
 })
 
-test('两人工资与社保导入、错误行修正、重送及分项确认', async ({page})=>{
+test('两人工资与社保导入、错误行修正、重送及分项确认', async ({page}, info)=>{
   test.setTimeout(105000)
   const form=page.getByRole('dialog',{name:'工资社保导入'})
   async function preview(doc:string, env:string) {
@@ -79,39 +79,93 @@ test('两人工资与社保导入、错误行修正、重送及分项确认', as
           await preview(label,'MBOSS_E2E_BAD_SOCIAL_BOOK')
           await expect(form.getByRole('row').filter({hasText:'XLSX-B'})).toContainText('请逐项填写')
           await expect(form.getByRole('button',{name:'确认导入'})).toHaveCount(0)
+          await expect(form.getByRole('button',{name:'核对 XLSX-B 的金额明细'})).toHaveCount(0)
         }
       }
       await preview(label,env)
       await expect(form.getByText(repeat?'沿用原版本':'待登记草稿',{exact:true})).toHaveCount(2)
-      if(kind==='social'){
-        await expect(form.getByRole('row').filter({hasText:'XLSX-B'})).toContainText('个人 117.00')
-        await expect(form.getByRole('row').filter({hasText:'XLSX-B'})).toContainText('单位 255.00')
+      const compact = kind === 'social' && repeat
+      if (compact) await page.setViewportSize({width:390,height:844})
+      const summary = form.getByRole('row').filter({has: page.getByRole('rowheader',{name:/XLSX-B/})})
+      for (const no of ['XLSX-A','XLSX-B']) {
+        const open = form.getByRole('button',{name:'核对 '+no+' 的金额明细'})
+        await open.focus()
+        await open.press('Enter')
+        const isA = no === 'XLSX-A'
+        if (kind === 'wage') {
+          const detail = form.getByRole('table',{name:no+' 工资构成'})
+          await expect(detail.getByRole('row',{name:/基本工资/})).toContainText(isA?'2800.00':'3200.00')
+          await expect(detail.getByRole('row',{name:/交通补贴/})).toHaveText('交通补贴全额50.00')
+          await expect(summary).toContainText('3250.00')
+          await expect(summary).toContainText('2026-11-01')
+        } else {
+          const detail = form.getByRole('table',{name:no+' 社保分项'})
+          await expect(detail.getByRole('row',{name:/养老/})).toHaveText(isA?'养老100.00210.00':'养老99.00208.00')
+          await expect(detail.getByRole('row',{name:/失业/})).toHaveText(isA?'失业2.005.00':'失业2.007.00')
+          await expect(form.getByText('缴费基数（元）', {exact:false}).filter({visible:true})).toContainText(isA?'5000.00':'未登记')
+          await expect(summary).toContainText('个人 117.00')
+          await expect(summary).toContainText('单位 255.00')
+          await expect(summary).toContainText('2026-11')
+        }
+      }
+      if (compact) {
+        expect(await form.locator('.results').evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+        await form.screenshot({path:info.outputPath('social-review-mobile.png')})
+      } else if(kind==='wage' && !repeat) {
+        await form.screenshot({path:info.outputPath('wage-review-desktop.png')})
       }
       await form.getByRole('button',{name:'确认导入'}).click()
       await expect(form.getByText('导入完成')).toBeVisible()
+      const sourceButton = form.getByRole('button',{name:'查看 XLSX-A 的原单版本 1'})
+      await sourceButton.click()
+      const original = page.getByRole('dialog',{name:'XLSX-A · '+label,exact:true})
+      if (kind==='wage') {
+        await expect(original.getByText('2800.00 元',{exact:true})).toBeVisible()
+        if (!repeat) {
+          await original.getByRole('button',{name:'确认标准'}).click()
+          await original.getByRole('button',{name:'确认采用'}).click()
+        }
+        await expect(original.locator('summary')).toContainText('版本 1 · 已确认')
+      } else {
+        await expect(original.getByLabel('账单所属月')).toHaveValue('2026-11')
+        await expect(original.getByText('个人 · 养老')).toBeVisible()
+        if (!repeat) {
+          await original.getByRole('button',{name:'核对并确认'}).click()
+          await original.getByRole('button',{name:'确认账单'}).click()
+        }
+        await expect(original.getByRole('heading',{name:'版本 1 · 已确认'})).toBeVisible()
+      }
+      await original.getByRole('button',{name:'关闭',exact:true}).last().click()
+      await expect(original).toBeHidden()
+      await expect(sourceButton).toBeFocused()
       await form.getByRole('button',{name:'关闭',exact:true}).last().click()
       await expect(form).toBeHidden()
     }
   }
+  await page.setViewportSize({width:1280,height:800})
   for(const [name,base] of [['薪保录入甲','2800.00'],['薪保录入乙','3200.00']]){
     await page.getByLabel('姓名或工号').fill(name)
     await page.getByRole('button',{name:'查询',exact:true}).click()
     await page.getByRole('row').filter({hasText:name}).getByRole('button',{name:'查看详情'}).click()
     await page.getByRole('button',{name:'查看工资标准'}).click()
     const wages=page.getByRole('dialog',{name:name+' · 工资标准'})
-    await wages.getByRole('button',{name:'确认标准'}).click()
-    await expect(wages.getByText(base+' 元',{exact:true})).toBeVisible()
-    await wages.getByRole('button',{name:'确认采用'}).click()
+    if (name==='薪保录入乙') {
+      await wages.getByRole('button',{name:'确认标准'}).click()
+      await expect(wages.getByText(base+' 元',{exact:true})).toBeVisible()
+      await wages.getByRole('button',{name:'确认采用'}).click()
+    }
     await expect(wages.getByText('版本 1 · 2026-11-01 起',{exact:true})).toBeVisible()
     await wages.getByRole('button',{name:'关闭',exact:true}).last().click()
     await page.getByRole('button',{name:'查看社保账单'}).click()
     const bill=page.getByRole('dialog',{name:name+' · 社保账单'})
     await bill.getByLabel('账单所属月').fill('2026-11')
-    await bill.getByRole('button',{name:'核对并确认'}).click()
-    await expect(bill.getByText('单位 · 养老')).toBeVisible()
-    await expect(bill.getByText('117.00 元',{exact:true})).toBeVisible()
-    await expect(bill.getByText('255.00 元',{exact:true})).toBeVisible()
-    await bill.getByRole('button',{name:'确认账单'}).click()
+    if (name==='薪保录入乙') {
+      await bill.getByRole('button',{name:'核对并确认'}).click()
+      await expect(bill.getByText('单位 · 养老')).toBeVisible()
+      await expect(bill.getByText('117.00 元',{exact:true})).toBeVisible()
+      await expect(bill.getByText('255.00 元',{exact:true})).toBeVisible()
+      await bill.getByRole('button',{name:'确认账单'}).click()
+    }
     await expect(bill.getByRole('heading',{name:'版本 1 · 已确认'})).toBeVisible()
     await bill.getByRole('button',{name:'关闭',exact:true}).last().click()
     await page.locator('.ant-drawer-content:visible').getByRole('button',{name:/关闭|Close/}).click()
