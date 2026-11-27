@@ -4,6 +4,7 @@ import { computed,onMounted,ref,watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
 import SchemeBinding from '../SchemeBinding.vue'
+import SchemeLinkedProjects from '../SchemeLinkedProjects.vue'
 import { bases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition } from '../commissionSchemes'
 type Place={id:number;name:string;is_active?:boolean;project_code?:string}
 const endpoint='/api/hr/performance-schemes/'
@@ -11,6 +12,7 @@ const rows=ref<Row[]>([]), projects=ref<Place[]>([])
 const positions=ref<SchemePosition[]>([]), loadingPositions=ref(false), positionError=ref('')
 let positionRequest=0
 const loadingProjects=ref(false), canLink=ref(false)
+const canReview=ref(false), reviewing=ref<Row>()
 let bindingVersion=0
 const duplicateNames=computed(()=>{
   const seen=new Set<string>(), duplicates=new Set<string>()
@@ -27,12 +29,13 @@ const loading=ref(false),saving=ref(false),canCreate=ref(false),error=ref(''),di
 const numbersOk=computed(()=> (kind.value==='RANK'?rates.value:[rate.value]).every(v=>/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v) && Number(v)<=100))
 const validDraft = computed(()=>!!name.value.trim() && numbersOk.value && (kind.value!=='POSITION' || !!positionId.value))
 async function load(){
-  loading.value=true;error.value='';canCreate.value=false;canLink.value=false
+  loading.value=true;error.value='';canCreate.value=false;canLink.value=false;canReview.value=false
   try{
-    const page=await request<{count:number;results:Row[];next:string|null;previous:string|null;capabilities:{can_create:boolean;create_fields:string[];can_choose_project:boolean}}>(endpoint)
+    const page=await request<{count:number;results:Row[];next:string|null;previous:string|null;capabilities:{can_create:boolean;create_fields:string[];can_choose_project:boolean;can_view_linked_projects:boolean}}>(endpoint)
     rows.value=await allPages<Row>(endpoint,page)
     canCreate.value=page.capabilities.can_create && ['plan_name','basis','rule','manual_adjustment'].every(f=>page.capabilities.create_fields.includes(f))
     canLink.value=page.capabilities.can_choose_project
+    canReview.value=page.capabilities.can_view_linked_projects
   }catch(reason){rows.value=[];error.value=errorMessage(reason)}finally{loading.value=false}
 }
 async function loadPositions(){
@@ -98,8 +101,12 @@ onMounted(load)
   <section class="panel library" aria-label="方案库"><p v-if="loading" role="status">正在读取方案…</p><p v-else-if="!rows.length && !error">暂无绩效方案</p>
     <article v-for="s in rows" :key="s.id"><div><h2>{{ s.plan_name || '绩效方案' }}</h2><p><span v-if="Number.isSafeInteger(s.id)">方案 #{{ s.id }} · </span>{{ bases[s.basis] || '—' }} · {{ typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
       <p>{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p></div>
-      <a-button v-if="canLink && s.id && s.plan_name && s.basis && s.rule && typeof s.rule==='object'" @click="bind(s)">关联项目</a-button></article>
+      <div class="scheme-actions">
+        <a-button v-if="canReview && s.id && s.plan_name" type="link" @click="reviewing=s">查看已关联项目</a-button>
+        <a-button v-if="canLink && s.id && s.plan_name && s.basis && s.rule && typeof s.rule==='object'" @click="bind(s)">关联项目</a-button>
+      </div></article>
   </section>
+  <SchemeLinkedProjects v-if="reviewing" :scheme-id="reviewing.id" :name="reviewing.plan_name" @close="reviewing=undefined" />
   <a-modal :open="creating" title="创建绩效方案" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="creating=false">
     <template #footer><div class="scheme-actions">
       <a-button :disabled="saving" @click="creating=false">取消</a-button>

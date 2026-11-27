@@ -110,6 +110,59 @@ class CommissionSchemeTests(TestCase):
         self.assertEqual(self.client.get(options).status_code, 403)
         self.assertEqual(self.client.get(saved["Location"]).status_code, 403)
 
+    def test_scheme_projects_use_saved_links_and_current_read_scope_before_pagination(self):
+        """从同名方案回查正确项目；纯查看账号无需办理权，调部门后重新限定可见条数。"""
+        from apps.org.models import Department
+        from apps.rbac.models import Role
+        from apps.rbac.services.authorization import replace_authorizations
+
+        first, second = self.projects
+        second.name = first.name
+        second.save(update_fields=["name"])
+        scheme = self.client.get(submit(self.client, self.api, self.data)["Location"]).json()["id"]
+        other = self.client.get(submit(self.client, self.api, self.data)["Location"]).json()["id"]
+        for project in (first, second):
+            payload = {"scheme_id":scheme, "audience":"PROJECT"}
+            self.assertEqual(submit(self.client, f"/api/hr/scheme-bindings/{project.pk}/", payload).status_code, 204)
+        dept = first.department
+        viewer = create_operator(admin=self.admin, catalog=self.catalog, username="linked_reader", password=PASSWORD,
+            department=dept, department_ids=(dept.pk,), menus=("hr.commission_scheme",),
+            rights={"hr.commission_scheme":"view", "hr.scheme_choice":"view", "pm.project":"view"},
+            read_fields={"hr.commission_scheme":{"plan_name"}, "pm.project":{"name"},
+                         "hr.scheme_choice":{"project_id","scheme_id"}})
+        sign_in(self.client, viewer.username)
+        caps = self.client.get(self.api).json()["capabilities"]
+        self.assertTrue(caps["can_view_linked_projects"])
+        self.assertFalse(caps["can_choose_project"])
+        url = f"{self.api}{scheme}/linked-projects/"
+        for page, project in enumerate((first, second), 1):
+            response = self.client.get(url, {"page_size":1, "page":page})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(response.json()["results"], [{"id":project.pk, "name":project.name}])
+            self.assertEqual(response.json()["count"], 2)
+        self.assertEqual(self.client.get(f"{self.api}{other}/linked-projects/").json()["count"], 0)
+        second.department = Department.objects.create(code="LINK-OUT", name="外部")
+        second.save(update_fields=["department"])
+        self.assertEqual(self.client.get(url).json()["results"], [{"id":first.pk, "name":first.name}])
+        self.assertEqual(self.client.get(url+"?page=1&page=2").status_code, 400)
+        self.assertFalse(PersonalSchemeChoice.objects.exists())
+        replace_authorizations(actor=self.admin, catalog=self.catalog, role_id=Role.objects.get(code=viewer.username).pk, grants=())
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_scheme_projects_require_names_and_both_link_identifiers(self):
+        dept = self.projects[0].department
+        scheme = self.client.get(submit(self.client, self.api, self.data)["Location"]).json()["id"]
+        url = f"{self.api}{scheme}/linked-projects/"
+        for index, fields in enumerate(({"pm.project":set()}, {"hr.scheme_choice":{"scheme_id"}},
+                                        {"hr.scheme_choice":{"project_id"}}, {"hr.commission_scheme":set()})):
+            user = create_operator(admin=self.admin, catalog=self.catalog, username=f"link_hidden_{index}", password=PASSWORD,
+                department=dept, department_ids=(dept.pk,), menus=("hr.commission_scheme",), read_fields=fields,
+                rights={"hr.commission_scheme":"view", "hr.scheme_choice":"view", "pm.project":"view"})
+            sign_in(self.client, user.username)
+            self.assertFalse(self.client.get(self.api).json()["capabilities"]["can_view_linked_projects"])
+            self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_soft_link_is_repeatable_and_invalid_member_does_not_change_it(self):
         self.assertEqual(submit(self.client, self.api, self.data).status_code, 204)
         scheme = CommissionScheme.objects.get()

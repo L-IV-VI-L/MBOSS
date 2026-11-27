@@ -15,6 +15,14 @@ const people=computed(()=>state.value.members.map(member=>({
   label:[member.name, member.employee_no && '工号 '+member.employee_no, '员工 #'+member.employee_id].filter(Boolean).join(' · '),
 })))
 const chosen=computed(()=>schemes.value.find(item=>item.id===schemeId.value))
+// 已关联的排在前面；选其他 HR 方案仍沿用原有的项目备选及个人绑定事务。
+const schemeGroups=computed(()=>{
+  const linked=new Set(state.value.options.map(option=>option.scheme_id))
+  return [
+    {label:'本项目已关联',items:schemes.value.filter(s=>linked.has(s.id))},
+    {label:'其他可选方案',items:schemes.value.filter(s=>!linked.has(s.id))},
+  ].filter(group=>group.items.length)
+})
 const canChoosePerson=computed(()=>writable.value && state.value.write_fields.includes('employee_id') && people.value.length>0)
 const writable=computed(()=>['project_id','scheme_id','audience'].every(k=>state.value.write_fields.includes(k)))
 const current=computed(()=>state.value.choices.find(row=>row.employee_id===employeeId.value))
@@ -59,7 +67,12 @@ onMounted(load)
   <p v-if="!loaded && !error" role="status">正在读取项目方案…</p>
   <template v-if="loaded">
     <form v-if="writable" class="binding-form" @submit.prevent="save">
-      <label v-if="!scheme">绩效方案<select aria-label="绩效方案" v-model="schemeId" required :disabled="busy"><option :value="undefined" disabled>选择 HR 已创建的方案</option><option v-for="s in schemes" :key="s.id" :value="s.id">{{ s.plan_name }} · #{{ s.id }}</option></select></label>
+      <label v-if="!scheme">绩效方案<select aria-label="绩效方案" v-model="schemeId" required :disabled="busy">
+        <option :value="undefined" disabled>选择 HR 已创建的方案</option>
+        <optgroup v-for="group in schemeGroups" :key="group.label" :label="group.label">
+          <option v-for="s in group.items" :key="s.id" :value="s.id">{{ s.plan_name }} · #{{ s.id }}</option>
+        </optgroup>
+      </select></label>
       <p v-if="!scheme && chosen" class="rule" aria-live="polite">方案 #{{chosen.id}} · {{bases[chosen.basis]}} · {{ruleText(chosen)}}</p>
       <label>关联范围<select aria-label="关联范围" v-model="audience" :disabled="busy"><option value="PROJECT">仅关联项目，供人员选用</option><option v-if="canChoosePerson" value="PERSON">指定人员</option><option v-if="state.all_members_snapshot" value="ALL">全部现有人员</option></select></label>
       <label v-if="audience==='PERSON'">项目人员<select aria-label="项目人员" v-model="employeeId" :disabled="busy" required><option :value="undefined" disabled>请选择人员</option><option v-for="p in people" :key="p.value" :value="p.value">{{ p.label }}</option></select></label>

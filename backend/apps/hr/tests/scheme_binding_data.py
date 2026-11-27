@@ -28,4 +28,12 @@ def seed_scheme_team(admin, catalog):
                         "hr.employee":"view", "hr.scheme_choice":"view create", "hr.commission_scheme":actions},
                         read_fields={"hr.employee":{"employee_id", "full_name", "employee_no"}})
         credentials["MBOSS_E2E_BIND_"+name.upper()+"_PASSWORD"] = password
+    # 回查岗位只看方案名称、关联标识及本部门项目名称，无人员、佣金比例或项目菜单。
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    create_operator(admin=admin, catalog=catalog, username="browser_bind_reader", password=password,
+                    department=dept, department_ids=(dept.pk,), menus=("hr.commission_scheme",),
+                    rights={"hr.commission_scheme":"view", "hr.scheme_choice":"view", "pm.project":"view"},
+                    read_fields={"hr.commission_scheme":{"plan_name"}, "hr.scheme_choice":{"scheme_id","project_id"},
+                                 "pm.project":{"name"}})
+    credentials["MBOSS_E2E_BIND_READER_PASSWORD"] = password
     return credentials

@@ -64,6 +64,7 @@
 [ScheduleReleaseFields.vue](ScheduleReleaseFields.vue) 用于逐日追加发布范围并核对班次修订。
 
 [ProjectTeam.vue](ProjectTeam.vue) 按当前项目的授权显示房间、成员角色及本项目已选的个人方案。它与 [SchemeBinding.vue](SchemeBinding.vue) 通过 [schemeBindings.ts](schemeBindings.ts) 共用 HR 绑定查询。方案创建在 HR 办理，工作台步骤见[使用指南](../../../docs/platform-user-guide.md)。
+[SchemeLinkedProjects.vue](SchemeLinkedProjects.vue) 在 HR 方案库按编号分页回查项目备选关系，显示有权查看的名称与编码。
 
 [commissionSchemes.ts](commissionSchemes.ts) 为 HR 方案库和项目选择器提供同一套规则说明。绑定名单与可办理的范围来自项目绑定接口。
 

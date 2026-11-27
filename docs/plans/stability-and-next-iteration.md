@@ -4,6 +4,16 @@
 
 首轮交付目标是让项目运营、HR 和财务用各自的工作台账号办完同一项目、同一月份的业务。运营确认实际上播和来源读数，HR 确认工资及人工成本，财务核对收款和费用，最终能从项目月结金额逐笔查回采用的版本和单据。11 月 21 日盘点的 80 项原图要求中，4 项整项通过、35 项部分覆盖、41 项尚缺完整工作台路径。首个迭代集中于会改变金额和确认结果的环节。[需求差距清单](three-system-functional-gap-review.md) · [三系统首轮交接](three-system-first-round-handoff.md)
 
+<a id="hr-scheme-linked-projects"></a>
+
+## HR-14 从绩效方案核对已关联项目
+
+原图「关联绩效方案 → 选择项目」可选择全员或个人。按 C-26，项目保存备选，计薪须另有个人选择。HR 可在方案库按方案编号回查已关联项目，清单以当前部门和字段读权分页。项目经办人选用其他 HR 方案后，同一项目的备选清单也会显示该方案。
+
+13 项隔离 MySQL 回归覆盖两项目同名分页、当前部门变更、字段隐藏及撤权。3 项 Edge 实操覆盖从 HR 回查同名方案、项目全员名单变更后重新确认、仅改选一名同名员工以及岗位规则。只读账号能查看获准项目，并以项目编号区分编码不可见的记录。
+
+[关联接口用例](../../backend/apps/hr/tests/test_commission_schemes.py) · [HR 端同名方案](../../frontend/tests/scheme-create-link.spec.ts) · [项目端个人改选](../../frontend/tests/scheme-member-review.spec.ts)
+
 <a id="hr-salary-social"></a>
 
 ## HR-17 薪资设置内办理员工社保

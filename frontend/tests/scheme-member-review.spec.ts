@@ -2,7 +2,7 @@
 import { expect, test, type Page } from '@playwright/test'
 
 test('两个入口以方案号和人员编号核对同名方案与同名成员',async({page,browser},info)=>{
-  async function login(tab:Page,who:'hr'|'pm'){
+  async function login(tab:Page,who:'hr'|'pm'|'reader'){
     await tab.goto('/login')
     await tab.getByLabel('登录名',{exact:true}).fill('browser_bind_'+who)
     await tab.getByLabel('密码',{exact:true}).fill(process.env['MBOSS_E2E_BIND_'+who.toUpperCase()+'_PASSWORD']!)
@@ -65,6 +65,8 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     const drawer=tab.locator('.ant-drawer-content:visible')
     await tab.setViewportSize({width:390,height:844})
     const scheme=drawer.getByRole('combobox',{name:'绩效方案',exact:true})
+    await expect(scheme.locator('optgroup[label="本项目已关联"] option')).toContainText([title+' · #'+first])
+    await expect(scheme.locator('optgroup[label="其他可选方案"] option').filter({hasText:title+' · #'+other})).toHaveCount(1)
     await scheme.selectOption({label:title+' · #'+other})
     await expect(drawer.locator('.rule')).toContainText('方案 #'+other+' · GSV · 第 1 名 2.5%')
     await drawer.getByLabel('关联范围').selectOption('PERSON')
@@ -76,6 +78,7 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     await drawer.getByRole('button',{name:'保存关联'}).click()
     await expect(drawer.getByText(names[1],{exact:true}).and(drawer.locator('dt')).locator('+ dd')).toHaveText(title+' · #'+other)
     await expect(drawer.getByText(names[0],{exact:true}).and(drawer.locator('dt')).locator('+ dd')).toHaveText(title+' · #'+first)
+    await expect(scheme.locator('optgroup[label="本项目已关联"] option').filter({hasText:title+' · #'+other})).toHaveCount(1)
     await drawer.getByRole('tab',{name:'项目人员',exact:true}).click()
     for (const [index, id] of [first, other].entries()) {
       const member=drawer.getByRole('listitem').filter({hasText:names[index].split(' · ').slice(1).join(' · ')})
@@ -84,4 +87,18 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     await expect(drawer.getByText('本项目当前个人方案 · '+title+' · #'+first,{exact:true})).toHaveCount(2)
     await expect(drawer.getByText('本项目当前个人方案 · '+title+' · #'+other,{exact:true})).toBeVisible()
   } finally {await pm.close()}
+  const reader=await browser.newPage({baseURL:info.project.use.baseURL})
+  try {
+    await login(reader,'reader')
+    await reader.getByRole('button',{name:'人力资源',exact:true}).click()
+    await reader.getByRole('link',{name:'绩效方案',exact:true}).click()
+    const card=reader.locator('article').filter({hasText:'方案 #'+other+' ·'}).filter({hasText:title})
+    await expect(card.getByRole('button',{name:'关联项目',exact:true})).toHaveCount(0)
+    await card.getByRole('button',{name:'查看已关联项目'}).click()
+    const list=reader.getByRole('dialog',{name:'已关联项目 · '+title}).getByRole('listitem')
+    await expect(list).toHaveCount(1)
+    await expect(list).toContainText(brand)
+    await expect(list).toContainText('项目 #')
+    await expect(list).not.toContainText('EDGE-BIND-7310')
+  } finally {await reader.close()}
 })

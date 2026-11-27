@@ -502,6 +502,7 @@
 #### HR-14 绑定方案至项目成员 · 11 月 21 日基线未见实现
 
 本地按原图提供当前人员名单与个人选择。HR、项目经办可分别在各自系统操作，核对方案和人员编号；全员范围变化时须重新读取。5184 待复验。[双入口验收](stability-and-next-iteration.md#scheme-team-review)
+本地已补上方案库的反向查询和项目选用时的分组；只有读权也能核对获准的关联项目。工资采用另行确认。[方案与项目回查](stability-and-next-iteration.md#hr-scheme-linked-projects)
 
 11 月 26 日本地已可从 HR 创建后直接选项目，或从项目为单人和全员选择已建方案，按 C-26 执行。5184 复验及工资采用仍待办理。[本地验收](stability-and-next-iteration.md#hr-create-scheme-link)
 

@@ -48,4 +48,20 @@ test('HR 保存后直接选择项目，取消关联保留方案，同名方案�
   expect(stored.options.filter((o:{scheme_id:number})=>[first,second].includes(o.scheme_id)).map((o:{scheme_id:number})=>o.scheme_id)).toEqual([second])
   expect(stored.choices).toEqual([])
   expect(await binding.evaluate(el=>el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  await binding.getByRole('button',{name:/Close|关闭/}).click()
+  // 两份同名方案分别回查，以保存回执里的编号定位方案卡片。
+  for(const id of [first,second]) {
+    const card=page.locator('article').filter({hasText:'方案 #'+id+' ·'}).filter({hasText:title})
+    await card.getByRole('button',{name:'查看已关联项目'}).click()
+    const review=page.getByRole('dialog',{name:'已关联项目 · '+title})
+    await expect(review).toContainText('方案 #'+id)
+    if(id===first) await expect(review).toContainText('当前可见范围内没有已关联项目')
+    else {
+      await expect(review.getByRole('listitem')).toHaveCount(1)
+      await expect(review.getByRole('listitem')).toContainText('测试品牌 1')
+      await expect(review).toContainText('可见项目 1 个')
+    }
+    expect(await review.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true)
+    await review.getByRole('button',{name:'关闭',exact:true}).last().click()
+  }
 })

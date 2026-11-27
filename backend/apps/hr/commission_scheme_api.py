@@ -108,6 +108,14 @@ def can_choose_project(policy):
         return False
 
 
+def linked_project_departments(policy):
+    """回查范围取项目名称和关联两端标识的明文部门交集，独立于办理写权。"""
+    policy.require_query_fields(SCHEME, "view", ("id", "plan_name"))
+    names = policy.departments_with_access("pm.project", "view", plain_fields=("name",))
+    links = policy.departments_with_access(BIND, "view", plain_fields=("project_id", "scheme_id"))
+    return names.filter(pk__in=links.values("pk"))
+
+
 def binding_departments(policy, department_ids):
     """项目入口按当前项目的绑定读取和方案识别权限显示。"""
     try:
@@ -146,6 +154,11 @@ class SchemeList(BusinessListView):
         add_position_labels(self.policy, result.data["results"])
         result["Cache-Control"] = "private, no-store"
         result.data["capabilities"]["can_choose_project"] = can_choose_project(self.policy)
+        try:
+            can_review = linked_project_departments(self.policy).exists()
+        except PolicyDenied:
+            can_review = False
+        result.data["capabilities"]["can_view_linked_projects"] = can_review
         return result
 
     def created_headers(self, context, record):
@@ -184,6 +197,31 @@ class SchemeDetail(ResourceAPIView):
         item = scheme_details(self.policy, scheme)
         add_position_labels(self.policy, [item])
         return Response(item, headers={"Cache-Control": "private, no-store"})
+
+
+class SchemeLinkedProjects(ResourceAPIView):
+    """按方案编号回查项目备选关系。个人改选仍保留项目已关联的方案。"""
+    resource_code = SCHEME
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request, pk):
+        pagination = APIPagination()
+        validate_query(request, pagination.allowed_query_params)
+        scheme = related(self.policy, SCHEME, CommissionScheme.objects.all(), pk=pk)
+        departments = linked_project_departments(self.policy)
+        if not departments.exists():
+            raise PolicyDenied("field")
+        links = self.policy.scope(BIND, "view").filter(ProjectSchemeOption.objects.filter(scheme=scheme))
+        projects = self.policy.scope("pm.project", "view").filter(Project.objects.filter(
+            pk__in=links.values("project_id"), department_id__in=departments.values("pk")))
+        page = pagination.paginate_queryset(projects.order_by("name", "pk"), request)
+        items = [self.policy.project("pm.project", "view", project, {
+            "id": project.pk, "name": project.name, "project_code": project.project_code,
+        }) for project in page]
+        response = pagination.get_paginated_response(items)
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class SchemePositionOptions(ResourceAPIView):
@@ -402,5 +440,6 @@ urlpatterns = [
     path("performance-schemes/project-options/", SchemeProjectOptions.as_view()),
     path("performance-schemes/position-options/", SchemePositionOptions.as_view()),
     path("performance-schemes/<int:pk>/", SchemeDetail.as_view()),
+    path("performance-schemes/<int:pk>/linked-projects/", SchemeLinkedProjects.as_view()),
     path("scheme-bindings/<int:pk>/", SchemeBindings.as_view()),
 ]

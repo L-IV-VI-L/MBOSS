@@ -420,6 +420,8 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 
 列表的 `capabilities.can_choose_project` 用于显示继续办理的入口。`GET /api/hr/performance-schemes/project-options/` 提供可读项目名称且可完整写入软关联的项目，先按部门裁剪再分页。项目编码按读取权返回。打开选择器只读取候选，绑定仍通过原接口另行提交。
 
+`capabilities.can_view_linked_projects` 表示可从方案库回查项目。`GET /api/hr/performance-schemes/{id}/linked-projects/` 接受 `page` 和 `page_size`。按保存的方案编号、可读关联及项目部门交集筛选后，按项目名称和编号稳定排序。行含 `id`、`name` 及获准的 `project_code`。范围内没有关联时返回空页，查看无需绑定写权。
+
 `GET /api/hr/performance-schemes/position-options/` 要求可完整创建方案，按页返回可读取名称和启用状态的在用岗位。每项含 id、name，code、department_name 按字段及部门范围提供。创建 POSITION 规则时重新核对岗位。方案列表和详情沿用原 rule 结构，岗位可辨认时另给 position，包括当前可读的名称、编码、部门名称及 is_active。停用岗位可在原方案回读。
 
 `GET/POST /api/hr/performance-schemes/` 使用 hr.commission_scheme。创建需 plan_name、basis、rule、manual_adjustment。basis 为 GSV、NET_SETTLEMENT 或 NET_PROFIT。RANK 使用 rates 百分数文本数组，按同项目主播 GSV 名次从第一名依次录入。EQUAL 使用 rate，POSITION 使用可读有效岗位的 position_id 及 rate。

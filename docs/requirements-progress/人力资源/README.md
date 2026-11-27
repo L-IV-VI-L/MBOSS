@@ -38,7 +38,7 @@
 | HR-11 排名提成 | 不同业绩名次采用不同佣金比例。 | HR 方案可配置各名次的佣金比例，排名范围为同一项目的主播 GSV。HR-23 业绩查询已采用并列跳号（1、1、3）。 | 工资计算遇到并列时采用的佣金和分配规则待确认。[查询口径](../../plans/stability-and-next-iteration.md#hr-project-achievements) |
 | HR-12 佣金平分 | 用约定比例建立佣金池，在参与人员间平分。 | HR 方案可保存平分规则及佣金比例。 | 工资取数、参与人员及尾差分配另行确认。届时验两人平分、期间换人及金额除不尽。 |
 | HR-13 岗位佣金 | 选择岗位，输入自定义佣金比例。 | 本地方案表单可直接选择有权查看的在用岗位，能区分不同部门的同名岗位。保存后可查岗位、比例和获准查看的停用状态。 | 5184 待复验，工资取数及正式计算另行确认。[选择与回读](../../plans/stability-and-next-iteration.md#hr-position-commission) |
-| HR-14 绑定绩效方案 | 项目可软关联，为单人或全体当前成员选择方案。 | HR 可从方案库关联项目。项目经办人可在项目档案按方案编号、计提方式和比例选择，按人员编号区分同名员工。 | 全员保存前核对名单，名单变化须重读；个人改选只影响本人。5184 待发布，工资采用另行确认。[双入口验收](../../plans/stability-and-next-iteration.md#scheme-team-review) · [创建后关联](../../plans/stability-and-next-iteration.md#hr-create-scheme-link) |
+| HR-14 绑定绩效方案 | 项目可软关联，为单人或全体当前成员选择方案。 | 在 HR 方案库按方案回查已关联项目；从项目可在已关联及其他 HR 方案中自由选择。同名方案以编号区分。 | 全员保存前核对名单，个人改选只影响本人。5184 待发布，工资采用另行确认。[关联回查](../../plans/stability-and-next-iteration.md#hr-scheme-linked-projects) · [双入口与人员验收](../../plans/stability-and-next-iteration.md#scheme-team-review) · [创建后关联](../../plans/stability-and-next-iteration.md#hr-create-scheme-link) |
 | HR-15 手工调整绩效 | 已确认绩效可登记增减，含总经理绩效。 | HR 选择原绩效、填有符号金额及原因，由另一名审批人确认。已确认工资的差额保留原归属月并进入下一个未结工资月。 | 验证双人确认、重复提交、跨年补扣及工资原单回查。5184 待发布。[操作和验收](../../plans/stability-and-next-iteration.md#hr-manual-performance) |
 
 ## 工资与社保（6 项）
