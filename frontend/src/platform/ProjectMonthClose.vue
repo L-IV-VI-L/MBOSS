@@ -1,0 +1,129 @@
+<script setup lang="ts">
+/** 经办人按实际费用行核对用途；项目、月份和来源版本从本次核对结果取得。 */
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { message } from 'ant-design-vue'
+import { errorMessage, request } from './api'
+
+const props = defineProps<{version:number; month:string}>()
+const emit = defineEmits<{close:[]; saved:[]}>()
+const uses = {business_expense_ids:'主营成本',management_expense_ids:'管理费用',sales_expense_ids:'销售费用'} as const
+type Use = keyof typeof uses
+type Expense = {id:number; document:string; line:string; revision:number; category:string; assignment:string; amount:string; payment:string; fixed_field?:Use}
+type Review = {project_name?:string; period_month:string; income_basis?:string; labor_basis?:string; source_issue?:string;
+  expense_lines?:Expense[]; monthly_costs?:{base_cost?:string;sales_expense?:string};
+  source_digest?:string; base_result_id?:number|null; actions:string[]; action_fields?:{close_month?:string[]}}
+const review = ref<Review>(), selected = ref<Record<number,Use>>({})
+const treatment = ref(''), checked = ref(false), reason = ref('')
+const error = ref(''), busy = ref(false), saving = ref(false)
+const writable = computed(()=>review.value?.action_fields?.close_month ?? [])
+const choices = computed(()=>(Object.keys(uses) as Use[]).filter(field=>writable.value.includes(field)))
+const correction = computed(()=>Number.isSafeInteger(review.value?.base_result_id))
+const canCorrect = computed(()=>writable.value.includes('base_result_id') && writable.value.includes('change_reason'))
+const ready = computed(()=>!!review.value?.actions.includes('close_month') && !!review.value.source_digest &&
+  !!review.value.expense_lines?.every(row=>choices.value.includes(selected.value[row.id])) && !!treatment.value &&
+  (!correction.value || (canCorrect.value && !!reason.value.trim())))
+// 分类或销售费用处理变更后，经办人须重新确认这份清单。
+watch([selected,treatment,reason],()=>{checked.value=false},{deep:true,flush:'sync'})
+const complete = computed(()=>ready.value && checked.value)
+const endpoint = computed(()=>'/api/pm/close-reviews/'+props.version+'/')
+let generation=0
+
+async function read() {
+  const token=++generation
+  busy.value=true
+  review.value=undefined
+  selected.value={}
+  checked.value=false
+  treatment.value=''
+  reason.value=''
+  error.value=''
+  try {
+    const result=await request<Review>(endpoint.value+'?'+new URLSearchParams({period_month:props.month}))
+    if(token!==generation) return
+    review.value=result
+    for(const row of result.expense_lines ?? []) if(row.fixed_field) selected.value[row.id]=row.fixed_field
+  } catch(err) { if(token===generation) error.value=errorMessage(err) }
+  finally { if(token===generation) busy.value=false }
+}
+
+async function confirm() {
+  const data=review.value, token=generation
+  if(!data || !complete.value || saving.value) return
+  saving.value=true
+  const body:Record<string,unknown>={period_month:data.period_month,source_digest:data.source_digest,
+    cost_scope:'CHECKED',sales_treatment:treatment.value}
+  for(const field of choices.value) {
+    const ids=data.expense_lines!.filter(row=>selected.value[row.id]===field).map(row=>row.id)
+    if(ids.length) body[field]=ids
+  }
+  if(correction.value) Object.assign(body,{base_result_id:data.base_result_id,change_reason:reason.value.trim()})
+  try {
+    await request(endpoint.value+'close_month/','POST',body)
+    if(token!==generation) return
+    message.success('项目月结已确认')
+    emit('saved')
+  } catch(err) {
+    if(token===generation) {
+      error.value=errorMessage(err)
+      review.value=undefined
+    }
+  } finally { if(token===generation) saving.value=false }
+}
+watch(()=>[props.version,props.month],read,{immediate:true})
+onUnmounted(()=>{++generation})
+</script>
+
+<template>
+  <a-modal open title="确认项目月结" :width="680" ok-text="确认月结" cancel-text="取消"
+    :ok-button-props="{disabled:!complete || busy}" :cancel-button-props="{disabled:saving}" :confirm-loading="saving"
+    :mask-closable="false" :closable="!saving" :keyboard="!saving" @ok="confirm" @cancel="emit('close')">
+    <p v-if="busy" role="status">正在读取项目当月来源…</p>
+    <a-alert v-if="error" type="error" :message="error" show-icon role="alert">
+      <template #action><a-button size="small" @click="read">重新核对来源</a-button></template>
+    </a-alert>
+    <div v-if="review" class="close-form">
+      <h3>{{review.project_name}} · {{month}}</h3>
+      <dl class="sources">
+        <template v-if="review.income_basis"><dt>确认结算</dt><dd>{{review.income_basis}}</dd></template>
+        <template v-if="review.labor_basis"><dt>人工分摊批次</dt><dd>{{review.labor_basis}}</dd></template>
+        <template v-if="review.monthly_costs?.base_cost != null"><dt>月度基础成本</dt><dd>{{review.monthly_costs.base_cost}} 元</dd></template>
+        <template v-if="review.monthly_costs?.sales_expense != null"><dt>月度销售费用</dt><dd>{{review.monthly_costs.sales_expense}} 元</dd></template>
+      </dl>
+      <template v-if="review.actions.includes('close_month')">
+        <h4>费用用途</h4>
+        <p v-if="!review.expense_lines?.length">当月没有需要逐行分类的费用。</p>
+        <div v-for="row in review.expense_lines" :key="row.id" class="expense">
+          <div class="source"><strong>{{row.category}} · {{row.amount}} 元</strong><span>{{row.assignment}} · {{row.document}} · 行 {{row.line}} · V{{row.revision}}</span>
+            <span v-if="row.payment">{{row.payment}}</span></div>
+          <div v-if="row.fixed_field" class="fixed">{{uses[row.fixed_field]}}<small>财务已定用途</small>
+            <small v-if="!choices.includes(row.fixed_field)" role="status">当前账号缺少该用途写权</small></div>
+          <label v-else>月结用途
+            <select v-model="selected[row.id]" :aria-label="row.document+' 行 '+row.line+' 月结用途'" :disabled="saving">
+              <option disabled :value="undefined">选择用途</option>
+              <option v-for="field in choices" :key="field" :value="field">{{uses[field]}}</option>
+            </select>
+          </label>
+        </div>
+        <label>销售费用处理
+          <select v-model="treatment" :disabled="saving">
+            <option value="" disabled>请选择</option><option value="INCLUDE">计入总成本</option><option value="EXCLUDE">单列销售费用</option>
+          </select>
+        </label>
+        <p v-if="correction && !canCorrect" role="status">当前账号缺少更正本版月结所需的权限。</p>
+        <label v-if="correction && canCorrect">更正说明
+          <a-textarea v-model:value="reason" :disabled="saving" :maxlength="255" />
+        </label>
+        <a-checkbox v-model:checked="checked" :disabled="saving || !ready">已逐项核对本月主营、管理及销售费用</a-checkbox>
+      </template>
+      <p v-else role="status">当前无法确认月结。{{review.source_issue}}</p>
+    </div>
+  </a-modal>
+</template>
+<style scoped>
+.close-form{display:grid;gap:12px}.close-form h3,.close-form h4,.close-form p,.sources{margin:0}
+.sources{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}.sources dd{margin:0;overflow-wrap:anywhere}
+.sources dt,.source span,.fixed small{color:var(--muted)}.expense{border-bottom:1px solid var(--line);padding:4px 0 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,auto);gap:8px}
+.source,.fixed,.close-form label:not(.ant-checkbox-wrapper){display:grid;gap:4px}.source{overflow-wrap:anywhere}.source strong{font-variant-numeric:tabular-nums}
+.close-form select{width:100%;min-height:36px;background:var(--surface);border:1px solid #a6b2c3;border-radius:6px;padding:4px 8px;color:inherit}
+@media(max-width:560px){.expense{grid-template-columns:minmax(0,1fr)}.close-form select{min-height:40px}}
+</style>

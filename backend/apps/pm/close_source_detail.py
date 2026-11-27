@@ -1,5 +1,8 @@
 """月结逐行证据。项目汇总、财务原件、个人分摊明细分别执行对象与字段授权。"""
+from decimal import Decimal
+
 from django.urls import path
+from kit.money import add
 from rest_framework.response import Response
 from apps.finance.income_workbench import IncomeLedger
 from apps.finance.models import ReimbursementPaymentLine
@@ -9,7 +12,7 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
 from apps.rbac.services.policy import PolicyDenied
 from .labor_api import LaborShares
-from .models import ConfirmationStatus, MonthResult, MonthResultSource
+from .models import ConfirmationStatus, ExpenseInput, MonthResult, MonthResultSource
 from .services.allocations import labor_cost_needs_review
 
 
@@ -60,15 +63,41 @@ def reference(line):
     return text
 
 
-def adopted_project_sources(context, result):
+EXPENSE_LABELS = dict(ExpenseInput.Category.choices)
+
+
+def expense_category(line):
+    """沿用确认时记录的科目；旧月结缺少科目时保留该行金额。"""
+    return EXPENSE_LABELS.get(line.basis_snapshot.get("expense_category_code"), "历史未标科目")
+
+
+def management_summary(lines):
+    """每个项目月结版本分别汇总直接费用和当时采用的共享份额。"""
+    groups = {}
+    for line in lines:
+        if line.component_code != MonthResultSource.Component.MANAGEMENT_COST:
+            continue
+        if line.used_amount is None or line.source_kind_code not in (KIND.EXPENSE, KIND.SHARED_EXPENSE):
+            return []
+        category = expense_category(line)
+        amounts = groups.setdefault(category, {"direct_amount": Decimal("0.00"), "shared_amount": Decimal("0.00")})
+        key = "shared_amount" if line.source_kind_code == KIND.SHARED_EXPENSE else "direct_amount"
+        amounts[key] = add(amounts[key], line.used_amount)
+    return [{"cost_category": category, **{key: format(value,".2f") for key,value in amounts.items()},
+             "category_total": format(add(*amounts.values()), ".2f")} for category, amounts in sorted(groups.items())]
+
+
+def adopted_project_sources(context, result, lines):
     states = context.read_fields(RESULT, "view", result)
     rows = []
-    for line in evidence_lines(result):
+    for line in lines:
         labor = line.source_kind_code == KIND.LABOR
         identifier = line.labor_allocation.source.batch_id if labor else getattr(line,LINKS[line.source_kind_code])
         label = "人工分摊批次" if labor else line.get_source_kind_code_display()
         values = {"source_summary":f"{label} · {line.get_component_code_display()}", "source_version":identifier,
                   "source_document":reference(line)}
+        if line.component_code == MonthResultSource.Component.MANAGEMENT_COST:
+            values["source_summary"] += " · " + expense_category(line)
         component = COMPONENTS.get(line.component_code)
         if component == "selected_income_amount" and result.income_basis_code != MonthResult.IncomeBasis.RECOGNIZED:
             component = None

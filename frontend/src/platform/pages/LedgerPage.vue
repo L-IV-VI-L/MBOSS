@@ -35,6 +35,7 @@ import ProjectTeam from '../ProjectTeam.vue'
 import HealthLight from '../HealthLight.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
 import AllocationPreview from '../AllocationPreview.vue'
+import ProjectMonthClose from '../ProjectMonthClose.vue'
 import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import PositionGroups from './PositionGroups.vue'
@@ -366,6 +367,10 @@ function bindingSaved() {
   refreshList()
 }
 async function selectAction(cmd:string,row:Row) {
+  if (props.resource.menu==='pm.close_review.menu.manage' && cmd==='close_month') {
+    closingProject.value = {version:row.id, month:String(row.period_month).slice(0,7)}
+    return
+  }
   if (cmd==='funnel') { funnelSession.value=row.id; return }
   if (cmd==='operating_day') { operatingShift.value=row.id; return }
   if (isEmployee && cmd==='withdraw_hire') {
@@ -778,6 +783,7 @@ async function submit() {
     if (allocationPreview.value && reason instanceof ApiError && [400,403,409].includes(reason.status)) allocationPreview.value.refresh()
   } finally { saving.value=false }
 }
+const closingProject = ref<{version:number; month:string}>()
 const sourceParent = ref<number>()
 // 正式原单只认工作台内的三种只读资源和正整数主键；应收保持报表的截止日。
 const financeOriginals = new Map(businessResources.filter(r=>[
@@ -1006,6 +1012,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
   </section>
+  <ProjectMonthClose v-if="closingProject" v-bind="closingProject" @close="closingProject=undefined"
+    @saved="closingProject=undefined; refreshList()" />
   <RosterAccountBinding v-if="isEmployee && accountBinding" v-bind="accountBinding" @close="accountBinding=undefined" @saved="bindingSaved" />
   <RosterWithdrawHire v-if="isEmployee && withdrawal" v-bind="withdrawal" @close="withdrawal=undefined" @saved="withdrawalSaved" />
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"

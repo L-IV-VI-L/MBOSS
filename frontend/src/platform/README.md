@@ -2,6 +2,8 @@
 
 [主播数据查询](pages/HostReport.vue) 在经营数据与业绩分组，按本次报告及历史人事资料的授权展示筛选条件。
 
+[ProjectMonthClose.vue](ProjectMonthClose.vue) 在所选项目月份逐行核对实际费用与共享份额，提交经办人核准的用途及来源版本。
+
 [ProjectIncomePlan.vue](ProjectIncomePlan.vue) 支持按业务日期登记结款率和基础服务费，核对上月确认 GSV 和业务月预估。
 
 [ProjectPenalties.vue](ProjectPenalties.vue) 在收入约定内按月显示结款预估、扣罚与扣罚后预估，支持经理登记与更正。

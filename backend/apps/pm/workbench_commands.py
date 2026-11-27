@@ -17,7 +17,7 @@ from .services.project_lifecycle import _active, end_project, replace_project_ro
 from .services.scheduling import review_shift_change, revise_shift
 from .shift_candidates import PERSON_FIELDS, shift_crew_detail
 from .services.workbench_changes import catalog_change, member_change, room_change
-from .close_source_detail import adopted_project_sources
+from .close_source_detail import adopted_project_sources, evidence_lines, management_summary
 from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources
 from .income_plan_api import PLAN_FIELDS, readable_command
 from .services.income_plan import set_collection_day, set_invoice_rate, set_settlement_terms
@@ -270,7 +270,12 @@ class PMDetail(ResourceAPIView):
                 sections.append({"title":"本版确认时的项目金额（元）", "rows":[frozen]})
             if ("source_summary" in result or "source_version" in result or states.get("source_document") == GrantField.ReadState.PLAIN):
                 if isinstance(row, MonthResult):
-                    evidence = adopted_project_sources(self.policy,row)
+                    lines = list(evidence_lines(row))
+                    if states["management_cost"] == "PLAIN" and states["source_summary"] == "PLAIN":
+                        totals = management_summary(lines)
+                        if totals:
+                            sections.append({"title": "本版管理费用按科目汇总（元）", "rows": totals})
+                    evidence = adopted_project_sources(self.policy, row, lines)
                 else:
                     evidence = [self.policy.project(self.resource_code,"view",row,values) for values in adopted_operating_days(row)]
                 if evidence:

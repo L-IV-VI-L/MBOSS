@@ -85,6 +85,44 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertEqual(MonthResult.objects.get(supersedes=original).profit_amount,Decimal("540"))
         self.assertEqual(MonthResult.objects.filter(period_month=date(2026,12,1)).count(),0)
 
+    def test_expense_classification_rechecks_current_shares_and_preserves_old_breakdown(self):
+        from apps.pm.services.expense_allocation import confirm_expense_allocation, record_expense_allocation
+        self.labor("RENT-CLOSE", "360")
+        self._settlement(recognized_income_amount="1000")
+        direct = self._expense(amount="50")
+        shared = self._expense(expense_key="rent-shared", project_id=None, assignment_code="SHARED", amount="100",
+            source_record_key="RENT-SHARED",allocation_basis="两项目使用面积",allocation_rule_version="1")
+        url = f"{self.url}{self.version.pk}/"
+        month = {"period_month":"2026-11"}
+        self.assertEqual(self.client.get(url).status_code,400)
+        self.assertEqual(self.client.get(url, {**month,"extra":"x"}).status_code,400)
+        def allocate(amount, key, **kwargs):
+            return confirm_expense_allocation(record_expense_allocation(expense_input_id=shared.pk,
+                shares=[{"project_id":self.project.pk,"amount":amount},{"project_id":self.other.pk,"amount":"50"}],
+                basis="财务核定本次份额", request_key=key, **kwargs).pk)
+        first = allocate("30","split-r1")
+        before = self.client.get(url,month).json()
+        self.assertNotIn("expense_lines",self.preview())
+        lines = before["expense_lines"]
+        self.assertEqual([(r["id"],r["assignment"],r["category"],r["amount"]) for r in lines],
+                         [(direct.pk,"直接项目","租金","50.00"),(shared.pk,"共享分摊","租金","30.00")])
+        data = {"period_month":self.month.isoformat(),"source_digest":before["source_digest"],"cost_scope":"CHECKED",
+                "sales_treatment":"INCLUDE","management_expense_ids":[direct.pk,shared.pk]}
+        self.post(data,204)
+        original = MonthResult.objects.get()
+        def totals(result):
+            detail = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
+            return next(section["rows"] for section in detail["sections"] if section["title"]=="本版管理费用按科目汇总（元）")
+        self.assertEqual(totals(original),[{"cost_category":"租金","direct_amount":"50.00",
+                                             "shared_amount":"30.00","category_total":"80.00"}])
+        allocate("40","split-r2",supersedes_id=first.pk,correction_reason="补核面积")
+        self.post({**data,"base_result_id":original.pk,"change_reason":"按新版份额"},400)
+        updated = self.client.get(url,month).json()
+        self.assertEqual(updated["expense_lines"][1]["amount"],"40.00")
+        self.post({**data,"base_result_id":original.pk,"change_reason":"按新版份额","source_digest":updated["source_digest"]},204)
+        self.assertEqual(totals(MonthResult.objects.get(supersedes=original))[0]["category_total"],"90.00")
+        self.assertEqual(totals(original)[0]["category_total"],"80.00")
+
     def test_reimbursement_enters_only_actual_payment_month_and_fixed_category(self):
         from apps.finance.models import Reimbursement, ReimbursementPaymentLine
         from apps.finance.tests.test_workbench_actions import FinancialActionTests
@@ -118,6 +156,9 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertNotIn("CLOSE-BANK-DEC",preview["expense_basis"])
         self.assertIn("终审第 1 轮",preview["expense_basis"])
         self.assertEqual(preview["management_expense_ids"],str(nov.expense_input_id))
+        choices = self.client.get(f"{self.url}{self.version.pk}/",{"period_month":"2026-11"}).json()["expense_lines"]
+        self.assertEqual([(r["id"],r["fixed_field"]) for r in choices],[(nov.expense_input_id,"management_expense_ids")])
+        self.assertIn("终审第 1 轮第 1 行",choices[0]["payment"])
         base = dict(period_month="2026-11-01",source_digest=preview["source_digest"],cost_scope="CHECKED",sales_treatment="INCLUDE")
         self.post({**base,"business_expense_ids":[nov.expense_input_id]},400)
         self.post({**base,"management_expense_ids":[nov.expense_input_id]},204)
@@ -160,6 +201,7 @@ class CloseReviewWorkbenchTests(TestCase):
         limited_detail = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
         adopted = next(s["rows"] for s in limited_detail["sections"] if s["title"] == "本版采用的来源记录")
         self.assertFalse(any("open_source" in r for r in adopted))
+        self.assertEqual(self.client.get(f"{self.url}{self.version.pk}/",{"period_month":"2026-11"}).status_code,403)
         self.assertNotIn("used_amount", next(r for r in adopted if "人工分摊" in r["source_summary"]))
         for r in evidence:
             if "open_source" in r:
@@ -181,6 +223,13 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertEqual(income_detail["settlement_no"],"settlement-A")
         self.assertNotIn("recognized_income_amount",income_detail)
         self.assertNotIn("open_source",next(r for r in adopted if "项目费用" in r["source_summary"]))
+        for state in ("MASKED","HIDDEN"):
+            protected = (FieldRule("pm.month_result.field.source_summary","PLAIN"),
+                         FieldRule("pm.month_result.field.management_cost",state))
+            replace_authorizations(actor=self.user,catalog=get_catalog(),role_id=role.pk,
+                grants=(GrantRule("pm.month_result.action.view","DEPT",fields=protected),))
+            clipped = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
+            self.assertNotIn("本版管理费用按科目汇总（元）", [section["title"] for section in clipped["sections"]])
 
     def test_close_permission_enforces_department_and_evidence_fields(self):
         from apps.org.models import Department
@@ -207,6 +256,11 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertEqual(rows[0]["income_basis"],"***")
         self.assertNotIn("source_digest",rows[0])
         self.assertFalse(rows[0]["actions"])
+        for pk, expected in ((self.version.pk,200),(self.other_version.pk,403)):
+            response = self.client.get(f"{self.url}{pk}/",{"period_month":"2026-11"})
+            self.assertEqual(response.status_code,expected)
+            self.assertNotIn("expense_lines",response.json())
+            self.assertNotIn("monthly_costs",response.json())
         args = dict(period_month="2026-11-01",source_digest=verified["source_digest"],cost_scope="CHECKED",sales_treatment="EXCLUDE")
         self.post(args,403)
         response = submit(self.client,f"{self.url}{self.other_version.pk}/close_month/",args)
@@ -225,6 +279,23 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertIn("尚缺有效人工分摊",row["source_issue"])
         self.assertFalse(row["actions"])
         self.post(dict(period_month="2026-11-01",source_digest=row["source_digest"],cost_scope="CHECKED",sales_treatment="EXCLUDE"),400)
+
+    def test_management_categories_use_frozen_values_for_all_map_categories_and_legacy_rows(self):
+        from apps.pm.close_source_detail import management_summary
+        from apps.pm.models import ExpenseInput, MonthResultSource
+        lines = [MonthResultSource(component_code="MANAGEMENT_COST",source_kind_code="EXPENSE",used_amount=Decimal("10.00"),
+                      basis_snapshot={"expense_category_code": category.value}) for category in ExpenseInput.Category]
+        lines += [MonthResultSource(component_code="MANAGEMENT_COST",source_kind_code="SHARED_EXPENSE",
+                      used_amount=Decimal("-1.25"),basis_snapshot={"expense_category_code":"RENT"}),
+                  MonthResultSource(component_code="MANAGEMENT_COST",source_kind_code="EXPENSE",
+                      used_amount=Decimal("0.01"),basis_snapshot={})]
+        rows = {r["cost_category"]:r for r in management_summary(lines)}
+        self.assertEqual(set(rows), {c.label for c in ExpenseInput.Category} | {"历史未标科目"})
+        self.assertEqual(rows["租金"], {"cost_category":"租金","direct_amount":"10.00",
+                                       "shared_amount":"-1.25","category_total":"8.75"})
+        self.assertEqual(rows["历史未标科目"]["direct_amount"], "0.01")
+        lines[0].used_amount = None
+        self.assertEqual(management_summary(lines), [])
 
     def test_missing_facts_explain_block_and_declared_view_scope(self):
         preview = self.preview()

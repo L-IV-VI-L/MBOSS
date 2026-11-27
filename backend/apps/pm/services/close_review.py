@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from hashlib import sha256
 import json
+from kit.money import fmt
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
 from django.utils import timezone
@@ -89,16 +90,32 @@ class ClosingSources:
         payments = {p.expense_input_id:p for p in ReimbursementPaymentLine.objects.filter(expense_input_id__in=payment_ids)
                     .select_related("approval")}
         for fact in self.expenses:
-            if fact.row.pk not in payment_ids:
+            if fact.row.source_system_code != "MBOSS_REIMBURSEMENT":
                 continue
             payment = payments.get(fact.row.pk)
             if payment is None or payment.paid_on.replace(day=1) != self.month:
                 self.issues.append(f"费用 #{fact.row.pk} 未对上付款月份和来源")
                 continue
             fact.component = PAYMENT_COMPONENTS.get(payment.category_code)
-            fact.reference = f"付款 {payment.payment_reference}（{payment.paid_on}），终审第 {payment.approval.round_no} 轮"
+            fact.reference = f"付款 {payment.payment_reference}（{payment.paid_on}），终审第 {payment.approval.round_no} 轮第 {payment.line_no} 行"
             if fact.component is None:
                 self.issues.append(f"费用 #{fact.row.pk} 的一级科目待财务确认月结分类")
+
+    def expense_lines(self, readable):
+        """提供同一来源清单的逐行视图，共享费用只取本项目份额。"""
+        fields = {value: key for key, value in COMPONENTS.items()}
+        rows = []
+        for fact in self.expenses:
+            row = {"id": fact.row.pk, "document": fact.row.source_record_key, "line": fact.row.source_line_key,
+                   "revision": fact.row.revision_no,
+                   "category": fact.row.get_expense_category_code_display(),
+                   "assignment": "共享分摊" if fact.share_id else "直接项目", "amount": fmt(fact.amount),
+                   "payment": fact.reference}
+            field = fields.get(fact.component)
+            if field and readable.get(field) == "PLAIN":
+                row["fixed_field"] = field
+            rows.append(row)
+        return rows
 
     def summary(self):
         income = [f"#{r.pk} v{r.revision_no} {r.financial_record_key} {r.recognized_income_amount}" for r in self.income]

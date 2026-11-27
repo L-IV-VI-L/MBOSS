@@ -82,6 +82,13 @@
 
 `POST /api/pm/projects/{id}/sales-expenses/register/` 接受业务月、非负元金额 `sales_expense`、登记依据 `sales_reference` 和手工填报版本 `expense_version`。提交需要幂等键，成功返回 204。当前项目与填报原部门的权限、项目当前部门经理身份在锁内复核。首次填报建第 1 版，每次更正增加一版。
 
+## 项目月结费用核对
+
+`GET /api/pm/close-reviews/{项目版本编号}/?period_month=YYYY-MM` 返回业务月内该项目适用版本的核对单。收入、人工、费用、可办动作和写字段按当前权限返回。费用依据明文时，`expense_lines` 逐行提供来源编号、单号、行号、费用科目、直接或共享归属、本项目金额及付款依据。可读的财务固定用途以 `fixed_field` 返回。
+
+`POST /api/pm/close-reviews/{项目版本编号}/close_month/` 沿用原字段。各费用编号在主营、管理、销售三个列表中合计只能出现一次，所有当月费用都须有用途。来源版本变化、财务已定类的付款被改作其他用途或缺行时返回 400。确认后从项目月结版本详情的 `sections` 核对按科目汇总的直接、共享及合计金额。
+
+
 ## 项目收入约定
 
 `GET /api/pm/projects/{id}/income-plan/` 可选 `effective_on=YYYY-MM-DD`。返回所选日适用的合同开票税率字符串、该业务月的预计回款日期及可办动作。已授权但未登记的值为 `null`。编辑者随相应动作收到 `terms_version` 或 `month_version`，首次无记录为 0。

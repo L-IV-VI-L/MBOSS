@@ -3,8 +3,10 @@ from datetime import date
 from django.core.exceptions import ValidationError
 from django.urls import path
 from django.utils import timezone
-from apps.infra.api.pagination import APIPagination
-from apps.rbac.api.business import BusinessListView
+from rest_framework.response import Response
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.services.authorization_audit import record_read
+from apps.rbac.api.business import BusinessListView, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from .close_declaration import CLOSE_OPTIONAL, CLOSE_REQUIRED
@@ -45,13 +47,34 @@ class CloseReviews(BusinessListView):
         self.month = period(value) if value is not None else timezone.localdate().replace(day=1)
         return month_versions(self.month)
 
-    def present(self, row):
+    def present(self, row, *, detail=False):
         sources = ClosingSources(row, self.month)
         result = self.policy.project(self.resource_code, "view", row, sources.summary())
         states = self.policy.read_fields(self.resource_code, "view", row)
         commands = command_projection(self.policy, self.resource_code, row, SPECS,
             available=lambda _: not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
-        return {**result,**commands}
+        if detail and states.get("expense_basis") == "PLAIN":
+            result["expense_lines"] = sources.expense_lines(states)
+            if sources.finance:
+                result["monthly_costs"] = {key: format(value, ".2f") for key, value in (
+                    ("base_cost", sources.finance.base_cost), ("sales_expense", sources.finance.sales_expense))
+                    if value is not None}
+        return {**result, **commands}
+
+
+class CloseReviewDetail(CloseReviews):
+    """表单只读取指定业务月有效且可见的项目版本，同时返回当前可用动作。"""
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request, pk):
+        validate_query(request, ("period_month",))
+        if "period_month" not in request.query_params:
+            raise ValidationError("请指定核对月份。")
+        version = related(self.policy, self.resource_code, self.queryset(), pk=pk)
+        result = self.present(version, detail=True)
+        record_read(actor=request.user, resource=self.resource_code, action="view", target=pk)
+        return Response(result, headers={"Cache-Control": "private, no-store"})
 
 
 class CloseCommand(RowCommand):
@@ -73,4 +96,5 @@ class CloseCommand(RowCommand):
 
 
 urlpatterns = [path("close-reviews/", CloseReviews.as_view()),
+               path("close-reviews/<int:pk>/", CloseReviewDetail.as_view()),
                path("close-reviews/<int:pk>/close_month/", CloseCommand.as_view(action_map={"post":"close_month"}))] + source_detail_urls

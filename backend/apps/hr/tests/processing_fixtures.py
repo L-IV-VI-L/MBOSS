@@ -85,11 +85,19 @@ def seed_processing_browser():
     job, _, social = create_employee("WEBPAY", department, with_attendance=False, wage_items=wage_items, social_details={
         "source_reference": "WEBPAY-社保原账单", "contribution_base": "5000", "detail_level_code": "ITEMIZED",
         "items": source_items})
-    first, _ = create_projects(job, department, other)
+    first, second = create_projects(job, department, other)
     from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
     confirm_expense_input(record_expense_input(
         project_id=first.pk, expense_key="WEBPAY-EXP", period_month=MONTH, expense_category_code="RENT",
-        assignment_code="DIRECT", amount="80", source_record_key="WEBPAY-EXP",
+        assignment_code="DIRECT", amount="50", source_record_key="WEBPAY-EXP",
         source_system_code="FINANCE", source_version_key="1",
     ).pk)
+    # 同月另一笔租金财务已在两个项目间分配；月结只采用本项目 30 元。
+    from apps.pm.services.expense_allocation import confirm_expense_allocation, record_expense_allocation
+    shared = confirm_expense_input(record_expense_input(expense_key="WEBPAY-SHARED", period_month=MONTH,
+        expense_category_code="RENT", assignment_code="SHARED", amount="100", allocation_basis="合成租赁明细",
+        allocation_rule_version="1", source_record_key="WEBPAY-SHARED", source_system_code="FINANCE",
+        source_version_key="1").pk)
+    confirm_expense_allocation(record_expense_allocation(expense_input_id=shared.pk,request_key="WEBPAY-RENT",
+        basis="已核对各项目份额", shares=[{"project_id":first.pk,"amount":"30"},{"project_id":second.pk,"amount":"70"}]).pk)
     return social.pk
