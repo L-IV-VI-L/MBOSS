@@ -12,7 +12,7 @@ from apps.pm.services.finance_inputs import (
     record_settlement_feedback,
 )
 from apps.pm.services.operations import confirm_monthly_metric, record_monthly_metric
-from apps.pm.services.project_lifecycle import confirm_monthly_target, record_monthly_target
+from apps.pm.services.project_lifecycle import confirm_monthly_target, record_monthly_target, revise_project_terms
 
 
 def seed_income_project(admin, catalog):
@@ -31,6 +31,10 @@ def seed_income_project(admin, catalog):
         effective_from_at=starts, recorded_at=starts)
     confirm_monthly_target(record_monthly_target(project_id=project.pk, period_month=month,
         request_key="FIN02-TARGET", target_gsv="10000", target_settlement="8000").pk)
+    for day, fee, rate in ((1,"1000.00","0.05"), (16,"1200.00","0.0625")):
+        revise_project_terms(project_id=project.pk, effective_on=month.replace(day=day),
+            terms_reference=f"合成收费约定九月{day}日起", base_service_fee=fee, commission_kind_code="RATE",
+            commission_rate=rate)
     confirm_monthly_metric(record_monthly_metric(project_id=project.pk, project_version_id=version.pk,
         period_month=month, source_system_code="MANUAL", source_record_key="FIN02-GSV", source_version_key="1",
         source_line_key="ROOT", live_duration_seconds=3600, total_gmv="100000", final_gsv="80000",

@@ -1,5 +1,7 @@
 """项目月收入只读台账。先限定当月项目，再按各来源的实际归属和字段投影。"""
 from functools import lru_cache
+from datetime import date, timedelta
+from decimal import Decimal
 from itertools import groupby
 import re
 from django.core.exceptions import ValidationError
@@ -7,9 +9,11 @@ from django.db.models import F, Value, Window
 from django.db.models.functions import RowNumber
 from django.utils.timezone import localdate
 from rest_framework.response import Response
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.services.authorization_audit import record_read
 from apps.pm.models import Project, ProjectVersion
 from apps.pm.services.close_review import month_versions
+from apps.pm.services.revenue_estimates import contract_month_layout
 from apps.pm.workbench_params import MAX_RANGE_MONTHS, report_months
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.declarations import Ownership
@@ -274,6 +278,7 @@ class IncomeRow:
 class ProjectIncomeLedger(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
+    include_receipt_movements = True
 
     def get(self, request, pk=None):
         detail = pk is not None
@@ -328,17 +333,76 @@ class ProjectIncomeLedger(ResourceAPIView):
     def month_rows(self, versions, month, as_of, source_states, *, detail):
         """为一页中的一个业务月读取金额、来源及回款入口。"""
         projects = get_project_sources(versions, month, detail=detail)
-        settlements, debts, movements = finance_sources(list(projects), month, as_of, detail=detail)
+        settlements, debts, movements = finance_sources(list(projects), month, as_of,
+                                                        detail=detail and self.include_receipt_movements)
         reports = []
-        candidates = []
         for version in versions:
             key = version.project_id
             row = IncomeRow(self.policy, source_states, version, month, as_of, projects[key],
                             settlements[key], debts[key], movements)
             row.prepare()
             reports.append(row)
-            if row.can_confirm_payment():
-                candidates.extend(debt for debt in row.debts if money.d(receivable_payload(debt, as_of)["balance"]) > money.ZERO)
+        return self.present_rows(reports, detail, source_states)
+
+    def present_rows(self, reports, detail, source_states):
+        candidates = [debt for row in reports if row.can_confirm_payment() for debt in row.debts
+                      if money.d(receivable_payload(debt, row.as_of)["balance"]) > money.ZERO]
         # 历史金额维持所选截至日。入口同时要求单据在该日未清、今天仍有额度且经办人有核销授权。
         eligible_ids = currently_allocatable(candidates, localdate())
         return [row.present(detail, eligible_ids) for row in reports]
+
+
+class InvoiceProjectBasis(ProjectIncomeLedger):
+    """开票时读取当月最新确认依据，复用收入台账的月份、部门和原单权限。"""
+    # 发票表单采用月末汇总，不加载每笔收付款和冲回流水。
+    include_receipt_movements = False
+
+    @report_snapshot()
+    def get(self, request, pk):
+        validate_query(request, ("period_month",))
+        if "period_month" not in request.query_params:
+            raise ValidationError("请指定开票业务月。")
+        response = super().get(request, pk)
+        record_read(actor=request.user, resource=RESOURCE, action="invoice_basis", target=pk)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    def present_rows(self, reports, detail, source_states):
+        row, = reports
+        fields = ("project_code", "actual_gsv", "penalty_amount", "recognized_income", "income_status",
+                  "received_amount", "remaining_amount", "payment_status")
+        values = {key: row.values[key] for key in fields if key in row.values}
+        result = {"amounts_and_status": self.policy.project(RESOURCE, "view", row.version, values),
+                  "period_month": row.month, "payment_as_of": row.as_of}
+        if plain(row.output, "evidence"):
+            sources = [source for source in row.project_evidence() if "actual_gsv" in source or "penalty_amount" in source]
+            result["sources"] = sources
+            # 起止日影响合同分段。月末归属、项目当前归属均有明文权后才显示相应字段。
+            historic = source_states("pm.project", row.version.department_id)
+            def readable(*keys):
+                return plain(historic, *keys) and plain(row.pm, *keys)
+            show_fee, show_rate = readable("base_service_fee"), readable("commission_rate")
+            if readable("starts_on", "ends_on", "effective_on") and (show_fee or show_rate):
+                result["contract_segments"] = self.contracts(row, show_fee, show_rate, readable("plan_version"))
+        return [result]
+
+    @staticmethod
+    def contracts(row, show_fee, show_rate, show_version):
+        """合同中途换版分别展示，缺失或重叠的期间留给经办人核对。"""
+        result = []
+        for part in contract_month_layout(row.version.project, row.month)["segments"]:
+            segment = {"starts_on": part["starts_on"],
+                       "ends_on": date.fromisoformat(part["ends_before"]) - timedelta(days=1),
+                       "coverage_issue": part["coverage_issue"]}
+            if not part["coverage_issue"]:
+                terms, = part["terms"]
+                if show_version:
+                    segment["revision_no"] = terms["revision_no"]
+                if show_fee:
+                    fee = terms["base_service_fee"]
+                    segment["base_service_fee"] = format(Decimal(fee), ".2f") if fee is not None else None
+                if show_rate:
+                    rate = terms["commission_rate"] if terms["commission_kind"] == "RATE" else None
+                    segment["commission_percent"] = format((Decimal(rate) * 100).normalize(), "f") if rate is not None else None
+            result.append(segment)
+        return result

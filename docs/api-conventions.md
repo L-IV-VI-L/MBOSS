@@ -103,6 +103,8 @@
 
 `GET /api/pm/projects/{id}/income-plan/` 可选 `effective_on=YYYY-MM-DD`。返回所选日适用的合同开票税率字符串、该业务月的预计回款日期及可办动作。已授权但未登记的值为 `null`。编辑者随相应动作收到 `terms_version` 或 `month_version`，首次无记录为 0。
 
+`GET /api/finance/project-income/{项目主键}/invoice-basis/?period_month=YYYY-MM` 仅支持单个业务月。返回业务月、月末回款截至日、按权限裁剪的 `amounts_and_status`，以及获准访问的经营原单和有效合同段。合同段起止日均含当天，佣金率按百分数字符串返回，缺数为 `null`，明确约定零值时保留零。该接口只读。
+
 在同一项目下分别 `POST invoice_terms/`、`POST collection_plan/`。两者均传 `effective_on`、整数 `plan_version` 和 `change_reason`。前者另传字符串 `invoice_tax_rate`，可选 `0.06` 或 `0.01`。后者另传 `expected_collection_on` 日期，可跨业务月。成功返回 204。旧版本、无效税率或该月已有待办财务输入时返回 400，重新查询后按新版本办理。
 
 `POST /api/pm/projects/{id}/settlement_terms/` 接受同样的日期、版本和依据，另传十进制字符串 `settlement_rate`（5% 传 `"0.05"`）及元金额 `base_service_fee`。成功返回 204。旧版本和负数返回 400。佣金、税率及未来已生效或约定的条款按原版本保留。

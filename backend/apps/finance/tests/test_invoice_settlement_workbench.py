@@ -114,6 +114,9 @@ class InvoiceSettlementWorkbenchTests(TestCase):
             rights={"finance.invoice":"view create","finance.income":"view"},
             read_fields={"finance.invoice":{"project_id","settlement_feedback_id","settlement_no","gross_amount"}})
         sign_in(self.client,manual.username)
+        self.assertFalse(self.client.get(self.invoices).json()["capabilities"]["can_view_project_basis"])
+        self.assertEqual(self.client.get(f"/api/finance/project-income/{self.projects[0].pk}/invoice-basis/",
+                                         {"period_month":"2026-08"}).status_code,403)
         self.assertEqual(self.options().status_code,403)
         self.assertEqual(self.options(self.projects[1]).status_code,403)
         self.assertNotIn("start_invoice",self.client.get(f"{self.income}{source.pk}/").json()["actions"])

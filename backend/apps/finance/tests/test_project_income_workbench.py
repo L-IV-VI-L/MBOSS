@@ -76,6 +76,77 @@ class ProjectIncomeLedgerTests(TestCase):
             menus={report}, read_fields={report:{"period_month", *report_fields}, "pm.project":set(project_fields)})
         self.assertEqual(sign_in(self.client, viewer.username).status_code, 200)
 
+    def test_invoice_basis_follows_business_month_and_contract_segments(self):
+        from apps.pm.services.project_lifecycle import revise_project_terms
+        self.settlement()
+        later = date(2026,8,17)
+        revise_project_terms(project_id=self.p.pk, effective_on=date(2026,8,4), terms_reference="合成收费 A",
+                             base_service_fee="0", commission_kind_code="RATE", commission_rate="0.05123456")
+        revise_project_terms(project_id=self.p.pk, effective_on=later, terms_reference="合成收费 B",
+                             base_service_fee="460.50", commission_kind_code="AMOUNT", commission_amount="25.00")
+        url = f"{self.report}{self.p.pk}/invoice-basis/"
+        query = {"period_month":"2026-08"}
+        for invalid in ({}, {**query,"end_month":"2026-09"}, {**query,"as_of":"2026-09-01"}):
+            self.assertEqual(self.client.get(url,invalid).status_code,400)
+        response = self.client.get(url,query)
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertIn("no-store",response["Cache-Control"])
+        data = response.json()
+        self.assertEqual(data["payment_as_of"], "2026-08-31")
+        self.assertEqual(data["amounts_and_status"]["recognized_income"], "1000.00")
+        self.assertIsNone(data["amounts_and_status"]["actual_gsv"])
+        parts = data["contract_segments"]
+        self.assertEqual([r["ends_on"] for r in parts],["2026-08-03","2026-08-16","2026-08-31"])
+        self.assertEqual(parts[0]["coverage_issue"],"MISSING_TERMS")
+        self.assertEqual((parts[1]["base_service_fee"],parts[1]["commission_percent"]),("0.00","5.123456"))
+        self.assertEqual((parts[2]["base_service_fee"],parts[2]["commission_percent"]),("460.50",None))
+        self.assertIsNone(self.client.get(url,{"period_month":"2026-09"}).json()["amounts_and_status"]["recognized_income"])
+
+    def test_invoice_keeps_selected_settlement_while_project_basis_follows_new_confirmations(self):
+        from apps.finance.invoice_models import Invoice
+        original = self.settlement(settlement_amount="1200")
+        original.refresh_from_db()
+        invoices = "/api/finance/invoices/"
+        self.post(invoices,dict(project_id=self.p.pk, settlement_feedback_id=original.pk, request_key="basis-invoice",
+            business_period_month="2026-08-01", settlement_period_month="2026-09-01", issued_on="2026-09-18",
+            source_record_key="INV-081", invoice_no="INV-081", gross_amount="1200.00", subject_code="SELLER",
+            issuer_name="测试公司", invoice_type="电子普票"))
+        invoice_url = f"{invoices}{Invoice.objects.get().pk}/"
+        self.post(invoice_url+"confirm/",dict(request_key="basis-sign",action_version=self.client.get(invoice_url).json()["action_version"]))
+        basis_url = f"{self.report}{self.p.pk}/invoice-basis/"
+        def income():
+            return self.client.get(basis_url,{"period_month":"2026-08"}).json()["amounts_and_status"]["recognized_income"]
+        self.post(f"{self.income}{original.pk}/revise/",dict(request_key="basis-revise", action_version=version(original),
+            business_period_month="2026-08-01", settlement_period_month="2026-09-01", settled_at="2026-09-02T10:00:00+08:00",
+            recognized_income_amount="1010.00", settlement_amount="1210.00", source_reference="结算更正单",
+            correction_reason="品牌补记十元"))
+        revised = SettlementFeedback.objects.get(supersedes=original)
+        self.assertEqual(income(),"1000.00")
+        self.post(f"{self.income}{revised.pk}/confirm/",dict(request_key="basis-reconfirm",action_version=version(revised)))
+        self.assertEqual(income(),"1010.00")
+        saved = self.client.get(invoice_url).json()
+        self.assertEqual((saved["settlement_feedback_id"],saved["settlement_revision_no"],saved["suggested_gross_amount"]),
+                         (original.pk,1,"1200.00"))
+
+    def test_invoice_basis_separates_historical_scope_source_fields_and_evidence(self):
+        from apps.pm.services.project_lifecycle import revise_project_terms
+        revise_project_terms(project_id=self.p.pk, effective_on=self.p.starts_on, terms_reference="受限",
+                             base_service_fee="567.89", commission_kind_code="RATE", commission_rate="0.08")
+        url = f"{self.report}{self.p.pk}/invoice-basis/"
+        query = {"period_month":"2026-08"}
+        fields = {"project_code","starts_on","ends_on","effective_on","base_service_fee"}
+        self.filter_reader("basis_no_evidence",{"project_code"},fields)
+        data = self.client.get(url,query).json()
+        self.assertEqual(data["amounts_and_status"],{"project_code":self.p.project_code})
+        self.assertNotIn("contract_segments",data)
+        self.filter_reader("basis_partial",{"evidence","project_code"},fields)
+        data = self.client.get(url,query).json()
+        self.assertEqual(data["contract_segments"],[{"starts_on":"2026-08-01","ends_on":"2026-08-31",
+                          "coverage_issue":None,"base_service_fee":"567.89"}])
+        self.assertEqual(self.client.get(f"{self.report}{self.projects[1].pk}/invoice-basis/",query).status_code,403)
+        Project.objects.filter(pk=self.p.pk).update(department=self.other)
+        self.assertNotIn("contract_segments",self.client.get(url,query).json())
+
     def test_manager_penalty_requires_original_fields_and_does_not_reduce_settlement_twice(self):
         self.settlement()
         self.p.penalty_reports.create(project_version=self.p.versions.get(), period_month=date(2026,8,1),

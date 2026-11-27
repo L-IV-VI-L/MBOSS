@@ -8,6 +8,8 @@
 
 [ProjectIncomePlan.vue](ProjectIncomePlan.vue) 支持按业务日期登记结款率和基础服务费，核对上月确认 GSV 和业务月预估。
 
+[InvoiceProjectBasis.vue](InvoiceProjectBasis.vue) 在开票表单和发票详情中按业务月核对项目合同、经营依据和月末应收。
+
 [ProjectPenalties.vue](ProjectPenalties.vue) 在收入约定内按月显示结款预估、扣罚与扣罚后预估，支持经理登记与更正。
 
 [payrollProcessingActions.ts](payrollProcessingActions.ts) 在人工分摊表中仅按本行可读的方式显示秒数或项目个数。

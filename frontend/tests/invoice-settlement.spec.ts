@@ -14,7 +14,7 @@ async function rowAction(page:Page,row:Locator,name:string) {
   }
 }
 
-test('按结算开票可保存首次调额理由，并分别核对收入和净开票', async ({page}) => {
+test('按结算开票可保存首次调额理由，并分别核对收入和净开票', async ({page}, info) => {
   test.setTimeout(90000)
   await page.goto('/login')
   await page.getByRole('textbox',{name:'登录名',exact:true}).fill('browser_income_finance')
@@ -31,9 +31,25 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await expect(gross).toHaveValue('7100.00')
   const month = form.locator('#business-business_period_month')
   await expect(month).toHaveValue('2026-09')
+  const basis = form.getByRole('region',{name:'业务月项目依据'})
+  await basis.getByRole('button',{name:'查看业务月项目依据'}).click()
+  const value = (label:string) => basis.getByText(label,{exact:true}).locator('+ dd')
+  await expect(value('项目编号')).toHaveText('FIN02-P9821')
+  await expect(value('实际 GSV（元）')).toHaveText(/^9250\.1250*$/)
+  await expect(value('确认收入（元）')).toHaveText('6800.00')
+  await expect(value('项目扣罚（元）')).toHaveText('60.50')
+  await expect(value('已回款（元）')).toHaveText('1800.00')
+  await expect(value('剩余应收（元）')).toHaveText('5000.00')
+  await expect(basis.getByText('合同佣金率',{exact:true}).locator('+ dd')).toHaveText(['5%','6.25%'])
+  await expect(basis).toContainText('FIN02-GSV')
+  await expect(gross).toHaveValue('7100.00')
   // 经办人已填写票面金额后改变业务月，旧来源清空，手工金额继续保留。
   await gross.fill('6900.25')
   await month.fill('2026-10')
+  await expect(basis.getByText('FIN02-GSV',{exact:false})).toHaveCount(0)
+  await basis.getByRole('button',{name:'查看业务月项目依据'}).click()
+  await expect(basis).toContainText('回款截至 2026-10-31')
+  await expect(value('确认收入（元）')).toHaveText('暂无确认值')
   await expect(form).toContainText('该项目当月没有可用的已确认结算金额')
   await expect(gross).toHaveValue('6900.25')
   await month.fill('2026-09')
@@ -62,6 +78,12 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await rowAction(page,row,'查看详情')
   const drawer = page.locator('.ant-drawer-content:visible')
   for (const text of ['FIN02-SET-09','7100.00','6900.25',reason]) await expect(drawer).toContainText(text)
+  const review = drawer.getByRole('region',{name:'业务月项目依据'})
+  await review.getByRole('button',{name:'查看业务月项目依据'}).click()
+  await expect(review.getByText('确认收入（元）',{exact:true}).locator('+ dd')).toHaveText('6800.00')
+  await expect(review).toContainText('2026-09-16 至 2026-09-30')
+  expect(await review.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy()
+  await review.screenshot({path:info.outputPath('invoice-project-basis-mobile.png'),animations:'disabled'})
   await page.keyboard.press('Escape')
   await page.goto('/finance/reconciliation')
   const period = page.getByLabel('所属月份')

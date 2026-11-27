@@ -34,6 +34,7 @@ import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
 import HealthLight from '../HealthLight.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
+import InvoiceProjectBasis from '../InvoiceProjectBasis.vue'
 import AllocationPreview from '../AllocationPreview.vue'
 import ProjectMonthClose from '../ProjectMonthClose.vue'
 import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
@@ -58,7 +59,7 @@ type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
   count_share?:boolean; choose_departments?:boolean
-  capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[] }
+  capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
   max_range_months?:number
@@ -103,6 +104,7 @@ function applyRosterFilter(values:Record<string,string>) {
 }
 const isEmployee = props.resource.menu === 'hr.employee.menu.manage'
 const rosterImportAllowed = ref(false)
+const invoiceBasisAllowed = ref(false)
 const payrollImports=ref<('wage'|'social')[]>([])
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
@@ -495,6 +497,7 @@ async function load(target = page.value, background = false) {
     error.value = ''
     total.value = isPosition ? rows.value.length : result.count; page.value = target
     rosterImportAllowed.value = result.capabilities?.can_import === true
+    invoiceBasisAllowed.value = result.capabilities?.can_view_project_basis === true
     payrollImports.value = result.capabilities?.payroll_imports ?? []
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
   } catch (reason) {
@@ -520,6 +523,7 @@ async function load(target = page.value, background = false) {
         incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
       }
       rosterImportAllowed.value = false
+      invoiceBasisAllowed.value = false
       payrollImports.value = []
       allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
     }
@@ -1091,6 +1095,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           </a-form-item>
         </template>
         <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roomMemberRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <InvoiceProjectBasis v-if="isInvoice && action==='create' && field==='business_period_month' && invoiceBasisAllowed && form.project_id && form.business_period_month"
+          :project-id="form.project_id" :month="form.business_period_month" />
       </template></div>
       <AllocationPreview v-if="allocating && current" ref="allocationPreview" :receivable-id="current.id"
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
@@ -1131,6 +1137,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
       <dl v-else class="record-fields"><template v-for="field in detailKeys" :key="field"><dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd></template></dl>
+      <InvoiceProjectBasis v-if="isInvoice && detailOpen && invoiceBasisAllowed && Number.isSafeInteger(detail.project_id) && detail.business_period_month"
+        :key="detail.id" :project-id="detail.project_id" :month="detail.business_period_month" />
       <p v-if="isMonthMetric && typeof detail.implied_refund_rate === 'string' && detail.implied_refund_rate !== '***'">
         月度退款率按本版「（GMV − 最终 GSV）÷ GMV」计算。
       </p>

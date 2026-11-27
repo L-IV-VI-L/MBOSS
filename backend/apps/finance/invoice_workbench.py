@@ -93,6 +93,12 @@ class InvoiceRows(ResourceAPIView):
         selected=pager.paginate_queryset(rows,request)
         response=pager.get_paginated_response([row_output(self.policy,r) for r in selected])
         response.data["capabilities"]=self.policy.create_capabilities(RESOURCE,HEAD)
+        # 依据来自独立授权的月收入台账，允许无台账菜单但有读取权限的开票经办人核对。
+        try:
+            self.policy.require_query_fields("finance.project_income", "view", ("period_month",))
+            response.data["capabilities"]["can_view_project_basis"] = True
+        except PolicyDenied:
+            response.data["capabilities"]["can_view_project_basis"] = False
         return response
 
     def post(self,request):

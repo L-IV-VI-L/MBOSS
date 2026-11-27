@@ -48,7 +48,7 @@ def _terms_snapshot(terms):
     }
 
 
-def _layout(project, month):
+def contract_month_layout(project, month):
     """只划分项目有效窗口，条款缺口或重叠独立显示。"""
     end = _month_end(month)
     start = max(month, project.starts_on)
@@ -130,7 +130,7 @@ def get_revenue_estimate_context(*, project_id, period_month):
     """取得项目及月份可填的收费分段和已确认依据。"""
     project = _get(Project.objects, "project_id", pk=project_id)
     month = _month(period_month, "period_month")
-    layout = _layout(project, month)
+    layout = contract_month_layout(project, month)
     return {
         "layout": layout, "layout_token": _digest(layout),
         "gsv_sources": [_source_snapshot(source) for source in _gsv_sources(project, month)[:24]],
@@ -183,7 +183,7 @@ def settlement_preview(project, month, source):
     if project.starts_on > month or (project.ends_on and project.ends_on < end - timedelta(days=1)):
         return {"status": "PERIOD_REVIEW"}
     terms = []
-    segments = _layout(project, month)["segments"]
+    segments = contract_month_layout(project, month)["segments"]
     if all(segment["coverage_issue"] == "MISSING_TERMS" for segment in segments):
         return {"status": "MISSING_TERMS"}
     for segment in segments:
@@ -211,7 +211,7 @@ def settlement_preview(project, month, source):
 
 
 def _calculate(project, month, layout_token, inputs):
-    layout = _layout(project, month)
+    layout = contract_month_layout(project, month)
     if _digest(layout) != layout_token:
         raise ValidationError({"layout_token": "项目窗口或收费条款已变化，请重新查询分段。"})
     available = {segment["key"] for segment in layout["segments"] if not segment["coverage_issue"]}
