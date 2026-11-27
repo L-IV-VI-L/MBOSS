@@ -11,6 +11,7 @@ from apps.pm.finance_input_models import ProjectRevenueEstimate
 from apps.pm.models import MonthlyMetric, Project, ProjectTerms
 from apps.pm.services.finance_inputs import _month, _snapshot
 from apps.pm.services.metrics import CONFIRMED, DRAFT, INCOMPLETE, _digest, _next_revision, _optional_text, _require_latest
+from apps.pm.services.project_penalties import month_sources
 from apps.pm.services.operations import _decimal, _get, _mark_confirmed, _project_lock, _required_text
 from kit.money import add, mul, round_money, sub, sum_money
 
@@ -313,7 +314,19 @@ def get_project_penalty_estimate_review(*, project_id, estimate_id):
     estimate = project.revenue_estimates.get(pk=estimate_id)
     month = estimate.period_month
     current_estimate, pending_estimate = _review_versions(project.revenue_estimates.filter(period_month=month))
-    penalty, pending_penalty = _review_versions(project.monthly_finance_inputs.filter(period_month=month))
+    report, finance = month_sources(project, month)
+    penalty = report or finance
+    pending_penalty = None
+    if report:
+        # 经理独立登记后，不再将其他财务输入的版本当作项目扣罚。
+        evidence = {"id": report.pk, "revision_no": report.revision_no, "status_code": CONFIRMED,
+                    "source_system_code": "PM", "source_record_key": f"项目扣罚单-{report.pk}",
+                    "source_version_key": str(report.revision_no), "source_line_key": "ROOT"}
+    else:
+        _, pending_penalty = _review_versions(project.monthly_finance_inputs.filter(period_month=month))
+        evidence = {**_version_ref(finance), "source_system_code": finance.source_system_code,
+                    "source_record_key": finance.source_record_key, "source_version_key": finance.source_version_key,
+                    "source_line_key": finance.source_line_key} if finance else {}
     status = _penalty_review_status(project, estimate, current_estimate, penalty)
     return {
         "project_id": project.pk,
@@ -326,12 +339,8 @@ def get_project_penalty_estimate_review(*, project_id, estimate_id):
         "current_confirmed_estimate": _version_ref(current_estimate),
         "pending_estimate": _version_ref(pending_estimate),
         "penalty_source": None if penalty is None else {
-            **_version_ref(penalty),
+            **evidence,
             "project_penalty": format(penalty.project_penalty, ".2f") if penalty.project_penalty is not None else None,
-            "source_system_code": penalty.source_system_code,
-            "source_record_key": penalty.source_record_key,
-            "source_version_key": penalty.source_version_key,
-            "source_line_key": penalty.source_line_key,
             "source_reference": penalty.source_reference,
         },
         "pending_penalty_source": _version_ref(pending_penalty),

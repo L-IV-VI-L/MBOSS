@@ -1,5 +1,7 @@
 # 项目管理数据库迁移
 
+[0018_project_penalty_report.py](0018_project_penalty_report.py) 新建经理登记的项目月扣罚表。
+
 [0017_project_sales_expense.py](0017_project_sales_expense.py) 新建按项目、业务月和版本唯一的手工费用表，保留首版项目归属、填报人、金额和依据。已有财务来源继续保留在原表。
 
 `0016_violation_occurrence_count.py` 允许为违规事实保存人工核实的正整次数，旧版本无记录时保留空值。

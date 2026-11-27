@@ -36,7 +36,8 @@ class ProjectIncomeSourceTests(TestCase):
         revised = record_monthly_finance_input(**fields, source_version_key="signed-2", project_penalty="0",
             supersedes_id=penalty.pk, correction_reason="核销扣罚更正")
         versions = list(month_versions(self.month))
-        with self.assertNumQueries(3):
+        # 目标、经营月报、财务旧输入和经理独立扣罚各批量读取一次。
+        with self.assertNumQueries(4):
             rows = get_project_sources(versions, self.month, detail=True)
         self.assertNotIn(self.future.pk, rows)
         first, second = rows[self.first.pk], rows[self.second.pk]

@@ -29,7 +29,7 @@ class ProjectActionTests(TestCase):
             spec = self.catalog.resources[key]
             for action in spec.actions:
                 fields = tuple(FieldRule(f"{key}.field.{field.key}", "PLAIN", action.allows_write and field.writable)
-                               for field in spec.fields if field.needs_permission)
+                               for field in spec.fields if field.needs_permission and (self.role.is_protected or not field.is_sensitive))
                 grants.append(GrantRule(f"{key}.action.{action.key}", "ALL", fields=fields))
         self.rules(grants)
 

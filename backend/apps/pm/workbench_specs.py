@@ -19,6 +19,9 @@ HEALTH_COMMANDS = {
 SALES_ACTION = "register_sales_expense"
 SALES_COMMAND = command("登记月度销售费用", "expense_month sales_expense sales_reference expense_version")
 
+PENALTY_ACTION = "register_project_penalty"
+PENALTY_COMMAND = command("登记项目扣罚", "penalty_month project_penalty penalty_reference penalty_version")
+
 CATALOG = {
     "client": {
         "edit": command("编辑客户", "name", "short_name"),
@@ -59,6 +62,9 @@ CATALOG = {
     "month_result": {"recalculate": command("复核并确认新版本", "change_reason")},
 }
 LABELS = {
+    "penalty_month": "项目扣罚业务月", "project_penalty": "项目月扣罚",
+    "penalty_reference": "项目扣罚登记依据", "penalty_version": "项目扣罚来源版本",
+    "estimate_before_penalty": "扣罚前结款预估", "estimate_after_penalty": "扣罚后预估收入",
     "expense_month": "销售费用业务月", "sales_expense": "项目月销售费用",
     "sales_reference": "销售费用登记依据", "expense_version": "月度费用来源版本",
     "invoice_tax_rate": "合同开票税率", "expected_collection_on": "业务月预计回款日",
@@ -77,7 +83,7 @@ LABELS = {
 DISPLAY = {
     "client":("status_code",), "room":("is_active",), "member":("status_code",), "project_room":("status_code",),
     "reading":("revision_no",),
-    "project":("health_review_status","health_proposed_at","health_reviewed_at","health_applied_revision"),
+    "project":("estimate_before_penalty","estimate_after_penalty","health_review_status","health_proposed_at","health_reviewed_at","health_applied_revision"),
     "month_metric":("source_summary","source_version","review_summary"),
     "month_result":("source_summary","source_version","review_summary","source_document"),
 }
@@ -91,13 +97,14 @@ def extend(resource):
     """为动作声明独立授权，包括写表单中只用于乐观并发检查的版本号。"""
     commands = CATALOG[resource.key]
     if resource.key == "project":
-        commands = {**commands, **HEALTH_COMMANDS, SALES_ACTION: SALES_COMMAND}
+        commands = {**commands, **HEALTH_COMMANDS, SALES_ACTION: SALES_COMMAND, PENALTY_ACTION: PENALTY_COMMAND}
     writes = {field for _, (required, optional) in commands.values() for field in required + optional}
     fields = {f.key:f for f in resource.fields}
     if any(not fields[key].writable for key in writes & fields.keys()):
         raise ValueError(f"{resource.key} 行动作须用独立输入字段，不能改变原字段写权限。")
     for key in sorted(writes.union(DISPLAY.get(resource.key, ())) - fields.keys()):
-        fields[key] = FieldSpec(key, LABELS[key], FieldClass.CONTROLLED, writable=key in writes)
+        fields[key] = FieldSpec(key, LABELS[key], FieldClass.CONTROLLED, writable=key in writes,
+                                is_sensitive=key in {"project_penalty", "penalty_reference"})
     state_rules = {
         "client":"删除前检查业务引用，启停校验当前状态。",
         "room":"删除前检查业务引用，停用前结束有效房间绑定。",

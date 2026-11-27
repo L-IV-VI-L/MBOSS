@@ -1,5 +1,7 @@
 # 项目管理
 
+[project_penalty_api.py](project_penalty_api.py) 提供项目详情里的月度扣罚登记及扣罚前后结款预估。
+
 [labor_api.py](labor_api.py) 投影已确认人工分摊的人员分类、项目、计量依据及来源版本。
 [count_share_api.py](count_share_api.py) 预览和确认岗位人工的项目范围，部门选择和项目写入分别鉴权。
 

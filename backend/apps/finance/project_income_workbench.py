@@ -130,6 +130,10 @@ class IncomeRow:
         self.pm = source_states("pm.project", current_dept)
         self.budget = source_states("pm.monthly_target", current_dept) if project["calendar_budget"] else None
         metric_dept = project["metric_department_id"] or version.department_id
+        self.penalty_scopes = []
+        if project["penalty_department_id"]:
+            self.penalty_scopes = [source_states("pm.project", dept) for dept in
+                                   {current_dept, version.department_id, project["penalty_department_id"]}]
         self.metric = source_states("pm.month_metric", metric_dept)
         # 同月可能有转部门前后分别确认的结算。完整月总额和应收来源须能读取所有相关原单。
         departments = {row.confirmed_department_id or current_dept for row in settlements}
@@ -155,7 +159,8 @@ class IncomeRow:
                          else plain(self.budget, "project_id", "period_month", "is_effective", source))
             self.expose(field, self.project[field], permitted)
         self.expose("actual_gsv", self.project["actual_gsv"], plain(self.metric, "period_month", "final_gsv"))
-        self.expose("penalty_amount", self.project["penalty_amount"])
+        self.expose("penalty_amount", self.project["penalty_amount"],
+                    all(plain(scope, "penalty_month", "project_penalty") for scope in self.penalty_scopes))
         financial = settlement_values(self.settlements)
         settlement_visible = plain(self.income, "business_period_month", "status_code")
         for field, source in (("actual_settlement", "settlement_amount"), ("recognized_income", "recognized_income_amount")):
@@ -200,6 +205,10 @@ class IncomeRow:
             line[field] = self.values[field]
             if self.budget is not None and field in ("planned_gsv", "planned_settlement") and not plain(self.budget, "revision_no"):
                 line.pop("revision_no", None)
+            if field == "penalty_amount" and self.penalty_scopes:
+                for column, permission in (("source_reference", "penalty_reference"), ("revision_no", "penalty_version")):
+                    if not all(plain(scope, permission) for scope in self.penalty_scopes):
+                        line.pop(column, None)
             if field == "actual_gsv":
                 for column, permission in (("source_reference", "source_summary"), ("document_no", "source_record_key"),
                                            ("source_line", "source_line_key"), ("source_version", "source_version"),

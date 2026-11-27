@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_project_penalties.py](test_project_penalties.py) 验算 7,000 元结款预估及零扣罚、旧财务原单、并发更正和历史部门限制。
+
 [test_labor_basis.py](test_labor_basis.py) 与 [labor_basis_data.py](labor_basis_data.py) 分别验证项目数、时长、原单金额及跨资源字段授权。
 
 [test_metric_board.py](test_metric_board.py) 与 [metric_board_data.py](metric_board_data.py) 使用两部门 22 份月报，核对跨页汇总、版本、失效来源和多角色字段范围。

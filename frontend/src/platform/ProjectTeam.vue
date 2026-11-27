@@ -10,6 +10,7 @@ import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
 import ProjectManagement from './ProjectManagement.vue'
 import ProjectIncomePlan from './ProjectIncomePlan.vue'
+import ProjectPenalties from './ProjectPenalties.vue'
 import ProjectSalesExpenses from './ProjectSalesExpenses.vue'
 import ProjectHealth from './ProjectHealth.vue'
 import HealthLight from './HealthLight.vue'
@@ -20,7 +21,7 @@ import { session } from './session'
 const props = defineProps<{ projectId:number; initialTab:'overview'|'people'|'plans' }>()
 const emit = defineEmits<{close:[]; changed:[]}>()
 type Row = Record<string, any>
-type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean}
+type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid_plans:Row[]; paid_fields:string[]; member_fields:string[]; plan_fields:string[]; budget_link:boolean; income_plan_link:boolean; penalty_link:boolean; sales_expense_link:boolean; health_link:boolean; transfer_link:boolean; management_link:boolean}
 const router = useRouter()
 const tab = ref<typeof props.initialTab | 'income' | 'sales' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
@@ -157,8 +158,9 @@ async function save() {
       <div class="team-actions"><template v-for="[code,text] in workLinks" :key="code"><a-button v-if="canSee(code) && (code!=='pm.monthly_target' || detail.budget_link)" @click="navigate(code)">{{ text }}</a-button></template></div>
       <ProjectHealth v-if="detail.health_link && tab==='overview'" :key="projectId" :project-id="projectId" @current="updateHealth" />
       </a-tab-pane>
-      <a-tab-pane v-if="detail.income_plan_link" key="income" tab="收入约定">
-        <ProjectIncomePlan v-if="tab==='income'" :project-id="projectId" />
+      <a-tab-pane v-if="detail.income_plan_link || detail.penalty_link" key="income" tab="收入约定">
+        <ProjectIncomePlan v-if="detail.income_plan_link && tab==='income'" :project-id="projectId" />
+        <ProjectPenalties v-if="detail.penalty_link && tab==='income'" :project-id="projectId" />
       </a-tab-pane>
       <a-tab-pane v-if="detail.sales_expense_link" key="sales" tab="销售费用">
         <ProjectSalesExpenses v-if="tab==='sales'" :project-id="projectId" />

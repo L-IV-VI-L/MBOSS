@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[project-health.spec.ts](project-health.spec.ts) 使用项目部门经理和负责人分别验收扣罚登记、更正、零金额与只读核对。
+
 [workspace.spec.ts](workspace.spec.ts) 的人工分摊用例核对场控、部门经理、主播及受限账号的权重显示。
 
 [live-income.spec.ts](live-income.spec.ts) 从工作台填两端累计读数，核对确认差额、原始凭据及更正版本。

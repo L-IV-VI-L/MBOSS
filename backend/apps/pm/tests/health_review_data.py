@@ -7,7 +7,21 @@ from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Assignment, Employee
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
-from apps.pm.models import Client, Project, ProjectMember, ProjectVersion
+from apps.pm.models import Client, Project, ProjectMember, ProjectTerms, ProjectVersion
+from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
+from apps.pm.services.revenue_estimates import confirm_project_revenue_estimate, get_revenue_estimate_context, record_project_revenue_estimate
+
+
+def seed_confirmed_estimate(project, month):
+    """以同一条款和完整计费依据确认 7,000 元结款预估，供接口及浏览器验算。"""
+    ProjectTerms.objects.create(project=project, valid_from=project.starts_on, revision_no=1,
+        base_service_fee="2000", settlement_rate="0.05", terms_reference="项目合同", status_code="CONFIRMED", confirmed_at=timezone.now())
+    context = get_revenue_estimate_context(project_id=project.pk, period_month=month)
+    estimate = record_project_revenue_estimate(project_id=project.pk, period_month=month, layout_token=context["layout_token"],
+        request_key=f"penalty-estimate-{project.pk}", inputs=[{"segment_key":context["layout"]["segments"][0]["key"],
+        "method":"SETTLEMENT_RATE", "service_fee_amount":"2000", "service_fee_basis":"合同基础服务费",
+        "basis_amount":"100000", "basis_reference":"合同结款基数"}])
+    return confirm_project_revenue_estimate(project_id=project.pk, estimate_id=estimate.pk)
 
 
 def seed_health_browser(admin, catalog):
@@ -23,12 +37,23 @@ def seed_health_browser(admin, catalog):
     ProjectVersion.objects.create(project=project, revision_no=1, department=department, department_name_snapshot=department.name,
         project_name_snapshot=project.name, project_status_code=project.status_code,
         effective_from_at=now-timedelta(days=7), recorded_at=now)
-    credentials = {}
+    business_month = timezone.localdate().replace(day=1)
+    seed_confirmed_estimate(project, business_month)
+    settlement = record_settlement_feedback(project_id=project.pk, business_period_month=business_month,
+        settlement_period_month=business_month, occurred_at=now, feedback_kind_code="SETTLEMENT",
+        feedback_key="PM15-SET", financial_record_key="PM15-SET", source_record_key="PM15-SET", source_version_key="1",
+        recognized_income_amount="1000", settlement_amount="1000")
+    confirm_settlement_feedback(settlement.pk)
+    password = secrets.token_urlsafe(24)+"Aa1!"
+    create_operator(admin=admin, catalog=catalog, username="penalty_ledger", password=password, department=department,
+        department_ids=(department.pk,), menus=("finance.project_income",),
+        rights={"finance.project_income":"view", "pm.project":"view", "finance.income":"view"})
+    credentials = {"MBOSS_E2E_PENALTY_LEDGER_PASSWORD": password}
     for key, role, label in (("lead","PROJECT_LEAD","项目负责人"), ("manager","MANAGER","部门经理")):
         password = secrets.token_urlsafe(24)+"Aa1!"
         user = create_operator(admin=admin, catalog=catalog, username="health_"+key, password=password,
             department=department, department_ids=(department.pk,), menus=("pm.project",),
-            rights={"pm.project":"view propose_health approve_health reject_health register_sales_expense"})
+            rights={"pm.project":"view propose_health approve_health reject_health register_sales_expense register_project_penalty"})
         job = hire_employee(full_name="健康灯"+label, employee_no="HL-"+key, hired_on=start,
                             assignment=AssignmentDetails(department.pk,label,Assignment.EmploymentType.REGULAR))
         Employee.objects.filter(pk=job.employee_id).update(account=user)

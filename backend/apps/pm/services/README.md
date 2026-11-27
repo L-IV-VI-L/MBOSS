@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[project_penalties.py](project_penalties.py) 校验项目部门经理、扣罚来源版本、业务月及重复提交。项目预估与财务台账采用同一笔扣罚。
+
 [monthly_metric_totals.py](monthly_metric_totals.py) 按所选历史部门校验金额明文权，对全体筛选月报的 GMV、最终 GSV 分别汇总并复核来源。
 
 [workbench_cumulative.py](workbench_cumulative.py) 原子登记两张具备同一序列与起点的累计凭据及区间草稿，并为原单详情投影可见金额。

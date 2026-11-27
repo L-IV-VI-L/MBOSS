@@ -297,6 +297,28 @@ class ProjectSalesExpense(TimestampedModel):
         ]
 
 
+class ProjectPenaltyReport(TimestampedModel):
+    """部门经理对项目月扣罚的独立填报。首版项目归属和历次填报人均可追溯。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="penalty_reports")
+    project_version = models.ForeignKey(ProjectVersion, on_delete=models.PROTECT, related_name="+")
+    period_month = models.DateField()
+    revision_no = models.PositiveIntegerField()
+    project_penalty = models.DecimalField(max_digits=18, decimal_places=2)
+    source_reference = models.CharField(max_length=255)
+    submitted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    baseline = models.CharField(max_length=32)
+    request_key = models.CharField(max_length=64, unique=True)
+
+    class Meta:
+        db_table = "pm_project_penalty_report"
+        constraints = [
+            models.UniqueConstraint(fields=["project", "period_month", "revision_no"], name="pm_penalty_month_revision"),
+            models.CheckConstraint(condition=models.Q(period_month__day=1, revision_no__gt=0, project_penalty__gte=0),
+                                   name="pm_penalty_valid_report"),
+        ]
+
+
 class ProjectTerms(ConfirmableRecord):
     """按生效期维护品牌项目收费条款，保留未确认的佣金或结款信息。"""
 

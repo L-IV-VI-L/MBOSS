@@ -1,7 +1,7 @@
 """为项目月收入台账批量读取同月已确认的项目来源及版本。"""
 
 from django.db.models import BooleanField, Case, Value, When
-from apps.pm.models import ConfirmationStatus, MonthlyFinanceInput, MonthlyMetric, MonthlyTarget
+from apps.pm.models import ConfirmationStatus, MonthlyFinanceInput, MonthlyMetric, MonthlyTarget, ProjectPenaltyReport
 from apps.pm.services.project_overview import latest_project_rows
 
 
@@ -40,15 +40,20 @@ def get_project_sources(versions, month, *, detail=False):
         *identity, "project_version__department_id", "final_gsv", *external))
     penalties = latest_project_rows(MonthlyFinanceInput.objects.filter(**filters).only(
         *identity, "project_penalty", *external))
+    reports = latest_project_rows(ProjectPenaltyReport.objects.filter(
+        project_id__in=filters["project_id__in"], period_month=month).select_related("project_version").only(
+            *identity, "project_penalty", "project_version__department_id", *(("source_reference",) if detail else ())))
     result = {}
     for version in versions:
         project_id = version.project_id
         target, metric, penalty = targets.get(project_id), metrics.get(project_id), penalties.get(project_id)
+        report = reports.get(project_id)
         row = {
             "department_name": version.department_name_snapshot, "project_name": version.project_name_snapshot,
             "project_code": version.project.project_code, "planned_gsv": _amount(target, "target_gsv"),
             "planned_settlement": _amount(target, "target_settlement"), "actual_gsv": _amount(metric, "final_gsv"),
-            "penalty_amount": _amount(penalty, "project_penalty"),
+            "penalty_amount": _amount(report or penalty, "project_penalty"),
+            "penalty_department_id": report.project_version.department_id if report else None,
             "calendar_budget": bool(target and target.calendar_budget),
             "metric_department_id": metric.project_version.department_id if metric else None,
         }
@@ -59,7 +64,9 @@ def get_project_sources(versions, month, *, detail=False):
             if metric:
                 # 月报实播来源的更正影响 GMV 与时长，独立确认的 GSV 仍采用本版值。
                 sources["actual_gsv"] = _source(metric, "项目月指标")
-            if penalty:
+            if report:
+                sources["penalty_amount"] = {**_source(report, "部门经理项目扣罚"), "source_reference": report.source_reference}
+            elif penalty:
                 sources["penalty_amount"] = _source(penalty, "项目月度财务输入")
             row["sources"] = sources
         result[project_id] = row

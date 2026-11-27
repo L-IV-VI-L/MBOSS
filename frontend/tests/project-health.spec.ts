@@ -19,6 +19,63 @@ async function openProject(page:Page, role?:'lead'|'manager') {
   return panel
 }
 
+test('项目扣罚由本项目部门经理登记，负责人核对扣罚后的预估收入',async({page,browser})=>{
+  await openProject(page,'manager')
+  await page.getByRole('tab',{name:'收入约定'}).click()
+  const panel=page.getByRole('region',{name:'项目扣罚',exact:true})
+  const amount=(label:string)=>panel.getByText(label,{exact:true}).locator('..').locator('dd')
+  await expect(amount('扣罚前结款预估（元）')).toHaveText('7000.00')
+  await expect(amount('项目扣罚（元）')).toHaveText('未登记')
+  await expect(amount('扣罚后预估收入（元）')).toHaveText('待核对')
+  await panel.getByRole('button',{name:'登记扣罚'}).click()
+  const editor=panel.getByRole('form',{name:'登记项目扣罚'})
+  await editor.getByLabel('本月扣罚金额（元）').fill('-3')
+  await editor.getByLabel('扣罚依据').fill('结款单扣罚')
+  await expect(editor.getByRole('button',{name:'保存扣罚'})).toBeDisabled()
+  await editor.getByLabel('本月扣罚金额（元）').fill('500')
+  await editor.getByRole('button',{name:'保存扣罚'}).click()
+  await expect(amount('扣罚后预估收入（元）')).toHaveText('6500.00')
+  // 财务独立会话按正常台账入口核回项目原单和已确认结算。
+  const finance=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const ledger=await finance.newPage()
+    await ledger.goto('/login')
+    await ledger.getByLabel('登录名',{exact:true}).fill('penalty_ledger')
+    await ledger.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_PENALTY_LEDGER_PASSWORD!)
+    await ledger.getByRole('button',{name:'登录',exact:true}).click()
+    await expect(ledger.getByRole('navigation',{name:'主导航'})).toBeVisible()
+    await ledger.goto('/finance/project-income')
+    const table=ledger.getByRole('region',{name:'项目月收入台账表格'})
+    const row=table.getByRole('row').filter({hasText:'健康灯复核样例'})
+    for(const [field,value] of [['确认收入','1,000.00'],['当月扣罚','500.00']]) {
+      const index=await table.getByRole('columnheader',{name:field,exact:true}).evaluate(cell=>(cell as HTMLTableCellElement).cellIndex)
+      await expect(row.getByRole('cell').nth(index)).toHaveText(value)
+    }
+    await row.getByRole('button',{name:'查看依据'}).click()
+    const detail=ledger.locator('.ant-drawer-content:visible')
+    await expect(detail).toContainText('部门经理项目扣罚')
+    await expect(detail).toContainText('结款单扣罚')
+    await expect(detail).toContainText('PM15-SET')
+  } finally { await finance.close() }
+  const context=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const lead=await context.newPage()
+    await openProject(lead,'lead')
+    await lead.getByRole('tab',{name:'收入约定'}).click()
+    const read=lead.getByRole('region',{name:'项目扣罚',exact:true})
+    await expect(read.getByText('6500.00',{exact:true})).toBeVisible()
+    await expect(read.getByRole('button',{name:'更正扣罚'})).toHaveCount(0)
+  } finally { await context.close() }
+  await page.setViewportSize({width:390,height:820})
+  await panel.getByRole('button',{name:'更正扣罚'}).click()
+  await editor.getByLabel('本月扣罚金额（元）').fill('0')
+  await editor.getByLabel('扣罚依据').fill('已撤销扣款')
+  await editor.getByRole('button',{name:'保存扣罚'}).click()
+  await expect(amount('项目扣罚（元）')).toHaveText('0.00')
+  await expect(amount('扣罚后预估收入（元）')).toHaveText('7000.00')
+  expect(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBe(true)
+})
+
 test('项目部门经理登记并更正本月销售费用，负责人查看历史', async ({page,browser})=>{
   await openProject(page,'manager')
   await page.getByRole('tab',{name:'销售费用'}).click()

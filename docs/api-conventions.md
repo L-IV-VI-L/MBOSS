@@ -54,6 +54,10 @@
 **HR 手工绩效调整**　`GET /api/hr/performance-adjustments/results/?business_month=YYYY-MM` 按登记权、可明读的复核字段与历史计薪部门返回当月有效确认版。列表和登记使用 `/api/hr/performance-adjustments/`，登记须带幂等标识并提交 `result_id`、有符号的两位金额 `amount` 和 `reason`。另一有权账号以空请求体提交 `POST /api/hr/performance-adjustments/{id}/confirm/`。列表中 `business_month` 为原绩效月，`period_month` 为确认后的发放月。
 
 
+## 项目月度扣罚
+
+`GET /api/pm/projects/{id}/penalties/?penalty_month=YYYY-MM` 返回字段授权范围内的三项金额、扣罚依据与可办理状态。可办理时携带 `penalty_version`，它标识当前采用的来源。`POST /api/pm/projects/{id}/penalties/register/` 须带 `Idempotency-Key`，提交业务月、基线、非负十进制金额 `project_penalty` 和依据 `penalty_reference`。成功返回 204，旧基线或同键异内容返回 400。
+
 ## 项目月度销售费用
 
 `GET /api/pm/projects/{id}/sales-expenses/` 接受 `expense_month=YYYY-MM` 和通用分页，默认当月。返回部门经理最近一次填报金额（十进制字符串或空）、分页手工历史和可办理状态。依据和版本分别按查看权裁剪。

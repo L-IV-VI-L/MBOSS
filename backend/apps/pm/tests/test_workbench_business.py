@@ -27,7 +27,8 @@ class WorkbenchBusinessTests(TestCase):
         self.dept = Department.objects.create(code="operations", name="运营部门")
         self.other = Department.objects.create(code="other", name="其他部门")
         self.user = User.objects.create_user("workbench_staff", PASSWORD, department=self.dept, must_change_password=False)
-        self.role = create_role(actor=self.admin, catalog=self.catalog, code="business_staff", name="业务操作")
+        self.role = create_role(actor=self.admin, catalog=self.catalog, code="business_staff", name="业务操作",
+                                protected=getattr(self, "protected_role", False))
         assign_role(actor=self.admin, catalog=self.catalog, role_id=self.role.pk, user_id=self.user.pk)
         self.client = HttpClient(enforce_csrf_checks=True)
         self.assertEqual(sign_in(self.client, username=self.user.username).status_code, 200)
@@ -70,8 +71,11 @@ class WorkbenchBusinessTests(TestCase):
         for code in resources:
             spec = self.catalog.resources[code]
             for action in spec.actions:
+                # 普通岗位夹具只申请可授予其角色的动作，敏感原单的办理另测。
+                if action.is_sensitive and not self.role.is_protected:
+                    continue
                 fields = tuple(FieldRule(f"{code}.field.{f.key}", "PLAIN", action.allows_write and f.writable)
-                               for f in spec.fields if f.needs_permission)
+                               for f in spec.fields if f.needs_permission and (self.role.is_protected or not f.is_sensitive))
                 grants.append(GrantRule(f"{code}.action.{action.key}", "ALL", fields=fields))
         self.rules(grants)
         month = timezone.localdate().replace(day=1)

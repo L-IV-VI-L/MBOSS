@@ -76,6 +76,23 @@ class ProjectIncomeLedgerTests(TestCase):
             menus={report}, read_fields={report:{"period_month", *report_fields}, "pm.project":set(project_fields)})
         self.assertEqual(sign_in(self.client, viewer.username).status_code, 200)
 
+    def test_manager_penalty_requires_original_fields_and_does_not_reduce_settlement_twice(self):
+        self.settlement()
+        self.p.penalty_reports.create(project_version=self.p.versions.get(), period_month=date(2026,8,1),
+            revision_no=1, project_penalty="500", source_reference="原单扣罚依据", baseline="0",
+            submitted_by=self.admin, request_key="manager-penalty")
+        detail = self.detail()
+        self.assertEqual((detail["recognized_income"], detail["penalty_amount"]), ("1000.00","500.00"))
+        self.assertIn("部门经理项目扣罚", str(detail["sections"]))
+        self.filter_reader("penalty_amount_only", {"penalty_amount","evidence"}, {"penalty_month","project_penalty"})
+        limited = self.detail()
+        self.assertEqual(limited["penalty_amount"], "500.00")
+        self.assertNotIn("原单扣罚依据", str(limited))
+        self.filter_reader("penalty_hidden", {"penalty_amount","evidence"}, {"name"})
+        hidden = self.detail()
+        self.assertNotIn("penalty_amount", hidden)
+        self.assertNotIn("部门经理项目扣罚", str(hidden.get("sections")))
+
     def test_calendar_budget_amounts_require_new_source_fields(self):
         from apps.pm.services.project_lifecycle import confirm_monthly_target, record_monthly_target
         budget = record_monthly_target(project_id=self.p.pk, period_month=date(2026,8,1), request_key="formal-budget",
