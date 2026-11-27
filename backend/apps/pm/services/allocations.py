@@ -584,6 +584,10 @@ def get_confirmed_project_allocations(*, batch_id, project_id, period_month):
     batch = _get(LaborAllocationBatch.objects, "batch_id", pk=_id(batch_id), period_month=_month(period_month), status_code=CONFIRMED)
     if LaborAllocationBatch.objects.filter(pk=batch.pk).filter(labor_batch_needs_review()).exists():
         raise ValidationError("已采用的人工分摊已有更新确认版本。")
+    if batch.coverage_snapshot.get("host_manual"):
+        from .count_shares import labor_basis_changed
+        if labor_basis_changed(batch):
+            raise ValidationError("主播人工决定所用任期或实播已有变化，请先复核分摊。")
     shares = _project_allocation_lines(project_id).filter(source__batch=batch)
     # 同批其他品牌的成本来源与本项目采用额无关，确认整批时仍核对所有来源。
     if shares.filter(labor_cost_needs_review("source__")).exists():

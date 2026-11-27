@@ -13,6 +13,8 @@
 [payrollProcessingActions.ts](payrollProcessingActions.ts) 在人工分摊表中仅按本行可读的方式显示秒数或项目个数。
 [CountShares.vue](CountShares.vue) 提供岗位人工的选人、选部门、逐项核对和尾差确认。月中变动时经办人可核对每项有效期间、承担金额、已填合计和差额。
 
+[HostShares.vue](HostShares.vue) 展示主播实播分摊的项目时长及人民币金额，办理零实播人工核对、尾差和更正。
+
 [ProjectSalesExpenses.vue](ProjectSalesExpenses.vue) 在项目详情按月登记、更正和回查销售费用。表单与历史依据按服务器投影显示。
 
 [ShiftQueryPanel.vue](ShiftQueryPanel.vue) 按排班接口返回的可查字段提供项目、人员、业务日及状态筛选。

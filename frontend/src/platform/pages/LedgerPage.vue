@@ -46,6 +46,7 @@ import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
 import CountShares from '../CountShares.vue'
+import HostShares from '../HostShares.vue'
 import { laborWeight } from '../payrollProcessingActions'
 import { uploadInvoiceOriginal, openInvoiceOriginal } from '../invoiceOriginal'
 import { invoiceLabels } from '../invoiceActions'
@@ -955,7 +956,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <a-space wrap><RosterImport v-if="isEmployee && rosterImportAllowed" @saved="load(1)" />
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
       <CountShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
-      <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
+      <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />
+      <a-button v-else-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">

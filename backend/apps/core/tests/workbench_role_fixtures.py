@@ -54,6 +54,10 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
         ("tax", {"hr.payroll_run":"view register_tax"}, (payroll.pk,), {"hr.payroll_run"},
          {"hr.payroll_run":{"period_month","employee_name","batch_code","batch_revision","gross_amount",
                             "gross_confirmed_at","confirmed_at","tax_input_id","tax_amount"}}),
+        # 明细经办人可以看本次成本金额，原项目岗位仍只看成本单的状态和版本。
+        ("host_review", {"hr.employee_cost":"view", "pm.project":"view", "pm.labor_share":"view create"},
+         (payroll.pk, operations.pk), {"pm.labor_share"},
+         {"pm.project":projects, "hr.employee_cost":{"status_code","period_month","employee_name","cost_amount"}}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.monthly_target", "pm.labor_share", "pm.close_review", "pm.month_result"},
          {"pm.project": projects | {"effective_on", "status_code", "plan_version", "invoice_tax_rate", "expected_collection_on",
                                     "settlement_rate", "base_service_fee", "settlement_preview", "starts_on", "ends_on"},

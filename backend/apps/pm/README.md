@@ -11,6 +11,8 @@
 [project_penalty_api.py](project_penalty_api.py) 提供项目详情里的月度扣罚登记及扣罚前后结款预估。
 
 [labor_api.py](labor_api.py) 投影已确认人工分摊的人员分类、项目、计量依据及来源版本。
+
+[live_share_api.py](live_share_api.py) 按人员成本及全部目的项目的授权提供主播分摊预览、人工待分摊和版本确认。
 [count_share_api.py](count_share_api.py) 预览和确认岗位人工的项目范围，部门选择和项目写入分别鉴权。
 
 [shift_filters.py](shift_filters.py) 处理排班列表筛选，复用班次详情的计划成员和历史任职校验。

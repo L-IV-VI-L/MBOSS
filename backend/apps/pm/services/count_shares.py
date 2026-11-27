@@ -83,6 +83,14 @@ def basis_digest(cost, group, departments, projects, manual, ranges, facts):
 
 def labor_basis_changed(batch):
     """沿用实播核对；按项目数的批次核回冻结范围，标记变更以便经办人复核。"""
+    manual_host = batch.coverage_snapshot.get("host_manual")
+    if manual_host:
+        from .host_shares import host_basis
+        cost = batch.sources.select_related("employee_month_cost").get().employee_month_cost
+        try:
+            return host_basis(cost) != ([manual_host["project_id"]], manual_host["basis"])
+        except ValidationError:
+            return True
     basis = batch.coverage_snapshot.get("count_basis")
     if not basis:
         return whole_month_live_basis_changed(batch)

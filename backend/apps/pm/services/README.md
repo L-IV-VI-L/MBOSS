@@ -22,6 +22,8 @@
 
 [count_shares.py](count_shares.py) 按月合并同品牌任期，计算整月均摊或核对逐项目手工金额，并冻结确认批次。
 
+[host_shares.py](host_shares.py) 核对主播当月实播，生成可确认的分摊金额。整月单项目且无确认实播时，保存经办人选择、原因及当时的任期依据。
+
 [income_plan.py](income_plan.py) 按合同生效区间登记结款率、基础服务费和税率，沿用独立的佣金与未来条款。预计回款日按现有月财务来源版本更新。
 
 [sales_expenses.py](sales_expenses.py) 校验项目当前部门经理、归属月和提交版本，为手工总额追加单独的填报记录。月结另行采用已确认的财务来源。

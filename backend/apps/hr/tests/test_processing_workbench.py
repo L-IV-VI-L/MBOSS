@@ -323,6 +323,14 @@ class ProcessingWorkbenchTests(TestCase):
         cost, = self.rows(costs)
         self.assertEqual(Decimal(cost["cost_amount"]), Decimal("1200"))
         self.post(f"{costs}{cost['id']}/confirm_cost/")
+        preview = self.post(shares+"live-review/", {"cost_id":cost["id"]}, 200)
+        self.assertIn("no-store", preview.headers["Cache-Control"])
+        report = preview.json()
+        self.assertEqual([(Decimal(p["seconds"])/3600, p["amount"]) for p in report["projects"]],
+                         [(30, "360.00"), (70, "840.00")])
+        self.assertEqual(self.rows(shares), [])
+        checked = {"cost_id":cost["id"], "basis":report["basis"], "prior_batch_id":None}
+        self.post(shares+"live-confirm/", checked)
         for _ in range(2):
             self.post(shares, {"cost_id":cost["id"]})
         rows = self.rows(shares)
@@ -338,9 +346,25 @@ class ProcessingWorkbenchTests(TestCase):
         ), protected=True)
         self.assertEqual(sign_in(self.client, self.user.username).status_code, 200)
         self.assertEqual(self.rows(shares), [{"id":rows[0]["id"], "allocated_amount":"***"}])
+        self.post(shares+"live-review/", {"cost_id":cost["id"]}, 403)
+        self.post(shares+"live-confirm/", checked, 403)
         self.post(shares, {"cost_id":cost["id"]}, 403)
         self.assertEqual(self.client.get(costs).json()["results"], [{"id":cost["id"], "actions":[], "action_fields":{}}])
 
+        # 成本、项目名称和时长均可见，但分摊行名称隐藏或只有其中一个部门时，均不可预览整月。
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        fields = {"project_id","allocated_amount","numerator","denominator","method_code","personnel_group_code",
+                  "allocation_batch_id","revision_no","project_name"}
+        for label, departments, readable in (("hidden", (self.dept.pk,self.other.pk), fields-{"project_name"}),
+                                             ("partial", (self.dept.pk,), fields)):
+            actor = create_operator(admin=self.root, catalog=self.catalog, username="host_"+label, password=PASSWORD,
+                department=self.dept, department_ids=departments, menus=("pm.labor_share",),
+                rights={"hr.employee_cost":"view","pm.project":"view","pm.labor_share":"view create"},
+                read_fields={"pm.labor_share":readable, "hr.employee_cost":{"cost_amount","period_month","status_code"},
+                             "pm.project":{"name"}})
+            sign_in(self.client,actor.username)
+            self.post(shares+"live-review/", {"cost_id":cost["id"]},403)
+            self.post(shares+"live-confirm/", checked,403)
         # 新增确认的工作日改变两项目的分母；原份额仅可作为冻结历史。
         from datetime import datetime, timedelta
         from apps.hr.tests.processing_fixtures import ZONE
@@ -355,10 +379,73 @@ class ProcessingWorkbenchTests(TestCase):
         confirm_live_participant(record_live_participant(session_id=session.pk,member_id=member.pk,
             employee_id=self.job.employee_id,role_code="HOST",joined_at=start,left_at=end).pk)
         self.assertTrue(all(r["needs_review"] for r in self.rows(shares)))
+        self.post(shares+"live-confirm/", checked, 400)
         self.post(shares,{"cost_id":cost["id"],"prior_batch_id":rows[0]["allocation_batch_id"],"change_reason":"补入确认实播"})
         revised = self.rows(shares)
         self.assertEqual([Decimal(r["allocated_amount"]) for r in revised],[Decimal("436.36"),Decimal("763.64")])
         self.assertTrue(all(r["revision_no"] == 2 and not r["needs_review"] for r in revised))
+
+    def test_sole_host_without_live_seconds_records_decision_and_rechecks_scope(self):
+        from apps.pm.allocation_models import LaborAllocationBatch
+        from apps.pm.services.count_shares import labor_basis_changed
+        from apps.pm.services.operations import record_project_member
+        first, second = create_projects(self.job, self.dept, self.other)
+        job, assignment, social = create_employee("NO-LIVE", self.dept)
+        payroll = self.payroll(job, assignment, social)
+        costs, shares = "/api/hr/employee-costs/", "/api/pm/labor-shares/"
+        self.post(costs, {"payroll_record_ids":[payroll], "social_input_id":social.pk})
+        cost, = self.rows(costs)
+        self.post(f"{costs}{cost['id']}/confirm_cost/")
+        key = {"cost_id":cost["id"]}
+        self.post(shares+"live-review/", key, 400)
+        room = first.room_links.get()
+        midmonth = date(2026,11,16)
+        record_project_member(project_id=first.pk, project_room_id=room.pk, employee_id=job.employee_id,
+                              role_code="HOST", valid_from=midmonth)
+        self.post(shares+"live-review/", key, 400)
+        member = record_project_member(project_id=first.pk, project_room_id=room.pk, employee_id=job.employee_id,
+                                       role_code="HOST", valid_from=MONTH, valid_to=midmonth)
+        report = self.post(shares+"live-review/", key, 200).json()
+        self.assertEqual((report["mode"], report["projects"][0]["amount"]), ("MANUAL",None))
+        self.post(shares, key, 400)
+        request = {**key, "basis":report["basis"], "prior_batch_id":None}
+        for invalid in ({}, {"decision":"ALLOCATE"}, {"decision":"DEFER","change_reason":"  "}):
+            self.post(shares+"live-confirm/", {**request, **invalid}, 400)
+        self.assertFalse(LaborAllocationBatch.objects.exists())
+        pending = {**request, "decision":"DEFER", "change_reason":"停播原因待核对"}
+        self.post(shares+"live-confirm/", pending)
+        self.post(shares+"live-confirm/", pending)
+        batch = LaborAllocationBatch.objects.get()
+        self.assertEqual(batch.unallocated_total, Decimal("1200"))
+        self.assertFalse(labor_basis_changed(batch))
+        self.assertEqual(self.rows(shares), [])
+        report = self.post(shares+"live-review/", key, 200).json()
+        self.assertEqual((report["prior_decision"], report["prior_reason"]), ("DEFER", "停播原因待核对"))
+        allocated = {**request, "prior_batch_id":batch.pk, "decision":"ALLOCATE", "change_reason":"确认品牌停播，人工计入项目"}
+        self.post(shares+"live-confirm/", allocated)
+        self.post(shares+"live-confirm/", allocated)
+        row, = self.rows(shares)
+        self.assertEqual((row["allocated_amount"],row["project_id"],row["revision_no"]), ("1200.00",first.pk,2))
+        self.post(shares+"live-confirm/", pending, 400)
+        record_project_member(project_id=second.pk, project_room_id=second.room_links.get().pk,
+                              employee_id=job.employee_id, role_code="HOST", valid_from=date(2026,11,15))
+        self.assertTrue(self.rows(shares)[0]["needs_review"])
+        self.post(shares+"live-review/", key, 400)
+        self.post(shares+"live-confirm/", allocated, 400)
+        # 迟到的实播转为真实时长；原人工决定不能继续提交，即使新结果恰好也是全额。
+        from apps.pm.models import LiveSession
+        from apps.pm.services.operations import confirm_live_participant, record_live_participant
+        session = LiveSession.objects.filter(project_room=room).order_by('business_date').first()
+        confirm_live_participant(record_live_participant(session_id=session.pk, member_id=member.pk,
+            employee_id=job.employee_id, role_code="HOST", joined_at=session.actual_start_at,
+            left_at=session.actual_end_at).pk)
+        live = self.post(shares+"live-review/", key, 200).json()
+        self.assertEqual((live["mode"],live["projects"][0]["amount"]), ("LIVE","1200.00"))
+        self.post(shares+"live-confirm/", {**allocated, "prior_batch_id":live["prior_batch_id"]}, 400)
+        self.post(shares+"live-confirm/", {**key, "basis":live["basis"], "prior_batch_id":live["prior_batch_id"],
+                                          "change_reason":"补录实播后按实际时长分摊"})
+        current, = self.rows(shares)
+        self.assertEqual((current["revision_no"],current["method_code"],current["needs_review"]), (3,"LIVE_TIME",False))
 
     def test_binding_options_current_search_pagination_and_replacement(self):
         target = f"/api/hr/employees/{self.assignment.pk}/"

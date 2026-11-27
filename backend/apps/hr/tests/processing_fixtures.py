@@ -86,6 +86,16 @@ def seed_processing_browser():
         "source_reference": "WEBPAY-社保原账单", "contribution_base": "5000", "detail_level_code": "ITEMIZED",
         "items": source_items})
     first, second = create_projects(job, department, other)
+    # 单项目停播样本由 PM 从已确认的人员成本办理，HR 的本次工作流仍只处理 WEBPAY。
+    from apps.hr.services.employee_costs import confirm_employee_month_cost, prepare_employee_month_cost
+    from apps.hr.services.payroll import confirm_payroll_gross
+    from apps.hr.services.payroll_processing import trial_for_assignment
+    paused, assignment, bill = create_employee("IDLEHOST", other)
+    gross = confirm_payroll_gross(trial_for_assignment(assignment, MONTH, {}, None).pk)
+    confirm_employee_month_cost(prepare_employee_month_cost(employee_id=paused.employee_id,
+        period_month=MONTH, payroll_record_ids=[gross.pk], social_input_id=bill.pk).pk)
+    record_project_member(project_id=second.pk, project_room_id=second.room_links.get().pk,
+                          employee_id=paused.employee_id, role_code="HOST", valid_from=MONTH)
     from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
     confirm_expense_input(record_expense_input(
         project_id=first.pk, expense_key="WEBPAY-EXP", period_month=MONTH, expense_category_code="RENT",
