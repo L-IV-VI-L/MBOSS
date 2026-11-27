@@ -7,11 +7,22 @@ export const payrollProcessingLabels: Record<string,string> = {
   social_input_id:'单位及个人社保版本编号', tax_input_id:'应发对应税额版本编号', tax_amount:'个税金额（元）',
   payroll_record_ids:'确认应发记录编号', prior_cost_id:'被更正人员成本编号', cost_amount:'人员月成本（元）',
   cost_version:'人员成本版本', cost_id:'确认的人员成本编号', allocated_amount:'项目承担人工（元）',
-  allocation_batch_id:'采用分摊批次', numerator:'项目实播秒数', denominator:'全月实播秒数',
+  allocation_batch_id:'采用分摊批次', numerator:'本项目权重', denominator:'分摊总权重',
+  personnel_group_code:'分摊人员分类', method_code:'分摊方式',
   payroll_versions:'应发来源版本', social_versions:'单位社保来源版本', prior_batch_id:'被更正分摊批次编号',
   remainder_project_id:'尾差承担项目', change_reason:'更正原因', incomplete_reason:'待补原因',
   needs_review:'来源待复核', expected_account_id:'原绑定账号编号', account_id:'登录账号',
 }
+/** 只从本行获准的分摊方式确定计量单位。十进制权重直接去尾零。 */
+export function laborWeight(value:unknown, method:unknown) {
+  if (value === undefined || value === null) return '—'
+  if (typeof value !== 'string' || !/^\d+(\.\d+)?$/.test(value)) return String(value)
+  const trimmed = value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value
+  if (method === 'LIVE_TIME') return trimmed + ' 秒'
+  if (['PROJECT_COUNT','DEPT_PROJECT_COUNT','COMPANY_PROJECT_COUNT'].includes(String(method))) return trimmed + ' 个项目'
+  return trimmed
+}
+
 export const payrollProcessingActions: ActionCatalog = {
   'hr.payroll_run.menu.manage': {
     confirm_gross:{label:'确认应发',confirm:'请核对本行采用的工资、出勤和绩效版本。'},

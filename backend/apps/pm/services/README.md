@@ -12,6 +12,8 @@
 
 [member_limits.py](member_limits.py) 在员工行锁内核对各品牌有效期间。项目建档、名单调整、HR 和项目成员录入共用十个品牌上限。
 
+[count_shares.py](count_shares.py) 按月合并同品牌任期，计算整月均摊或核对逐项目手工金额，并冻结确认批次。
+
 [income_plan.py](income_plan.py) 按原合同生效区间更新税率，按现有月财务来源版本更新预计回款日，沿用原佣金、扣罚和费用。
 
 [sales_expenses.py](sales_expenses.py) 校验项目当前部门经理、归属月和提交版本，为手工总额追加单独的填报记录。月结另行采用已确认的财务来源。

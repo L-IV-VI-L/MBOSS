@@ -39,6 +39,8 @@ import ShiftOperatingDay from '../ShiftOperatingDay.vue'
 import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
+import CountShares from '../CountShares.vue'
+import { laborWeight } from '../payrollProcessingActions'
 import { uploadInvoiceOriginal, openInvoiceOriginal } from '../invoiceOriginal'
 import { invoiceLabels } from '../invoiceActions'
 import type { Page as ApiPage } from '../../shared/types'
@@ -62,6 +64,7 @@ const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
+  count_share?:boolean; choose_departments?:boolean
   capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[] }
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
@@ -70,6 +73,7 @@ interface Page extends ApiPage<Row> {
   filter_totals?:{ total_gmv?:string|null; final_gsv?:string|null }
 }
 type Choice = {value:number;label:string;department?:number;defaultGrade?:number|null}
+const canCountShare=ref(false), chooseShareDepartments=ref(false)
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
@@ -432,6 +436,8 @@ async function load(target = page.value, background = false) {
     if (isShift) for (const [field,value] of Object.entries(shiftFilter.value)) query.set(field,value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
+    canCountShare.value=result.count_share===true
+    chooseShareDepartments.value=result.choose_departments===true
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
     if (isShift) shiftFields.value = result.filter_fields ?? []
     if (isMonthMetric) {
@@ -939,6 +945,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-space wrap><RosterImport v-if="isEmployee && rosterImportAllowed" @saved="load(1)" />
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
+      <CountShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
       <a-button v-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
@@ -991,6 +998,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
         <span v-else-if="isEmployee && column.key==='account_id' && record.account_login" class="ledger-cell">{{record.account_login}}</span>
+        <span v-else-if="resource.menu==='pm.labor_share.menu.manage' && (column.key==='numerator' || column.key==='denominator')" class="ledger-cell">{{ laborWeight(record[column.key],record.method_code) }}</span>
         <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>

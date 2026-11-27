@@ -71,6 +71,27 @@ class LaborAllocationTests(TestCase):
         with self.assertRaises(ValidationError):
             get_confirmed_project_allocations(batch_id=original.pk, project_id=self.projects[0].pk, period_month=self.month)
 
+    def test_equal_count_can_adjust_several_cents_without_negative_project_cost(self):
+        # 成本 0.03 元分给五个项目，四舍五入后要分别扣回两分钱。
+        projects = list(self.projects)
+        first = projects[0]
+        for n in (4,5):
+            projects.append(Project.objects.create(client=first.client, project_code=f"LB-TINY-{n}", code_month=self.month,
+                sequence_no=n,create_request_key=f"tiny-{n}",create_request_fingerprint="c"*64,name=f"尾差项目{n}",
+                department=self.department,starts_on=self.month))
+        cost = self._cost("0.03")
+        source = {"employee_month_cost_id":cost.pk,"personnel_group_code":"CONTENT","basis_note":"逐分指定",
+            "destinations":[{"project_id":p.pk,"method_code":"PROJECT_COUNT","numerator":"1","denominator":"5"} for p in projects]}
+        def save(lines):
+            return record_labor_allocation_batch(batch_code="TINY",period_month=self.month,coverage_code="COMPANY",
+                rule_version="SAMPLE",sources=[{**source,"rounding_cent_lines":lines}])
+        for invalid in ([1], [1,1], [1,6]):
+            with self.assertRaises(ValidationError):
+                save(invalid)
+        batch = confirm_labor_allocation_batch(save([2,4]).pk)
+        rows = batch.sources.get().allocations.order_by("line_no")
+        self.assertEqual([r.allocated_amount for r in rows],[Decimal("0.01"),0,Decimal("0.01"),0,Decimal("0.01")])
+
     def test_unallocated_and_global_employee_period_consumption_are_preserved(self):
         cost = self._cost("100.01")
         lines = [{"project_id": self.projects[0].pk, "allocated_amount": "45"}]

@@ -7,12 +7,15 @@ from django.urls import path
 from apps.hr.employee_cost_models import EmployeeMonthCost
 from apps.hr.models import Employee
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
+from apps.rbac.services.policy import PolicyDenied
 from .allocation_models import LaborAllocation, LaborAllocationBatch
-from .labor_declaration import LABOR_WRITE
+from .labor_declaration import COUNT_WRITE, LABOR_WRITE
+from .count_share_api import CountShareReview, CountShareSave
 from .models import ConfirmationStatus, LiveParticipant, Project
 from .services.allocations import (
-    confirm_labor_allocation_batch, labor_cost_needs_review, record_labor_allocation_batch, suggest_labor_allocation, whole_month_live_basis_changed,
+    confirm_labor_allocation_batch, labor_cost_needs_review, record_labor_allocation_batch, suggest_labor_allocation,
 )
+from .services.count_shares import labor_basis_changed
 from .services.live_fact_versions import with_current_live_participants
 
 
@@ -39,21 +42,43 @@ class LaborShares(BusinessListView):
             needs_review=labor_cost_needs_review("source__")
         ).select_related("source__employee_month_cost__employee", "source__batch", "project")
 
+    def get(self, request):
+        response = super().get(request)
+        capability = self.policy.create_capabilities(self.resource_code, (*COUNT_WRITE,"department_ids"), action="count_share")
+        fields = set(capability["create_fields"])
+        response.data["count_share"] = set(COUNT_WRITE).issubset(fields)
+        response.data["choose_departments"] = (response.data["count_share"] and request.user.is_superuser
+                                               and "department_ids" in fields)
+        return response
+
     def prepare_page(self, rows):
+        # 项目名取现行档案，只为当前页查询有名称读权的项目。
+        self.project_names = {}
+        if rows:
+            try:
+                departments = self.policy.departments_with_access("pm.project", "view", plain_fields=("name",))
+            except PolicyDenied:
+                pass
+            else:
+                self.project_names = dict(Project.objects.filter(pk__in={r.project_id for r in rows},
+                    department__in=departments).values_list("pk", "name"))
         checked = {}
         for row in rows:
             batch = row.source.batch
             if batch.pk not in checked:
-                checked[batch.pk] = whole_month_live_basis_changed(batch)
+                checked[batch.pk] = labor_basis_changed(batch)
             row.needs_review = row.needs_review or checked[batch.pk]
 
     def present(self, row):
         cost, batch = row.source.employee_month_cost, row.source.batch
         values = {"id": row.pk, "project_id": row.project_id, "period_month": batch.period_month,
-                  "employee_name": cost.employee.full_name, "allocated_amount": True, "cost_id": cost.pk,
+                  "employee_name": cost.employee.full_name, "personnel_group_code": row.source.personnel_group_code,
+                  "method_code": row.method_code, "allocated_amount": True, "cost_id": cost.pk,
                   "cost_version": cost.revision_no, "revision_no": batch.revision_no, "allocation_batch_id": batch.pk,
                   "numerator": row.numerator, "denominator": row.denominator, "payroll_versions": True, "social_versions": True,
                   "needs_review": row.needs_review}
+        if row.project_id in self.project_names:
+            values["project_name"] = self.project_names[row.project_id]
         return self.policy.project(self.resource_code, "view", row, values, plain_loaders={
             "allocated_amount": lambda r: r.allocated_amount,
             "payroll_versions": lambda r: source_versions(cost, "payroll"), "social_versions": lambda r: source_versions(cost, "social"),
@@ -108,4 +133,6 @@ class LaborShares(BusinessListView):
         return LaborAllocation.objects.get(source__batch=batch, project_id=project_ids[0])
 
 
-urlpatterns = [path("labor-shares/", LaborShares.as_view())]
+urlpatterns = [path("labor-shares/", LaborShares.as_view()),
+    path("labor-shares/count-review/", CountShareReview.as_view()),
+    path("labor-shares/count-confirm/", CountShareSave.as_view())]

@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[workspace.spec.ts](workspace.spec.ts) 的人工分摊用例核对场控、部门经理、主播及受限账号的权重显示。
+
 [live-income.spec.ts](live-income.spec.ts) 从工作台填两端累计读数，核对确认差额、原始凭据及更正版本。
 
 [shift-operating-day.spec.ts](shift-operating-day.spec.ts) 从普通账号的项目排班打开日报，逐班核对数值，并检查窄屏布局。

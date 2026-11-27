@@ -169,6 +169,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         if selectors[0] == "workspace.spec.ts":
             from apps.pm.tests.metric_board_data import seed_metric_board
             environment.update(seed_metric_board(admin, catalog))
+            from apps.pm.tests.labor_basis_data import seed_labor_basis
+            environment.update(seed_labor_basis(admin, catalog))
         from apps.hr.tests.payroll_workbook_data import seed_workbooks
         environment.update(seed_workbooks())
         from apps.finance.tests.project_income_browser_data import seed_income_project

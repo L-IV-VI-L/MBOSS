@@ -608,6 +608,87 @@ test('未授权账号拒绝公共资源，模块停用后旧页退出并拒绝�
   expect((await page.request.get('/api/infra/files/')).status()).toBe(403)
 })
 
+test('核对项目人工分摊的人员分类、项目数、实播秒数及各项目成本', async ({page}) => {
+  await login(page, 'labor_reader', process.env.MBOSS_E2E_LABOR_READER_PASSWORD!)
+  await openEntry(page, '项目管理', '项目人工分摊')
+  const row = (employee:string, project:string) => page.getByRole('row').filter({hasText:employee}).filter({hasText:project})
+  for (const project of ['均摊甲品牌','均摊乙品牌']) {
+    const control = row('样例场控',project)
+    for (const value of ['场控','按负责项目数','1 个项目','2 个项目','600.00']) {
+      await expect(control.getByRole('cell',{name:value,exact:true})).toBeVisible()
+    }
+    const manager = row('样例经理',project)
+    for (const value of ['部门经理','按部门项目数','2 个项目','1000.00']) {
+      await expect(manager.getByRole('cell',{name:value,exact:true})).toBeVisible()
+    }
+  }
+  const host = row('样例主播','均摊乙品牌')
+  for (const value of ['按实播时长','270 秒','360 秒','900.00']) {
+    await expect(host.getByRole('cell',{name:value,exact:true})).toBeVisible()
+  }
+  await expect(page.getByText('均摊外部品牌')).toHaveCount(0)
+  await page.setViewportSize({width:390,height:844})
+  await expect(host.getByRole('cell',{name:'360 秒',exact:true})).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+})
+
+test('人工分摊受限账号可查原始权重，项目名称、方式、单位与金额按授权展示', async ({page}) => {
+  await login(page, 'labor_weights', process.env.MBOSS_E2E_LABOR_WEIGHTS_PASSWORD!)
+  await openEntry(page, '项目管理', '项目人工分摊')
+  const control = page.getByRole('row').filter({hasText:'样例场控'})
+  await expect(control).toHaveCount(2)
+  await expect(control.first().getByRole('cell',{name:'2',exact:true})).toBeVisible()
+  for (const name of ['分摊方式','分摊人员分类','项目名称','项目承担人工（元）']) {
+    await expect(page.getByRole('columnheader',{name,exact:true})).toHaveCount(0)
+  }
+  await expect(control.first()).not.toContainText('个项目')
+  await expect(page.getByRole('row').filter({hasText:'样例外部管理'}).getByRole('cell',{name:'—',exact:true})).toHaveCount(2)
+})
+
+test('经办人逐项确认月中调入的场控分摊',async({page})=>{
+  await login(page,'labor_writer',process.env.MBOSS_E2E_LABOR_WRITER_PASSWORD!)
+  await openEntry(page,'项目管理','项目人工分摊')
+  await page.getByRole('button',{name:'按项目数分摊'}).click()
+  const form=page.getByRole('dialog')
+  const cost=form.getByLabel('已确认人员成本')
+  const option=cost.getByRole('option',{name:/样例月中场控/})
+  await expect(option).toHaveCount(1)
+  await cost.selectOption(await option.getAttribute('value') as string)
+  await expect(form.getByLabel('人员分类').getByRole('option',{name:'部门经理',exact:true})).toHaveCount(0)
+  await form.getByRole('button',{name:'核对项目'}).click()
+  await expect(form).toContainText('2026-08-20')
+  for (const [name,amount] of [['均摊甲品牌','900'],['均摊乙品牌','300']]) {
+    await form.getByLabel(name+'承担金额（元）').fill(amount)
+    await form.getByLabel('确认'+name).check()
+  }
+  await form.getByLabel('分摊依据').fill('已逐项核对8月项目变动')
+  await form.getByRole('button',{name:'确认分摊'}).click()
+  const row=page.getByRole('row').filter({hasText:'样例月中场控'}).filter({hasText:'均摊乙品牌'})
+  await expect(row).toContainText('300.00')
+  await expect(row).toContainText('人工确认')
+})
+
+test('最高权限自选部门后核对经理人工分摊',async({page})=>{
+  await login(page)
+  await openEntry(page,'项目管理','项目人工分摊')
+  await page.getByRole('button',{name:'按项目数分摊'}).click()
+  const form=page.getByRole('dialog')
+  const cost=form.getByLabel('已确认人员成本')
+  const option=cost.getByRole('option',{name:/样例选部门经理/})
+  await expect(option).toHaveCount(1)
+  await cost.selectOption(await option.getAttribute('value') as string)
+  await form.getByLabel('人员分类').selectOption('DEPT_MANAGER')
+  for (const department of ['人工分摊演练部','外部演练部']) await form.getByLabel(department,{exact:true}).check()
+  await form.getByRole('button',{name:'核对项目'}).click()
+  await expect(form).toContainText('共 3 个项目')
+  for(const name of ['均摊甲品牌','均摊乙品牌','均摊外部品牌']) await form.getByLabel('确认'+name).check()
+  await form.getByLabel('分摊依据').fill('本月指定两个部门')
+  await form.getByRole('button',{name:'确认分摊'}).click()
+  const row=page.getByRole('row').filter({hasText:'样例选部门经理'}).filter({hasText:'均摊外部品牌'})
+  await expect(row).toContainText('400.00')
+  await expect(row).toContainText('按部门项目数')
+})
+
 test('经营看板在两页月报间保持总额，缩小到单品牌后可回查原单', async ({page}) => {
   await login(page, 'board_operator', process.env.MBOSS_E2E_BOARD_PASSWORD!)
   await openEntry(page, '项目管理', '月度经营指标')

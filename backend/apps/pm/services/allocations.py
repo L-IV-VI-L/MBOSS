@@ -278,7 +278,7 @@ def _line(entry, source_amount, number, employee_id, month, department_id):
 
 def _source(source, month, department_id):
     fields = {"employee_month_cost_id", "personnel_group_code", "basis_note", "destinations", "rounding_remainder_line",
-              "total_live_seconds", "eligible_project_count", "suggestion"}
+              "total_live_seconds", "eligible_project_count", "suggestion", "rounding_cent_lines"}
     if not isinstance(source, dict) or source.keys() - fields:
         raise ValidationError("成本来源含未知字段。")
     group = source.get("personnel_group_code")
@@ -327,6 +327,22 @@ def _source(source, month, department_id):
             raise ValidationError("明确分摊金额不能超过来源成本。")
         unallocated = round_money(max(remaining, ZERO))
         tail = amount - allocated - unallocated
+        if "rounding_cent_lines" in source:
+            # 等额分摊时每个所选项目只承担一分钱，避免微小成本产生负的项目金额。
+            selected = source["rounding_cent_lines"]
+            if (tail_line is not None or not isinstance(selected,list) or len(selected) != abs(tail)*100
+                    or any(type(i) is not int or not 1 <= i <= len(lines) for i in selected)
+                    or len(set(selected)) != len(selected)):
+                raise ValidationError("须逐分指定完整的尾差去向。")
+            cent = Decimal("0.01").copy_sign(tail)
+            for number in selected:
+                amounts = lines[number-1][1]
+                if amounts["allocated_amount"] + cent < ZERO:
+                    raise ValidationError("项目金额不足以承担负尾差。")
+                amounts["allocated_amount"] += cent
+                amounts["rounding_adjustment"] = cent
+            allocated += tail
+            tail = ZERO
         if tail_line is not None and tail:
             approved = lines[tail_line - 1][1]
             if approved["allocated_amount"] + tail < ZERO:

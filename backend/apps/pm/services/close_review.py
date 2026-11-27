@@ -10,7 +10,8 @@ from django.utils import timezone
 from apps.pm.allocation_models import LaborAllocationBatch, LaborAllocationSource
 from apps.pm.models import ExpenseInput, MonthlyFinanceInput, ProjectVersion, SettlementFeedback
 from apps.pm.month_result_models import MonthResult
-from .allocations import current_project_labor_batches, labor_batch_needs_review, whole_month_live_basis_changed
+from .allocations import current_project_labor_batches, labor_batch_needs_review
+from .count_shares import labor_basis_changed
 from apps.pm.models import LiveParticipant
 from .live_fact_versions import with_current_live_participants
 from .expense_allocation import get_confirmed_project_expense_shares
@@ -52,11 +53,11 @@ class ClosingSources:
         all_batches = LaborAllocationBatch.objects.filter(period_month=month, status_code="CONFIRMED",
             sources__allocations__project_id=project).exclude(labor_batch_needs_review()).distinct()
         candidates = list(current_project_labor_batches(all_batches, project).order_by("pk"))
-        self.labor = [batch.pk for batch in candidates if not whole_month_live_basis_changed(batch)]
+        self.labor = [batch.pk for batch in candidates if not labor_basis_changed(batch)]
         self.issues = []
         self.labor_issue = all_batches.count() != len(self.labor)
         if self.labor_issue:
-            self.issues.append("人工分摊采用的工资、单位社保或实播依据已变化")
+            self.issues.append("人工分摊采用的工资、单位社保、实播或项目范围已变化")
         if not self.income or any(row.recognized_income_amount is None for row in self.income):
             self.issues.append("缺少完整的确认结算收入")
         if not self.labor:

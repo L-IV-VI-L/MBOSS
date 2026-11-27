@@ -10,7 +10,7 @@ from apps.rbac.api.business import related
 from apps.rbac.services.policy import PolicyDenied
 from .labor_api import LaborShares
 from .models import ConfirmationStatus, MonthResult, MonthResultSource
-from .services.allocations import whole_month_live_basis_changed, labor_cost_needs_review
+from .services.allocations import labor_cost_needs_review
 
 
 RESULT = "pm.month_result"
@@ -121,7 +121,7 @@ class AdoptedSourceDetail(ResourceAPIView):
         elif isinstance(view,LaborShares):
             # 月结旧版指向其当时采用的行，读取原行不以最新批次替换。
             record.needs_review = type(record).objects.filter(pk=record.pk).filter(labor_cost_needs_review("source__")).exists()
-            record.needs_review = record.needs_review or whole_month_live_basis_changed(record.source.batch)
+            view.prepare_page([record])
             payload = view.present(record)
         else:
             payload = view.present(record)

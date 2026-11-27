@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 项目人工分摊明细
+
+`GET /api/pm/labor-shares/` 的 `personnel_group_code` 和 `method_code` 来自确认批次。`numerator`、`denominator` 为十进制字符串或空值，单位由同一行的分摊方式确定。`project_name` 表示当前档案名称，要求分摊行字段及对应项目名称均获准读取。原成本版本、分摊批次及金额可分别授权。
+
+`POST /api/pm/labor-shares/count-review/` 接收成本单、人员分类及所选部门，返回本月项目、期间、依据指纹和前版批次。`count-confirm/` 重新检查授权和依据，按完整项目集合办理。月中变动的 `lines` 每行需指定金额，各行合计等于人员成本。整月均分出现尾差时，`tail_count` 指示需选多少个项目，`cent_projects` 传互异的项目编号，每个项目调整一分钱。
+
 ## 项目月报退款率
 
 `GET /api/pm/monthly-metrics/` 每个项目月份返回最新确认版，`GET /api/pm/monthly-metrics/{id}/` 可读取获准查看的历史确认版。`implied_refund_rate` 是十进制比例字符串，八位小数，例如 `0.20000000` 表示 20%。金额与 GSV 依据齐备、来源有效、GMV 大于零且 GSV 介于零和 GMV 时才计算。无结果返回 null，脱敏值依字段契约返回。月报写入服务保留首次来源键与原确认版本。

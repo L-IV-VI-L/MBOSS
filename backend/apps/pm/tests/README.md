@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_labor_basis.py](test_labor_basis.py) 与 [labor_basis_data.py](labor_basis_data.py) 分别验证项目数、时长、原单金额及跨资源字段授权。
+
 [test_metric_board.py](test_metric_board.py) 与 [metric_board_data.py](metric_board_data.py) 使用两部门 22 份月报，核对跨页汇总、版本、失效来源和多角色字段范围。
 
 [test_monthly_refund_query.py](test_monthly_refund_query.py) 用真实岗位账号查询项目月报，核对可见确认版本、零分母、失效来源和比例字段的授权。

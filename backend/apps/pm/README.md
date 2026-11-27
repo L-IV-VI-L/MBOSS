@@ -1,5 +1,8 @@
 # 项目管理
 
+[labor_api.py](labor_api.py) 投影已确认人工分摊的人员分类、项目、计量依据及来源版本。
+[count_share_api.py](count_share_api.py) 预览和确认岗位人工的项目范围，部门选择和项目写入分别鉴权。
+
 [shift_filters.py](shift_filters.py) 处理排班列表筛选，复用班次详情的计划成员和历史任职校验。
 
 [violation_api.py](violation_api.py) 按原实播与排班交叉授权，返回已有班次违规、次数、人工等级和实际处理。
