@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[test_operating_scope.py](test_operating_scope.py) 覆盖主播报告及参与段权限交集、重叠与更正、按员工分页、历史项目名称及主播账号解绑。
+
 [test_project_penalties.py](test_project_penalties.py) 验算 7,000 元结款预估及零扣罚、旧财务原单、并发更正和历史部门限制。
 
 [test_labor_basis.py](test_labor_basis.py) 与 [labor_basis_data.py](labor_basis_data.py) 分别验证项目数、时长、原单金额及跨资源字段授权。

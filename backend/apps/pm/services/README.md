@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[host_report.py](host_report.py) 将获准查看的实际主播参与段按员工聚合，复用 HR 的实播时长并集和历史任职查询逻辑。
+
 [project_penalties.py](project_penalties.py) 校验项目部门经理、扣罚来源版本、业务月及重复提交。项目预估与财务台账采用同一笔扣罚。
 
 [monthly_metric_totals.py](monthly_metric_totals.py) 按所选历史部门校验金额明文权，对全体筛选月报的 GMV、最终 GSV 分别汇总并复核来源。

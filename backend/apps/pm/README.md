@@ -1,5 +1,7 @@
 # 项目管理
 
+[主播数据查询接口](host_report_api.py) 按开播业务日从当前确认的参播段查询每位主播时长。[报表权限声明](host_report_declaration.py) 定义独立菜单、本人和历史项目部门范围。
+
 [project_penalty_api.py](project_penalty_api.py) 提供项目详情里的月度扣罚登记及扣罚前后结款预估。
 
 [labor_api.py](labor_api.py) 投影已确认人工分摊的人员分类、项目、计量依据及来源版本。

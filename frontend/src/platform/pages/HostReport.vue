@@ -1,0 +1,76 @@
+<script setup lang="ts">
+/** 按已提交的业务日期和目录条件翻页，撤权或查询失败时清空上次的结果。 */
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
+import type { Page } from '../../shared/types'
+import { errorMessage, request } from '../api'
+
+type OptionalField = 'employee_name'|'department_name'|'project_name'|'employment_type'
+type Row = {employee_id:number; employee_name?:string; department_name?:string; project_name?:string; employment_type?:string;
+  live_hours:string; segment_count?:number}
+function defaults() {
+  const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
+  return {start_date:today.slice(0,7)+'-01', end_date:today, host:'', department_name:'', project_name:'', employment_type:''}
+}
+const draft=ref(defaults()), applied=ref(defaults()), rows=ref<Row[]>([]), available=ref<OptionalField[]>([])
+const page=ref(1), total=ref(0), loading=ref(false), error=ref('')
+const types={REGULAR:'正式员工', PROBATION:'试用期', INTERN:'实习生', PART_TIME:'兼职'}
+const labels={employee_id:'员工编号', employee_name:'主播姓名', department_name:'项目所属部门', project_name:'项目',
+  employment_type:'业务日用工类型', segment_count:'参与段数', live_hours:'实播总时长（小时）'}
+const columns=computed(()=>Object.entries(labels).filter(([key])=>rows.value.some(r=>Object.hasOwn(r,key)))
+  .map(([key,title])=>({key,title,dataIndex:key,align:key==='live_hours'||key==='segment_count'?'right' as const:'left' as const})))
+let version=0
+async function load(number=1) {
+  const token=++version
+  loading.value=true; error.value=''; rows.value=[]; total.value=0
+  const {host,...filters}=applied.value
+  const query=new URLSearchParams({page:String(number),page_size:'20'})
+  for(const [key,value] of Object.entries(filters)) if(value) query.set(key,value)
+  if(host) {
+    if(host.startsWith('#') || !available.value.includes('employee_name')) query.set('employee_id',host.replace(/^#/,''))
+    else query.set('employee_name',host)
+  }
+  try {
+    const result=await request<Page<Row>&{filter_fields:OptionalField[]}>('/api/pm/host-report/?'+query)
+    if(token===version) {rows.value=result.results; total.value=result.count; page.value=number; available.value=result.filter_fields}
+  } catch(reason) {if(token===version) error.value=errorMessage(reason)}
+  finally {if(token===version) loading.value=false}
+}
+function submit() {applied.value={...draft.value,host:draft.value.host.trim()}; load()}
+function reset() {draft.value=defaults(); submit()}
+onMounted(()=>load())
+onBeforeUnmount(()=>{++version})
+</script>
+<template>
+  <section aria-labelledby="host-report-title" class="host-report">
+    <div class="page-heading"><h1 id="host-report-title">主播数据查询</h1></div>
+    <div class="panel">
+      <form aria-label="主播时长筛选" @submit.prevent="submit">
+        <label>开始业务日<input v-model="draft.start_date" type="date" required /></label>
+        <label>结束业务日<input v-model="draft.end_date" type="date" :min="draft.start_date" required /></label>
+        <label>主播<input v-model="draft.host" :placeholder="available.includes('employee_name')?'姓名或 #员工编号':'员工编号'" maxlength="65" /></label>
+        <label v-if="available.includes('department_name')">项目所属部门<input v-model.trim="draft.department_name" maxlength="64" /></label>
+        <label v-if="available.includes('project_name')">项目名称<input v-model.trim="draft.project_name" maxlength="128" /></label>
+        <label v-if="available.includes('employment_type')">用工类型<select v-model="draft.employment_type">
+          <option value="">全部类型</option><option v-for="(name,code) in types" :key="code" :value="code">{{name}}</option>
+        </select></label>
+        <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+      </form>
+      <p class="basis">按开播业务日查询已确认的主播参与段。同一主播同时参与多段直播，重叠时间只计一次。</p>
+      <a-alert v-if="error" :message="error" role="alert" type="error" show-icon />
+      <p v-else-if="loading" role="status">正在查询实播时长…</p>
+      <p v-else-if="!rows.length" role="status">所选期间和条件下没有可查看的已确认主播参与段。</p>
+      <template v-else>
+        <a-table v-table-scroll="'主播时长表格'" :columns="columns" :data-source="rows" :pagination="false"
+          :scroll="{x:'max-content'}" row-key="employee_id" />
+        <a-pagination v-if="total>20" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" />
+      </template>
+    </div>
+  </section>
+</template>
+<style scoped>
+.panel{min-width:0;padding:16px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+form,.buttons{display:flex;flex-wrap:wrap;align-items:end;gap:12px}label{display:grid;gap:4px;min-width:0}
+input,select{font:inherit;color:inherit;background:var(--surface);border:1px solid #a6b2c3;border-radius:8px;padding:5px 8px;min-height:36px;max-width:100%;width:10.5rem}
+.basis{color:var(--muted);margin:14px 0}.ant-pagination{margin-top:12px}.panel :deep(td){font-variant-numeric:tabular-nums}
+@media(max-width:640px){label{flex:1 1 9rem}input,select{width:100%}}
+</style>

@@ -1,5 +1,7 @@
 # 平台前端
 
+[主播数据查询](pages/HostReport.vue) 在经营数据与业绩分组，按本次报告及历史人事资料的授权展示筛选条件。
+
 [ProjectPenalties.vue](ProjectPenalties.vue) 在收入约定内按月显示结款预估、扣罚与扣罚后预估，支持经理登记与更正。
 
 [payrollProcessingActions.ts](payrollProcessingActions.ts) 在人工分摊表中仅按本行可读的方式显示秒数或项目个数。

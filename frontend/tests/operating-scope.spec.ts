@@ -1,17 +1,55 @@
 /** 三个普通账号分别从正式菜单查看班次、本人业绩和部门范围。 */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 
-async function login(page:Page, name:'control'|'host'|'manager') {
+async function login(page:Page, name:'control'|'host'|'manager', mobile=false) {
   await page.goto('/login')
   await page.getByLabel('登录名',{exact:true}).fill('scope_'+name)
   await page.getByLabel('密码',{exact:true}).fill(process.env['MBOSS_E2E_SCOPE_'+name.toUpperCase()]!)
   await page.getByRole('button',{name:'登录',exact:true}).click()
+  if (mobile) await page.getByRole('button',{name:'打开导航',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   const module=nav.getByRole('button',{name:'项目管理',exact:true})
   await expect(module).toBeVisible()
   if (await module.getAttribute('aria-expanded')!=='true') await module.click()
   return nav
 }
+
+test('部门经理按部门、项目和历史用工查主播时长，主播仅能查本人', async ({page, browser}) => {
+  const nav = await login(page,'manager')
+  await nav.getByRole('link',{name:'主播数据查询',exact:true}).click()
+  const form = page.getByRole('form',{name:'主播时长筛选'})
+  await form.getByLabel('开始业务日').fill('2026-11-03')
+  await form.getByLabel('结束业务日').fill('2026-11-05')
+  await form.getByLabel('项目名称').fill(process.env.MBOSS_E2E_SCOPE_PROJECT_NAME!)
+  await form.getByLabel('项目所属部门').fill('运营')
+  await form.getByLabel('主播',{exact:true}).fill('经营样例主播乙')
+  await form.getByLabel('用工类型').selectOption('REGULAR')
+  await form.getByRole('button',{name:'查询',exact:true}).click()
+  const table = page.getByRole('region',{name:'主播数据查询',exact:true}).getByRole('table')
+  await expect(table.getByRole('row').filter({hasText:'经营样例主播乙'})).toContainText('1.00')
+  await expect(table).not.toContainText('测试主播')
+  await page.screenshot({path:'../.cache/frontend-preview/host-hours-manager.png'})
+  await form.getByLabel('用工类型').selectOption('PART_TIME')
+  await form.getByRole('button',{name:'查询',exact:true}).click()
+  await expect(page.getByRole('status')).toContainText('没有可查看')
+  const context = await browser.newContext({viewport:{width:390,height:844}})
+  try {
+    const own = await context.newPage()
+    const menu = await login(own,'host',true)
+    await menu.getByRole('link',{name:'主播数据查询',exact:true}).click()
+    const filters = own.getByRole('form',{name:'主播时长筛选'})
+    await filters.getByLabel('开始业务日').fill('2026-11-03')
+    await filters.getByLabel('结束业务日').fill('2026-11-05')
+    await filters.getByRole('button',{name:'查询',exact:true}).click()
+    const results = own.getByRole('region',{name:'主播数据查询',exact:true}).getByRole('table')
+    await expect(results.locator('tbody tr.ant-table-row')).toHaveCount(1)
+    await expect(results).toContainText('1.00')
+    await expect(results).not.toContainText('经营样例主播乙')
+    await expect(filters.getByLabel('用工类型')).toHaveCount(0)
+    await own.screenshot({path:'../.cache/frontend-preview/host-hours-self.png'})
+    expect(await own.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true)
+  } finally {await context.close()}
+})
 
 test('部门经理按项目、业务日期、人员和状态查排班，场控查询本人排班', async ({page, browser}) => {
   const nav = await login(page, 'manager')

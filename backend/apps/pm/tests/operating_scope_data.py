@@ -75,7 +75,7 @@ def seed_operating_scope(seed, admin, catalog):
     other = hire("other", "排班场控乙")
     host2 = hire("host2", "经营样例主播乙")
     controls = ("pm.shift", "pm.live_session", "pm.live_interval", "pm.violation")
-    personals = ("pm.participant", "pm.attribution")
+    personals = ("pm.participant", "pm.attribution", "pm.host_report")
     roster = ("pm.project", "pm.project_room", "pm.member", "hr.employee")
     passwords = {}
     for name, dept, scope, resources, employee in (

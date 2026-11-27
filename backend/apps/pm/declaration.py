@@ -3,6 +3,7 @@
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec, ModuleSpec
 from .live_declaration import LIVE_RESOURCES
+from .host_report_declaration import HOST_REPORT
 from .violation_declaration import VIOLATION
 from .operating_scope import scheduled_view
 from .models import Client, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, ProjectRoom, Shift
@@ -78,4 +79,4 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
                   masked=("total_gmv", "total_ad_spend", "final_gsv", "implied_refund_rate")),
     form_resource("month_result", "项目月结", MonthResult, "/pm/month-results", RESULT_FIELDS,
                   department_path="project_version.department_id", masked=RESULT_MONEY),
-))) + LIVE_RESOURCES + (LABOR, CLOSE, BUDGET, RELEASE, VIOLATION), sort_order=20)
+))) + LIVE_RESOURCES + (LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, HOST_REPORT), sort_order=20)
