@@ -36,7 +36,7 @@
 
 `roster-profile.spec.ts` 从岗位管理创建默认岗级，办理个人入职和调岗并回查。`roster-import.spec.ts` 通过普通经办账号核对模板、重复导入和两名员工的实际岗级。两条流程分别验证本人及紧急联系人号码的格式提示、Excel 错行定位和更正后建档。
 
-[project-income-plan.spec.ts](project-income-plan.spec.ts) 从正式项目详情登记两档税率和跨月预计回款日，重新打开后按历史日期核对。
+[project-income-plan.spec.ts](project-income-plan.spec.ts) 从正式项目详情登记结款条件、税率和预计回款日，核对整月公式、换约提示及手机历史查询。
 
 [project-health.spec.ts](project-health.spec.ts) 还使用同一组真实项目成员分别验收经理登记销售费用和负责人只读回查。
 

@@ -104,6 +104,87 @@ class ProjectActionTests(TestCase):
         self.assertEqual(write("collection_plan", first, pending.revision_no, expected_collection_on=first.isoformat()),400)
         self.assertEqual(read(first)["expected_collection_on"], expected.isoformat())
 
+    def test_settlement_preview_uses_previous_confirmed_gsv_and_independent_rate(self):
+        from decimal import Decimal
+        from apps.pm.services.operations import confirm_monthly_metric, record_monthly_metric
+        from apps.pm.services.project_lifecycle import revise_project_terms
+        project, _ = self.project()
+        self.authorize("pm.project", "pm.month_metric")
+        prior = project.starts_on
+        month = (prior + timedelta(days=32)).replace(day=1)
+        url = f"/api/pm/projects/{project.pk}/"
+        def read(on=month):
+            response = self.client.get(url+"income-plan/", {"effective_on": on.isoformat()})
+            self.assertEqual(response.status_code, 200)
+            return response.json()
+        def write(on, version, rate, fee):
+            return self.post(url+"settlement_terms/", {"effective_on": on.isoformat(), "plan_version": version,
+                    "settlement_rate": rate, "base_service_fee": fee, "change_reason": "财务核对原合同"}).status_code
+        def metric(amount, revision, period=prior, note="平台月度结算凭据"):
+            return record_monthly_metric(project_id=project.pk, project_version_id=project.versions.get().pk,
+                period_month=period, source_system_code="MANUAL", source_record_key="GS-"+period.isoformat(),
+                source_version_key=str(revision), source_line_key="1", input_manifest={}, live_duration_seconds=0,
+                final_gsv=amount, gsv_confirmation_note=note)
+        initial = revise_project_terms(project_id=project.pk, effective_on=prior, terms_reference="原合同",
+            base_service_fee="1500", commission_kind_code="RATE", commission_rate="0.20", invoice_tax_rate="0.06")
+        self.assertEqual(read()["settlement_preview"], {"status": "MISSING_TERMS"})
+        self.assertEqual(write(month, initial.revision_no, "0.05", "2000"), 204)
+        ver = read()["terms_version"]
+        self.assertEqual(write(month, initial.revision_no, "0.07", "2000"), 400)
+        for rate, fee in ((None,"2000"),("-1","2000"),("0.000000001","2000"),("0.05","-1"),("0.05","500.001")):
+            self.assertEqual(write(month, ver, rate, fee), 400)
+        saved = project.terms_versions.get(revision_no=ver)
+        self.assertEqual((saved.commission_rate,saved.invoice_tax_rate), (Decimal("0.20"), Decimal("0.06")))
+        confirm_monthly_metric(metric("900000",1,period=month).pk)
+        self.assertEqual(read()["settlement_preview"], {"status": "GSV_UNAVAILABLE"})
+        confirm_monthly_metric(metric("100000",1).pk)
+        self.assertEqual(read()["settlement_preview"], {"status": "READY", "amount": "7000.00",
+            "gsv_month": prior.isoformat()[:7], "gsv": "100000.000000"})
+        pending = metric("100000.10",2)
+        self.assertEqual(read()["settlement_preview"]["amount"], "7000.00")
+        confirm_monthly_metric(pending.pk)
+        self.assertEqual(read()["settlement_preview"]["amount"], "7000.01")
+        # 月中仅改税率，原经营公式仍可算；新结款率产生不同收费段，不能按整月计算。
+        mid = month.replace(day=15)
+        self.assertEqual(self.post(url+"invoice_terms/", {"effective_on":mid.isoformat(), "invoice_tax_rate":"0.01",
+            "plan_version":ver, "change_reason":"税率调整"}).status_code, 204)
+        self.assertEqual(read(mid)["settlement_preview"]["amount"], "7000.01")
+        self.assertEqual(write(mid, read(mid)["terms_version"], "0", "0"), 204)
+        self.assertEqual(read()["settlement_preview"], {"status": "TERMS_REVIEW"})
+        self.assertEqual(read(prior)["base_service_fee"], "1500.00")
+        following = (month + timedelta(days=32)).replace(day=1)
+        self.assertEqual(read(following)["settlement_preview"]["amount"], "0.00")
+        self.assertFalse(project.revenue_estimates.exists())
+
+    def test_settlement_preview_hides_restricted_gsv_and_derived_amount(self):
+        from apps.pm.services.project_lifecycle import revise_project_terms
+        project, _ = self.project()
+        month = (project.starts_on + timedelta(days=32)).replace(day=1)
+        url = f"/api/pm/projects/{project.pk}/income-plan/"
+        revise_project_terms(project_id=project.pk, effective_on=project.starts_on, terms_reference="已确认",
+                             settlement_rate="0.05", base_service_fee="2000")
+        metric = MonthlyMetric.objects.create(project=project, project_version=project.versions.get(),
+            period_month=project.starts_on, source_system_code="MANUAL",source_record_key="sample",source_version_key="1",
+            status_code="CONFIRMED", confirmed_at=timezone.now(), final_gsv="100000", gsv_confirmation_note="账单",
+            live_duration_seconds=0,input_manifest_digest="a"*64,input_manifest={})
+        def grant(resource, keys):
+            return GrantRule(resource+".action.view","DEPT",fields=tuple(FieldRule(resource+".field."+k,state) for k,state in keys))
+        project_fields = ("effective_on","starts_on","ends_on","settlement_rate","base_service_fee","settlement_preview")
+        view = grant("pm.project", [(k,"PLAIN") for k in project_fields])
+        def get():
+            return self.client.get(url, {"effective_on":month.isoformat()}).json()
+        for state in ("HIDDEN", "MASKED", "PLAIN"):
+            gsv = grant("pm.month_metric",[("project_id","PLAIN"),("period_month","PLAIN"),("final_gsv",state)])
+            self.rules((view,gsv))
+            if state != "PLAIN":
+                self.assertEqual(get()["settlement_preview"], {"status":"GSV_UNAVAILABLE"})
+        self.assertEqual(get()["settlement_preview"]["amount"], "7000.00")
+        project.versions.filter(pk=metric.project_version_id).update(department=self.other)
+        self.assertEqual(get()["settlement_preview"], {"status":"GSV_UNAVAILABLE"})
+        self.rules((grant("pm.project",[(k,"PLAIN") for k in project_fields if k != "base_service_fee"]),gsv))
+        self.assertNotIn("settlement_preview", get())
+        self.assertEqual(get()["editable"], [])
+
     def test_income_plan_requires_readable_fields_action_scope_and_current_access(self):
         project, _ = self.project()
         base = f"/api/pm/projects/{project.pk}/"

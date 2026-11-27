@@ -75,3 +75,52 @@ test('项目经办人登记两档合同税率和跨月预计回款日，可按�
     await other.close()
   }
 })
+
+test('按上月确认 GSV 及独立结款条件核对月预估，换约后按日期回查', async ({page}, info) => {
+  test.setTimeout(90000)
+  await page.goto('/login')
+  await page.getByLabel('登录名',{exact:true}).fill('browser_round_pm')
+  await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_ROUND_PM_PASSWORD!)
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+  await expect(page.getByRole('navigation',{name:'主导航'})).toBeVisible()
+  const panel = page.getByRole('region',{name:'项目收入约定'})
+  const open = async () => {
+    await page.goto('/pm/projects')
+    await page.getByRole('row').filter({hasText:'工资分摊项目2'}).getByRole('button',{name:'查看项目详情'}).click()
+    await page.getByRole('tab',{name:'收入约定'}).click()
+    await expect(panel.getByRole('heading',{name:'合同结款率'})).toBeVisible()
+  }
+  async function date(value:string) {
+    await panel.getByLabel('业务日期',{exact:true}).fill(value)
+    await panel.getByRole('button',{name:'查询',exact:true}).click()
+    await expect(panel.getByRole('heading',{name:'合同开票税率'}).locator('..')).toContainText(value)
+  }
+  async function terms(rate:string, fee:string) {
+    await panel.getByRole('button',{name:'登记结款条件'}).click()
+    const editor = panel.getByRole('form',{name:'登记收入约定'})
+    await editor.getByLabel('结款率（%）',{exact:true}).fill(rate)
+    await editor.getByLabel('基础服务费（元）',{exact:true}).fill(fee)
+    await editor.getByLabel('登记依据').fill('客户确认合同金额和比例')
+    await editor.getByRole('button',{name:'保存约定'}).click()
+    await expect(editor).toBeHidden()
+  }
+  const estimate = panel.getByRole('heading',{name:'2028-02 结款预估'}).locator('..')
+  await open()
+  await date('2028-02-01')
+  await terms('5','2000')
+  await expect(estimate.locator('strong')).toHaveText('7,000.00 元')
+  await expect(estimate).toContainText('2028-01 已确认 GSV')
+  await expect(estimate).toContainText('100,000.00 元 × 5% ＋ 2,000.00 元')
+  await open()
+  await page.setViewportSize({width:390,height:844})
+  await date('2028-02-14')
+  await expect(estimate.locator('strong')).toHaveText('7,000.00 元')
+  expect(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth+1)).toBeTruthy()
+  await panel.screenshot({animations:'disabled',path:info.outputPath('month-estimate-mobile.png')})
+  await date('2028-02-15')
+  await terms('6','2000')
+  await expect(estimate).toContainText('请核对各段金额')
+  await date('2028-02-01')
+  await expect(panel.getByRole('heading',{name:'合同结款率'}).locator('..')).toContainText('5%')
+  await expect(estimate.locator('strong')).toHaveCount(0)
+})

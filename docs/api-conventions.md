@@ -88,6 +88,10 @@
 
 在同一项目下分别 `POST invoice_terms/`、`POST collection_plan/`。两者均传 `effective_on`、整数 `plan_version` 和 `change_reason`。前者另传字符串 `invoice_tax_rate`，可选 `0.06` 或 `0.01`。后者另传 `expected_collection_on` 日期，可跨业务月。成功返回 204。旧版本、无效税率或该月已有待办财务输入时返回 400，重新查询后按新版本办理。
 
+`POST /api/pm/projects/{id}/settlement_terms/` 接受同样的日期、版本和依据，另传十进制字符串 `settlement_rate`（5% 传 `"0.05"`）及元金额 `base_service_fee`。成功返回 204。旧版本和负数返回 400。佣金、税率及未来已生效或约定的条款按原版本保留。
+
+收入约定 GET 按权限返回上述两项合同值。可核对整月时，`settlement_preview` 含 `status=READY`、两位小数的 `amount`、来源月 `gsv_month` 和原精度的 `gsv`。其余状态只返回原因代码。读取实时预估不生成财务单据。
+
 ## 员工手机号开户
 
 `POST /api/core/accounts/` 的 `username` 是唯一登录标识。`login_kind=MOBILE` 时填 11 位中国大陆手机号，`NAMED` 或省略时按用户名创建。两种方式共用密码强度、首次改密和单独分配角色的流程。`PATCH /api/core/accounts/{id}/` 更改手机号仍校验原类型，换号撤销旧会话。登录请求继续提交 `username` 和 `password`。账号控制面的响应包含 `login_kind`。

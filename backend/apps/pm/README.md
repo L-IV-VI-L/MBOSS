@@ -26,7 +26,7 @@
 [month_metric_filters.py](month_metric_filters.py) 限定月报可筛选的历史名称与业务月份。列表的归属、金额投影和待复核状态沿用 `MonthlyMetrics`，图表使用同一批结果。
 同一次月报查询按同一数据库快照读取列表、原单版本和两项总额，期间确认的新版在下次查询生效。
 
-[income_plan_api.py](income_plan_api.py) 按业务日期和项目字段授权返回合同税率、业务月预计回款日和可办理动作。
+[income_plan_api.py](income_plan_api.py) 按业务日期读取项目结款条件、开票税率和预计回款日。预估金额还核验上月 GSV 来源的可见范围。
 
 [project_sales_api.py](project_sales_api.py) 提供项目详情的销售费用月度查询、分页历史和部门经理登记接口。
 

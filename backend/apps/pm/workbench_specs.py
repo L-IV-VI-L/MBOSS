@@ -35,6 +35,7 @@ CATALOG = {
         "edit": command("变更项目资料", "name expected_revision_no effective_at change_reason"),
         "roster": command("调整项目人员", "effective_on leader_id host_ids change_reason"),
         "terms": command("变更收费条款", "effective_on base_service_fee commission_rate change_reason"),
+        "settlement_terms": command("登记结款条件", "effective_on settlement_rate base_service_fee plan_version change_reason"),
         "invoice_terms": command("登记合同开票税率", "effective_on invoice_tax_rate plan_version change_reason"),
         "collection_plan": command("登记预计回款日", "effective_on expected_collection_on plan_version change_reason"),
         "end": command("结束项目", "expected_revision_no ends_on change_reason"),
@@ -67,6 +68,7 @@ LABELS = {
     "estimate_before_penalty": "扣罚前结款预估", "estimate_after_penalty": "扣罚后预估收入",
     "expense_month": "销售费用业务月", "sales_expense": "项目月销售费用",
     "sales_reference": "销售费用登记依据", "expense_version": "月度费用来源版本",
+    "settlement_rate": "合同结款率", "settlement_preview": "当月结款预估",
     "invoice_tax_rate": "合同开票税率", "expected_collection_on": "业务月预计回款日",
     "plan_version": "收入约定基线版本",
     "proposed_health_code": "提报灯色", "health_reason": "健康灯提报原因", "health_request_id": "健康灯提报编号",
@@ -83,7 +85,7 @@ LABELS = {
 DISPLAY = {
     "client":("status_code",), "room":("is_active",), "member":("status_code",), "project_room":("status_code",),
     "reading":("revision_no",),
-    "project":("estimate_before_penalty","estimate_after_penalty","health_review_status","health_proposed_at","health_reviewed_at","health_applied_revision"),
+    "project":("settlement_preview","estimate_before_penalty","estimate_after_penalty","health_review_status","health_proposed_at","health_reviewed_at","health_applied_revision"),
     "month_metric":("source_summary","source_version","review_summary"),
     "month_result":("source_summary","source_version","review_summary","source_document"),
 }

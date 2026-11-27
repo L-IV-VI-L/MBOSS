@@ -16,7 +16,7 @@ from apps.pm.services.finance_inputs import confirm_monthly_finance_input, recor
 from apps.pm.services.project_lifecycle import revise_project_terms
 from apps.pm.services.revenue_estimates import (
     calculate_project_revenue_estimate, confirm_project_revenue_estimate, get_project_penalty_estimate_review,
-    get_revenue_estimate_context, record_project_revenue_estimate,
+    get_revenue_estimate_context, previous_gsv_source, record_project_revenue_estimate, settlement_preview,
 )
 from apps.pm.tests.business_preview_urls import PreviewRequestError
 from apps.pm.tests.finance_preview_urls import (
@@ -174,6 +174,29 @@ class ProjectRevenueEstimateTests(TestCase):
         )
         with self.assertRaises(ValidationError):
             confirm_project_revenue_estimate(project_id=self.project.pk, estimate_id=draft.pk)
+
+    def test_whole_month_handles_year_boundary_missing_basis_and_partial_service(self):
+        january, december = date(2027,1,1), date(2026,12,1)
+        self.assertEqual(settlement_preview(self.project,self.month,None), {"status":"PERIOD_REVIEW"})
+        self.assertEqual(settlement_preview(self.project,january,None), {"status":"OUTSIDE_PERIOD"})
+        self.project.ends_on = None
+        self.project.save(update_fields=["ends_on"])
+        revise_project_terms(project_id=self.project.pk,effective_on=january,terms_reference="整月合同",
+                             settlement_rate="0.05",base_service_fee="2000")
+        def metric(revision, value, note):
+            return MonthlyMetric.objects.create(project=self.project,project_version=self.project_version,
+                period_month=december,revision_no=revision,source_system_code="MANUAL",source_record_key="new-year",
+                source_version_key=str(revision),final_gsv=value,gsv_confirmation_note=note,live_duration_seconds=0,
+                input_manifest_digest="6"*64,input_manifest={},status_code="CONFIRMED",confirmed_at=timezone.now())
+        first = metric(1, "0", "确认零成交")
+        source = previous_gsv_source(self.project,january)
+        self.assertEqual(source.pk,first.pk)
+        self.assertEqual(settlement_preview(self.project,january,source)["amount"], "2000.00")
+        metric(2,"100000","   ")
+        self.assertIsNone(previous_gsv_source(self.project,january))
+        metric(3,None,None)
+        self.assertIsNone(previous_gsv_source(self.project,january))
+        self.assertEqual(settlement_preview(self.project,january,None), {"status":"GSV_UNAVAILABLE"})
 
     def test_preview_endpoint_trial_save_confirm_and_frozen_detail(self):
         factory = RequestFactory()

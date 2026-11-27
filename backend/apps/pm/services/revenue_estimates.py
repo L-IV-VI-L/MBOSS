@@ -164,6 +164,52 @@ def _segment_values(terms, inputs, source):
     return [], (None if method == FIXED_COMMISSION else rate), format(charge, "f"), format(total, ".2f")
 
 
+def previous_gsv_source(project, month):
+    """只采用紧邻上个自然月的最新已确认来源，不能回退到更早月份或旧确认版。"""
+    if month.year == 1 and month.month == 1:
+        return None
+    prior = (month - timedelta(days=1)).replace(day=1)
+    source = _gsv_sources(project, prior).filter(period_month=prior).select_related("project_version").first()
+    return source if source and source.gsv_confirmation_note.strip() else None
+
+
+def settlement_preview(project, month, source):
+    """原图的整月结款公式。税率或佣金独立变化不影响结款条件。"""
+    if month.year == 9999 and month.month == 12:
+        return {"status": "PERIOD_REVIEW"}
+    end = _month_end(month)
+    if project.starts_on >= end or (project.ends_on and project.ends_on < month):
+        return {"status": "OUTSIDE_PERIOD"}
+    if project.starts_on > month or (project.ends_on and project.ends_on < end - timedelta(days=1)):
+        return {"status": "PERIOD_REVIEW"}
+    terms = []
+    segments = _layout(project, month)["segments"]
+    if all(segment["coverage_issue"] == "MISSING_TERMS" for segment in segments):
+        return {"status": "MISSING_TERMS"}
+    for segment in segments:
+        if segment["coverage_issue"]:
+            return {"status": "TERMS_REVIEW"}
+        terms.append(segment["terms"][0])
+    pairs = {(item["settlement_rate"], item["base_service_fee"]) for item in terms}
+    if len(pairs) != 1:
+        return {"status": "TERMS_REVIEW"}
+    rate, fee = pairs.pop()
+    if rate is None or fee is None:
+        return {"status": "MISSING_TERMS"}
+    if source is None:
+        return {"status": "GSV_UNAVAILABLE"}
+    # 与正式预估服务使用相同的计费和金额精度校验，完整采用上月确认值。
+    inputs = {"method": SETTLEMENT_RATE, "service_fee_amount": fee, "service_fee_basis": "整月合同",
+              "basis_amount": source.final_gsv, "basis_reference": "上月确认 GSV", "gsv_source_id": source.pk}
+    with localcontext() as context:
+        context.prec = 48
+        issues, _, _, amount = _segment_values(terms[0], inputs, source)
+    if issues:
+        return {"status": "AMOUNT_REVIEW"}
+    return {"status": "READY", "amount": amount, "gsv": format(source.final_gsv, "f"),
+            "gsv_month": source.period_month.isoformat()[:7]}
+
+
 def _calculate(project, month, layout_token, inputs):
     layout = _layout(project, month)
     if _digest(layout) != layout_token:

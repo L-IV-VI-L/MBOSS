@@ -20,7 +20,7 @@ from .services.workbench_changes import catalog_change, member_change, room_chan
 from .close_source_detail import adopted_project_sources
 from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources
 from .income_plan_api import PLAN_FIELDS, readable_command
-from .services.income_plan import set_collection_day, set_invoice_rate
+from .services.income_plan import set_collection_day, set_invoice_rate, set_settlement_terms
 from .workbench_specs import specs
 
 
@@ -131,6 +131,8 @@ def change_project(row, action, data, context, actor):
     if action in PLAN_FIELDS:
         if not readable_command(context.read_fields("pm.project", "view", row), action):
             raise PolicyDenied("field")
+        if action == "settlement_terms":
+            return set_settlement_terms(row.pk, when, data["settlement_rate"], data["base_service_fee"], data["plan_version"], reason, actor)
         if action == "invoice_terms":
             return set_invoice_rate(row.pk, when, data["invoice_tax_rate"], data["plan_version"], reason, actor)
         return set_collection_day(row.pk, when, day(data["expected_collection_on"]), data["plan_version"], reason, actor)

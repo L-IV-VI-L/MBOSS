@@ -43,7 +43,7 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     hr["hr.wage_standard"] = "view create import confirm"
     hr["hr.social_bill"] = "view create import confirm"
     finance = {"pm.project": "view", "finance.income": "view create confirm"}
-    pm = {"pm.project": "view invoice_terms collection_plan", "pm.monthly_target": "view create revise confirm", "hr.employee_cost": "view", "pm.labor_share": "view create",
+    pm = {"pm.project": "view settlement_terms invoice_terms collection_plan", "pm.month_metric": "view", "pm.monthly_target": "view create revise confirm", "hr.employee_cost": "view", "pm.labor_share": "view create",
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
     projects = {"name", "project_code"}
     roles = (
@@ -55,7 +55,9 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
          {"hr.payroll_run":{"period_month","employee_name","batch_code","batch_revision","gross_amount",
                             "gross_confirmed_at","confirmed_at","tax_input_id","tax_amount"}}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.monthly_target", "pm.labor_share", "pm.close_review", "pm.month_result"},
-         {"pm.project": projects | {"effective_on", "status_code", "plan_version", "invoice_tax_rate", "expected_collection_on"},
+         {"pm.project": projects | {"effective_on", "status_code", "plan_version", "invoice_tax_rate", "expected_collection_on",
+                                    "settlement_rate", "base_service_fee", "settlement_preview", "starts_on", "ends_on"},
+          "pm.month_metric": {"project_id", "period_month", "final_gsv"},
           "hr.employee_cost": {"status_code", "revision_no"},
           "finance.income": {"settlement_no", "source_reference", "status_code", "recognized_income_amount",
                              "project_id", "business_period_month", "settlement_period_month", "revision_no"}}),
@@ -82,6 +84,16 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
                         read_fields={"hr.employee":{"full_name","employee_no","department_id","position_id",
                                                     "position_name","position_grade_level"}})
         credentials["MBOSS_E2E_WAGE_SETTINGS_PASSWORD"] = wage_password
+        # 一月已确认 GSV 用于二月项目结款公式的浏览器验收。
+        from datetime import date
+        from apps.pm.models import Project
+        from apps.pm.services.operations import confirm_monthly_metric, record_monthly_metric
+        estimate_project = Project.objects.get(project_code="WEBPAY-P2")
+        confirm_monthly_metric(record_monthly_metric(project_id=estimate_project.pk,
+            project_version_id=estimate_project.versions.get(revision_no=1).pk, period_month=date(2028, 1, 1),
+            source_system_code="MANUAL", source_record_key="EDGE-SETTLEMENT-GSV", source_version_key="1",
+            source_line_key="1", final_gsv="100000", gsv_confirmation_note="上月平台结算对账单",
+            live_duration_seconds=0, input_manifest={}).pk)
         # 核薪人员可读两个项目的人员关系，导航只需工资结果入口。
         month_password = secrets.token_urlsafe(24) + "Aa1!"
         create_operator(admin=admin, catalog=catalog, username="browser_pay_projects", password=month_password,
