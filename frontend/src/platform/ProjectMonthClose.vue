@@ -8,10 +8,13 @@ const props = defineProps<{version:number; month:string}>()
 const emit = defineEmits<{close:[]; saved:[]}>()
 const uses = {business_expense_ids:'主营成本',management_expense_ids:'管理费用',sales_expense_ids:'销售费用'} as const
 type Use = keyof typeof uses
+const labels = {selected_income_amount:'采用收入',business_cost:'主营业务成本',labor_cost:'人工成本',
+  management_cost:'管理费用',sales_expense:'销售费用',total_cost:'总成本',profit_amount:'项目利润'} as const
+type Amounts = Partial<Record<keyof typeof labels,string>>
 type Expense = {id:number; document:string; line:string; revision:number; category:string; assignment:string; amount:string; payment:string; fixed_field?:Use}
 type Review = {project_name?:string; period_month:string; income_basis?:string; labor_basis?:string; source_issue?:string;
   expense_lines?:Expense[]; monthly_costs?:{base_cost?:string;sales_expense?:string};
-  source_digest?:string; base_result_id?:number|null; actions:string[]; action_fields?:{close_month?:string[]}}
+  source_digest?:string; base_result_id?:number|null; can_preview_amounts?:boolean; actions:string[]; action_fields?:{close_month?:string[]}}
 const review = ref<Review>(), selected = ref<Record<number,Use>>({})
 const treatment = ref(''), checked = ref(false), reason = ref('')
 const error = ref(''), busy = ref(false), saving = ref(false)
@@ -19,9 +22,17 @@ const writable = computed(()=>review.value?.action_fields?.close_month ?? [])
 const choices = computed(()=>(Object.keys(uses) as Use[]).filter(field=>writable.value.includes(field)))
 const correction = computed(()=>Number.isSafeInteger(review.value?.base_result_id))
 const canCorrect = computed(()=>writable.value.includes('base_result_id') && writable.value.includes('change_reason'))
-const ready = computed(()=>!!review.value?.actions.includes('close_month') && !!review.value.source_digest &&
-  !!review.value.expense_lines?.every(row=>choices.value.includes(selected.value[row.id])) && !!treatment.value &&
-  (!correction.value || (canCorrect.value && !!reason.value.trim())))
+const classified = computed(()=>!!review.value?.actions.includes('close_month') && !!review.value.source_digest &&
+  !!review.value.expense_lines?.every(row=>choices.value.includes(selected.value[row.id])) && !!treatment.value)
+const ready = computed(()=>classified.value && (!correction.value || (canCorrect.value && !!reason.value.trim())))
+const amounts = ref<Amounts>(), previewing = ref(false)
+let previewGeneration=0
+// 即使改回原选项，也丢弃修改前仍在途的试算响应。
+watch([selected,treatment,review],()=>{
+  ++previewGeneration
+  amounts.value=undefined
+  previewing.value=false
+},{deep:true,flush:'sync'})
 // 分类或销售费用处理变更后，经办人须重新确认这份清单。
 watch([selected,treatment,reason],()=>{checked.value=false},{deep:true,flush:'sync'})
 const complete = computed(()=>ready.value && checked.value)
@@ -31,6 +42,7 @@ let generation=0
 async function read() {
   const token=++generation
   busy.value=true
+  saving.value=false
   review.value=undefined
   selected.value={}
   checked.value=false
@@ -46,16 +58,37 @@ async function read() {
   finally { if(token===generation) busy.value=false }
 }
 
-async function confirm() {
-  const data=review.value, token=generation
-  if(!data || !complete.value || saving.value) return
-  saving.value=true
+function selection(data:Review) {
   const body:Record<string,unknown>={period_month:data.period_month,source_digest:data.source_digest,
-    cost_scope:'CHECKED',sales_treatment:treatment.value}
+    sales_treatment:treatment.value}
   for(const field of choices.value) {
     const ids=data.expense_lines!.filter(row=>selected.value[row.id]===field).map(row=>row.id)
     if(ids.length) body[field]=ids
   }
+  return body
+}
+
+async function preview() {
+  const data=review.value
+  if(!data?.can_preview_amounts || !classified.value || previewing.value || saving.value) return
+  const token=++previewGeneration
+  previewing.value=true
+  try {
+    const result=await request<{amounts:Amounts}>(endpoint.value+'preview/','POST',selection(data))
+    if(token===previewGeneration) amounts.value=result.amounts
+  } catch(err) {
+    if(token===previewGeneration) {
+      error.value=errorMessage(err)
+      review.value=undefined
+    }
+  } finally { if(token===previewGeneration) previewing.value=false }
+}
+
+async function confirm() {
+  const data=review.value, token=generation
+  if(!data || !complete.value || saving.value || previewing.value) return
+  saving.value=true
+  const body={...selection(data),cost_scope:'CHECKED'}
   if(correction.value) Object.assign(body,{base_result_id:data.base_result_id,change_reason:reason.value.trim()})
   try {
     await request(endpoint.value+'close_month/','POST',body)
@@ -70,12 +103,12 @@ async function confirm() {
   } finally { if(token===generation) saving.value=false }
 }
 watch(()=>[props.version,props.month],read,{immediate:true})
-onUnmounted(()=>{++generation})
+onUnmounted(()=>{++generation; ++previewGeneration})
 </script>
 
 <template>
   <a-modal open title="确认项目月结" :width="680" ok-text="确认月结" cancel-text="取消"
-    :ok-button-props="{disabled:!complete || busy}" :cancel-button-props="{disabled:saving}" :confirm-loading="saving"
+    :ok-button-props="{disabled:!complete || busy || previewing}" :cancel-button-props="{disabled:saving}" :confirm-loading="saving"
     :mask-closable="false" :closable="!saving" :keyboard="!saving" @ok="confirm" @cancel="emit('close')">
     <p v-if="busy" role="status">正在读取项目当月来源…</p>
     <a-alert v-if="error" type="error" :message="error" show-icon role="alert">
@@ -109,6 +142,16 @@ onUnmounted(()=>{++generation})
             <option value="" disabled>请选择</option><option value="INCLUDE">计入总成本</option><option value="EXCLUDE">单列销售费用</option>
           </select>
         </label>
+        <section v-if="review.can_preview_amounts" class="estimate" aria-label="月结试算">
+          <a-button :disabled="!classified || saving" :loading="previewing" @click="preview">试算成本和利润</a-button>
+          <div aria-live="polite">
+            <dl v-if="amounts" class="amounts">
+              <template v-for="(label,key) in labels" :key="key">
+                <div v-if="amounts[key] !== undefined"><dt>{{label}}</dt><dd>{{amounts[key]}} 元</dd></div>
+              </template>
+            </dl>
+          </div>
+        </section>
         <p v-if="correction && !canCorrect" role="status">当前账号缺少更正本版月结所需的权限。</p>
         <label v-if="correction && canCorrect">更正说明
           <a-textarea v-model:value="reason" :disabled="saving" :maxlength="255" />
@@ -125,5 +168,7 @@ onUnmounted(()=>{++generation})
 .sources dt,.source span,.fixed small{color:var(--muted)}.expense{border-bottom:1px solid var(--line);padding:4px 0 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,auto);gap:8px}
 .source,.fixed,.close-form label:not(.ant-checkbox-wrapper){display:grid;gap:4px}.source{overflow-wrap:anywhere}.source strong{font-variant-numeric:tabular-nums}
 .close-form select{width:100%;min-height:36px;background:var(--surface);border:1px solid #a6b2c3;border-radius:6px;padding:4px 8px;color:inherit}
+.estimate .amounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 16px;margin:12px 0 0;padding:12px;border:1px solid var(--line);border-radius:6px}
+.amounts dt{color:var(--muted)}.amounts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 @media(max-width:560px){.expense{grid-template-columns:minmax(0,1fr)}.close-form select{min-height:40px}}
 </style>

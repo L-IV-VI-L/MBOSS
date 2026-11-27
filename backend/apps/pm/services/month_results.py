@@ -328,6 +328,14 @@ def _summarize(lines, inputs):
     }
 
 
+def preview_month_result(*, project_id, period_month, **selection):
+    """在调用方的一致读快照内复用月结取数与汇总，正式确认仍须锁内重验。"""
+    inputs = _inputs(current_month_metric_id=None, previous_month_metric_id=None, **selection)
+    lines = _sources(project_id, period_month, inputs)
+    verify_current_expense_consumption(project_id, period_month, lines)
+    return _summarize(lines, inputs)
+
+
 def _line_manifest(row):
     return {
         **{key: row.get(key) for key in BASE_SOURCE_ID_FIELDS},

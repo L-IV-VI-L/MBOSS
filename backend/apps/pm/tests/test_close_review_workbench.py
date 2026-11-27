@@ -50,6 +50,40 @@ class CloseReviewWorkbenchTests(TestCase):
         response = submit(self.client,self.command,args)
         self.assertEqual(response.status_code,expected,response.content)
 
+    def test_cost_preview_uses_current_sources_without_creating_any_month_result(self):
+        from apps.pm.models import MonthResultSource
+        self.labor("ESTIMATE", "360")
+        income = self._settlement(recognized_income_amount="1000")
+        expense = self._expense(amount="80")
+        url = f"{self.url}{self.version.pk}/"
+        detail = self.client.get(url, {"period_month":"2026-11"}).json()
+        self.assertTrue(detail["can_preview_amounts"])
+        data = dict(period_month="2026-11", source_digest=detail["source_digest"],
+                    sales_treatment="EXCLUDE", sales_expense_ids=[expense.pk])
+        def estimate(payload, status=200):
+            response = submit(self.client, url+"preview/", payload)
+            self.assertEqual(response.status_code,status,response.content)
+            return response.json()
+        amounts = estimate(data)["amounts"]
+        self.assertEqual(amounts, dict(selected_income_amount="1000.00", business_cost="0.00", labor_cost="360.00",
+                                      management_cost="0.00", sales_expense="80.00", total_cost="360.00", profit_amount="640.00"))
+        included = estimate({**data,"sales_treatment":"INCLUDE"})["amounts"]
+        self.assertEqual(included["profit_amount"],"560.00")
+        for invalid in ({"cost_scope":"CHECKED"}, {"total_cost":"0"}, {"sales_expense_ids":[]},
+                        {"management_expense_ids":[expense.pk]}):
+            estimate({**data,**invalid},400)
+        self._settlement(recognized_income_amount="1020",source_version_key="2",supersedes_id=income.pk,
+                         correction_reason="本月结算更正")
+        estimate(data,400)
+        self.assertFalse(MonthResult.objects.exists())
+        self.assertFalse(MonthResultSource.objects.exists())
+        data.update(source_digest=self.preview()["source_digest"], sales_treatment="INCLUDE")
+        updated = estimate(data)["amounts"]
+        self.post({**data,"cost_scope":"CHECKED"},204)
+        frozen = MonthResult.objects.get()
+        self.assertEqual(updated,{key:format(getattr(frozen,key),".2f") for key in updated})
+        self.assertEqual(updated["profit_amount"],"580.00")
+
     def test_full_sources_replay_and_correction_freeze_project_month(self):
         first, second = self.labor("WB-A","360"), self.labor("WB-B","40")
         income = self._settlement(recognized_income_amount="1000")
@@ -265,6 +299,22 @@ class CloseReviewWorkbenchTests(TestCase):
         self.post(args,403)
         response = submit(self.client,f"{self.url}{self.other_version.pk}/close_month/",args)
         self.assertEqual(response.status_code,403)
+        from apps.pm.close_api import EVIDENCE
+        payload = {key:value for key,value in args.items() if key != "cost_scope"}
+        url = f"{self.url}{self.version.pk}/"
+        self.assertEqual(submit(self.client,url+"preview/",payload).status_code,403)
+        grants = (GrantRule("pm.close_review.action.view","DEPT",fields=tuple(
+                      FieldRule("pm.close_review.field."+key,"PLAIN") for key in EVIDENCE)),
+                  GrantRule("pm.close_review.action.close_month","DEPT",fields=write))
+        replace_authorizations(actor=self.user,catalog=get_catalog(),role_id=role.pk,grants=grants)
+        self.assertFalse(self.client.get(url,{"period_month":"2026-11"}).json()["can_preview_amounts"])
+        self.assertEqual(submit(self.client,url+"preview/",payload).status_code,403)
+        limited_amounts = (FieldRule("pm.month_result.field.profit_amount","PLAIN"),
+                          FieldRule("pm.month_result.field.total_cost","MASKED"))
+        replace_authorizations(actor=self.user,catalog=get_catalog(),role_id=role.pk,grants=(
+            *grants, GrantRule("pm.month_result.action.view","DEPT",fields=limited_amounts)))
+        self.assertEqual(submit(self.client,url+"preview/",payload).json(),{"amounts":{"profit_amount":"640.00"}})
+        self.assertEqual(submit(self.client,f"{self.url}{self.other_version.pk}/preview/",payload).status_code,403)
         self.assertFalse(MonthResult.objects.exists())
 
     def test_missing_host_distribution_blocks_even_with_other_confirmed_project_labor(self):

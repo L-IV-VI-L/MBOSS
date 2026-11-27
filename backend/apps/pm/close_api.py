@@ -6,18 +6,31 @@ from django.utils import timezone
 from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_read
+from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
+from apps.rbac.services.declarations import Ownership
 from .close_declaration import CLOSE_OPTIONAL, CLOSE_REQUIRED
+from .declaration import RESULT_MONEY
 from .models import ProjectVersion
 from .close_source_detail import urlpatterns as source_detail_urls
-from .services.close_review import ClosingSources, month_versions
+from .services.close_review import COMPONENTS, ClosingSources, month_versions
+from .services.month_results import preview_month_result
 from .services.operations import _project_lock
 
 
 SPECS = {"close_month":(CLOSE_REQUIRED, CLOSE_OPTIONAL)}
 EVIDENCE = ("period_month", "income_basis", "labor_basis", "expense_basis", "source_digest", "source_issue")
+
+
+def preview_fields(policy, version):
+    """按业务月份的项目部门取得月结结果明文权，试算时尚无结果记录。"""
+    try:
+        states = policy.read_fields("pm.month_result", "view", Ownership(department_id=version.department_id))
+    except PolicyDenied:
+        return ()
+    return tuple(key for key in RESULT_MONEY if states.get(key) == "PLAIN")
 
 
 def period(value):
@@ -53,6 +66,8 @@ class CloseReviews(BusinessListView):
         states = self.policy.read_fields(self.resource_code, "view", row)
         commands = command_projection(self.policy, self.resource_code, row, SPECS,
             available=lambda _: not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
+        if detail and "close_month" in commands["actions"]:
+            result["can_preview_amounts"] = bool(preview_fields(self.policy, row))
         if detail and states.get("expense_basis") == "PLAIN":
             result["expense_lines"] = sources.expense_lines(states)
             if sources.finance:
@@ -77,6 +92,31 @@ class CloseReviewDetail(CloseReviews):
         return Response(result, headers={"Cache-Control": "private, no-store"})
 
 
+class ClosePreview(ResourceAPIView):
+    """经办权允许提交费用分类，结果字段读权决定哪些试算金额可返回。"""
+    resource_code = "pm.close_review"
+    action_map = {"post": "close_month"}
+
+    @report_snapshot()
+    def post(self, request, pk):
+        validate_query(request)
+        data = request.data
+        required = {"period_month", "source_digest", "sales_treatment"}
+        if not isinstance(data, dict) or required - data.keys() or data.keys() - required - COMPONENTS.keys():
+            raise ValidationError("请核对试算所需的月份、来源和费用用途。")
+        month = period(data["period_month"])
+        row = related(self.policy, self.resource_code, month_versions(month), pk=pk)
+        self.policy.require_write_fields(self.resource_code, self.action, row, (*data.keys(), "cost_scope"))
+        states = self.policy.read_fields(self.resource_code, "view", row)
+        fields = preview_fields(self.policy, row)
+        if not fields or any(states.get(key) != "PLAIN" for key in EVIDENCE):
+            raise PolicyDenied("field")
+        amounts = preview_month_result(**ClosingSources(row, month).calculation_inputs(data))
+        record_read(actor=request.user, resource=self.resource_code, action="preview", target=pk)
+        return Response({"amounts": {key: format(amounts[key], ".2f") for key in fields}},
+                        headers={"Cache-Control": "private, no-store"})
+
+
 class CloseCommand(RowCommand):
     resource_code = "pm.close_review"
     specs = SPECS
@@ -97,4 +137,5 @@ class CloseCommand(RowCommand):
 
 urlpatterns = [path("close-reviews/", CloseReviews.as_view()),
                path("close-reviews/<int:pk>/", CloseReviewDetail.as_view()),
+               path("close-reviews/<int:pk>/preview/", ClosePreview.as_view()),
                path("close-reviews/<int:pk>/close_month/", CloseCommand.as_view(action_map={"post":"close_month"}))] + source_detail_urls

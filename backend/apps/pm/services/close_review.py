@@ -132,11 +132,12 @@ class ClosingSources:
             result[name] = ",".join(str(f.row.pk) for f in self.expenses if f.component == component)
         return result
 
-    def close(self, data, actor_id):
+    def calculation_inputs(self, data):
+        """校验当前来源及全量用途，统一生成试算和确认的取数参数。"""
         if data["source_digest"] != self.digest or self.issues:
             raise ValidationError("；".join(self.issues) or "来源已变化，请刷新并重新核对。")
-        if data["cost_scope"] != "CHECKED" or data["sales_treatment"] not in {"INCLUDE", "EXCLUDE"}:
-            raise ValidationError("请确认费用来源已完整，并明确销售费用是否计入总成本。")
+        if data["sales_treatment"] not in ("INCLUDE", "EXCLUDE"):
+            raise ValidationError("请选择销售费用是否计入总成本。")
         by_id = {}
         for name, component in COMPONENTS.items():
             ids = data.get(name, [])
@@ -157,10 +158,16 @@ class ClosingSources:
                 shared.append({"expense_allocation_id":f.share_id,"component_code":by_id[f.row.pk]})
             else:
                 direct.append({"expense_input_id":f.row.pk,"component_code":by_id[f.row.pk]})
-        args = dict(project_id=self.version.project_id, project_version_id=self.version.pk, period_month=self.month,
+        return dict(project_id=self.version.project_id, project_version_id=self.version.pk, period_month=self.month,
                     settlement_feedback_ids=[r.pk for r in self.income], expense_sources=direct,
                     shared_expense_sources=shared, finance_input_id=self.finance.pk if self.finance else None,
                     complete_cost_components=list(COMPONENTS.values()), include_sales_expense=data["sales_treatment"] == "INCLUDE",
-                    allocation_batch_id=labor[0], additional_labor_batch_ids=labor[1:], reviewed_source_digest=self.digest,
-                    supersedes_id=data.get("base_result_id"), correction_reason=data.get("change_reason"), actor_id=actor_id)
-        return confirm_month_result(record_month_result(**args).pk,actor_id=actor_id)
+                    allocation_batch_id=labor[0], additional_labor_batch_ids=labor[1:])
+
+    def close(self, data, actor_id):
+        if data["cost_scope"] != "CHECKED":
+            raise ValidationError("请确认费用来源已完整。")
+        result = record_month_result(**self.calculation_inputs(data), reviewed_source_digest=self.digest,
+                                     supersedes_id=data.get("base_result_id"), correction_reason=data.get("change_reason"),
+                                     actor_id=actor_id)
+        return confirm_month_result(result.pk, actor_id=actor_id)

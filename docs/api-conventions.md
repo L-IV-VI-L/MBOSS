@@ -94,6 +94,8 @@
 
 `GET /api/pm/close-reviews/{项目版本编号}/?period_month=YYYY-MM` 返回业务月内该项目适用版本的核对单。收入、人工、费用、可办动作和写字段按当前权限返回。费用依据明文时，`expense_lines` 逐行提供来源编号、单号、行号、费用科目、直接或共享归属、本项目金额及付款依据。可读的财务固定用途以 `fixed_field` 返回。
 
+`POST /api/pm/close-reviews/{项目版本编号}/preview/` 接收 `period_month`、`source_digest`、`sales_treatment` 及按用途选择的费用编号列表，返回 `amounts`。金额以两位小数字符串表示，键与月结结果字段一致，按明文权限裁剪。调用仅产生读取审计，来源变化或分类不完整时返回 400。核对单详情的 `can_preview_amounts` 表示能否使用试算。
+
 `POST /api/pm/close-reviews/{项目版本编号}/close_month/` 沿用原字段。各费用编号在主营、管理、销售三个列表中合计只能出现一次，所有当月费用都须有用途。来源版本变化、财务已定类的付款被改作其他用途或缺行时返回 400。确认后从项目月结版本详情的 `sections` 核对按科目汇总的直接、共享及合计金额。
 
 
