@@ -19,10 +19,12 @@ from .roi_plan_api import urlpatterns as roi_plan_urls
 from .project_plan_api import urlpatterns as project_plan_urls
 
 from apps.org.models import Department
-from apps.infra.api.pagination import APIPagination
+from apps.infra.api.pagination import APIPagination, report_snapshot
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.services.declarations import Ownership
+from apps.rbac.services.policy import PolicyDenied
 from apps.infra.api.pagination import validate_query
 from .declaration import DEPARTMENT_WRITE, EMPLOYEE_REQUIRED, EMPLOYEE_WRITE, POSITION_REQUIRED, POSITION_WRITE
 from .workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, EMPLOYEE_PROFILE
@@ -44,6 +46,7 @@ from .processing_api import urlpatterns as processing_urls
 from .payroll_api import ConfirmedPayroll, PayrollDetail, PayrollIncomeCalendar, RosterIncomeCalendar, can_read_roster_income
 from .account_binding_api import AccountBindingOptions
 from .services.employment import AssignmentDetails, hire_employee
+from .services.department_hierarchy import hierarchy_for_page
 from .services.positions import create_position
 from .workbench_actions import CatalogCommand, DepartmentCommand, EmployeeCommand, SupplementCommand, catalog_available, employee_available, roster_rows
 from .workbench_specs import POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
@@ -68,14 +71,58 @@ def department(context, value):
     return related(context, "hr.department", Department.objects.filter(is_active=True), pk=positive_id(value))
 
 
+class DepartmentPagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "hierarchy")
+
+
 class Departments(CatalogRows):
     resource_code = "hr.department"
+    pagination_class = DepartmentPagination
     writable_fields = DEPARTMENT_WRITE
     required_fields = ("code", "name")
     read_fields = {field: field for field in ("id", "code", "name", "parent_id", "is_active")}
 
     def queryset(self):
         return Department.objects.all()
+
+    def get(self, request):
+        mode = request.query_params.get("hierarchy")
+        if mode is None:
+            return super().get(request)
+        if mode not in ("1", "create"):
+            raise ValidationError("部门层级参数无效。")
+        # 换上级和授权变更可能与翻页并发，本次页面的父级、层级及行投影共用快照。
+        with report_snapshot():
+            response = super().get(request)
+            capabilities = response.data["capabilities"]
+            if mode == "create":
+                capabilities["can_create_root"] = self.can_create_root()
+            if capabilities["can_create"] and "parent_id" not in capabilities["create_fields"]:
+                # 只能填写名称和编码时，唯一可送出的表单是顶级部门。
+                capabilities["can_create"] = self.can_create_root()
+            response["Cache-Control"] = "private, no-store"
+            return response
+
+    def prepare_page(self, rows):
+        self.hierarchy = hierarchy_for_page(self.policy, rows) if "hierarchy" in self.request.query_params else {}
+        if self.request.query_params.get("hierarchy") == "create":
+            targets = self.policy.departments_with_access(self.resource_code, "create", writable_fields=self.writable_fields)
+            self.create_parents = set(targets.filter(pk__in=[row.pk for row in rows]).values_list("pk", flat=True))
+
+    def present(self, row):
+        values = super().present(row)
+        values.update(self.hierarchy.get(row.pk, {}))
+        if self.request.query_params.get("hierarchy") == "create":
+            values["can_create_child"] = row.pk in self.create_parents
+        return values
+
+    def can_create_root(self):
+        # 新增时以所选上级为授权目标。顶级的目标为空，部门范围内的创建权不能推出顶级创建权。
+        try:
+            self.policy.require_write_fields(self.resource_code, "create", Ownership(), self.required_fields)
+        except PolicyDenied:
+            return False
+        return True
 
     def create(self, context, data):
         parent = department(context, data["parent_id"]) if data.get("parent_id") is not None else None

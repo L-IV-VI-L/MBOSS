@@ -330,8 +330,8 @@ class PolicyContext:
             result[field.key] = state
         return MappingProxyType(result)
 
-    def departments_with_access(self, resource, action, *, plain_fields=()):
-        """对 Ownership(department_id=...) 批量求同一动作及明文字段可用的部门，供业务查询作子查询。"""
+    def departments_with_access(self, resource, action, *, plain_fields=(), writable_fields=()):
+        """批量求同一动作的部门范围，明读或可写条件分别核验并取交集。"""
         resolved = self._resolve(resource, action)
         # None 表示 ALL；本人范围不提供部门归属。先在内存求交，每个子查询至多带一个部门 IN。
         area = _union(area for _, area in resolved.grants)
@@ -348,6 +348,15 @@ class PolicyContext:
             plain = _union(area for grant, area in resolved.grants if self._state(grant, field, resource) == "PLAIN")
             if not plain.all_records:
                 allowed = plain.departments if allowed is None else allowed & plain.departments
+        for key in writable_fields:
+            field = declared.get(key)
+            if field is None:
+                raise PolicyDenied("field")
+            if not resolved.action.allows_write or allowed == frozenset():
+                return Department.objects.none()
+            writable = _union(area for grant, area in resolved.grants if self._writable(grant, field, resource))
+            if not writable.all_records:
+                allowed = writable.departments if allowed is None else allowed & writable.departments
         departments = Department.objects.order_by()
         return departments if allowed is None else departments.filter(pk__in=allowed)
 

@@ -1,5 +1,7 @@
 # 人力资源服务
 
+[department_hierarchy.py](department_hierarchy.py) 根据可读的部门上级链给当前目录页计算级别及直接上级名称。
+
 [manual_adjustments.py](manual_adjustments.py) 保留原绩效版本，确认时确定发放月，并向常规工资试算提供应计调整。
 
 [project_achievements.py](project_achievements.py) 交集项目与任职期间，核对实际参播、计薪出勤和项目内主播跳号排名。归因与投产复用 [monthly_roi.py](monthly_roi.py) 的有效来源和完整覆盖校验。

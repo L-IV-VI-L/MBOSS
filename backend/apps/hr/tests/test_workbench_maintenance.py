@@ -467,6 +467,92 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertEqual(self.command("positions", self.pos.pk, "delete"), 204)
         self.assertEqual(self.command("departments", self.dept.pk, "delete"), 204)
 
+    def test_department_levels_follow_parent_changes_across_pages(self):
+        path = "/api/hr/departments/"
+        middle = Department.objects.create(code="D-MIDDLE", name="二级", parent=self.dept)
+        leaf = Department.objects.create(code="D-LEAF", name="三级", parent=middle)
+        query = {"hierarchy": 1, "page_size": 1, "page": 3}
+        row = self.client.get(path, query).json()["results"][0]
+        self.assertEqual((row["id"], row["hierarchy_level"], row["parent_name"]), (leaf.pk, 3, "二级"))
+        root = self.client.get(path, {**query, "page": 1}).json()["results"][0]
+        self.assertEqual((root["id"], root["parent_id"], root["hierarchy_level"]), (self.dept.pk, None, 1))
+        self.assertNotIn("parent_name", root)
+        self.assertNotIn("hierarchy_level", self.client.get(path).json()["results"][0])
+        self.assertEqual(self.client.get(path, {"hierarchy": 0}).status_code, 400)
+        self.assertEqual(self.client.get(path + "?hierarchy=1&hierarchy=1").status_code, 400)
+        self.assertEqual(self.command("departments", middle.pk, "reparent", {"parent_id": leaf.pk}), 400)
+        self.assertEqual(self.command("departments", middle.pk, "reparent", {}), 204)
+        self.assertEqual(self.command("departments", middle.pk, "edit", {"name": "新名称"}), 204)
+        changed = self.client.get(path, query)
+        self.assertIn("no-store", changed["Cache-Control"])
+        updated = changed.json()["results"][0]
+        self.assertEqual((updated["hierarchy_level"], updated["parent_name"]), (2, "新名称"))
+
+    def test_hierarchy_does_not_disclose_unreadable_parent_or_invent_a_root(self):
+        path = "/api/hr/departments/"
+        middle = Department.objects.create(code="D-SCOPED", name="范围根", parent=self.dept)
+        leaf = Department.objects.create(code="D-CHILD", name="子部门", parent=middle)
+        catalog = get_catalog()
+        user = User.objects.create_user("hierarchy_reader", PASSWORD, department=middle, must_change_password=False)
+        role = create_role(actor=self.actor, catalog=catalog, code="hierarchy_read", name="层级查阅")
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=user.pk)
+        self.assertEqual(sign_in(self.client, username=user.username).status_code, 200)
+
+        def read(fields):
+            grant = GrantRule("hr.department.action.view", "DEPT_AND_CHILD", fields=tuple(
+                FieldRule("hr.department.field." + key, "PLAIN") for key in fields))
+            replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk,
+                                   menus=("hr.department.menu.manage",), grants=(grant,))
+            page = self.client.get(path, {"hierarchy": 1}).json()
+            self.assertEqual(page["count"], 2)
+            return {row["id"]: row for row in page["results"]}
+
+        rows = read(("name", "parent_id"))
+        self.assertNotIn("parent_name", rows[middle.pk])
+        self.assertEqual(rows[leaf.pk]["parent_name"], "范围根")
+        self.assertTrue(all("hierarchy_level" not in item for item in rows.values()))
+        for fields in (("name",), ("parent_id",)):
+            rows = read(fields)
+            self.assertTrue(all("parent_name" not in item and "hierarchy_level" not in item for item in rows.values()))
+
+    def test_department_parent_choices_check_creation_at_each_target(self):
+        path = "/api/hr/departments/"
+        other = Department.objects.create(code="D-OTHER", name="其他部门")
+        catalog = get_catalog()
+        user = User.objects.create_user("dept_creator", PASSWORD, department=self.dept, must_change_password=False)
+        role = create_role(actor=self.actor, catalog=catalog, code="dept_creator", name="部门建档")
+        view = GrantRule("hr.department.action.view", "ALL", fields=(FieldRule("hr.department.field.name", "PLAIN"),))
+        create = GrantRule("hr.department.action.create", "DEPT", fields=tuple(
+            FieldRule("hr.department.field." + key, can_write=True) for key in ("name", "code", "parent_id")))
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, menus=("hr.department.menu.manage",),
+                               grants=(view, create))
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=user.pk)
+        self.assertEqual(sign_in(self.client, username=user.username).status_code, 200)
+        options = self.client.get(path, {"hierarchy": "create"}).json()
+        self.assertFalse(options["capabilities"]["can_create_root"])
+        self.assertEqual({row["id"]: row["can_create_child"] for row in options["results"]},
+                         {self.dept.pk: True, other.pk: False})
+        body = {"code": "CHILD", "name": "组"}
+        self.assertEqual(submit(self.client, path, body).status_code, 403)
+        self.assertEqual(submit(self.client, path, {**body, "parent_id": other.pk}).status_code, 403)
+        self.assertEqual(submit(self.client, path, {**body, "parent_id": self.dept.pk}).status_code, 204)
+        limited = GrantRule("hr.department.action.create", "DEPT", fields=tuple(
+            FieldRule("hr.department.field." + key, can_write=True) for key in ("name", "code")))
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, menus=("hr.department.menu.manage",),
+                               grants=(view, limited))
+        self.assertFalse(self.client.get(path, {"hierarchy": 1}).json()["capabilities"]["can_create"])
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, menus=("hr.department.menu.manage",),
+                               grants=(view, create))
+        # 另一角色可全局写名称和编码，只够建顶级部门；不能把本部门的上级字段写权拼到其他部门。
+        global_role = create_role(actor=self.actor, catalog=catalog, code="dept_root", name="顶级建档")
+        global_create = GrantRule("hr.department.action.create", "ALL", fields=tuple(
+            FieldRule("hr.department.field." + key, can_write=True) for key in ("name", "code")))
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=global_role.pk, menus=(), grants=(global_create,))
+        assign_role(actor=self.actor, catalog=catalog, role_id=global_role.pk, user_id=user.pk)
+        after = self.client.get(path, {"hierarchy": "create"}).json()
+        self.assertTrue(after["capabilities"]["can_create_root"])
+        self.assertFalse(next(row["can_create_child"] for row in after["results"] if row["id"] == other.pk))
+
     def test_roster_lifecycle_does_not_overwrite_previous_assignment(self):
         today = timezone.localdate()
         hired = today - timedelta(days=50)

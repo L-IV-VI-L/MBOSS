@@ -31,6 +31,7 @@ import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
 import ReimbursementApplicant from '../ReimbursementApplicant.vue'
+import DepartmentParent from '../DepartmentParent.vue'
 import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
@@ -115,6 +116,8 @@ const isReimbursement = props.resource.menu === reimbursementMenu
 const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
 const isPosition = props.resource.menu === 'hr.position.menu.manage'
+const isDepartment = props.resource.menu === 'hr.department.menu.manage'
+const departmentParentReady = ref(false)
 const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isWageEntry = props.resource.menu === 'hr.wage_entry.menu.manage'
 const isPayrollRun = props.resource.menu === 'hr.payroll_run.menu.manage'
@@ -445,6 +448,7 @@ async function load(target = page.value, background = false) {
       if (invalidPeriod) { error.value = invalidPeriod; return }
     }
     const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
+    if (isDepartment) query.set('hierarchy','1')
     if (liveLedgers.some(code => props.resource.menu === code + '.menu.manage')) query.set('recent','1')
     if (pendingOnly.value) query.set('pending_approval','1')
     if (budgetProject.value) query.set('project_id', String(budgetProject.value))
@@ -572,7 +576,7 @@ async function loadChoices() {
   // 方案的直播间与角色由联动选择器一起读取。
   const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry) && k==='assignment_id')
     && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id')
-    && !(isReimbursement && k==='applicant_id'))
+    && !(isReimbursement && k==='applicant_id') && !(isDepartment && k==='parent_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
@@ -687,6 +691,7 @@ function cleaned(field:string, value:any):any {
 }
 function payload(keys = fields.value) {
   const data:Row = {}
+  if (isDepartment && keys.includes('parent_id') && !departmentParentReady.value) throw new Error('请先选定上级部门。')
   if (isInvoice && action.value === 'create' && form.value.settlement_feedback_id && suggestedGross.value === undefined) {
     throw new Error('请重新选择可用的结算单，或清除关联后手工开票。')
   }
@@ -1066,6 +1071,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
         <span v-else-if="isEmployee && column.key==='account_id' && record.account_login" class="ledger-cell">{{record.account_login}}</span>
+        <span v-else-if="isDepartment && column.key==='parent_id'" class="ledger-cell">{{ record.parent_id === null ? '无上级' : (record.parent_name ?? (Number.isSafeInteger(record.parent_id) ? '#' + record.parent_id : display(column.key,record.parent_id))) }}</span>
+        <span v-else-if="isDepartment && column.key==='hierarchy_level'" class="ledger-cell">{{ record.hierarchy_level ? '第 ' + record.hierarchy_level + ' 级' : '—' }}</span>
         <span v-else-if="isReimbursement && (column.key==='department_id' || column.key==='applicant_id')" class="ledger-cell">
           {{ reimbursementParty(record, column.key) }}
         </span>
@@ -1081,9 +1088,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : isRelease ? '确认发布' : '提交'" cancel-text="取消"
-    :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview, danger:activeSpec?.danger }" @ok="submit" @cancel="close">
+    :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
+    <p v-if="isDepartment && action==='create' && !fields.includes('parent_id')">保存后为第 1 级部门（无上级）。</p>
     <dl v-if="isAttendance && current && (action==='confirm' || action==='revise')" class="record-fields">
       <template v-for="field in ['employee_name','employee_no','period_month','unit_code','required_units','credited_units','source_reference']" :key="field">
         <template v-if="Object.hasOwn(current, field)">
@@ -1140,6 +1148,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :can-query="session.menus.some(m=>m.code==='hr.wage_entry.menu.manage')" />
         <AttendanceAssignment v-else-if="(isAttendance || isWageEntry) && field==='assignment_id' && action"
           v-model="form.assignment_id" :month="form.period_month" :wage-entry="isWageEntry" :disabled="saving" />
+        <DepartmentParent v-else-if="isDepartment && field==='parent_id'" v-model="form.parent_id"
+          :editing-id="current?.id" :initial-parent="current?.parent_id" :disabled="saving || prefillBusy" @ready="departmentParentReady=$event" />
         <ReimbursementApplicant v-else-if="isReimbursement && field==='applicant_id' && action==='create'"
           v-model="form.applicant_id" :date="form.reimbursement_date" :department="form.department_id" :disabled="saving || choiceBusy" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"

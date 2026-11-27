@@ -8,6 +8,10 @@
 
 `GET /api/pm/projects/{id}/brand-statements/?period_month=YYYY-MM` 查询归属月的有效版、可见金额和办理能力。获准写入时返回 `baseline`。向同一地址的 `register/` 提交 `statement_month`、`statement_amount`、`statement_reference`、`statement_received`、`statement_baseline` 和 Idempotency-Key，成功返回 204。金额允许零及六位小数，收单日可跨月。更正须有可区分的账单号或版本。相同请求重送沿用原记录，基线变化后需重新查询。
 
+## HR 组织部门层级
+
+`GET /api/hr/departments/?hierarchy=1` 在原分页列表上按可读范围补充直接上级名称 `parent_name`、从根起算的整数级别 `hierarchy_level`。无法确认祖先链时省略级别。创建表单使用 `hierarchy=create`，另返回每个候选的 `can_create_child` 和 `capabilities.can_create_root`。不传参数时继续返回原部门目录。写入仍使用现有的创建或调整上级接口，部门级别由上下级关系得出。
+
 ## 报销日人员选择
 
 `GET /api/finance/reimbursements/applicants/` 接收单值 `department_id`、`reimbursement_date`（YYYY-MM-DD）与标准分页参数。先按已启用部门、业务日的有效任用及任职范围过滤，再分页。候选返回 `employee_id`，按权限附 `full_name`、当次 `employee_no`。无匹配返回空页，日期或参数格式无效返回 400，权限不足返回 403。报销单列表与详情按独立字段权限返回 `applicant_name_snapshot`、`department_name_snapshot`。这两项由服务端首次登记时保存。

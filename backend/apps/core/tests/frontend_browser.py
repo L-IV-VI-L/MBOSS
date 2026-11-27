@@ -76,6 +76,9 @@ class FrontendBrowserTests(LiveServerTestCase):
                                menus=('pm.project.menu.manage', 'finance.receivable.menu.list'), grants=())
         User.objects.create_user('browser_member', user_password, display_name='联验成员', must_change_password=True)
         department = Department.objects.create(code='browser_team', name='联验部门')
+        if selectors[0] == '--grep-invert':
+            from apps.hr.tests.department_hierarchy_data import seed_department_hierarchy
+            hierarchy_password = seed_department_hierarchy(admin, catalog)
         month = date(2026, 6, 1)
         brand = BrandClient.objects.create(client_code='EDGE-C', code_month=month, sequence_no=1, name='联验品牌',
                                           create_request_key='edge-client', create_request_fingerprint='a' * 64)
@@ -143,6 +146,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if selectors[0] == '--grep-invert':
+            environment['MBOSS_E2E_HR05_PASSWORD'] = hierarchy_password
         if selectors[0]=='operating-scope.spec.ts':
             from apps.pm.tests.operating_scope_data import seed_operating_scope
             environment.update(seed_operating_scope(roi_seed,admin,catalog))

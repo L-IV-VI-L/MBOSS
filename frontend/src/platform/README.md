@@ -37,6 +37,8 @@
 
 [RosterAccountBinding.vue](RosterAccountBinding.vue) 从花名册行操作按登录名选择账号，核对当前关联后更换或解除。
 
+[DepartmentParent.vue](DepartmentParent.vue) 用于人力资源的部门创建与调整上级，展示可选目标及保存后的级别。
+
 [ReimbursementApplicant.vue](ReimbursementApplicant.vue) 在费用报销表单按报销日期、所选部门取人。更换条件即清除原选择，无法查名单时可凭既有填单权限填写员工编号。
 
 [PayrollAdjustmentChoices.vue](PayrollAdjustmentChoices.vue) 在试算和更正工资时按任职及月份选择确认奖扣，兼容其他来源编号。[AttendanceAssignment.vue](AttendanceAssignment.vue) 在奖扣登记时按计薪起日选择历史任职。
