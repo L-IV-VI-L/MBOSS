@@ -7,7 +7,7 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.org.models import Department
 from apps.pm.models import Project
@@ -21,7 +21,7 @@ from .workbench_actions import roster_rows
 from .services.roster_search import dated_project_membership
 
 RESOURCE = "hr.employee"
-QUERY_KEYS = ("search", "department_id", "position_id", "project_id", "grade_min", "grade_max", "hired_from", "hired_to",
+QUERY_KEYS = ("search", "department_id", "position_id", "position_name", "project_id", "grade_min", "grade_max", "hired_from", "hired_to",
               "age_min", "age_max", "sex")
 CATALOGS = {"department_id": ("hr.department", Department), "position_id": ("hr.position", Position),
             "project_id": ("pm.project", Project)}
@@ -59,6 +59,7 @@ class RosterFilterOptions(ResourceAPIView):
         policy = self.policy
         result = {"search": bool(search_fields(policy)), "grade": readable(policy, RESOURCE, "position_grade_level"),
                   "hired": readable(policy, RESOURCE, "hired_on"), "left": readable(policy, RESOURCE, "left_on")}
+        result["position_name"] = readable(policy, RESOURCE, "position_name")
         result.update(age=readable(policy, RESOURCE, "age"), sex=readable(policy, RESOURCE, "sex"))
         for key in CATALOGS:
             try:
@@ -83,6 +84,45 @@ class RosterCatalogOptions(ResourceAPIView):
         pagination = APIPagination()
         page = pagination.paginate_queryset(rows.order_by("name", "pk").values("id", "name"), request)
         return pagination.get_paginated_response(page)
+
+
+def roster_state_rows(policy, state):
+    if state != "current":
+        policy.require_query_fields(RESOURCE, "view", ("hired_on" if state == "pending" else "left_on",))
+    return roster_rows(state)
+
+
+def selected_catalog_entry(policy, key, value):
+    require_catalog_filter(policy, key)
+    resource, model = CATALOGS[key]
+    return related(policy, resource, model.objects.all(), pk=integer(value, identifier=True))
+
+
+class PositionNamePagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "employment_state", "department_id")
+
+
+class RosterPositionNames(ResourceAPIView):
+    """从可读任职段取岗位名称，兼容没有目录编号的早期档案。"""
+    resource_code = RESOURCE
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request):
+        pagination = PositionNamePagination()
+        validate_query(request, pagination.allowed_query_params)
+        self.policy.require_query_fields(RESOURCE, "view", ("position_name",))
+        params = request.query_params
+        rows = roster_state_rows(self.policy, params.get("employment_state", "current"))
+        rows = self.policy.scope(RESOURCE, "view").filter(rows)
+        if "department_id" in params:
+            department = selected_catalog_entry(self.policy, "department_id", params["department_id"])
+            rows = rows.filter(department_id=department.pk)
+        names = rows.exclude(position_name__isnull=True).exclude(position_name="").order_by("position_name")
+        page = pagination.paginate_queryset(names.values_list("position_name", flat=True).distinct(), request)
+        response = pagination.get_paginated_response(page)
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 def integer(text, *, identifier=False):
@@ -176,11 +216,16 @@ def filter_roster(rows, params, state, policy):
             continue
         policy.require_query_fields(RESOURCE, "view", (field,))
         rows = filter_inclusive_range(rows, params, lower, upper, path, parser)
-    for key, (resource, model) in CATALOGS.items():
+    if "position_name" in params:
+        policy.require_query_fields(RESOURCE, "view", ("position_name",))
+        name = params["position_name"]
+        if "position_id" in params or not name.strip() or len(name) > 64:
+            raise ValidationError("请选择一个任职岗位名称（最多 64 个字符）或一个目录岗位。")
+        rows = rows.filter(position_name=name)
+    for key in CATALOGS:
         if key not in params:
             continue
-        require_catalog_filter(policy, key)
-        selected = related(policy, resource, model.objects.all(), pk=integer(params[key], identifier=True))
+        selected = selected_catalog_entry(policy, key, params[key])
         if key != "project_id":
             rows = rows.filter(**{key:selected.pk})
             continue

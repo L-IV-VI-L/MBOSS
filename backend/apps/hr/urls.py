@@ -30,7 +30,7 @@ from .services.roster_profile import save_roster_profile
 from .services.employee_profiles import read_employee_contacts
 from .workbench_actions import check_roster_manager
 from .models import Position, RecordStatus
-from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, filter_roster, readable
+from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, RosterPositionNames, filter_roster, readable, roster_state_rows
 from .roster_projects import RosterProjects, can_read_projects
 from .roster_project_links import RosterProjectLinks, can_link_projects
 from .roster_import_api import can_import, urlpatterns as roster_import_urls
@@ -129,9 +129,7 @@ class Employees(BusinessListView):
     def queryset(self):
         validate_query(self.request, self.pagination_class.allowed_query_params)
         state = self.request.query_params.get("employment_state", "current")
-        if state != "current":
-            self.policy.require_query_fields(self.resource_code, "view", ("hired_on",) if state == "pending" else ("left_on",))
-        rows = filter_roster(roster_rows(state), self.request.query_params, state, self.policy)
+        rows = filter_roster(roster_state_rows(self.policy, state), self.request.query_params, state, self.policy)
         if self.request.user.is_superuser and not self.request.user.must_change_password:
             rows = rows.annotate(binding_login=F("employment__employee__account__username"))
         return rows
@@ -255,6 +253,7 @@ urlpatterns = [
     path("achievements/options/<str:kind>/", ReportOptions.as_view()),
     path("departments/", Departments.as_view()), path("positions/", Positions.as_view()),
     path("employees/", Employees.as_view()), path("employees/filter-options/", RosterFilterOptions.as_view()),
+    path("employees/filter-options/position-names/", RosterPositionNames.as_view()),
     path("employees/filter-options/<str:kind>/", RosterCatalogOptions.as_view()),
     path("employees/<int:pk>/", EmployeeDetail.as_view()),
     path("employees/<int:pk>/bind_account/options/", AccountBindingOptions.as_view(action_map={"get":"bind_account"})),

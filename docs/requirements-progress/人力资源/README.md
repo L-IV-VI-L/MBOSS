@@ -13,7 +13,7 @@
 | HR-01 员工建档 | 登记姓名、工号、联系方式、证件、性别、家庭住址、部门、入离职日期、员工类型和底薪。 | **部分实现**。花名册可登记任用、岗位、联系方式、地址和证件，底薪沿用任用对应的工资标准。本地手工登记、编辑及 Excel 新入职统一校验本人和紧急联系人手机号。[手机号核验](../../plans/stability-and-next-iteration.md#hr-roster-mobile)。本地校验居民身份证结构、出生日期及校验位；有相应权限时可查看派生年龄和性别。 | 员工详情可核对本次任用的有效基本工资。5184 待复验，无证件员工口径待确认。[工资标准](../../plans/stability-and-next-iteration.md#hr-wage-entry) · [派生字段](../../plans/stability-and-next-iteration.md#hr-identity-demographics) |
 | HR-02 批量导入花名册 | 用 Excel 批量建立首次入职档案及任用。 | 本地可下载中文模板，按列登记基础任用、联系方式和证件，逐行核对所属部门、岗位、用工类型和入职日，再整批确认。旧版英文模板可重送。 | 同一来源行沿用原工号；已撤销的行报错并阻止整批建档。再入职从离职花名册办理，底薪由工资标准维护。5184 待发布。[模板与验收](../../plans/stability-and-next-iteration.md#hr-roster-chinese-template) · [首次入职规则](../../plans/stability-and-next-iteration.md#hr-roster-import) |
 | HR-03 删除员工 | 管理员再次验密，仅撤销误建且无后续业务的首次入职。 | **本地已实现，5184 待复验**。从在职或待入职花名册办理，原工号、任用和审计保留。 | 核对错误密码、后续单据、Excel 原行重送，以及正确建档后取得新工号。[开发与验收](../../plans/stability-and-next-iteration.md#hr-withdraw-hire) |
-| HR-04 花名册筛选与详情 | 按姓名、工号、部门、岗级、岗位、项目、入职日期、年龄及性别筛选，进入个人与项目详情。 | **部分实现**。本地支持全部所列筛选类别并可组合使用。年龄与性别由可校验的居民身份证派生。员工详情可查看本次任用中的项目、角色与直播间，并打开获准的项目档案。 | [组合与项目验证](../../plans/stability-and-next-iteration.md#hr-roster-search) · [身份证样本](../../plans/stability-and-next-iteration.md#hr-identity-demographics)。无证件人员口径待确认，5184 待复验。 |
+| HR-04 花名册筛选与详情 | 按姓名、工号、部门、岗级、岗位、项目、入职日期、年龄及性别筛选，进入个人与项目详情。 | **部分实现**。本地支持这些条件组合查询。岗位可选任职名称或目录编号，离职及待入职记录保留对应任用的岗位。年龄与性别由可校验的居民身份证派生。详情可查本次任用中的项目、角色与直播间，并打开获准的项目档案。 | [岗位筛选](../../plans/stability-and-next-iteration.md#hr-roster-position-names) · [组合与项目验证](../../plans/stability-and-next-iteration.md#hr-roster-search) · [身份证样本](../../plans/stability-and-next-iteration.md#hr-identity-demographics)。无证件人员口径待确认，5184 待复验。 |
 
 ## 组织与项目关系（3 项）
 

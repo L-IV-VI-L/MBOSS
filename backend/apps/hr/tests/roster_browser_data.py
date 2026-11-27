@@ -1,16 +1,28 @@
 """仅在浏览器临时库生成普通导入经办账号与两份合成工作簿。"""
 from base64 import b64encode
+from datetime import timedelta
 from io import BytesIO
 import secrets
 
+from django.utils import timezone
 from openpyxl import load_workbook
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Position
+from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee
 from apps.hr.services.roster_import import build_roster_import_template
 
 
 def seed_roster_import(admin, catalog, dept):
     position = Position.objects.create(department=dept, code="BATCH", name="入职导入样例岗位", default_grade_level=5)
+    # 同一人员两段任用各留原岗位名称，另备一名将来入职的员工。
+    day = timezone.localdate()
+    old = hire_employee(full_name="任职名称联验甲", employee_no="ROSTER-PAST", hired_on=day-timedelta(days=40),
+                        assignment=AssignmentDetails(dept.pk, "旧任职直播岗", "REGULAR"))
+    leave_employment(employment_id=old.pk, left_on=day-timedelta(days=8))
+    rehire_employee(employee_id=old.employee_id, employee_no="ROSTER-PRESENT", hired_on=day,
+                    assignment=AssignmentDetails(dept.pk, "新任职直播岗", "REGULAR"))
+    hire_employee(full_name="任职名称联验乙", employee_no="ROSTER-FUTURE", hired_on=day+timedelta(days=7),
+                  assignment=AssignmentDetails(dept.pk, "待入职直播岗", "REGULAR"))
     password = secrets.token_urlsafe(24) + "Aa1!"
     rights = {"hr.employee": "view import", "hr.department": "view", "hr.position": "view"}
     create_operator(admin=admin, catalog=catalog, username="browser_roster_import", password=password,

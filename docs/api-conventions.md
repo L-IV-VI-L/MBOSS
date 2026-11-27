@@ -214,6 +214,9 @@
 
 ## 花名册查询与项目经历
 
+- `GET /api/hr/employees/filter-options/position-names/` 分页返回可见任职记录中去重的岗位名称字符串，可传 `employment_state`、`department_id`。在职取当天、待入职取首日、离职取最后在职日。候选与列表查询均要求 `hr.employee.position_name` 明文查询权，部门和任职状态沿用花名册权限。
+- 列表可传 `position_name` 匹配任职名称，和 `position_id` 互斥。名称须为非空文本，最长 64 个字符。可与搜索、部门等条件取交集。
+
 - `GET /api/hr/employees/` 支持姓名或工号模糊查询 `search`、部门／岗位／项目编号 `department_id`、`position_id`、`project_id`，以及含两端的岗级 `grade_min/max` 和入职日期 `hired_from/to`。参数取交集后分页。默认在职，`employment_state=left` 查各次已离职任用，项目按离职最后一天匹配。
 - `GET /api/hr/employees/filter-options/` 返回当前账号可用条件。`GET /api/hr/employees/filter-options/{department_id、position_id 或 project_id}/` 分页读取授权目录。隐藏字段不可用来匹配或推断记录数。
 - 员工详情返回 `projects_for_assignment` 时，可用该任职编号请求 `GET /api/hr/employees/{任职编号}/projects/`。统一分页，结果包括项目编号和名称、授权可见的直播间名、角色、本次任用内的实际适用起止日。项目结束和离职当天计入，成员关系的失效日不计入。

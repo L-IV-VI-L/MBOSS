@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /** 可见条件跟随服务端字段授权，只有点击查询后才改变台账和分页。 */
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
+import type { Page } from '../shared/types'
 import { allPages, errorMessage, request } from './api'
 type Item = {id:number; name:string}
 type CatalogKey = 'department_id'|'position_id'|'project_id'
-type Access = {search:boolean;grade:boolean;hired:boolean;left:boolean;age:boolean;sex:boolean}
+type Access = {position_name:boolean;search:boolean;grade:boolean;hired:boolean;left:boolean;age:boolean;sex:boolean}
 type Options = Partial<Record<CatalogKey,Item[]>> & Access
 const catalogs: {key:CatalogKey; label:string}[] = [
   {key:'department_id',label:'部门'},{key:'position_id',label:'岗位'},{key:'project_id',label:'项目'},
@@ -12,11 +13,41 @@ const catalogs: {key:CatalogKey; label:string}[] = [
 const emit = defineEmits<{apply:[filters:Record<string,string>]}>()
 const defaults = {department_id:'',position_id:'',project_id:'',employment_state:'',sex:''}
 const options = ref<Options>(), draft = ref<Record<string,string>>({...defaults}), error = ref('')
-let revision = 0
+const prefix = '/api/hr/employees/filter-options/'
+const positionNames = ref<string[]>([]), namesError = ref('')
+let revision = 0, namesRevision = 0
+function clearName() {
+  if (draft.value.position_id.startsWith('name:')) draft.value.position_id = ''
+}
+async function loadNames(resetSelection = false) {
+  const token = ++namesRevision
+  if (resetSelection) {
+    positionNames.value = []
+    clearName()
+  }
+  namesError.value = ''
+  if (!options.value?.position_name) return
+  const params = new URLSearchParams({page_size:'100',employment_state:draft.value.employment_state || 'current'})
+  if (draft.value.department_id) params.set('department_id',draft.value.department_id)
+  const path = prefix+'position-names/'
+  try {
+    const first = await request<Page<string>>(path+'?'+params)
+    const rows = await allPages<string>(path,first)
+    if (token!==namesRevision) return
+    positionNames.value = rows
+    const selection = draft.value.position_id
+    if (selection.startsWith('name:') && !rows.includes(selection.slice(5))) clearName()
+  } catch (cause) {
+    if (token!==namesRevision) return
+    positionNames.value = []
+    clearName()
+    namesError.value = errorMessage(cause)
+  }
+}
+watch([()=>draft.value.employment_state,()=>draft.value.department_id],()=>void loadNames(true),{flush:'sync'})
 async function load() {
   const token = ++revision
   try {
-    const prefix = '/api/hr/employees/filter-options/'
     const access = await request<Access & Partial<Record<CatalogKey,boolean>>>(prefix)
     const lists = await Promise.all(catalogs.filter(item=>access[item.key]).map(async item=>{
       const rows = await allPages<Item>(prefix+item.key+'/')
@@ -25,13 +56,20 @@ async function load() {
       return [item.key,rows.map(row=>({...row,name:counts.get(row.name)!>1 ? row.name+'（#'+row.id+'）' : row.name}))] as const
     }))
     if (token===revision) {
-      options.value={search:access.search,grade:access.grade,hired:access.hired,left:access.left,age:access.age,sex:access.sex,...Object.fromEntries(lists)}
+      options.value={position_name:access.position_name,search:access.search,grade:access.grade,hired:access.hired,left:access.left,age:access.age,sex:access.sex,...Object.fromEntries(lists)}
+      if (!access.department_id) draft.value.department_id=''
+      if (!access.position_id && !draft.value.position_id.startsWith('name:')) draft.value.position_id=''
       error.value=''
+      void loadNames(!access.position_name)
     }
-  } catch (cause) { if(token===revision) {options.value=undefined;error.value=errorMessage(cause)} }
+  } catch (cause) { if(token===revision) {options.value=undefined;void loadNames(true);error.value=errorMessage(cause)} }
 }
 function apply() {
   const values = Object.fromEntries(Object.entries(draft.value).map(([k,v])=>[k,String(v).trim()]).filter(([,v])=>v))
+  if (draft.value.position_id.startsWith('name:')) {
+    values.position_name = draft.value.position_id.slice(5)
+    delete values.position_id
+  }
   error.value=''
   if (values.hired_from && values.hired_to && values.hired_from>values.hired_to) {error.value='入职开始日不能晚于结束日。';return}
   if (values.grade_min && values.grade_max && Number(values.grade_min)>Number(values.grade_max)) {error.value='最低岗级不能大于最高岗级。';return}
@@ -40,15 +78,25 @@ function apply() {
 }
 function reset() {draft.value={...defaults};error.value='';emit('apply',{})}
 onMounted(()=>{void load();window.addEventListener('focus',load)})
-onUnmounted(()=>{++revision;window.removeEventListener('focus',load)})
+onUnmounted(()=>{++revision;++namesRevision;window.removeEventListener('focus',load)})
 </script>
 <template>
   <form v-if="options" class="roster-search" aria-label="花名册筛选" @submit.prevent="apply">
     <label v-if="options.search">姓名或工号<input v-model="draft.search" type="search" maxlength="128" /></label>
     <template v-for="catalog in catalogs" :key="catalog.key">
-      <label v-if="options[catalog.key]">{{catalog.label}}
-        <select v-model="draft[catalog.key]" :aria-label="catalog.label"><option value="">全部</option>
-          <option v-for="item in options[catalog.key]" :key="item.id" :value="String(item.id)">{{item.name}}</option>
+      <label v-if="options[catalog.key] || (catalog.key==='position_id' && options.position_name)">{{catalog.label}}
+        <select v-model="draft[catalog.key]" :aria-label="catalog.label" @focus="catalog.key==='position_id' && loadNames()"><option value="">全部</option>
+          <template v-if="catalog.key==='position_id'">
+            <optgroup v-if="positionNames.length" label="任职记录中的岗位">
+              <option v-for="name in positionNames" :key="name" :value="'name:'+name">{{name}}</option>
+            </optgroup>
+            <optgroup v-if="options.position_id?.length" label="岗位目录">
+              <option v-for="item in options.position_id" :key="item.id" :value="String(item.id)">{{item.name}}</option>
+            </optgroup>
+          </template>
+          <template v-else>
+            <option v-for="item in options[catalog.key]" :key="item.id" :value="String(item.id)">{{item.name}}</option>
+          </template>
         </select>
       </label>
     </template>
@@ -64,6 +112,7 @@ onUnmounted(()=>{++revision;window.removeEventListener('focus',load)})
     <label v-if="options.sex">性别<select v-model="draft.sex" aria-label="性别"><option value="">全部</option><option value="M">男</option><option value="F">女</option></select></label>
     <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
   </form>
+  <p v-if="namesError" role="alert">任职岗位名称加载失败。{{namesError}} <a-button size="small" @click="loadNames()">重试</a-button></p>
   <p v-if="error" role="alert">{{error}}</p>
 </template>
 <style scoped>

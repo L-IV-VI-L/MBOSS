@@ -67,7 +67,7 @@
 
 [commissionSchemes.ts](commissionSchemes.ts) 为 HR 方案库和项目选择器提供同一套规则说明。绑定名单与可办理的范围来自项目绑定接口。
 
-[RosterFilters.vue](RosterFilters.vue) 按字段授权加载花名册条件和分页目录；[RosterProjects.vue](RosterProjects.vue) 在所选任用详情中分页显示项目经历，并可打开项目档案。
+[RosterFilters.vue](RosterFilters.vue) 按字段授权加载花名册筛选条件，在同一岗位选择框中提供目录编号和所选任职状态、部门内的任职名称。[RosterProjects.vue](RosterProjects.vue) 在所选任用详情中分页显示项目经历，并可打开项目档案。
 
 [RosterProjectLinkForm.vue](RosterProjectLinkForm.vue) 从在职员工详情多选项目，按品牌和直播间分别选角色后整批提交。
 

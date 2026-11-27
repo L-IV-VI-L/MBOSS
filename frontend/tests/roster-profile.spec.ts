@@ -58,7 +58,12 @@ test('花名册登记试用员工，查看并补改受限资料', async ({page})
   const filters = page.getByRole('form',{name:'花名册筛选'})
   await filters.getByLabel('姓名或工号').fill('花名册浏览器')
   await filters.getByLabel('部门',{exact:true}).selectOption(String(dept.id))
-  await filters.getByLabel('岗位',{exact:true}).selectOption({label:'花名册联验岗'})
+  const position = filters.getByLabel('岗位',{exact:true})
+  const catalogEntry = position.locator('optgroup[label="岗位目录"] option').filter({hasText:'花名册联验岗'})
+  await expect(catalogEntry).toHaveCount(1)
+  const catalogId = await catalogEntry.getAttribute('value')
+  expect(catalogId).toMatch(/^\d+$/)
+  await position.selectOption(catalogId!)
   await filters.getByLabel('最低岗级').fill('4')
   await filters.getByLabel('入职起日').fill('2026-01-02')
   await filters.getByLabel('入职止日').fill('2026-01-02')
@@ -123,4 +128,71 @@ test('花名册登记试用员工，查看并补改受限资料', async ({page})
   await pick('department_id',dept.name)
   await form.getByRole('button',{name:'取消'}).click()
   await expect(form).toBeHidden()
+})
+
+test('花名册按当前、离职和待入职的任职岗位分别查人', async ({page}) => {
+  await page.goto('/login')
+  await page.getByLabel('登录名',{exact:true}).fill('browser_admin')
+  await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_ADMIN_PASSWORD!)
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+  await expect(page.getByRole('navigation',{name:'主导航'})).toBeVisible()
+  await page.goto('/hr/employees')
+  // 等待首屏整页到达，后续清除条件时只核对本次发起的请求。
+  await expect(page.getByRole('button',{name:'登记入职'})).toBeVisible()
+  const filters = page.getByRole('form',{name:'花名册筛选'})
+  const position = filters.getByRole('combobox',{name:'岗位',exact:true})
+  const state = filters.getByRole('combobox',{name:'任职状态'})
+  await position.selectOption('name:新任职直播岗')
+  const departments = await (await page.request.get('/api/hr/departments/?page_size=100')).json()
+  const unrelated = departments.results.find((r:{code:string}) => r.code==='browser_team')
+  await filters.getByLabel('部门',{exact:true}).selectOption(String(unrelated.id))
+  await expect(position).toHaveValue('')
+  await expect(position.locator('option[value="name:新任职直播岗"]')).toHaveCount(0)
+  await filters.getByLabel('部门',{exact:true}).selectOption('')
+  let previous = ''
+  for (const [status, name, employee] of [
+    ['', '新任职直播岗', '任职名称联验甲'], ['left', '旧任职直播岗', '任职名称联验甲'],
+    ['pending', '待入职直播岗', '任职名称联验乙'],
+  ]) {
+    await state.selectOption(status)
+    if (previous) {
+      await expect(position).toHaveValue('')
+      await expect(position.locator('option').filter({hasText:previous})).toHaveCount(0)
+    }
+    await position.selectOption('name:'+name)
+    const output = page.waitForResponse(res => {
+      const url = new URL(res.url())
+      return url.pathname==='/api/hr/employees/' && url.searchParams.get('position_name')===name &&
+        !url.searchParams.has('position_id')
+    })
+    await filters.getByRole('button',{name:'查询'}).click()
+    expect((await output).status()).toBe(200)
+    const row = page.getByRole('row').filter({hasText:employee})
+    await expect(row.getByText(name,{exact:true})).toBeVisible()
+    await row.getByRole('button',{name:'查看详情'}).click()
+    await expect(page.locator('.ant-drawer-content').getByText(name,{exact:true}).first()).toBeVisible()
+    await page.keyboard.press('Escape')
+    previous = name
+  }
+  await page.setViewportSize({width:375,height:800})
+  expect(await filters.evaluate(node => node.scrollWidth <= node.clientWidth+1)).toBe(true)
+  const reloads = [
+    page.waitForRequest(req => {
+      const url = new URL(req.url())
+      return url.pathname==='/api/hr/employees/' && !url.searchParams.has('employment_state') && !url.searchParams.has('position_name')
+    }),
+    page.waitForRequest(req => {
+      const url = new URL(req.url())
+      return url.pathname==='/api/hr/employees/filter-options/position-names/' && url.searchParams.get('employment_state')==='current'
+    }),
+  ]
+  await filters.getByRole('button',{name:'清除筛选'}).click()
+  for (const request of await Promise.all(reloads)) {
+    const response = await request.response()
+    expect(response?.status()).toBe(200)
+    expect(await response?.finished()).toBeNull()
+  }
+  await expect(page.getByRole('button',{name:'登记入职'})).toBeVisible()
+  await expect(position).toHaveValue('')
+  await expect(state).toHaveValue('')
 })

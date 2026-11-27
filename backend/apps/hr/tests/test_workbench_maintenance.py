@@ -8,7 +8,7 @@ from django.utils import timezone
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.hr.models import Assignment, Employment, Position
-from apps.hr.services.employment import AssignmentDetails, hire_employee
+from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee, transfer_assignment
 from apps.org.models import Department
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.catalog import synchronize_catalog
@@ -319,6 +319,75 @@ class WorkbenchMaintenanceTests(TestCase):
             self.assertEqual(self.client.get(path, query).status_code, 400, query)
         self.assertEqual(self.client.get(path + "?grade_min=1&grade_min=2").status_code, 400)
 
+    def test_roster_position_names_follow_the_selected_assignment_and_permissions(self):
+        """按任职时的名称匹配，旧任用与新部门的其他员工不能串入。"""
+        day = timezone.localdate()
+        other = Department.objects.create(code="OTHERJOB", name="其他岗位部门")
+        def details(department, name):
+            return AssignmentDetails(department.pk, name, "REGULAR")
+
+        job = hire_employee(full_name="岗位查询甲", employee_no="ROSTER-A1", hired_on=day-timedelta(days=60), assignment=details(self.dept, "最初岗位"))
+        transfer_assignment(employment_id=job.pk, effective_on=day-timedelta(days=20), assignment=details(self.dept, "离职时岗位"))
+        leave_employment(employment_id=job.pk, left_on=day-timedelta(days=5))
+        new = rehire_employee(employee_id=job.employee_id, employee_no="ROSTER-A2", hired_on=day, assignment=details(self.dept, "当前岗位"))
+        hire_employee(full_name="岗位查询乙", employee_no="ROSTER-B", hired_on=day, assignment=details(self.dept, "当前岗位"))
+        hire_employee(full_name="其他部门样例", employee_no="ROSTER-C", hired_on=day, assignment=details(other, "部门外岗位"))
+        hire_employee(full_name="未来入职样例", employee_no="ROSTER-D", hired_on=day+timedelta(days=4), assignment=details(self.dept, "入职时岗位"))
+        path = "/api/hr/employees/"
+        choices = path+"filter-options/position-names/"
+        def names(**params):
+            response = self.client.get(choices, params)
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()["results"]
+
+        self.assertTrue(self.client.get(path+"filter-options/").json()["position_name"])
+        self.assertEqual(set(names()), {"当前岗位", "部门外岗位"})
+        self.assertEqual(names(department_id=self.dept.pk), ["当前岗位"])
+        self.assertEqual(names(employment_state="left"), ["离职时岗位"])
+        self.assertEqual(names(employment_state="pending"), ["入职时岗位"])
+        page = self.client.get(choices, {"page_size":1}).json()
+        self.assertEqual(page["count"], 2)
+        self.assertNotEqual(page["results"], names(page=2, page_size=1))
+        for state, name, number in (("current", "当前岗位", new.employee_no), ("left", "离职时岗位", job.employee_no)):
+            found = self.client.get(path, {"employment_state":state, "position_name":name,
+                                         "search":"岗位查询甲", "department_id":self.dept.pk}).json()
+            self.assertEqual([row["employee_no"] for row in found["results"]], [number])
+        self.assertEqual(self.client.get(path, {"position_name":"最初岗位"}).json()["count"], 0)
+        for params in ({"position_name":"当前岗位", "position_id":self.pos.pk}, {"position_name":" "}, {"position_name":"岗"*65}):
+            self.assertEqual(self.client.get(path, params).status_code, 400)
+        self.assertEqual(self.client.get(choices, {"employment_state":"removed"}).status_code, 400)
+        self.assertEqual(self.client.get(choices+"?department_id=1&department_id=2").status_code, 400)
+
+        reader = User.objects.create_user("roster_names_reader", PASSWORD, department=self.dept, must_change_password=False)
+        catalog = get_catalog()
+        role = create_role(actor=self.actor, catalog=catalog, code="roster_names_view", name="本部门任职名称")
+        rule = GrantRule("hr.employee.action.view", "DEPT", fields=(FieldRule("hr.employee.field.position_name", "PLAIN"),))
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, grants=(rule,))
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=reader.pk)
+        self.assertEqual(sign_in(self.client, username=reader.username).status_code, 200)
+        self.assertEqual(names(), ["当前岗位"])
+        self.assertEqual(self.client.get(path, {"position_name":"部门外岗位"}).json()["count"], 0)
+        self.assertEqual(self.client.get(path, {"position_name":"当前岗位"}).json()["count"], 2)
+        for params in ({"employment_state":"pending"}, {"employment_state":"left"}, {"department_id":other.pk}):
+            self.assertEqual(self.client.get(choices, params).status_code, 403)
+        self.assertEqual(self.client.get(path+"filter-options/position_id/").status_code, 403)
+
+    def test_roster_retains_assignment_name_when_the_catalog_is_renamed(self):
+        """同一编号更名后，按岗位名称能分开两批任职，按编号仍能查到两批。"""
+        path = "/api/hr/employees/"
+        details = AssignmentDetails(self.dept.pk, position_id=self.pos.pk, employment_type_code="REGULAR")
+        old_name = self.pos.name
+        first = hire_employee(full_name="更名前入职", hired_on=timezone.localdate(), assignment=details)
+        new_name = "新编导岗"
+        self.assertEqual(self.command("positions", self.pos.pk, "edit", {"name":new_name}), 204)
+        second = hire_employee(full_name="更名后入职", hired_on=timezone.localdate(), assignment=details)
+        names = self.client.get(path+"filter-options/position-names/").json()["results"]
+        self.assertEqual(set(names), {old_name, new_name})
+        for name, job in ((old_name, first), (new_name, second)):
+            rows = self.client.get(path, {"position_name":name}).json()["results"]
+            self.assertEqual([row["employee_no"] for row in rows], [job.employee_no])
+        self.assertEqual(self.client.get(path, {"position_id":self.pos.pk}).json()["count"], 2)
+
     def test_project_history_and_filter_respect_rehire_and_membership_end_dates(self):
         """项目筛选按最后在职日，详情按任用与项目的交集；另一段任用不串入。"""
         from apps.pm.models import Client as BrandClient, Project, ProjectMember
@@ -371,6 +440,9 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertFalse(options["grade"])
         self.assertFalse(options["age"])
         self.assertFalse(options["sex"])
+        self.assertFalse(options["position_name"])
+        self.assertEqual(self.client.get(path+"filter-options/position-names/").status_code, 403)
+        self.assertEqual(self.client.get(path, {"position_name":self.pos.name}).status_code, 403)
         self.assertEqual(self.client.get(path, {"age_min":18}).status_code,403)
         self.assertEqual(self.client.get(path, {"sex":"F"}).status_code,403)
         self.assertNotIn("project_id", options)

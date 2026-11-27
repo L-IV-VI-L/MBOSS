@@ -37,6 +37,7 @@
 [scheme-create-link.spec.ts](scheme-create-link.spec.ts) 用仅有 HR 方案菜单的普通账号，在桌面和窄屏核对创建后直接选项目、关闭选择器以及同名方案的实际绑定编号。
 
 `roster-profile.spec.ts` 从岗位管理创建默认岗级，办理个人入职和调岗并回查。`roster-import.spec.ts` 通过普通经办账号核对模板、重复导入和两名员工的实际岗级。两条流程分别验证本人及紧急联系人号码的格式提示、Excel 错行定位和更正后建档。
+其中的岗位查询用例覆盖在职、已离职及待入职三种状态，按任职名称查找对应员工后进入详情，并核对窄屏操作。
 
 [project-income-plan.spec.ts](project-income-plan.spec.ts) 从正式项目详情登记结款条件、税率和预计回款日，核对整月公式、换约提示及手机历史查询。
 
