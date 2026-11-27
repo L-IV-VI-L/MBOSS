@@ -14,8 +14,8 @@ from apps.pm.tests.employee_profiles_preview_urls import employee_profile
 
 AES_KEYS = {"fixture": b64encode(b"a" * 32).decode(), "next": b64encode(b"b" * 32).decode()}
 CONTACTS = {
-    "mobile": "90000000001", "home_address": "合成样例地址",
-    "emergency_contact_name": "合成联系姓名", "emergency_contact_phone": "90000000002",
+    "mobile": "13900000001", "home_address": "合成样例地址",
+    "emergency_contact_name": "合成联系姓名", "emergency_contact_phone": "13900000002",
 }
 
 
@@ -59,6 +59,23 @@ class EmployeeProfileTests(TestCase):
         self.assertEqual(EmployeePrivate.objects.count(), 1)
         second.refresh_from_db()
         self.assertEqual(second.full_name, "第二个样例")
+
+    def test_legacy_numbers_survive_partial_edits_and_can_be_corrected_or_cleared(self):
+        from apps.hr.services.payroll_crypto import seal_payroll_payload
+        employee = Employee.objects.create(full_name="历史样例")
+        old = {**CONTACTS, "mobile":"1234567", "emergency_contact_phone":"010-12345678"}
+        cipher, version = seal_payroll_payload(old, purpose="employee-contacts", identity=[employee.pk])
+        EmployeePrivate.objects.create(employee=employee, contact_ciphertext=cipher, contact_key_version=version)
+        update_employee_profile(employee_id=employee.pk, contacts={"home_address":"新地址"}, partial_contacts=True)
+        self.assertEqual(read_employee_contacts(employee.pk), {**old, "home_address":"新地址"})
+        for field in ("mobile", "emergency_contact_phone"):
+            for invalid in (old[field], "12000000000", "１３９０００００００１", "139 0000 0001", "139000000010"):
+                with self.subTest(field=field, invalid=invalid), self.assertRaises(ValidationError):
+                    update_employee_profile(employee_id=employee.pk, contacts={field:invalid}, partial_contacts=True)
+        update_employee_profile(employee_id=employee.pk, contacts={"mobile":CONTACTS["mobile"],
+                                "emergency_contact_phone":None}, partial_contacts=True)
+        self.assertEqual(read_employee_contacts(employee.pk), {**old, "home_address":"新地址", "mobile":CONTACTS["mobile"],
+                                                             "emergency_contact_phone":None})
 
     def test_invalid_contacts_or_missing_keys_do_not_persist(self):
         employee = Employee.objects.create(full_name="样例员工")

@@ -45,6 +45,7 @@ function popupRoot(node:HTMLElement) { return node.closest<HTMLElement>('.ant-mo
       :placeholder="field.endsWith('_id') ? '填写记录编号' : undefined" :disabled="disabled" style="width:100%" />
 
     <a-input v-else :id="inputId" v-model:value="value" :type="inputType" :step="inputType === 'datetime-local' ? 1 : undefined"
+      :placeholder="inputType==='tel' ? '11 位中国大陆手机号' : undefined"
       :autocomplete="field==='identity_number' ? 'off' : undefined" :disabled="disabled" />
   </a-form-item>
 </template>

@@ -52,7 +52,7 @@ def build_roster_import_template(*, with_profile=False, with_grade=False):
     for header in sheet[1]:
         header.font = Font(bold=True)
     labels = ("原人员行标识", "姓名", "部门编码", "岗位编码", "用工类型", "入职日期",
-              "本人手机号", "家庭住址", "紧急联系人姓名", "紧急联系人电话", "证件类型（居民身份证用 CN_ID）", "证件号码")
+              "本人手机号（11 位中国大陆手机号，文本）", "家庭住址", "紧急联系人姓名", "紧急联系人手机号（11 位中国大陆手机号，文本）", "证件类型（居民身份证用 CN_ID）", "证件号码")
     if not with_profile:
         labels = labels[:len(ROSTER_IMPORT_COLUMNS)]
     if with_grade:
@@ -116,7 +116,6 @@ def _read_profile(cells, values):
     for key, cell in zip(PRIVATE_PROFILE, cells):
         if key in ("mobile", "emergency_contact_phone", "identity_number") and key in profile and not isinstance(cell.value, str):
             raise ValidationError("手机号和证件号请使用文本格式后重新填写。")
-    _contacts({key: profile.get(key) for key in CONTACT_LIMITS})
     digest = None
     if "identity_type_code" in profile or "identity_number" in profile:
         code, number, digest = _identity(profile.get("identity_type_code"), profile.get("identity_number"))
@@ -268,6 +267,8 @@ def _validate_rows(parsed, source_key, *, lock_catalog=False, access=None):
                     raise ValidationError("该台账人员行已建立员工身份，事实不一致。请核对原任用并使用现有编辑或再入职流程。")
                 result.update(status="REUSE", **_employment_result(prior.employment))
                 continue
+            # 已按原摘要匹配的旧台账行沿用原任用。新行与手工录入校验相同。
+            _contacts({key: value for key, value in facts.get("profile", {}).items() if key in CONTACT_LIMITS})
             if identity and identity in registered:
                 raise ValidationError("该行不能办理首次入职，请核对原员工档案。")
             assignment = target if access else _assignment(facts, departments, positions)

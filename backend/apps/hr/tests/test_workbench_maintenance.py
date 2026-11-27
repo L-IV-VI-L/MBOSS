@@ -166,17 +166,20 @@ class WorkbenchMaintenanceTests(TestCase):
         base = {"full_name":"花名册联验", "department_id":self.dept.pk, "position_id":self.pos.pk,
                 "hired_on":day.isoformat(), "employment_type_code":"PROBATION"}
         extras = {"job_title":"执行负责人", "grade_code":"P3", "position_grade_level":3, "probation_months":2,
-                  "probation_ends_on":(day+timedelta(days=58)).isoformat(), "mobile":"90000000001",
-                  "emergency_contact_name":"样例联系人", "emergency_contact_phone":"90000000002", "home_address":"样例住址",
+                  "probation_ends_on":(day+timedelta(days=58)).isoformat(), "mobile":"13900000001",
+                  "emergency_contact_name":"样例联系人", "emergency_contact_phone":"13900000002", "home_address":"样例住址",
                   "identity_type_code":"OTHER", "identity_number":"SAMPLE-1001"}
         url = "/api/hr/employees/"
+        for field in ("mobile", "emergency_contact_phone"):
+            self.assertEqual(submit(self.client, url, {**base, **extras, field:"1234567"}).status_code, 400)
+            self.assertFalse(Employment.objects.exists())
         self.assertEqual(submit(self.client, url, {**base, **extras}).status_code, 204)
         row = Assignment.objects.get()
         path = f"{url}{row.pk}/"
         self.assertEqual(row.position_grade_level, 3)
         self.assertEqual(row.employment.probation_months, 2)
         private = EmployeePrivate.objects.get()
-        self.assertNotIn(b"90000000001", bytes(private.contact_ciphertext))
+        self.assertNotIn(b"13900000001", bytes(private.contact_ciphertext))
         self.assertNotIn(b"SAMPLE-1001", bytes(private.identity_ciphertext))
         summary = self.client.get(url).json()["results"][0]
         self.assertNotIn("mobile", summary)
@@ -188,7 +191,7 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertEqual(self.command("employees", row.pk, "edit", {"mobile":"bad","job_title":"应回滚"}), 400)
         self.assertEqual(self.command("employees", row.pk, "edit", {"manager_employee_id":row.employment.employee_id}), 400)
         detail = self.client.get(path).json()
-        self.assertEqual((detail["home_address"],detail["mobile"],detail["job_title"]), (None,"90000000001","新职务"))
+        self.assertEqual((detail["home_address"],detail["mobile"],detail["job_title"]), (None,"13900000001","新职务"))
         self.assertEqual(submit(self.client, url, {**base, **extras}).status_code, 400)
         self.assertEqual(Employment.objects.count(), 1)
         self.assertEqual(submit(self.client, url, {**base, "manager_employee_id":row.employment.employee_id}).status_code, 204)
@@ -205,7 +208,7 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertEqual(limited["job_title"],"新职务")
         self.assertNotIn("mobile", limited)
         self.assertNotIn("identity_type_code", limited)
-        self.assertEqual(self.command("employees", row.pk, "edit", {"mobile":"90000000003"}), 403)
+        self.assertEqual(self.command("employees", row.pk, "edit", {"mobile":"13900000003"}), 403)
 
     @override_settings(MBOSS_PAYROLL_ACTIVE_KEY="test", MBOSS_PAYROLL_KEYS={"test":b64encode(b"x"*32).decode()},
                        MBOSS_HR_IDENTITY_LOOKUP_KEY=b64encode(b"y"*32).decode())

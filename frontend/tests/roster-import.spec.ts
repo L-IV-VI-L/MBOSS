@@ -14,7 +14,7 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
     await page.getByRole('button',{name:'批量导入',exact:true}).click()
     await form.getByLabel('来源台账标识').fill('HR-EDGE')
   }
-  async function preview(kind:'VALID'|'INVALID') {
+  async function preview(kind:'VALID'|'INVALID'|'PHONE') {
     await form.getByLabel('首次入职工作簿').setInputFiles({name:'首次入职.xlsx',
       mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       buffer:Buffer.from(process.env['MBOSS_E2E_ROSTER_'+kind]!, 'base64')})
@@ -24,6 +24,9 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
   const download = page.waitForEvent('download')
   await form.getByRole('button',{name:'下载 Excel 模板'}).click()
   expect((await download).suggestedFilename()).toBe('mboss-roster-v3.xlsx')
+  await preview('PHONE')
+  await expect(form.getByRole('row').filter({hasText:'批量入职乙'})).toContainText('紧急联系人手机号请填写 11 位中国大陆手机号。')
+  await expect(form.getByRole('button',{name:'确认导入'})).toHaveCount(0)
   await preview('INVALID')
   await expect(form.getByRole('row').filter({hasText:'批量入职乙'})).toContainText('只能出现一次')
   await expect(form.getByRole('button',{name:'确认导入'})).toHaveCount(0)
@@ -43,7 +46,7 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}) =
   await page.getByRole('row').filter({hasText:'批量入职甲'}).getByRole('button',{name:'查看详情'}).click()
   const details = page.locator('.ant-drawer-content:visible')
   await expect(details).toContainText('样例地址')
-  await expect(details).toContainText('90000000001')
+  await expect(details).toContainText('13900000001')
   await expect(details).not.toContainText('SAMPLE-')
   const grade = details.getByText('岗级',{exact:true}).locator('+ dd')
   await expect(grade).toHaveText('5')

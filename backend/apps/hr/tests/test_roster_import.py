@@ -90,10 +90,20 @@ class RosterImportTests(TestCase):
             numeric = self._inputs([*extended[:-1], 123456789012345678], columns=columns)
             self.assertIn("文本", str(submit(client, path+"preflight/", numeric).json()["rows"][0]["messages"]))
             v2 = self._inputs(extended, columns=columns)
-            preflight = submit(client, path+"preflight/", v2).json()
-            self.assertTrue(preflight["ok"], preflight)
-            saved = submit(client, path+"commit/", dict(v2, preview_token=preflight["preview_token"])).json()
+            invalid = submit(client, path+"preflight/", v2).json()
+            self.assertFalse(invalid["ok"])
+            self.assertIn("本人手机号", invalid["rows"][0]["messages"][0])
+            # 生成严格校验之前已成功导入的同一来源行，随后恢复真实规则来验证重送。
+            with patch("apps.hr.services.employee_profiles.is_mainland_mobile", return_value=True):
+                preflight = submit(client, path+"preflight/", v2).json()
+                self.assertTrue(preflight["ok"], preflight)
+                saved = submit(client, path+"commit/", dict(v2, preview_token=preflight["preview_token"])).json()
             self.assertTrue(saved["committed"], saved)
+            replay = submit(client, path+"preflight/", v2).json()
+            self.assertTrue(replay["ok"], replay)
+            reused = submit(client, path+"commit/", dict(v2, preview_token=replay["preview_token"])).json()
+            self.assertTrue(reused["committed"], reused)
+            self.assertEqual(reused["rows"][0]["status"], "REUSE")
             for value in extended[-6:]:
                 self.assertNotIn(value, str(saved))
             employee = RosterImportSource.objects.get(source_line_key="002").employment.employee

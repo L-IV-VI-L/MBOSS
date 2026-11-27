@@ -4,7 +4,7 @@ from datetime import date
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
-from .employee_profiles import read_employee_contacts, update_employee_profile
+from .employee_profiles import update_employee_profile
 from .employment import _lock_employee, _lock_employment, _position_grade_level, record_probation_plan
 from ..models import Assignment
 from ..workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, PROBATION_PROFILE
@@ -43,16 +43,12 @@ def save_roster_profile(row, data, actor_id):
                 raise ValidationError("请选择有效的预计试用结束日。") from exc
         record_probation_plan(employment_id=job.pk, probation_months=data.get("probation_months", job.probation_months),
                               probation_ends_on=end, actor_id=actor_id)
-    contacts = None
-    if set(CONTACT_PROFILE).intersection(data):
-        # 同一密文内可能含本次未获准编辑的其他字段。在员工锁内合并，保留未提交值。
-        contacts = read_employee_contacts(job.employee_id)
-        contacts.update({key: data[key] for key in CONTACT_PROFILE if key in data})
+    contacts = {key: data[key] for key in CONTACT_PROFILE if key in data}
     if "full_name" in data and (not isinstance(data["full_name"], str) or not data["full_name"].strip()):
         raise ValidationError("请填写姓名。")
     if "identity_number" in data or "identity_type_code" in data:
         if not data.get("identity_number") or not data.get("identity_type_code"):
             raise ValidationError("登记或更换证件时请同时填写证件类型和号码。")
-    update_employee_profile(employee_id=job.employee_id, full_name=data.get("full_name"), contacts=contacts,
+    update_employee_profile(employee_id=job.employee_id, full_name=data.get("full_name"), contacts=contacts or None, partial_contacts=True,
                             identity_type_code=data.get("identity_type_code"), identity_number=data.get("identity_number"),
                             actor_id=actor_id)

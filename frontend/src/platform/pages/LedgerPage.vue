@@ -26,6 +26,7 @@ import RosterGradeHistory from '../RosterGradeHistory.vue'
 import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
+import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
@@ -747,6 +748,11 @@ async function submit() {
           else if (!(field in data) && previous != null && previous !== '***') data[field] = null
         }
         if (!Object.keys(data).length) { close(); return }
+      }
+      for (const field of ['mobile','emergency_contact_phone']) {
+        if (data[field] && !isMainlandMobile(String(data[field]).trim())) {
+          throw new Error(fieldLabel(field)+'请填写 11 位中国大陆手机号。')
+        }
       }
     }
   } catch (reason) { formError.value = reason instanceof Error ? reason.message : '请核对表单。'; return }

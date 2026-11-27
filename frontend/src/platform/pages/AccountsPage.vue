@@ -2,6 +2,7 @@
 /** 账号控制面只调用已有超级接口；角色按系统筛选并在账号页分配。 */
 import { computed, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
+import { isMainlandMobile } from '../../shared/mobile'
 import type { Account, Department, Page } from '../../shared/types'
 import { allPages, errorMessage, request } from '../api'
 import AccountRoles from '../AccountRoles.vue'
@@ -26,7 +27,7 @@ const roleAccount = ref<Account | null>(null)
 const departments = ref<Department[]>([])
 const form = reactive({ username: '', display_name: '', department_id: null as number | null, password: '', login_kind: 'MOBILE' as Account['login_kind'] })
 const mobileLogin = computed(() => form.login_kind === 'MOBILE')
-const validLogin = computed(() => mobileLogin.value ? /^1[3-9][0-9]{9}$/.test(form.username) : !!form.username.trim())
+const validLogin = computed(() => mobileLogin.value ? isMainlandMobile(form.username) : !!form.username.trim())
 const canSave = computed(() => (mode.value === 'password' || validLogin.value) && (mode.value === 'edit' || form.password.length >= 12))
 const columns = [{ title: '账号', key: 'identity' }, { title: '管理身份', key: 'identityType' }, { title: '状态', key: 'status' }, { title: '操作', key: 'actions', width: 312 }]
 async function edit(kind: typeof mode.value, account: Account | null = null) {

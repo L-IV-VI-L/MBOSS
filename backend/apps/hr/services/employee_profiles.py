@@ -12,6 +12,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from kit.mobile import is_mainland_mobile
 from .identity_demographics import parse_resident_id
 
 from apps.hr.models import EmployeePrivate
@@ -31,15 +32,12 @@ def _text(value, field, maximum, *, required=False):
 
 
 def _contacts(values):
-    if not isinstance(values, dict) or set(values) != set(CONTACT_LIMITS):
-        raise ValidationError({"contacts": "请提供完整的联系方式表单。"})
-    normalized = {field: _text(values[field], field, maximum) for field, maximum in CONTACT_LIMITS.items()}
-    for field in ("mobile", "emergency_contact_phone"):
-        number = normalized[field]
-        if number is not None:
-            digits = re.sub(r"[+ -]", "", number)
-            if re.fullmatch(r"\+?[0-9][0-9 -]*[0-9]", number) is None or not 7 <= len(digits) <= 15:
-                raise ValidationError({field: "请输入有效的联系号码。"})
+    """只校验本次提交的联系方式，使未修改的历史号码仍可保留。"""
+    normalized = {field: _text(value, field, CONTACT_LIMITS[field]) for field, value in values.items()}
+    for field, label in (("mobile", "本人手机号"), ("emergency_contact_phone", "紧急联系人手机号")):
+        number = normalized.get(field)
+        if number is not None and not is_mainland_mobile(number):
+            raise ValidationError({field: f"{label}请填写 11 位中国大陆手机号。"})
     return normalized
 
 
@@ -86,7 +84,7 @@ def read_employee_contacts(employee_id):
 
 @transaction.atomic
 def update_employee_profile(
-    *, employee_id, full_name=None, contacts=None, identity_type_code=None, identity_number=None, actor_id=None,
+    *, employee_id, full_name=None, contacts=None, partial_contacts=False, identity_type_code=None, identity_number=None, actor_id=None,
 ):
     """更新选中的员工档案，证件号码仅写入认证密文及带密钥查重摘要。"""
     employee = _lock_employee(employee_id)
@@ -98,7 +96,14 @@ def update_employee_profile(
             employee.save(update_fields=["full_name", "updated_by", "updated_at"])
     values = {}
     if contacts is not None:
+        if not isinstance(contacts, dict) or contacts.keys() - CONTACT_LIMITS.keys():
+            raise ValidationError({"contacts": "联系方式字段无效。"})
+        if not partial_contacts and contacts.keys() != CONTACT_LIMITS.keys():
+            raise ValidationError({"contacts": "请提供完整的联系方式表单。"})
         normalized = _contacts(contacts)
+        # 在同一员工锁内合并。未提交号码可能按旧口径登记，修改地址时完整保留原值。
+        if contacts.keys() != CONTACT_LIMITS.keys():
+            normalized = {**read_employee_contacts(employee.pk), **normalized}
         if any(value is not None for value in normalized.values()):
             cipher, version = seal_payroll_payload(normalized, purpose="employee-contacts", identity=[employee.id])
         else:

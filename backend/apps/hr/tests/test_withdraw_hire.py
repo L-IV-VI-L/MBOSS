@@ -60,7 +60,7 @@ class WithdrawHireTests(TestCase):
         row = job.assignments.get()
         private = EmployeePrivate.objects.get()
         cipher = bytes(private.identity_ciphertext)
-        self.assertEqual(submit(self.client,f"{self.base}{row.pk}/edit/",{"mobile":"90000000001"}).status_code,204)
+        self.assertEqual(submit(self.client,f"{self.base}{row.pk}/edit/",{"mobile":"13900000001"}).status_code,204)
         self.assertIn("withdraw_hire", self.client.get(self.base).json()["results"][0]["actions"])
         self.assertEqual(self.withdraw(job,"mistyped").status_code,400)
         with patch("apps.hr.services.withdraw_hire.record_change", side_effect=DatabaseError):

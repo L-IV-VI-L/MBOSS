@@ -1,11 +1,10 @@
 """账号身份及持久登录限流状态；授权角色由 RBAC 模块维护。"""
 
-import re
-
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.core.exceptions import ValidationError
 from django.db import models
 from apps.infra.model_base import TimestampedModel
+from kit.mobile import is_mainland_mobile
 
 
 class UserManager(BaseUserManager):
@@ -61,7 +60,7 @@ class User(AbstractBaseUser, TimestampedModel):
     def clean(self):
         """换号与开户使用同一手机号格式。历史用户名保持原校验口径。"""
         super().clean()
-        if self.login_kind == self.LoginKind.MOBILE and not re.fullmatch(r"1[3-9][0-9]{9}", self.username or ""):
+        if self.login_kind == self.LoginKind.MOBILE and not is_mainland_mobile(self.username):
             raise ValidationError({"username": "请输入 11 位中国大陆手机号。"})
 
     @property
