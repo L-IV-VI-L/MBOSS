@@ -4,6 +4,8 @@
 
 [project_achievements.py](project_achievements.py) 交集项目与任职期间，核对实际参播、计薪出勤和项目内主播跳号排名。归因与投产复用 [monthly_roi.py](monthly_roi.py) 的有效来源和完整覆盖校验。
 
+同一员工在所查项目和业务月内的任职名称逐段保留。岗位档案编号和岗位名称分别去重；查询按其中一项筛选，沿用员工原项目内的名次。
+
 [withdraw_hire.py](withdraw_hire.py) 在员工锁内核对三系统引用，保留原任用、工号、导入来源及审计。
 
 [social_entry.py](social_entry.py) 校验 C-31 的六项实缴金额，手工与 Excel 共用个人和单位合计、加密和版本规则。

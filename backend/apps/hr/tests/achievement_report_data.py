@@ -19,7 +19,8 @@ def seed_achievement_report(seed, admin, catalog):
     position = Position.objects.create(department=department,code="ACH-HOST",name="专场主播")
     for offset, name, gsv in ((1,"并列主播","18000"),(2,"专场主播样例","6000")):
         job = hire_employee(full_name=name,hired_on=month,employee_no=f"ACH-{offset}" if offset==1 else None,
-            assignment=AssignmentDetails(department.pk,employment_type_code="REGULAR",position_id=position.pk if offset==2 else None))
+            assignment=AssignmentDetails(department.pk, employment_type_code="REGULAR",
+                position_name="驻场主播（旧岗）" if offset==1 else None, position_id=position.pk if offset==2 else None))
         member = record_project_member(project_id=room.project_id,project_room_id=room.pk,employee_id=job.employee_id,
                                        role_code="HOST",valid_from=month)
         start = seed.start+timedelta(days=offset)

@@ -6,7 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.pm.models import ConfirmationStatus, LiveParticipant, PerformanceAttribution, Project, ProjectMember
 from apps.pm.services.live_fact_versions import with_current_live_participants
 from apps.rbac.api.base import ResourceAPIView
@@ -23,8 +23,12 @@ from .services.project_achievements import (
 )
 
 
-class ReportPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "project_id", "position_id")
+class MonthProjectPagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "project_id")
+
+
+class ReportPagination(MonthProjectPagination):
+    allowed_query_params = (*MonthProjectPagination.allowed_query_params, "position_id", "position_name")
 
 
 def projects_for_report(policy):
@@ -48,14 +52,43 @@ def allowed_projects(policy, projects, sources):
 
 
 def can_filter_position(policy):
-    return (readable(policy,RESOURCE,"positions") and readable(policy,"hr.employee","position_id","position_name")
-            and readable(policy,"hr.position","id","name"))
+    return (can_filter_position_name(policy) and readable(policy, "hr.employee", "position_id")
+            and readable(policy, "hr.position", "id", "name"))
+
+
+def can_filter_position_name(policy):
+    """任职名称来自 HR 任职记录，匹配前须在授权范围内能明文查询两个来源字段。"""
+    return readable(policy, RESOURCE, "positions") and readable(policy, "hr.employee", "position_name")
+
+
+def report_scope(policy, params):
+    """两类接口采用同一个业务月和获准的项目范围。"""
+    start = month_value(params.get("period_month"))
+    if start.year == 9999 and start.month == 12:
+        raise ValidationError("超出业务月份范围。")
+    projects = projects_for_report(policy)
+    if "project_id" in params:
+        project = related(policy, RESOURCE, projects, pk=integer(params["project_id"], identifier=True))
+        projects = projects.filter(pk=project.pk)
+    return projects, start, start + timedelta(days=monthrange(start.year, start.month)[1])
 
 
 class ReportOptions(ResourceAPIView):
     resource_code, action_map = RESOURCE, {"get":"view"}
 
+    @report_snapshot()
     def get(self, request, kind):
+        if kind == "position-names":
+            pagination = MonthProjectPagination()
+            validate_query(request, pagination.allowed_query_params)
+            if not can_filter_position_name(self.policy):
+                raise PolicyDenied("field")
+            projects, start, end = report_scope(self.policy, request.query_params)
+            groups, _ = report_members(self.policy, projects, start, end)
+            names = sorted({name for row in groups.values() for name in row["position_names"]})
+            result = pagination.get_paginated_response(pagination.paginate_queryset(names, request))
+            result["Cache-Control"] = "private, no-store"
+            return result
         projects = projects_for_report(self.policy)
         pagination = APIPagination()
         if kind == "projects":
@@ -67,13 +100,13 @@ class ReportOptions(ResourceAPIView):
         page = pagination.paginate_queryset(rows.order_by("name","pk").values("id","name"),request)
         result = pagination.get_paginated_response(page)
         result.data["can_filter_position"] = can_filter_position(self.policy)
+        result.data["can_filter_position_name"] = can_filter_position_name(self.policy)
         return result
 
 
-def collect_report(policy, projects, start, end):
-    """一个月的名单、参与、归因与计薪出勤均批量读取，区间结束日不计入。"""
-    ids = list(projects.values_list("pk",flat=True))
-    members = ProjectMember.objects.filter(project_id__in=ids, status_code=ConfirmationStatus.CONFIRMED,
+def report_members(policy, projects, start, end):
+    """岗位候选和业绩行采用同一份任职与成员有效期间，候选查询无需读取个人业绩。"""
+    members = ProjectMember.objects.filter(project__in=projects, status_code=ConfirmationStatus.CONFIRMED,
         valid_from__lt=end, project__starts_on__lt=end).filter(Q(valid_to__isnull=True)|Q(valid_to__gt=start),
         Q(project__ends_on__isnull=True)|Q(project__ends_on__gte=start)).exclude(
             project__status_code=Project.Status.ENDED,project__ends_on__isnull=True)
@@ -82,7 +115,12 @@ def collect_report(policy, projects, start, end):
         status_code=RecordStatus.CONFIRMED,employment__status_code=RecordStatus.CONFIRMED,valid_from__lt=end
     ).filter(Q(valid_to__gt=start)|Q(valid_to__isnull=True))
     assignments = policy.scope("hr.employee","view").filter(assignments).select_related("employment__employee")
-    groups, periods = project_groups(members,assignments,start,end)
+    return project_groups(members, assignments, start, end)
+
+
+def collect_report(policy, projects, start, end):
+    """一个月的名单、参与、归因与计薪出勤均批量读取，区间结束日不计入。"""
+    groups, periods = report_members(policy, projects, start, end)
     if not groups:
         return []
 
@@ -126,18 +164,18 @@ def collect_report(policy, projects, start, end):
 class ProjectAchievements(ResourceAPIView):
     resource_code, action_map = RESOURCE, {"get":"view"}
 
+    @report_snapshot()
     def get(self, request):
         policy = self.policy
         validate_query(request,ReportPagination.allowed_query_params)
-        start = month_value(request.query_params.get("period_month"))
-        if start.year==9999 and start.month==12:
-            raise ValidationError("超出业务月份范围。")
-        end = start+timedelta(days=monthrange(start.year,start.month)[1])
-        projects = projects_for_report(policy)
         params = request.query_params
-        if "project_id" in params:
-            project = related(policy,RESOURCE,projects,pk=integer(params["project_id"],identifier=True))
-            projects=projects.filter(pk=project.pk)
+        projects, start, end = report_scope(policy, params)
+        position_name = params.get("position_name")
+        if position_name is not None:
+            if not can_filter_position_name(policy):
+                raise PolicyDenied("field")
+            if "position_id" in params or not position_name.strip() or len(position_name) > 64:
+                raise ValidationError("请选择一种岗位条件，并填写有效的任职名称。")
         position = None
         if "position_id" in params:
             if not can_filter_position(policy):
@@ -145,7 +183,9 @@ class ProjectAchievements(ResourceAPIView):
             position = related(policy,"hr.position",Position.objects.all(),pk=integer(params["position_id"],identifier=True))
         rows = collect_report(policy,projects,start,end)
         if position:
-            rows = [r for r in rows if position.pk in r["positions"]]
+            rows = [r for r in rows if position.pk in r["position_ids"]]
+        elif position_name is not None:
+            rows = [r for r in rows if position_name in r["position_names"]]
         ranked_projects = set(allowed_projects(policy,projects,{RESOURCE:("personal_gsv","rank")}).values_list("pk",flat=True))
         def order(row):
             # 不用受限名次排列人员。项目有排名明文授权时并列者再按姓名、身份稳定排序。
@@ -161,7 +201,7 @@ class ProjectAchievements(ResourceAPIView):
             values = {"id":project.pk,"project_name":row["project_name"],"employee_name":row["employee_name"],
                       "roles":"、".join(sorted(row["roles"]))}
             if show_positions:
-                values["positions"]="、".join(sorted(set(row["positions"].values())))
+                values["positions"]="、".join(sorted(row["position_names"]))
             for key in ("personal_gsv","roi","attendance","rank"):
                 if key in row:
                     values[key]=row[key]

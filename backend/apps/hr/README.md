@@ -6,6 +6,8 @@
 
 [achievement_api.py](achievement_api.py) 提供按月、品牌与岗位查询的人员业绩表；[achievement_declaration.py](achievement_declaration.py) 声明项目部门范围与敏感字段。
 
+业绩查询按业务月和项目提供实际任职名称候选。名称条件可用于仅存岗位文本的旧任职，按目录编号查询沿用岗位目录权限。
+
 [roster_project_links.py](roster_project_links.py) 从在职员工详情读取可选品牌和角色，复用项目成员写入口，按授权整批关联。
 
 [withdraw_hire_api.py](withdraw_hire_api.py) 在办理误建入职撤销时复核管理员密码、对象与字段权限。

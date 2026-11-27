@@ -121,7 +121,9 @@
 
 ## 项目人员业绩查询
 
-`GET /api/hr/achievements/` 要求 `period_month=YYYY-MM`，可传 `project_id`、`position_id` 与标准分页参数。`GET /api/hr/achievements/options/projects/` 分页取得可见项目和岗位筛选能力，具备岗位权限后可请求 `options/positions/`。按确认来源计算项目内名次之后才筛岗位并分页。报表字段及来源权限同时生效，缺少可靠依据的指标留空。本入口仅查询。
+`GET /api/hr/achievements/` 要求 `period_month=YYYY-MM`，可组合 `project_id` 和标准分页参数。`position_id` 精确选择岗位档案，`position_name` 精确匹配任职当时的名称，两项互斥。岗位筛选和分页都在项目内排名之后执行。
+
+`GET /api/hr/achievements/options/projects/` 返回可见项目以及 `can_filter_position`、`can_filter_position_name`。`options/positions/` 返回可用岗位目录。`options/position-names/` 接收 `period_month`、可选 `project_id` 和分页参数，按名称排序并返回去重后的字符串。名称来自授权范围内当月有实际期间交集的成员与任职。
 
 ## 项目月 GMV 筛选
 

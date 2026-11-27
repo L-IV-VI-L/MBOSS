@@ -75,12 +75,15 @@ def project_groups(members, assignments, start, end):
             if key not in groups:
                 groups[key] = {"project_id":brand, "employee_id":person, "host":host,
                     "project":member.project, "project_name":member.project.name, "employee_name":assignment.employment.employee.full_name,
-                    "positions":{}, "roles":set(), "jobs":set(), "participants":[]}
+                    "position_ids":set(), "position_names":set(), "roles":set(), "jobs":set(), "participants":[]}
             entry = groups[key]
             entry["roles"].add(member.role_name_snapshot or member.role_code)
             entry["jobs"].add(assignment.employment_id)
+            # 岗位编号对应目录；任职时的名称可能只留文本，同一编号在月中也可能更名。
+            if assignment.position_id is not None:
+                entry["position_ids"].add(assignment.position_id)
             if assignment.position_name:
-                entry["positions"][assignment.position_id or assignment.position_name] = assignment.position_name
+                entry["position_names"].add(assignment.position_name)
             periods[member.pk].append((window, assignment.employment_id, key))
     return groups, periods
 

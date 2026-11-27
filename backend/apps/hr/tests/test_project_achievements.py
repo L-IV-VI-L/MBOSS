@@ -53,6 +53,56 @@ class ProjectAchievementTests(MonthlyRoiFixtures, TestCase):
         self.assertEqual([r["attendance"] for r in all_projects if r["employee_name"]=="测试经理"],
                          ["18 日（个人整月计薪）"])
 
+    def test_historical_position_names_use_the_monthly_roster_and_preserve_project_rank(self):
+        from apps.hr.models import Assignment, Position
+        from apps.hr.services.employment import AssignmentDetails, transfer_assignment
+
+        url = self.url+"options/position-names/"
+        position = Position.objects.get(pk=self.config["MBOSS_E2E_ACHIEVEMENT_POSITION"])
+        job = Assignment.objects.get(position=position).employment
+        # 同一岗位档案月中更名。两段任职保留各自名称，按任一段都能查到同一份月度业绩。
+        position.name = "巡场主播"
+        position.save(update_fields=["name"])
+        transfer_assignment(employment_id=job.pk, effective_on=self.start.date().replace(day=18),
+                            assignment=AssignmentDetails(position.department_id, employment_type_code="REGULAR",
+                                                         position_id=position.pk))
+        response = self.client.get(url,self.query)
+        self.assertEqual(response.status_code,200,response.content)
+        self.assertIn("no-store",response["Cache-Control"])
+        names = response.json()["results"]
+        self.assertEqual(sorted(set(names)),names)
+        self.assertTrue({"驻场主播（旧岗）","巡场主播","专场主播"} <= set(names))
+        self.assertEqual(self.client.get(url,self.query|{"period_month":"2019-01"}).json()["count"],0)
+        self.assertNotIn("驻场主播（旧岗）",self.client.get(url,self.query|{"project_id":self.projects[1].pk}).json()["results"])
+        self.assertEqual(self.client.get(url,self.query|{"page_size":1,"page":2}).json()["results"],names[1:2])
+        for name in ("专场主播","巡场主播"):
+            row, = self.results(position_name=name)
+            self.assertEqual((row["employee_name"],row["rank"]),("专场主播样例",3))
+            self.assertEqual(set(row["positions"].split("、")),{"专场主播","巡场主播"})
+        legacy, = self.results(position_name="驻场主播（旧岗）")
+        self.assertEqual((legacy["employee_name"],legacy["rank"]),("并列主播",1))
+        self.assertEqual(self.results(position_name="巡场"),[])
+        for extra in ({"position_id":position.pk}, {"position_name":" "}, {"position_name":"名"*65}):
+            response = self.client.get(self.url,self.query|{"position_name":"专场主播"}|extra)
+            self.assertEqual(response.status_code,400)
+        self.assertEqual(self.client.get(url,self.query|{"project_id":999999}).status_code,403)
+
+    def test_position_name_from_unreadable_assignment_does_not_enter_options_or_results(self):
+        from apps.hr.models import Assignment
+        from apps.hr.services.employment import AssignmentDetails, transfer_assignment
+        from apps.org.models import Department
+
+        outside = Department.objects.create(code="ACH-OTHER", name="样本其他部门")
+        assignment = Assignment.objects.get(position_id=self.config["MBOSS_E2E_ACHIEVEMENT_POSITION"])
+        transfer_assignment(employment_id=assignment.employment_id, effective_on=self.start.date().replace(day=18),
+                            assignment=AssignmentDetails(outside.pk,"范围外任职","REGULAR"))
+        response = self.client.get(self.url+"options/position-names/",self.query)
+        self.assertEqual(response.status_code,200)
+        self.assertNotIn("范围外任职",response.json()["results"])
+        self.assertEqual(self.results(position_name="范围外任职"),[])
+        row, = self.results(position_name="专场主播")
+        self.assertEqual(row["positions"],"专场主播")
+
     def test_incomplete_gsv_is_unranked_and_overlap_hours_count_once(self):
         # 模拟已确认的原读数与归因无法相互核实，不能报成零或仍然参加排名。
         MetricCapture.objects.filter(source_record_key="person-2").update(gsv=Decimal("5"))
@@ -102,6 +152,25 @@ class ProjectAchievementTests(MonthlyRoiFixtures, TestCase):
             self.assertNotIn("personal_gsv",row)
             self.assertNotIn("roi",row)
         self.assertEqual(self.client.get(self.url+"options/positions/").status_code,403)
+        # 可读报表和任职名称时，查旧名无需额外授予岗位目录权限。
+        self.assertIn("驻场主播（旧岗）", self.client.get(self.url+"options/position-names/",self.query).json()["results"])
+        self.assertEqual([r["employee_name"] for r in self.results(position_name="驻场主播（旧岗）")], ["并列主播"])
+
+    def test_hidden_assignment_or_report_position_blocks_history_filter_and_options(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        dept = self.room.project.department
+        for resource in ("hr.employee","hr.achievement"):
+            name = "ach-limited-"+resource.split(".")[1]
+            fields = {"employee_id","full_name","hired_on","left_on","effective_on"} if resource=="hr.employee" else {
+                "project_name","employee_name","roles"}
+            create_operator(admin=self.admin,catalog=get_catalog(),username=name,password=PASSWORD,
+                department=dept,department_ids=(dept.pk,),menus=("hr.achievement",),
+                rights={key:"view" for key in ("hr.achievement","hr.employee","pm.project","pm.member","pm.project_room")},
+                read_fields={resource:fields})
+            sign_in(self.client,name)
+            self.assertFalse(self.client.get(self.url+"options/projects/").json()["can_filter_position_name"])
+            self.assertEqual(self.client.get(self.url+"options/position-names/",self.query).status_code,403)
+            self.assertEqual(self.client.get(self.url,self.query|{"position_name":"驻场主播（旧岗）"}).status_code,403)
 
     def test_options_filters_and_sources_respect_ordinary_permissions(self):
         self.assertEqual(self.client.get(self.url+"options/projects/").json()["count"],2)
