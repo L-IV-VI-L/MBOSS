@@ -80,11 +80,13 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
         from apps.hr.services.employment import AssignmentDetails, hire_employee
         hire_employee(full_name="薪资设置联验", employee_no="WAGE-LIST", hired_on=timezone.localdate()-timedelta(days=2),
                       assignment=AssignmentDetails(payroll.pk, "薪资核对员", "REGULAR", position_grade_level=0))
+        hire_employee(full_name="设置联验助理", employee_no="WAGE-ASSIST", hired_on=timezone.localdate()-timedelta(days=2),
+                      assignment=AssignmentDetails(payroll.pk, "薪资核对员助理", "REGULAR", position_grade_level=0))
         wage_password = secrets.token_urlsafe(24) + "Aa1!"
         create_operator(admin=admin, catalog=catalog, username="browser_wage_settings", password=wage_password,
                         department=payroll, department_ids=(payroll.pk,), menus=("hr.wage_standard",),
                         rights={"hr.wage_standard":"view create confirm", "hr.employee":"view",
-                                "hr.department":"view", "hr.position":"view"},
+                                "hr.department":"view"},
                         read_fields={"hr.employee":{"full_name","employee_no","department_id","position_id",
                                                     "position_name","position_grade_level"}})
         credentials["MBOSS_E2E_WAGE_SETTINGS_PASSWORD"] = wage_password

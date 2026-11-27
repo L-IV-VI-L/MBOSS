@@ -65,6 +65,48 @@ class WageSettingsTests(TestCase):
         for query in ("?grade_min=2&grade_max=1", "?grade_min=0&grade_min=1", "?unexpected=1"):
             self.assertEqual(self.client.get(self.url+query).status_code, 400)
 
+    def test_position_choices_follow_salary_scope_and_allow_keywords_without_a_catalog(self):
+        """可查薪标的在职人员决定候选。旧档无目录编号时也能选全名或输入关键词。"""
+        url = self.url+"position-names/"
+        transfer_assignment(employment_id=self.second.pk, effective_on=self.today,
+                            assignment=AssignmentDetails(self.dept.pk, "夜班主播", "REGULAR"))
+        self.hire("同岗位员工", "W05", self.dept, 3)
+        hire_employee(full_name="将来入职", employee_no="W06", hired_on=self.today+timedelta(days=1),
+                      assignment=AssignmentDetails(self.dept.pk, "待入职岗位", "REGULAR"))
+        past = hire_employee(full_name="已离职", employee_no="W07", hired_on=self.start,
+                             assignment=AssignmentDetails(self.dept.pk, "离职前岗位", "REGULAR"))
+        leave_employment(employment_id=past.pk, left_on=self.today-timedelta(days=1))
+        hire_employee(full_name="其他部门员工", employee_no="W08", hired_on=self.start,
+                      assignment=AssignmentDetails(self.other.pk, "其他部门专属岗位", "REGULAR"))
+        self.assertFalse(self.client.get(self.url).json()["filters"]["position_options"])
+        with patch("apps.hr.wage_settings_api.get_wage_standard_item_amount", side_effect=AssertionError):
+            choices = self.client.get(url, {"department_id":self.dept.pk})
+            self.assertEqual(choices.status_code, 200)
+            self.assertIn("no-store", choices["Cache-Control"])
+            self.assertEqual(set(choices.json()["results"]), {"主播", "夜班主播"})
+        first_page = self.client.get(url, {"page_size":1}).json()
+        second_page = self.client.get(url, {"page_size":1, "page":2}).json()
+        self.assertEqual(first_page["count"], 2)
+        self.assertNotEqual(first_page["results"], second_page["results"])
+        for term, count in ((" 播 ", 3), ("夜班", 1), ("待入职岗位", 0), ("岗"*100, 0)):
+            self.assertEqual(self.client.get(self.url, {"position_name":term}).json()["count"], count, term)
+        for mode, expected in (("exact", 2), ("contains", 3)):
+            found = self.client.get(self.url, {"position_name":"主播", "position_match":mode})
+            self.assertEqual(found.json()["count"], expected)
+        hire_employee(full_name="早期录入", employee_no="W09", hired_on=self.start,
+                      assignment=AssignmentDetails(self.dept.pk, " 核对员", "REGULAR"))
+        recorded = self.client.get(url).json()["results"]
+        self.assertIn(" 核对员", recorded)
+        exact = self.client.get(self.url, {"position_name":" 核对员", "position_match":"exact"}).json()
+        self.assertEqual([row["employee_no"] for row in exact["results"]], ["W09"])
+        for invalid in ({"position_match":"exact"}, {"position_match":"prefix", "position_name":"主播"}):
+            self.assertEqual(self.client.get(self.url, invalid).status_code, 400)
+        self.assertEqual(self.client.get("/api/hr/employees/", {"position_name":"播"}).json()["count"], 0)
+        self.assertEqual(self.client.get(url, {"department_id":self.other.pk}).status_code, 403)
+        self.assertEqual(self.client.get(url+"?department_id=1&department_id=2").status_code, 400)
+        self.assertEqual(self.client.get(url, {"employment_state":"left"}).status_code, 400)
+        self.assertEqual(self.client.get(self.url, {"position_name":"岗"*129}).status_code, 400)
+
     def test_list_matches_active_version_in_detail_excludes_future_and_drafts(self):
         original = self.standard(self.start, "100.05")
         successor = self.standard(self.today, "200.12", prior=original.pk, confirm=False)
@@ -109,9 +151,12 @@ class WageSettingsTests(TestCase):
     def test_hidden_wages_and_hidden_filters(self):
         self.login("wageHidden", self.dept, {"hr.wage_standard":set()})
         self.assertEqual(self.client.get(self.url).json()["count"], 0)
+        self.assertEqual(self.client.get(self.url+"position-names/").json()["count"], 0)
         self.login("wageNameOnly", self.dept, {"hr.employee":{"full_name"}})
         data = self.client.get(self.url).json()
         self.assertFalse(data["filters"]["grade"] or data["filters"]["position_name"] or data["filters"]["department_id"])
         self.assertNotIn("employee_no", data["results"][0])
+        self.assertEqual(self.client.get(self.url+"position-names/").status_code, 403)
+        self.assertEqual(self.client.get(self.url, {"position_name":"主播", "position_match":"exact"}).status_code, 403)
         for query in ({"grade_min":"0"}, {"position_name":"主播"}, {"department_id":self.dept.pk}):
             self.assertEqual(self.client.get(self.url, query).status_code, 403)

@@ -26,7 +26,7 @@
 
 `test_wage_entry.py` 覆盖员工工资标准的重复登记、有效期、换版、跨部门历史、独立确认权及撤权。
 
-[test_wage_settings.py](test_wage_settings.py) 验证薪资设置的组合筛选、历史岗位、标准换版、无明文与跨部门调动。
+[test_wage_settings.py](test_wage_settings.py) 验证薪资设置的关键词与组合查询、实际岗位建议及其分页范围、标准换版和跨部门调动。
 
 [roster_browser_data.py](roster_browser_data.py) 为隔离 Edge 联验建立导入岗位、普通经办人及两份合成工作簿。[test_roster_import.py](test_roster_import.py) 核对旧模板、扩展受限字段、来源重放、字段撤权与整批事务。
 

@@ -98,6 +98,12 @@ def selected_catalog_entry(policy, key, value):
     return related(policy, resource, model.objects.all(), pk=integer(value, identifier=True))
 
 
+def assignment_position_names(rows):
+    """在调用方已限定的任职范围内返回去重岗位名称。"""
+    return (rows.exclude(position_name__isnull=True).exclude(position_name="").order_by("position_name")
+            .values_list("position_name", flat=True).distinct())
+
+
 class PositionNamePagination(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, "employment_state", "department_id")
 
@@ -118,8 +124,7 @@ class RosterPositionNames(ResourceAPIView):
         if "department_id" in params:
             department = selected_catalog_entry(self.policy, "department_id", params["department_id"])
             rows = rows.filter(department_id=department.pk)
-        names = rows.exclude(position_name__isnull=True).exclude(position_name="").order_by("position_name")
-        page = pagination.paginate_queryset(names.values_list("position_name", flat=True).distinct(), request)
+        page = pagination.paginate_queryset(assignment_position_names(rows), request)
         response = pagination.get_paginated_response(page)
         response["Cache-Control"] = "private, no-store"
         return response

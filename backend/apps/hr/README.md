@@ -22,7 +22,7 @@
 
 `wage_api.py` 在员工详情提供工资标准历史、草稿登记和确认。工资核算按生效区间引用同一套标准。
 
-[wage_settings_api.py](wage_settings_api.py) 按当前任用、原标准归属和花名册字段权限展示在职薪资设置。
+[wage_settings_api.py](wage_settings_api.py) 按当前任职、原工资标准归属与花名册字段权限展示薪资设置，支持组合查询及当前可查薪资的实际岗位候选。
 
 [roster_import_api.py](roster_import_api.py) 提供正式花名册模板、预检和确认接口，逐行验证目标部门、岗位与各字段的导入权。
 

@@ -3,14 +3,14 @@ from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.policy import PolicyDenied
 from kit.money import sum_money
 from .models import Assignment, RecordStatus
 from .payroll_input_models import WageStandard
-from .roster_filters import filter_roster, readable, require_catalog_filter
+from .roster_filters import assignment_position_names, filter_roster, readable, require_catalog_filter
 from .services.payroll_inputs import effective_standard_ids_on, get_wage_standard_item_amount
 from .wage_api import RESOURCE, readable_assignments
 from .workbench_actions import roster_rows
@@ -18,7 +18,7 @@ from .workbench_actions import roster_rows
 
 class SettingsPagination(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, "employee_name", "department_id",
-                            "position_name", "grade_min", "grade_max")
+                            "position_name", "position_match", "grade_min", "grade_max")
 
 
 def page_standards(policy, page, on):
@@ -40,6 +40,34 @@ def can_select_catalog(policy, key):
     return True
 
 
+def settings_assignments(policy, params):
+    rows = readable_assignments(policy, roster_rows("current"))
+    # 只复用两页口径相同的条件。薪资设置按岗位关键词查询，花名册按所选全名匹配。
+    shared = {key: params[key] for key in ("department_id", "grade_min", "grade_max") if key in params}
+    return filter_roster(rows, shared, "current", policy)
+
+
+class WagePositionPagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "department_id")
+
+
+class WagePositionNames(ResourceAPIView):
+    """岗位建议只来自当前可查薪资的任职，含没有目录编号的早期档案。"""
+    resource_code = RESOURCE
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request):
+        pagination = WagePositionPagination()
+        validate_query(request, pagination.allowed_query_params)
+        self.policy.require_query_fields("hr.employee", "view", ("position_name",))
+        rows = settings_assignments(self.policy, request.query_params)
+        page = pagination.paginate_queryset(assignment_position_names(rows), request)
+        response = pagination.get_paginated_response(page)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
 class WageSettings(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
@@ -48,16 +76,20 @@ class WageSettings(ResourceAPIView):
         params = request.query_params
         validate_query(request, SettingsPagination.allowed_query_params)
         policy = self.policy
-        rows = readable_assignments(policy, roster_rows("current"))
-        rows = filter_roster(rows, params, "current", policy)
-        for key, field, path in (("employee_name", "full_name", "employment__employee__full_name"),
-                                 ("position_name", "position_name", "position_name")):
+        rows = settings_assignments(policy, params)
+        match = params.get("position_match", "contains")
+        if match not in ("contains", "exact") or ("position_match" in params and "position_name" not in params):
+            raise ValidationError("请选择岗位或输入岗位关键词。")
+        position_lookup = "position_name" if match == "exact" else "position_name__icontains"
+        for key, field, path in (("employee_name", "full_name", "employment__employee__full_name__icontains"),
+                                 ("position_name", "position_name", position_lookup)):
             if key in params:
                 policy.require_query_fields("hr.employee", "view", (field,))
-                term = params[key].strip()
-                if not 1 <= len(term) <= 128:
+                # 从建议点选时保留旧档案中的实际拼写；键入关键词沿用去除首尾空格的约定。
+                term = params[key] if key == "position_name" and match == "exact" else params[key].strip()
+                if not term.strip() or len(term) > 128:
                     raise ValidationError("请输入 1 至 128 个字符。")
-                rows = rows.filter(**{path + "__icontains": term})
+                rows = rows.filter(**{path: term})
 
         on = timezone.localdate()
         pagination = SettingsPagination()
