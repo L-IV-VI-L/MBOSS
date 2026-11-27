@@ -41,7 +41,7 @@ from .social_bill_access import can_see_social
 from .manual_adjustment_api import urlpatterns as manual_adjustment_urls
 from .wage_entry_api import urlpatterns as wage_entry_urls
 from .processing_api import urlpatterns as processing_urls
-from .payroll_api import ConfirmedPayroll, PayrollDetail
+from .payroll_api import ConfirmedPayroll, PayrollDetail, PayrollIncomeCalendar
 from .account_binding_api import AccountBindingOptions
 from .services.employment import AssignmentDetails, hire_employee
 from .services.positions import create_position
@@ -264,6 +264,7 @@ urlpatterns = [
     path("employees/<int:pk>/grade-history/", AssignmentGradeHistory.as_view()),
     path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),
+    path("payroll/<int:pk>/income-calendar/", PayrollIncomeCalendar.as_view()),
 ]
 
 for prefix, resource, handler, specs in (

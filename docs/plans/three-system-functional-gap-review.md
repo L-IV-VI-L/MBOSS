@@ -566,6 +566,8 @@
 
 #### HR-22 查询薪资、绩效及综合收入 · 部分实现
 
+11 月 27 日本地工资详情已接入原图「员工综合收入 → 按照日历进行查询」。可以选工资月，回查同人不同任用的可见工资及各月原单。[收入日历验收](stability-and-next-iteration.md#hr-income-calendar)
+
 本地「薪资设置」补齐原图 2.3 的四项条件，可查在职人员当日的标准合计并打开个人工资标准。岗级含两端，旧任职可按岗位名称查找。5184 待复验。[薪资设置](stability-and-next-iteration.md#hr-wage-settings)
 
 11 月 26 日本地工资结果增加参与项目条件，并按 C-41 分列综合收入与实发。按月选人后可查看本笔及个人整月应发、实发，支持原单核对。5184 待复验。[项目筛选](stability-and-next-iteration.md#hr-payroll-project-filter) · [金额口径](stability-and-next-iteration.md#hr-gross-income)

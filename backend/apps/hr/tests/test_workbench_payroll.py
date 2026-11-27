@@ -138,6 +138,35 @@ class WorkbenchPayrollTests(TestCase):
             self.assertEqual(failed.status_code, 503)
             self.assertNotIn("600.00", failed.content.decode())
 
+    def test_income_calendar_enforces_identity_month_and_independent_amounts(self):
+        role = create_role(actor=self.root, catalog=self.catalog, code="calendar", name="月度核对", protected=True)
+        def grant(*keys):
+            rule = GrantRule("hr.payroll.action.view", "CUSTOM", (self.dept.pk,), tuple(
+                FieldRule("hr.payroll.field."+key, "PLAIN") for key in keys))
+            replace_authorizations(actor=self.root, catalog=self.catalog, role_id=role.pk, grants=(rule,))
+
+        grant("employee_no", "period_month", "net_amount")
+        assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.reader.pk)
+        base = f"{self.path}{self.row.pk}/"
+        url = base+"income-calendar/"
+        self.assertIn("detail", self.client.get(self.path).json()["results"][0]["actions"])
+        self.assertEqual(self.client.get(base).json()["income_calendar"]["period_month"], "2026-10")
+        with patch("apps.hr.payroll_api.confirmed_payroll_amount", side_effect=AssertionError("应发未授权")):
+            answer = self.client.get(url, {"period_month":"2026-10"})
+        self.assertEqual(answer.status_code, 200, answer.content)
+        self.assertEqual(answer.json()["results"], [{"id":self.row.pk, "employee_no":"101", "net_amount":"600.00"}])
+        self.assertEqual(answer.json()["totals"], [])
+        self.assertIn("no-store", answer["Cache-Control"])
+        self.assertTrue(AuditLog.objects.filter(actor=self.reader, target_id=str(self.row.pk), action="policy.read").exists())
+        self.assertEqual(self.client.get(url, {"period_month":"2026-11"}).json()["count"], 0)
+        for params in ({"employee_id":self.outside.employee_id}, {"period_month":"2026-10-01"}, {"period_month":["2026-10","2026-11"]}):
+            self.assertEqual(self.client.get(url, params).status_code, 400)
+        self.assertEqual(self.client.get(f"{self.path}{self.outside.pk}/income-calendar/").status_code, 403)
+        for fields in (("period_month","net_amount"), ("employee_no","net_amount"), ("employee_no","period_month")):
+            grant(*fields)
+            self.assertNotIn("income_calendar", self.client.get(base).json())
+            self.assertEqual(self.client.get(url).status_code, 403)
+
     def test_net_replacement_is_per_employment_and_month_is_strict(self):
         self.assertEqual(sign_in(self.client, username=self.root.username).status_code, 200)
         next_batch = self.new_batch(previous=self.batch)
@@ -145,7 +174,12 @@ class WorkbenchPayrollTests(TestCase):
                                                       attendance_id=self.attendance.pk).pk)
         ids = lambda: {row["id"] for row in self.client.get(self.path).json()["results"]}
         self.assertEqual(ids(), {self.row.pk, self.outside.pk})
+        url = f"{self.path}{self.row.pk}/income-calendar/"
+        self.assertEqual([row["id"] for row in self.client.get(url).json()["results"]], [self.row.pk])
         replacement = self.confirm_net(gross, self.social)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        current = self.client.get(f"{self.path}{replacement.pk}/income-calendar/").json()
+        self.assertEqual([row["id"] for row in current["results"]], [replacement.pk])
         self.assertEqual(ids(), {replacement.pk, self.outside.pk})
         self.assertEqual(self.client.get(self.path, {"period_month": "2026-11"}).json()["count"], 0)
         self.assertEqual(self.client.get(self.path, {"period_month": "2026-13"}).status_code, 400)

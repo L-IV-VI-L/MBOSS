@@ -124,6 +124,11 @@ class EmployeeMonthPayrollTests(TestCase):
         self.assertEqual(result.status_code,200,result.content)
         self.assertEqual(result.json()["count"],1)
         item=result.json()["results"][0]
+        calendar = f"/api/hr/payroll/{item['id']}/income-calendar/"
+        month_rows = self.client.get(calendar).json()
+        self.assertEqual(month_rows["count"], 2)
+        self.assertCountEqual([row["employee_no"] for row in month_rows["results"]], ["OLD0001", "NEW0002"])
+        self.assertEqual(month_rows["totals"], [{"currency_code":"CNY", "gross_amount":"200.00", "net_amount":"190.00"}])
         self.assertEqual((item["employee_no"],item["net_amount"],item["employee_month_net"]),("OLD0001","95.00","190.00"))
         self.assertEqual((item["gross_amount"], item["employee_month_gross"]), ("100.00", "200.00"))
         record_project_member(project_id=project.pk,employee_id=self.new.employee_id,role_code="MANAGER",
@@ -144,6 +149,7 @@ class EmployeeMonthPayrollTests(TestCase):
         self.assertEqual(page["count"],1)
         self.assertEqual(page["results"][0]["employee_month_net"],"95.00")
         self.assertEqual(page["results"][0]["employee_month_gross"], "100.00")
+        self.assertEqual(self.client.get(calendar).json()["totals"][0]["net_amount"], "95.00")
 
         # 可查两份实发，但只有原部门应发可读。跨页合计不能据此反推出另一笔应发。
         from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
@@ -165,6 +171,17 @@ class EmployeeMonthPayrollTests(TestCase):
         second = self.client.get("/api/hr/payroll/", {"project_id":project.pk, "page_size":1, "page":2}).json()["results"][0]
         self.assertNotIn("employee_month_gross", second)
         self.assertEqual(second["employee_month_net"], "190.00")
+        calendar_page = self.client.get(calendar, {"page":1, "page_size":1}).json()
+        self.assertEqual(calendar_page["count"], 2)
+        self.assertEqual(calendar_page["totals"], [{"currency_code":"CNY", "gross_amount":"***", "net_amount":"190.00"}])
+        next_page = self.client.get(calendar, {"page":2, "page_size":1}).json()
+        self.assertEqual(next_page["totals"], calendar_page["totals"])
+        self.assertNotIn("gross_amount", next_page["results"][0])
+        # 模拟另一币种的存量记录。即使该币种的原单在第二页，两个合计也在第一页分别列出。
+        PayrollRecord.objects.filter(pk=next_page["results"][0]["id"]).update(currency_code="USD")
+        groups = self.client.get(calendar, {"page_size":1}).json()["totals"]
+        self.assertEqual(groups, [{"currency_code":"CNY", "gross_amount":"100.00", "net_amount":"95.00"},
+                                  {"currency_code":"USD", "net_amount":"95.00"}])
 
     def test_groups_same_stable_employee_by_batch_kind_and_currency_with_frozen_amounts(self):
         old = confirm_payroll_gross(self._draft(self.old, self._attendance(self.old, "100.01")).pk)

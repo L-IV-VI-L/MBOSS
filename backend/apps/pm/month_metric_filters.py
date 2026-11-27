@@ -1,8 +1,6 @@
 """按已确认月报的历史项目名称、部门和业务月份筛选经营指标。"""
 import re
-from contextlib import contextmanager
 from django.core.exceptions import ValidationError
-from django.db import connection, transaction
 from apps.infra.api.pagination import APIPagination
 from apps.rbac.services.policy import PolicyDenied
 from .close_api import period
@@ -15,17 +13,6 @@ FILTER_FIELDS = {"period_month": "period_month", "end_month": "period_month", "p
 
 class MetricPagination(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, *FILTER_FIELDS)
-
-
-@contextmanager
-def metric_read_snapshot():
-    """列表、历史部门范围、金额合计和实播来源在同一次请求中读取一致的月报版本。"""
-    if connection.vendor == "mysql" and connection.get_autocommit():
-        # SET TRANSACTION 只设置下一个事务。请求完成后，连接继续使用平台原有隔离级别。
-        with connection.cursor() as cursor:
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-    with transaction.atomic():
-        yield
 
 
 def metric_filters(policy):

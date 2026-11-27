@@ -1,7 +1,21 @@
 """控制面统一分页；拒绝未知查询，防止以后悄悄开放敏感过滤或排序。"""
 
+from contextlib import contextmanager
+
+from django.db import connection, transaction
 from rest_framework.exceptions import ValidationError
 from rest_framework.pagination import PageNumberPagination
+
+
+@contextmanager
+def report_snapshot():
+    """让同次报表的记录、授权和跨页汇总采用一致的数据库快照。"""
+    if connection.vendor == "mysql" and connection.get_autocommit():
+        # 隔离级别只应用到下一个事务，查询完毕后连接恢复原配置。
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    with transaction.atomic():
+        yield
 
 
 def validate_query(request, allowed=()):

@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from kit import money
 
 from apps.hr.urls import active_assignments, department
-from apps.infra.api.pagination import validate_query
+from apps.infra.api.pagination import report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_change
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import check_target, positive_id, related
@@ -26,7 +26,7 @@ from .labor_api import urlpatterns as labor_urls
 from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
 from .services.monthly_metric_totals import filtered_metric_totals
 from .services.operating_rollups import stale_rollup_session_ids
-from .month_metric_filters import MetricPagination, filter_metrics, metric_filters, metric_read_snapshot
+from .month_metric_filters import MetricPagination, filter_metrics, metric_filters
 from .services.operations import monthly_refund_rate, record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
@@ -257,7 +257,7 @@ class MonthlyMetrics(PMList):
             return filter_metrics(rows, self.request.query_params, self.permitted_filters)
         return rows
 
-    @metric_read_snapshot()
+    @report_snapshot()
     def get(self, request):
         self.permitted_filters = metric_filters(self.policy)
         if "period_month" in request.query_params and "period_month" in self.permitted_filters:
