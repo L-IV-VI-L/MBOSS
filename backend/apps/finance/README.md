@@ -1,5 +1,7 @@
 # 财务
 
+[经营费用补录](manual_expenses.py) 提供六类手录费用原单的查询、登记、确认及更正。[原单模型](manual_expense_models.py) 保留主体、凭据行、金额、归属及历版依据。
+
 `income_workbench.py` 办理结算单、确认收入和版本更正。`reconciliation_workbench.py` 按月查询业务月收入、净开票、到账、净核销和月末应收余额。授权通过 `income_declaration.py` 声明，按项目部门及对应来源台账字段判断。
 
 `project_income_workbench.py` 提供「项目月收入台账」，将同一项目业务月的目标、实际 GSV、结款、扣罚、收入及应收核销按行核对。结算收入台账可另录实际结款，采用同一结算版本中的独立金额字段。

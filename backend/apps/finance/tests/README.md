@@ -1,5 +1,7 @@
 # 财务测试
 
+[经营费用补录测试](test_manual_expenses.py) 覆盖凭据多行、六类手录科目、重送、换版、按月读取和历史归属授权。[浏览器测试数据](manual_expense_data.py) 为普通登记人与确认人生成独立会话。
+
 覆盖截至日金额、部分及跨月核销、冲回、重送、期初补录、反馈更正和并发。同目录预览路由仅用于隔离业务联验。
 
 [项目月收入工作台](test_project_income_workbench.py)覆盖收入与结款分别取数、跨月回看、原单冲突及权限裁剪。[项目来源](test_project_income_sources.py)核对有效版本、批量读取和零值保留。[浏览器样本](project_income_browser_data.py)提供普通财务账号与两个月的项目数据。

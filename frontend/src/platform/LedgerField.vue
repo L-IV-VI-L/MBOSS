@@ -30,8 +30,8 @@ const inputType = computed(() => {
   return 'text'
 })
 const gradeField = computed(() => ['position_grade_level','default_grade_level'].includes(props.field))
-const numeric = computed(() => gradeField.value || props.field.endsWith('_id') || ['attachment_count','invoice_count','probation_months'].includes(props.field))
-const minimum = computed(() => gradeField.value ? undefined : props.field.endsWith('_id') || props.field === 'probation_months' ? 1 : 0)
+const numeric = computed(() => gradeField.value || props.field.endsWith('_id') || ['attachment_count','invoice_count','probation_months','voucher_line'].includes(props.field))
+const minimum = computed(() => gradeField.value ? undefined : props.field.endsWith('_id') || ['probation_months','voucher_line'].includes(props.field) ? 1 : 0)
 // 挂到弹窗的定位层，费用明细正文滚动时选项仍在焦点范围内，靠近边缘也能展开。
 function popupRoot(node:HTMLElement) { return node.closest<HTMLElement>('.ant-modal-content') ?? document.body }
 </script>

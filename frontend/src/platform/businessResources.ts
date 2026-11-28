@@ -26,6 +26,10 @@ export const adjustmentLabels:Record<string,string> = {
 export const wageEntryLabels:Record<string,string> = {id:'奖扣编号',period_month:'工资所属月',assignment_id:'计薪任职',
   revision_no:'版本',supersedes_id:'前版编号',entry_kind:'奖扣类型', entry_amount:'奖扣金额（元）',reason:'奖扣依据',source_record_key:'原单行号'}
 export const businessResources: Resource[] = [
+  { ...entry('finance','manual_expense','manual-expenses','经营费用补录',
+    'entity_name voucher_no voucher_line period_month expense_subject amount bearer_code project_name department_name revision_no status_code source_reference',
+    'entity_name voucher_no voucher_line period_month expense_subject amount bearer_code project_id department_id source_reference',
+    'project_id department_id','登记费用原单'), supportsPeriodFilter:true },
   {...entry('hr','wage_entry','wage-entries','工资奖扣',
     'id period_month employee_name entry_kind entry_amount source_record_key reason revision_no supersedes_id status_code confirmed_at',
     'period_month assignment_id entry_kind entry_amount source_record_key reason','','登记工资奖扣'),supportsPeriodFilter:true},
@@ -124,6 +128,8 @@ export const labels: Record<string,string> = {
 }
 
 export const options: Record<string, Record<string,string>> = {
+  expense_subject:{MANAGEMENT_OTHER:'其他管理费用',SALES_OTHER:'其他销售费用',HANDLING_FEE:'手续费',FINANCIAL_INTEREST:'财务利息',TAX_SURCHARGE:'营业税金及附加',NON_OPERATING:'营业外支出'},
+  bearer_code:{PROJECT:'项目承担',DEPARTMENT:'部门承担',COMPANY:'公司承担',UNASSIGNED:'待核归属'},
   opening_status:{ONGOING:'存续',ENDED:'结束'},
   identity_type_code:{CN_ID:'居民身份证',PASSPORT:'护照',OTHER:'其他证件'},
   sex:{M:'男',F:'女'},

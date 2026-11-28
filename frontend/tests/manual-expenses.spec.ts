@@ -1,0 +1,76 @@
+import { expect, test, type Page } from '@playwright/test'
+
+async function login(page:Page, account:string, password:string) {
+  await page.goto('/login')
+  await page.getByLabel('登录名',{exact:true}).fill(account)
+  await page.getByLabel('密码',{exact:true}).fill(password)
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+  await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'财务管理',exact:true}).click()
+  await page.getByRole('link',{name:'经营费用补录',exact:true}).click()
+}
+
+test('财务按部门登记手续费，确认后跨月更正并回查旧凭据行',async({page,browser},info)=>{
+  test.setTimeout(120000)
+  await login(page,'manual_exp_entry',process.env.MBOSS_E2E_MANUAL_EXP_ENTRY!)
+  await page.getByRole('button',{name:'登记费用原单'}).click()
+  const form=page.getByRole('dialog')
+  async function select(field:string, name:string) {
+    await form.locator('#business-'+field).click()
+    await page.locator('.ant-select-item-option:visible').filter({hasText:name}).first().click()
+  }
+  async function save(target:Page) {
+    const dialog=target.getByRole('dialog')
+    await dialog.getByRole('button',{name:'提交',exact:true}).click()
+    await expect(dialog).toBeHidden()
+  }
+  await form.getByLabel('凭据主体').fill('示例业务主体')
+  await form.getByLabel('凭据号',{exact:true}).fill('TEST-BANK-11')
+  await form.getByLabel('凭据行号').fill('2')
+  await form.getByLabel('费用所属月').fill('2026-11')
+  await select('expense_subject','手续费')
+  await form.getByLabel('金额（元）',{exact:true}).fill('120.35')
+  await select('bearer_code','部门承担')
+  await select('department_id','经营费用验收部')
+  await form.getByLabel('费用说明及依据').fill('按银行回单第 2 行登记')
+  await save(page)
+  const voucher=(target:Page, amount:string)=>target.getByRole('row').filter({hasText:'TEST-BANK-11'}).filter({hasText:amount})
+  await expect(voucher(page,'120.35')).toContainText('经营费用验收部')
+  await expect(voucher(page,'120.35').getByRole('button',{name:'确认费用原单'})).toHaveCount(0)
+  const context=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const reviewer=await context.newPage()
+    await login(reviewer,'manual_exp_review',process.env.MBOSS_E2E_MANUAL_EXP_REVIEW!)
+    async function confirm(amount:string) {
+      await voucher(reviewer,amount).getByRole('button',{name:'确认费用原单',exact:true}).click()
+      const preview=reviewer.getByRole('dialog').locator('dl[aria-label="待确认费用"]')
+      await expect(preview).toContainText(amount)
+      await expect(preview).toContainText('手续费')
+      await save(reviewer)
+    }
+    await confirm('120.35')
+    await page.reload()
+    await voucher(page,'120.35').getByRole('button',{name:'更正费用原单'}).click()
+    await expect(form.getByLabel('金额（元）')).toHaveValue('120.35')
+    await form.getByLabel('费用所属月').fill('2026-12')
+    await form.getByLabel('金额（元）').fill('129.08')
+    await form.getByLabel('更正原因').fill('按银行更正回单核对月份和金额')
+    await save(page)
+    await expect(voucher(page,'120.35')).toContainText('已确认')
+    await reviewer.reload()
+    await confirm('129.08')
+    await reviewer.getByLabel('所属月份').fill('2026-11')
+    await expect(voucher(reviewer,'120.35')).toContainText('已有后续版本')
+    await expect(voucher(reviewer,'129.08')).toHaveCount(0)
+    await reviewer.getByLabel('所属月份').fill('2026-12')
+    await reviewer.setViewportSize({width:390,height:844})
+    await voucher(reviewer,'129.08').getByRole('button',{name:'查看详情'}).click()
+    const detail=reviewer.locator('.ant-drawer-content:visible')
+    await expect(detail).toContainText('按银行更正回单核对月份和金额')
+    await expect(detail).toContainText('TEST-BANK-11')
+    await expect(detail.locator('dt').filter({hasText:'承担部门'})).toHaveCount(1)
+    await expect(detail).toContainText(/经营费用验收部 · #\d+/)
+    await expect(detail.getByText('承担项目',{exact:true})).toHaveCount(0)
+    await expect(reviewer.locator('.ant-message-notice')).toHaveCount(0)
+    await detail.screenshot({path:info.outputPath('费用原单手机.png'),animations:'disabled'})
+  } finally {await context.close()}
+})

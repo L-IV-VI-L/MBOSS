@@ -1,0 +1,163 @@
+"""经营费用原单查询和办理。每次提交在控制面事务内复核版本、字段和原单归属。"""
+from django.core.exceptions import ValidationError
+from django.urls import path
+from rest_framework.response import Response
+from kit import money
+from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.services.authorization_audit import record_change
+from apps.pm.services.metrics import _digest
+from apps.pm.services.operations import _required_text
+from apps.pm.workbench_params import report_month
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import check_target
+from apps.rbac.api.row_commands import command_projection
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.declarations import Ownership
+from apps.rbac.services.policy import PolicyDenied, for_user
+from .manual_expense_declaration import CREATE, FACTS, ORIGIN, RESOURCE, REVISE, TARGETS
+from .models import FinancialAction
+from .services import manual_expenses as service
+from .workbench import _data
+
+
+COMMANDS = {"confirm":((), ()), "revise":(REVISE, TARGETS)}
+
+
+class ExpensePage(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "period_month")
+
+
+def reviewable(policy, row):
+    fields = policy.read_fields(RESOURCE, "view", row)
+    target = {"PROJECT":("project_id",), "DEPARTMENT":("department_id",)}.get(row.bearer_code, ())
+    return all(fields[key] == "PLAIN" for key in (*CREATE, *target, "status_code", "revision_no"))
+
+
+def version(row):
+    return f"{row.pk}:{row.revision_no}:{service.state(row)}"
+
+
+def bearer_choices(policy, action, writable):
+    """公司承担和待核归属没有部门，单独核验全范围的动作和必填字段。"""
+    choices = []
+    for bearer, key, source in (("PROJECT","project_id","pm.project"),("DEPARTMENT","department_id","hr.department")):
+        if key in writable:
+            try:
+                policy.require_action(source,"view")
+            except PolicyDenied:
+                continue
+            choices.append(bearer)
+    target = Ownership()
+    try:
+        policy.require_object(RESOURCE,action,target)
+        policy.require_write_fields(RESOURCE,action,target,CREATE if action == "create" else REVISE)
+    except PolicyDenied:
+        return choices
+    return [*choices,"COMPANY","UNASSIGNED"]
+
+
+def present(policy, row):
+    values = {key:getattr(row,key) for key in (*CREATE,*TARGETS,"revision_no","supersedes_id","correction_reason")}
+    values.update(id=row.pk, status_code=service.state(row), amount=money.fmt(row.amount),
+                  department_name=row.department_name, project_name=row.project_name)
+    result = policy.project(RESOURCE, "view", row, values)
+    if reviewable(policy, row) and not row.newer:
+        result.update(command_projection(policy, RESOURCE, row, COMMANDS,
+            available=lambda action: action == "revise" or row.confirmed_at is None))
+        if "revise" in result["actions"]:
+            result["revise_bearers"] = bearer_choices(policy,"revise",result["action_fields"]["revise"])
+            if not result["revise_bearers"]:
+                result["actions"].remove("revise")
+                del result["action_fields"]["revise"], result["revise_bearers"]
+        if result["actions"]:
+            result["action_version"] = version(row)
+    return result
+
+
+class ManualExpenses(ResourceAPIView):
+    resource_code = RESOURCE
+    action_map = {"get":"view", "post":"create"}
+
+    def get(self, request, pk=None):
+        rows = self.policy.scope(RESOURCE,"view").filter(service.rows())
+        if pk is not None:
+            validate_query(request)
+            row = rows.filter(pk=pk).first()
+            if row is None:
+                raise PolicyDenied()
+            return Response(present(self.policy,row))
+        if "period_month" in request.query_params:
+            self.policy.require_query_fields(RESOURCE,"view",("period_month",))
+            rows = rows.filter(period_month=report_month(request))
+        pager = ExpensePage()
+        page = pager.paginate_queryset(rows.order_by("-pk"),request)
+        response = pager.get_paginated_response([present(self.policy,row) for row in page])
+        caps = self.policy.create_capabilities(RESOURCE, (*CREATE,*TARGETS))
+        caps["expense_bearers"] = bearer_choices(self.policy,"create",caps["create_fields"]) if caps["can_create"] else []
+        caps["can_create"] = caps["can_create"] and bool(caps["expense_bearers"])
+        response.data["capabilities"] = caps
+        try:
+            self.policy.require_query_fields(RESOURCE,"view",("period_month",))
+            response.data["filter_fields"] = ["period_month"]
+        except PolicyDenied:
+            response.data["filter_fields"] = []
+        return response
+
+    def post(self, request, pk=None):
+        validate_query(request)
+        action = self.action
+        required, optional = (CREATE,TARGETS) if action == "create" else COMMANDS[action]
+        data = _data(request, (*required,"request_key", *(("action_version",) if pk else ())), optional)
+        key = _required_text(data.pop("request_key"), "request_key", 64)
+        expected = data.pop("action_version",None)
+        fingerprint = _digest([RESOURCE,action,request.user.pk,pk,expected,data])
+        with control_transaction():
+            policy = for_user(request.user)
+            row = None
+            if pk is not None:
+                row = policy.scope(RESOURCE,"view").get(service.rows().select_for_update(),pk)
+                policy.require_object(RESOURCE,action,row)
+                if not reviewable(policy,row):
+                    raise PolicyDenied("field")
+                if data:
+                    policy.require_write_fields(RESOURCE,action,row,data.keys())
+            if action != "confirm":
+                facts = service.values(policy, data)
+                if action == "create":
+                    check_target(policy, RESOURCE, facts["department_id"], data)
+                else:
+                    target = Ownership(department_id=facts["department_id"])
+                    policy.require_object(RESOURCE,action,target)
+                    policy.require_write_fields(RESOURCE,action,target,data.keys())
+                    # 由项目或部门改为其他去向，同样涉及旧归属字段的写权。
+                    prior_target = {"PROJECT":"project_id","DEPARTMENT":"department_id"}.get(row.bearer_code)
+                    if prior_target and prior_target not in data:
+                        policy.require_write_fields(RESOURCE,action,row,(prior_target,))
+            saved = FinancialAction.objects.filter(request_key=key).first()
+            if saved:
+                if saved.fingerprint != fingerprint:
+                    raise ValidationError("同一请求编号的内容已变化。")
+                return Response(status=204)
+            if row and (row.newer or expected != version(row)):
+                raise ValidationError("原单版本已变化，请刷新后核对。")
+            old_state = service.state(row) if row else ""
+            if action == "confirm":
+                if row.confirmed_at:
+                    raise ValidationError("此版已确认。")
+                service.confirm(row,request.user)
+                result = row
+            else:
+                origin = {k:getattr(row,k) for k in ORIGIN} if row else service.origin(data)
+                result = service.register(origin,facts,request.user,row,data.get("correction_reason",""))
+            FinancialAction.objects.create(resource=RESOURCE, object_id=result.pk, action=action, request_key=key,
+                fingerprint=fingerprint, from_state=old_state, to_state="CONFIRMED" if result.confirmed_at else "DRAFT",
+                created_by=request.user, updated_by=request.user)
+            record_change(actor=request.user,resource=RESOURCE+".action."+action,action="policy.write",target=result)
+        return Response(status=204)
+
+
+urlpatterns = [
+    path("manual-expenses/",ManualExpenses.as_view()),
+    path("manual-expenses/<int:pk>/",ManualExpenses.as_view(action_map={"get":"view"})),
+    *(path("manual-expenses/<int:pk>/"+action+"/",ManualExpenses.as_view(action_map={"post":action})) for action in COMMANDS),
+]

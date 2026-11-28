@@ -173,6 +173,12 @@
 `filter_totals` 按相同条件汇总全部可见月报。`total_gmv` 与 `final_gsv` 独立返回六位小数的元金额。该项在全体结果可明读但有来源缺失或未核对时返回 `null`，有不可读金额时省略该键。无匹配行时返回空对象。翻页保留原筛选条件。
 同一次查询的行数、明细和汇总采用同一批确认版本。读数期间有新版获确认时，下次查询可见新版。
 
+## 经营费用补录
+
+`/api/finance/manual-expenses/` 提供列表及登记，详情追加 `{id}/`。列表的 `filter_fields` 表示可用的月份筛选，`period_month=YYYY-MM` 按各版费用月查询。`capabilities.expense_bearers` 列出可登记的去向。
+
+登记提交 `entity_name`、`voucher_no`、正整数 `voucher_line`、月首日期 `period_month`、`expense_subject`、十进制金额 `amount`、`bearer_code`、`source_reference` 和唯一 `request_key`。项目承担提交 `project_id`，部门承担提交 `department_id`。公司及待核归属由全范围经办人办理。行操作 `confirm/`、`revise/` 携带本行 `action_version` 及新的请求键，更正另交完整费用事实与 `correction_reason`。同键同内容重送复用结果。初次登记及每次更正保存草稿，从最新草稿确认。
+
 ## 财务回填工资个税
 
 `POST /api/hr/payroll-runs/{工资记录ID}/register_tax/` 要求本行的 `register_tax` 权限及 `tax_amount`、`source_record_key` 写权限。财务反馈绑定本次已确认应发指纹，相同来源与内容可重送。`GET /api/hr/payroll-runs/` 按独立字段授权返回 `tax_amount`、`tax_input_id`。税额获准明文时，尚未收到反馈返回 `null`，已反馈零税额返回 `"0.00"`；确认实发后两字段取实际采用的同一回执。

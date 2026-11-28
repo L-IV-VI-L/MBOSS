@@ -53,7 +53,7 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
   finance: [
     {name:'结算与开票', paths:['income','invoices']},
     {name:'应收与回款', paths:['receivables','receipts']},
-    {name:'费用与报销', paths:['reimbursements']},
+    {name:'费用与报销', paths:['reimbursements','manual-expenses']},
     {name:'收入与对账', paths:['project-income','reconciliation']},
   ],
 }

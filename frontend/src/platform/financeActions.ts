@@ -12,6 +12,11 @@ const receiptFields = ['collection_amount','occurred_at','business_period_month'
 const sign = (label:string) => ({label,fields:['correction_reason'],optional:['correction_reason'],labels:{correction_reason:'审批意见（选填）'},
   confirm:'请核对当前轮次的报销金额和明细后签审。'})
 const actions:ActionCatalog = {
+  'finance.manual_expense.menu.list': {
+    confirm:{label:'确认费用原单',confirm:'请核对费用所属月、科目、金额及承担方。确认后，此版作为费用原单。'},
+    revise:{label:'更正费用原单',fields:['period_month','expense_subject','amount','bearer_code','department_id','project_id','source_reference','correction_reason'],
+      optional:['department_id','project_id'],prefill:true},
+  },
   'finance.income.menu.list': {
     start_invoice:{label:'按结算开票'},
     confirm:{label:'确认结算收入',confirm:'确认后按结算单的业务归属月登记项目收入。'},

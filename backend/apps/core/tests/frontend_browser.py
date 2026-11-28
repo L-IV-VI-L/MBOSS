@@ -158,6 +158,8 @@ class FrontendBrowserTests(LiveServerTestCase):
         environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=selectors[0] == '--grep-invert'))
         if selectors[0] == '--grep-invert':
             from apps.hr.tests.scheme_binding_data import seed_scheme_team
+            from apps.finance.tests.manual_expense_data import seed_manual_expenses
+            environment.update(seed_manual_expenses(admin,catalog))
             environment.update(seed_scheme_team(admin, catalog))
             from apps.hr.tests.self_payroll_browser_data import seed_self_payroll
             environment.update(seed_self_payroll(admin, catalog))

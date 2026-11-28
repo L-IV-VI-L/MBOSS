@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[经营费用补录用例](manual-expenses.spec.ts) 分别用财务登记和确认会话办理部门手续费，核对确认前后的有效版本，再按费用月份查回更正凭据。
+
 [shift-location.spec.ts](shift-location.spec.ts) 使用普通排班账号从菜单换项目、重新选人并保存跨日班次。[project-team.spec.ts](project-team.spec.ts) 从项目详情带入项目并选择直播间。
 
 [payroll-period-assignment.spec.ts](payroll-period-assignment.spec.ts) 验证普通 HR 按工资月选已离职员工原任职、切月清空选项并核对试算应发。

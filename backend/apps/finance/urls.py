@@ -8,6 +8,7 @@ from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOpt
 from .workbench import ReimbursementPayableLines
 
 urlpatterns = [
+    path("", include("apps.finance.manual_expenses")),
     path("reimbursements/pending-approval-count/", PendingApprovalCount.as_view()),
     path("reimbursements/applicants/", ReimbursementApplicants.as_view()),
     path("reimbursements/<int:pk>/payable-lines/", ReimbursementPayableLines.as_view()),

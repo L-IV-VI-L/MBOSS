@@ -69,7 +69,7 @@ type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
   count_share?:boolean; choose_departments?:boolean
-  capabilities?:{ can_create:boolean; create_fields:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
+  capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
   max_range_months?:number
@@ -119,6 +119,13 @@ const payrollImports=ref<('wage'|'social')[]>([])
 const actions = catalog[props.resource.menu] ?? {}
 const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
 const isInvoice = props.resource.menu === 'finance.invoice.menu.list'
+const isManualExpense = props.resource.menu === 'finance.manual_expense.menu.list'
+const expenseMonthFilter = ref(false)
+const expenseBearers = ref<string[]>([])
+const expenseLabels:Record<string,string> = {id:'补录编号',entity_name:'凭据主体',voucher_no:'凭据号',voucher_line:'凭据行号',
+  period_month:'费用所属月',expense_subject:'费用科目',amount:'金额（元）',bearer_code:'费用归属',
+  project_id:'项目',department_id:'部门',project_name:'承担项目',department_name:'承担部门',source_reference:'费用说明及依据',
+  correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
 const isReimbursement = props.resource.menu === reimbursementMenu
 const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
@@ -305,9 +312,18 @@ function fieldChoices(field:string) {
   if (isEmployee && field === 'manager_employee_id') return items?.filter(item => item.value !== current.value?.employee_id)
   return items
 }
+function fieldOptions(field:string) {
+  if (isManualExpense && field==='bearer_code') {
+    const codes:string[] = action.value==='create' ? expenseBearers.value : current.value?.revise_bearers ?? []
+    return Object.fromEntries(codes.map(value=>[value,String(display('bearer_code',value))]))
+  }
+  return isMember && field==='role_code' ? roomMemberRoles : activeSpec.value?.options?.[field]
+}
 const openingProject = computed(() => isProject && action.value==='create')
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
   key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value :
+  isManualExpense ? fields.value.filter(key => (key !== 'project_id' || form.value.bearer_code === 'PROJECT')
+    && (key !== 'department_id' || form.value.bearer_code === 'DEPARTMENT')) :
   isRelease ? fields.value.filter(key=>!['date_to','shift_revisions'].includes(key)) :
   isShift && action.value==='create' ? fields.value.filter(key => {
     if (key==='second_host_id') return shiftShareFields.every(share=>fields.value.includes(share))
@@ -332,6 +348,7 @@ const violationLabels:Record<string,string> = {
   treatment_note:'处理说明', correction_reason:'更正原因',
 }
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
+  ?? (isManualExpense ? expenseLabels[key] : undefined)
   ?? (props.resource.menu==='pm.violation.menu.manage' ? violationLabels[key] : undefined)
   ?? (isPayroll ? payrollAmountLabels[key] : undefined)
   ?? (props.resource.menu==='finance.invoice.menu.list' ? invoiceLabels[key] : undefined)
@@ -363,8 +380,11 @@ function displayedValue(key:string, value:unknown) {
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
 function reimbursementParty(row: Row, key: 'department_id' | 'applicant_id') {
   const name = row[key === 'department_id' ? 'department_name_snapshot' : 'applicant_name_snapshot']
+  return namedParty(row,key,name)
+}
+function namedParty(row: Row, key: string, name: unknown) {
   const id = row[key]
-  if (name && name !== '***') return Number.isSafeInteger(id) ? name + ' · #' + id : name
+  if (typeof name === 'string' && name && name !== '***') return Number.isSafeInteger(id) ? name + ' · #' + id : name
   return Number.isSafeInteger(id) ? '#' + id : displayedValue(key, id ?? name)
 }
 function visibleColumn(key:string) {
@@ -518,6 +538,10 @@ async function load(target = page.value, background = false) {
     canCountShare.value=result.count_share===true
     chooseShareDepartments.value=result.choose_departments===true
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
+    if (isManualExpense) {
+      expenseMonthFilter.value = result.filter_fields?.includes('period_month') === true
+      expenseBearers.value = result.capabilities?.expense_bearers ?? []
+    }
     if (isAttendance) attendanceFields.value = result.filter_fields ?? []
     if (isManualAdjustment) {
       adjustmentFields.value = result.filter_fields ?? []
@@ -583,6 +607,11 @@ async function load(target = page.value, background = false) {
   } catch (reason) {
     if (token === generation) {
       error.value = errorMessage(reason)
+      if (isManualExpense && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        expenseMonthFilter.value=false
+        expenseBearers.value=[]
+        periodMonth.value=''
+      }
       if (isManualAdjustment && reason instanceof ApiError && [401,403].includes(reason.status)) {
         adjustmentFields.value = []
         adjustmentFilter.value = {}
@@ -726,7 +755,7 @@ async function open(kind:string, row?:Row) {
     for (const field of fields.value) {
       if (rosterForm.value && field==='identity_type_code') continue
       if (isBudget && field==='change_reason') continue
-      if (isAttendance && field==='adjustment_reason') continue
+      if ((isAttendance && field==='adjustment_reason') || (isManualExpense && field==='correction_reason')) continue
       const val=values[field]
       if (val==null || val==='***') continue
       if(field==='lines' && Array.isArray(val)) form.value.lines=val.map(line=>({...line,uiKey:crypto.randomUUID()}))
@@ -757,6 +786,10 @@ function cleaned(field:string, value:any):any {
 }
 function payload(keys = fields.value) {
   const data:Row = {}
+  if (isManualExpense && action.value!=='confirm') {
+    if (form.value.bearer_code==='PROJECT' && !form.value.project_id) throw new Error('请选择承担费用的项目。')
+    if (form.value.bearer_code==='DEPARTMENT' && !form.value.department_id) throw new Error('请选择承担费用的部门。')
+  }
   if (isDepartment && keys.includes('parent_id') && !departmentParentReady.value) throw new Error('请先选定上级部门。')
   if (isInvoice && action.value === 'create' && form.value.settlement_feedback_id && suggestedGross.value === undefined) {
     throw new Error('请重新选择可用的结算单，或清除关联后手工开票。')
@@ -830,7 +863,7 @@ async function submit() {
       if (form.value.ends_on && form.value.ends_on<form.value.starts_on) throw new Error('结束日期不能早于开始日期。')
       openingStep.value=2; formError.value=''; return
     }
-    data=payload(rosterForm.value ? visibleFields.value : fields.value)
+    data=payload(rosterForm.value || isManualExpense ? visibleFields.value : fields.value)
     if (isEmployee && ['create','transfer','rehire'].includes(action.value) && !personalGradeEdited.value) {
       // 由服务端按任职生效日和提交时岗位取默认值，只有人工选定的岗级作为覆盖值。
       delete data.position_grade_level
@@ -947,7 +980,7 @@ function tableColumns(entries:Row[]) {
   }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments'])
+const internalFields = new Set(['actions','action_fields','action_version','revise_bearers','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments'])
 const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
@@ -970,7 +1003,18 @@ const detailItems = computed(() => {
     if (keys.delete('applicant_name_snapshot')) keys.add('applicant_id')
     if (keys.delete('department_name_snapshot')) keys.add('department_id')
   }
+  if (isManualExpense) {
+    for (const party of ['project','department']) {
+      keys.delete(party+'_name')
+      if (record[party+'_name'] || record[party+'_id'] != null) keys.add(party+'_id')
+      else keys.delete(party+'_id')
+    }
+  }
   return [...keys].map(key => {
+    if (isManualExpense && (key === 'department_id' || key === 'project_id')) {
+      const nameKey = key === 'department_id' ? 'department_name' : 'project_name'
+      return { key, label: fieldLabel(nameKey), value: namedParty(record, key, record[nameKey]) }
+    }
     if (isReimbursement && (key === 'department_id' || key === 'applicant_id')) {
       const label = key === 'department_id' ? '登记时的部门' : '登记时的报销人'
       return { key, label, value: reimbursementParty(record, key) }
@@ -1093,7 +1137,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
       <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" @apply="applyAttendanceFilter" />
-      <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter) && (!isManualExpense || expenseMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
@@ -1171,6 +1215,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
+    <dl v-if="isManualExpense && current && action==='confirm'" class="record-fields" aria-label="待确认费用">
+      <template v-for="field in ['entity_name','voucher_line','period_month','expense_subject','amount','bearer_code','project_name','department_name','source_reference']" :key="field">
+        <template v-if="current[field] != null && current[field]!==''"><dt>{{fieldLabel(field)}}</dt><dd>{{displayedValue(field,current[field])}}</dd></template>
+      </template>
+    </dl>
     <p v-if="isDepartment && action==='create' && !fields.includes('parent_id')">保存后为第 1 级部门（无上级）。</p>
     <dl v-if="isAttendance && current && (action==='confirm' || action==='revise')" class="record-fields">
       <template v-for="field in ['employee_name','employee_no','period_month','unit_code','required_units','credited_units','source_reference']" :key="field">
@@ -1252,7 +1301,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="isMember && field==='role_code' ? roomMemberRoles : activeSpec?.options?.[field]" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field)" />
+        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || field==='project_id'))" />
         <InvoiceProjectBasis v-if="isInvoice && action==='create' && field==='business_period_month' && invoiceBasisAllowed && form.project_id && form.business_period_month"
           :project-id="form.project_id" :month="form.business_period_month" />
       </template></div>

@@ -3,6 +3,7 @@
 from django.db.models import Q
 from apps.finance.models import Receivable, Reimbursement
 from apps.finance.commands import RULES
+from .manual_expense_declaration import MANUAL_EXPENSE
 from .invoice_declaration import INVOICE
 from .income_declaration import INCOME, RECONCILIATION
 from .project_income_declaration import PROJECT_INCOME
@@ -75,6 +76,7 @@ def _resource(key, name, model, writable, readonly, actions, path):
 
 CONFIRM = ActionSpec("confirm", "确认", state_rule="按原单状态与当前有效版本确认")
 MODULE = ModuleSpec("finance", "财务管理", (
+    MANUAL_EXPENSE,
     _resource("receivable", "正式应收", Receivable, (*AR_CREATE, "settlement_feedback_id", "receipt_id", "effective_on", "allocation_id", "refund_id","correction_reason","corrected_amount"),
               ("balance", "age_days", "overdue_days", "aging_bucket", "status_code", "movements", "kind","corrections"),
               (CONFIRM, ActionSpec("allocate", "核销", allows_write=True, state_rule="同项目确认应收与到账且余额足够"),
