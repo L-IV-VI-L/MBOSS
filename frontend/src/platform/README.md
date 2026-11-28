@@ -35,7 +35,7 @@
 
 [MetricQueryPanel.vue](MetricQueryPanel.vue) 按历史项目、部门及月度筛选，展示全部已确认月报的经营合计与本页 GMV 图表。
 
-[ManualPerformanceResult.vue](ManualPerformanceResult.vue) 在调整登记中按月份及员工检索可办理的原绩效。
+[ManualPerformanceResult.vue](ManualPerformanceResult.vue) 在调整登记中按月份及员工检索可办理的原绩效。从已筛选的台账打开时带入绩效归属月。台账按服务端返回的可用字段显示姓名、归属月、发放月和审批状态条件。
 
 岗位管理分部门显示获准读取的默认岗级。花名册选择岗位后带出默认值，人工覆盖才提交个人岗级，未改时由任职服务在提交时确定。[RosterGradeHistory.vue](RosterGradeHistory.vue) 在员工详情按需读取本次任用的历史岗级。
 

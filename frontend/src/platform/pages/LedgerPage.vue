@@ -136,6 +136,17 @@ function applyAttendanceFilter(values: Record<string, string>) {
   void load(1)
 }
 const isManualAdjustment = props.resource.menu === 'hr.performance_adjustment.menu.manage'
+const adjustmentFields = ref<string[]>([])
+const adjustmentDraft = ref<Record<string,string>>({})
+const adjustmentFilter = ref<Record<string,string>>({})
+function searchAdjustments(clear=false) {
+  if (clear) adjustmentDraft.value = {}
+  adjustmentFilter.value = Object.fromEntries(adjustmentFields.value.flatMap(key => {
+    const value = adjustmentDraft.value[key]?.trim()
+    return value ? [[key,value]] : []
+  }))
+  void load(1)
+}
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
 const isBudget = props.resource.menu === 'pm.monthly_target.menu.manage'
@@ -501,12 +512,19 @@ async function load(target = page.value, background = false) {
     if (isMonthMetric) for (const [field,value] of Object.entries(metricFilter.value)) query.set(field,value)
     if (isShift) for (const [field,value] of Object.entries(shiftFilter.value)) query.set(field,value)
     if (isAttendance) for (const [key, value] of Object.entries(attendanceFilter.value)) query.set(key, value)
+    if (isManualAdjustment) for (const [key, value] of Object.entries(adjustmentFilter.value)) query.set(key, value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     canCountShare.value=result.count_share===true
     chooseShareDepartments.value=result.choose_departments===true
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
     if (isAttendance) attendanceFields.value = result.filter_fields ?? []
+    if (isManualAdjustment) {
+      adjustmentFields.value = result.filter_fields ?? []
+      for (const key of Object.keys(adjustmentDraft.value)) {
+        if (!adjustmentFields.value.includes(key)) delete adjustmentDraft.value[key]
+      }
+    }
     if (isShift) shiftFields.value = result.filter_fields ?? []
     if (isMonthMetric) {
       metricFields.value = result.filter_fields ?? []
@@ -565,6 +583,12 @@ async function load(target = page.value, background = false) {
   } catch (reason) {
     if (token === generation) {
       error.value = errorMessage(reason)
+      if (isManualAdjustment && reason instanceof ApiError && [401,403].includes(reason.status)) {
+        adjustmentFields.value = []
+        adjustmentFilter.value = {}
+        adjustmentDraft.value = {}
+        page.value = 1
+      }
       if (isAttendance && reason instanceof ApiError && [401, 403].includes(reason.status)) {
         attendanceFields.value = []
         attendanceFilter.value = {}
@@ -1079,6 +1103,17 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
     <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="payrollFields" @apply="applyPayrollFilter" />
+    <form v-if="isManualAdjustment && adjustmentFields.length" class="ledger-filters adjustment-search"
+      aria-label="绩效调整筛选" @submit.prevent="searchAdjustments()">
+      <label v-if="adjustmentFields.includes('business_month')">绩效归属月 <input v-model="adjustmentDraft.business_month" type="month"></label>
+      <label v-if="adjustmentFields.includes('period_month')">发放月 <input v-model="adjustmentDraft.period_month" type="month"></label>
+      <label v-if="adjustmentFields.includes('employee_name')">员工姓名 <input v-model="adjustmentDraft.employee_name" type="search" maxlength="128"></label>
+      <label v-if="adjustmentFields.includes('status_code')">审批状态 <select :value="adjustmentDraft.status_code || ''" @change="adjustmentDraft.status_code=($event.target as HTMLSelectElement).value">
+        <option value="">全部</option><option value="DRAFT">待确认</option><option value="CONFIRMED">已确认</option>
+      </select></label>
+      <div class="adjustment-query-actions"><a-button html-type="submit" type="primary">查询</a-button>
+        <a-button @click="searchAdjustments(true)">清除筛选</a-button></div>
+    </form>
     <p v-if="isPayroll && payrollFilter.project_id && rows.some(row=>Object.hasOwn(row,'employee_month_gross') || Object.hasOwn(row,'employee_month_net'))" class="month-total-note">个人整月金额按可查看的工资单和币种合计。同一人同月有多笔工资单时，整月金额只计一次。</p>
     <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
       aria-label="项目收入筛选" @submit.prevent="searchIncome()">
@@ -1188,7 +1223,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <ShiftHostField v-else-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
           :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
-        <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'" v-model="form.result_id" :disabled="saving" />
+        <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'"
+          v-model="form.result_id" :initial-month="adjustmentFilter.business_month" :disabled="saving" />
         <PayrollAdjustmentChoices v-else-if="isPayrollRun && field==='adjustment_ids'" v-model="form.adjustment_ids"
           :assignment="form.assignment_id ?? current?.assignment_id" :month="form.period_month ?? current?.period_month"
           :initial="action==='revise' ? current?.adjustment_ids : undefined" :disabled="saving"
@@ -1338,9 +1374,16 @@ details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .ledger-filters {display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%}
 .ledger-filters label {display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%}
 .ledger-filters :is(input,select) {border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:inherit;background:var(--surface);font:inherit;max-width:100%}
-.income-search {padding:0 16px 12px}
+.income-search,.adjustment-search {padding:0 16px 12px}
+.adjustment-search {align-items:end}
+.adjustment-search label {display:grid;gap:4px}
+.adjustment-search :is(input,select) {box-sizing:border-box;width:10rem;min-width:0;min-height:36px}
+.adjustment-query-actions {display:flex;flex-wrap:wrap;gap:8px}
+.compact-ledger .adjustment-search {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.compact-ledger .adjustment-search :is(input,select) {width:100%}
+.compact-ledger .adjustment-query-actions {grid-column:1/-1}
 .income-search select {max-inline-size:min(100%,20rem)}
-.compact-ledger .income-search {padding-inline:12px}
+.compact-ledger :is(.income-search,.adjustment-search) {padding-inline:12px}
 .compact-ledger .table-toolbar {flex-wrap:wrap;padding:12px;gap:8px 14px}
 .compact-ledger .ledger-filters :is(input,select,button) {min-height:40px}
 .compact-ledger .ledger-cell {display:inline-block;max-inline-size:min(65vw,25rem);overflow-wrap:anywhere;vertical-align:middle}

@@ -3,9 +3,10 @@ import { onUnmounted, ref, watch } from 'vue'
 import { allPages, errorMessage, request } from './api'
 import type { Page } from '../shared/types'
 
-const props = defineProps<{disabled?:boolean}>()
+const props = defineProps<{disabled?:boolean; initialMonth?:string}>()
 const selected = defineModel<number>()
-const month = ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date()))
+// 从已查询的绩效归属月开始登记；草稿发放月由复核时的工资状态决定。
+const month = ref(props.initialMonth || new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date()))
 type Result = {result_id:number;employee_name:string;result_kind?:string;result_version?:number;original_amount:string}
 const options = ref<{value:number;label:string}[]>([])
 const loading = ref(false), error = ref('')

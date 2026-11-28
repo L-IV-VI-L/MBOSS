@@ -41,6 +41,50 @@ class ManualAdjustmentTests(TestCase):
     def register(self, amount, key="one"):
         return self.post(self.url, {"result_id":self.item.pk,"amount":amount,"reason":"核对业务单后调整"},key)
 
+    def matching(self, **params):
+        response = self.client.get(self.url, params)
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()
+
+    def test_filter_pending_adjustments_before_pagination(self):
+        self.assertEqual(self.register("25").status_code, 204)
+        self.assertEqual(self.register("-30","next").status_code, 204)
+        criteria = {"employee_name":"  " + self.item.employee.full_name[:1] + "  ",
+                    "business_month":"2026-11", "status_code":"DRAFT", "page_size":1}
+        first = self.matching(**criteria)
+        second = self.matching(**criteria, page=2)
+        self.assertEqual(first["count"], 2)
+        self.assertNotEqual(first["results"][0]["id"], second["results"][0]["id"])
+        self.assertEqual(set(first["filter_fields"]), {"business_month","period_month","employee_name","status_code"})
+        for params in ({"period_month":"2026-11"}, {"employee_name":"未匹配样例"},
+                       {"business_month":"2026-10"}, {"status_code":"CONFIRMED"}):
+            self.assertEqual(self.matching(**params)["count"], 0)
+        for params in ({"business_month":"0000-01"}, {"period_month":"2026-13"}, {"status_code":"approved"},
+                       {"employee_name":" "}, {"employee_name":"人"*129}, {"department":"1"}):
+            self.assertEqual(self.client.get(self.url, params).status_code, 400)
+        self.assertEqual(self.client.get(self.url+"?period_month=2026-11&period_month=2026-12").status_code, 400)
+
+    def test_filters_require_plain_fields_across_the_entire_read_scope(self):
+        from apps.hr.manual_adjustment_declaration import RESOURCE
+        from apps.rbac.models import Role
+        from apps.rbac.services.authorization import FieldRule, GrantRule, replace_authorizations
+
+        self.assertEqual(self.register("25").status_code, 204)
+        other = Department.objects.create(code="ADJ-FILTER",name="调整查询其他部")
+        role = Role.objects.get(code="manual_submitter")
+        def scoped(scope, departments, name_state):
+            return GrantRule(RESOURCE+".action.view",scope,departments,(
+                FieldRule(RESOURCE+".field.employee_name",name_state),
+                FieldRule(RESOURCE+".field.business_month","PLAIN")))
+        replace_authorizations(actor=self.admin, catalog=get_catalog(), role_id=role.pk, menus=(),
+                               grants=(scoped("DEPT",(),"PLAIN"), scoped("CUSTOM",(other.pk,),"MASKED")))
+        self.assertEqual(self.matching(business_month="2026-11")["filter_fields"], ["business_month"])
+        for key, value in (("employee_name",self.item.employee.full_name),("period_month","2026-11"),("status_code","DRAFT")):
+            self.assertEqual(self.client.get(self.url,{key:value}).status_code, 403)
+        replace_authorizations(actor=self.admin, catalog=get_catalog(), role_id=role.pk, menus=(),
+                               grants=(scoped("CUSTOM",(other.pk,),"PLAIN"),))
+        self.assertEqual(self.matching(employee_name=self.item.employee.full_name)["count"], 0)
+
     def approve(self, row):
         response = self.post(self.url+str(row.pk)+"/confirm/", {})
         self.assertEqual(response.status_code,204,response.content)
@@ -102,6 +146,10 @@ class ManualAdjustmentTests(TestCase):
         self.login("reviewer")
         self.approve(row)
         self.assertEqual((row.period_month,row.original_payroll_record_id),(date(2027,1,1),original.pk))
+        matches = self.matching(business_month="2026-11", period_month="2027-01", status_code="CONFIRMED")
+        self.assertEqual([item["id"] for item in matches["results"]], [row.pk])
+        self.assertEqual(self.matching(period_month="2026-11")["count"], 0)
+        self.assertEqual(self.matching(business_month="2027-01")["count"], 0)
         january=confirm_payroll_gross(self.month_run(date(2027,1,1),date(2027,2,1)).pk)
         line=january.lines.get(adjustment=row)
         self.assertEqual(line.source_snapshot["performance_business_month"],"2026-11-01")

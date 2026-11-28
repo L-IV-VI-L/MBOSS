@@ -39,7 +39,7 @@
 | HR-12 佣金平分 | 用约定比例建立佣金池，在参与人员间平分。 | HR 方案可保存平分规则及佣金比例。 | 工资取数、参与人员及尾差分配另行确认。届时验两人平分、期间换人及金额除不尽。 |
 | HR-13 岗位佣金 | 选择岗位，输入自定义佣金比例。 | 本地方案表单可直接选择有权查看的在用岗位，能区分不同部门的同名岗位。保存后可查岗位、比例和获准查看的停用状态。 | 5184 待复验，工资取数及正式计算另行确认。[选择与回读](../../plans/stability-and-next-iteration.md#hr-position-commission) |
 | HR-14 绑定绩效方案 | 项目可软关联，为单人或全体当前成员选择方案。 | 在 HR 方案库按方案回查已关联项目；从项目可在已关联及其他 HR 方案中自由选择。同名方案以编号区分。 | 全员保存前核对名单，个人改选只影响本人。5184 待发布，工资采用另行确认。[关联回查](../../plans/stability-and-next-iteration.md#hr-scheme-linked-projects) · [双入口与人员验收](../../plans/stability-and-next-iteration.md#scheme-team-review) · [创建后关联](../../plans/stability-and-next-iteration.md#hr-create-scheme-link) |
-| HR-15 手工调整绩效 | 已确认绩效可登记增减，含总经理绩效。 | HR 选择原绩效、填有符号金额及原因，由另一名审批人确认。已确认工资的差额保留原归属月并进入下一个未结工资月。 | 工资详情按实际采用的调整行核对跨月补发、补扣及审批依据。5184 待发布。[工资回查](../../plans/stability-and-next-iteration.md#hr-pay-adjustment-source) · [操作和验收](../../plans/stability-and-next-iteration.md#hr-manual-performance) |
+| HR-15 手工调整绩效 | 已确认绩效可登记增减，含总经理绩效。 | HR 登记原绩效、差额及原因，由另一名审批人确认。已结月差额保留原归属月，进入下一个未结工资月。可按姓名、归属月、发放月和审批状态查单。 | 复核草稿、跨月补差及工资实际采用的调整行。5184 待发布。[调整查询](../../plans/stability-and-next-iteration.md#hr-adjustment-query) · [工资回查](../../plans/stability-and-next-iteration.md#hr-pay-adjustment-source) · [登记与审批](../../plans/stability-and-next-iteration.md#hr-manual-performance) |
 
 ## 工资与社保（6 项）
 

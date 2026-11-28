@@ -529,6 +529,8 @@
 
 #### HR-15 手工调整已算绩效 · 未见实现
 
+本地手工调整台账支持按姓名、归属月、发放月、审批状态查单，便于找到原绩效已结月的补发、补扣或本月待确认记录。[筛选及验收](stability-and-next-iteration.md#hr-adjustment-query)
+
 11 月 28 日本地「工资结果 → 明细与来源」已能逐笔核对采用的手工绩效调整。可从已发工资查原绩效月、实际发放月、登记和审批依据。5184 待发布。[跨月调整回查](stability-and-next-iteration.md#hr-pay-adjustment-source)
 
 11 月 26 日本地进展按 C-38 实施。HR 登记、另一人审批，可查询归属月与发放月，已确认的工资通过下一未结月处理。[人工调整](stability-and-next-iteration.md#hr-manual-performance)

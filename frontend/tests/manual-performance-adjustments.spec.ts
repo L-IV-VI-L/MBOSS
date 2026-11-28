@@ -10,11 +10,22 @@ async function login(page:Page, name:string, password:string, menu='手工绩效
   await page.getByRole('link',{name:menu,exact:true}).click()
 }
 
+async function query(page:Page, button='查询') {
+  const loaded=page.waitForResponse(response=>new URL(response.url()).pathname==='/api/hr/performance-adjustments/' &&
+    response.request().method()==='GET' && response.status()===200)
+  await page.getByRole('form',{name:'绩效调整筛选'}).getByRole('button',{name:button,exact:true}).click()
+  await loaded
+}
+
 test('HR 登记绩效调整，次月工资采用补发并查回审核依据',async({page,browser}, info)=>{
   test.setTimeout(150000)
   await login(page,'manual_submitter',process.env.MBOSS_E2E_MANUAL_SUBMIT!)
+  const filters=page.getByRole('form',{name:'绩效调整筛选'})
+  await filters.getByLabel('绩效归属月').fill('2026-10')
+  await query(page)
   await page.getByRole('button',{name:'登记绩效调整'}).click()
   const form=page.getByRole('dialog')
+  await expect(form.getByLabel('绩效归属月')).toHaveValue('2026-10')
   await form.getByLabel('绩效归属月').fill('2026-11')
   await form.locator('#business-result_id').click()
   await page.locator('.ant-select-item-option:visible').filter({hasText:'调整复核样例'}).click()
@@ -23,22 +34,45 @@ test('HR 登记绩效调整，次月工资采用补发并查回审核依据',asy
   await form.getByRole('button',{name:'提交'}).click()
   await expect(form).toBeHidden()
   const draft=page.getByRole('row').filter({hasText:'复核总经理 11 月绩效'})
+  await filters.getByLabel('绩效归属月').fill('2026-11')
+  await filters.getByLabel('审批状态').selectOption('DRAFT')
+  await query(page)
   await expect(draft).toContainText('200.00')
   await expect(draft.getByRole('button',{name:'确认调整'})).toHaveCount(0)
+  await filters.getByLabel('发放月',{exact:true}).fill('2026-11')
+  await query(page)
+  await expect(draft).toHaveCount(0)
   const context=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
   try {
     const reviewer=await context.newPage()
     await login(reviewer,'manual_reviewer',process.env.MBOSS_E2E_MANUAL_REVIEW!)
+    const reviewFilters=reviewer.getByRole('form',{name:'绩效调整筛选'})
+    await reviewFilters.getByLabel('审批状态').selectOption('DRAFT')
+    await reviewFilters.getByLabel('员工姓名').fill('复核')
+    await query(reviewer)
     const row=reviewer.getByRole('row').filter({hasText:'复核总经理 11 月绩效'})
     await row.getByRole('button',{name:'确认调整'}).click()
     const dialog=reviewer.getByRole('dialog')
     await expect(dialog).toContainText('300.00')
     await dialog.getByRole('button',{name:'提交'}).click()
     await expect(dialog).toBeHidden()
+    await expect(row).toHaveCount(0)
+    await reviewer.setViewportSize({width:390,height:844})
+    await reviewFilters.getByLabel('绩效归属月').fill('2026-11')
+    await reviewFilters.getByLabel('发放月',{exact:true}).fill('2026-12')
+    await reviewFilters.getByLabel('审批状态').selectOption('CONFIRMED')
+    await query(reviewer)
     await expect(row).toContainText('2026-11')
     await expect(row).toContainText('2026-12')
     await expect(row).toContainText('manual_reviewer')
     await expect(row.getByRole('button',{name:'确认调整'})).toHaveCount(0)
+    expect(await reviewFilters.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
+    await reviewFilters.screenshot({path:info.outputPath('调整查询-手机.png'),animations:'disabled'})
+    await reviewFilters.getByLabel('发放月',{exact:true}).fill('2026-11')
+    await query(reviewer)
+    await expect(row).toHaveCount(0)
+    await query(reviewer,'清除筛选')
+    await expect(row).toContainText('复核总经理 11 月绩效')
   } finally {await context.close()}
   // HR 核对实发工资时，实际采用的原单仍属于 11 月。财务另用自己的会话回填个税。
   const pay=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})

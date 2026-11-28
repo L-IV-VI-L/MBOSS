@@ -1,5 +1,6 @@
 """可追溯的绩效调整台账，候选只展示当前账号可办理的业务月确认结果。"""
 
+from django.core.exceptions import ValidationError
 from django.urls import path
 
 from apps.infra.api.pagination import APIPagination, validate_query
@@ -11,12 +12,18 @@ from apps.rbac.services.policy import PolicyDenied
 from .manual_adjustment_declaration import INPUTS, RESOURCE
 from .models import RecordStatus
 from .monthly_roi_api import month_value
+from .roster_filters import readable
 from .services import manual_adjustments as service
 from .services.payroll import confirm_payroll_adjustment
 from .services.performance_results import get_performance_item_amounts
 
 
 COMMANDS = {"confirm": ((), ())}
+LIST_FILTERS = ("business_month", "period_month", "employee_name", "status_code")
+
+
+class AdjustmentPagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, *LIST_FILTERS)
 
 
 class ResultPagination(APIPagination):
@@ -55,9 +62,35 @@ class Adjustments(BusinessListView):
     resource_code = RESOURCE
     required_fields = writable_fields = INPUTS
     ordering = ("-pk",)
+    pagination_class = AdjustmentPagination
+
+    def get(self, request):
+        response = super().get(request)
+        response.data["filter_fields"] = [key for key in LIST_FILTERS if readable(self.policy, RESOURCE, key)]
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     def queryset(self):
-        return service.adjustment_rows()
+        rows = service.adjustment_rows()
+        params = self.request.query_params
+        for key in LIST_FILTERS:
+            if key in params:
+                self.policy.require_query_fields(RESOURCE, "view", (key,))
+        if "business_month" in params:
+            rows = rows.filter(manual_result__period_month=month_value(params["business_month"]))
+        if "period_month" in params:
+            # 草稿的数据库月份仅是登记占位。复核才确定发放月，与台账实际展示的月份一致。
+            rows = rows.filter(confirmed_at__isnull=False, period_month=month_value(params["period_month"]))
+        if "employee_name" in params:
+            name = params["employee_name"].strip()
+            if not name or len(name) > 128:
+                raise ValidationError("员工姓名须为 1 至 128 个字符。")
+            rows = rows.filter(manual_result__employee__full_name__icontains=name)
+        if "status_code" in params:
+            if params["status_code"] not in (RecordStatus.DRAFT, RecordStatus.CONFIRMED):
+                raise ValidationError("请选择待确认或已确认。")
+            rows = rows.filter(status_code=params["status_code"])
+        return rows
 
     def present(self, row):
         data = service.project_adjustment(self.policy, row)
