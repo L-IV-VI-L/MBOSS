@@ -45,6 +45,8 @@ import AllocationPreview from '../AllocationPreview.vue'
 import ProjectMonthClose from '../ProjectMonthClose.vue'
 import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
+import ReimbursementTotal from '../../business/ReimbursementTotal.vue'
+import { reimbursementTotal } from '../../business/reimbursementAmounts'
 import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
 import ShiftOperatingDay from '../ShiftOperatingDay.vue'
@@ -186,6 +188,11 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+const expenseTotal = computed(() => reimbursementTotal(form.value.lines ?? []))
+// 改正金额后撤下本次提交的旧提示；网络和权限等其他错误仍保留。
+watch(() => isReimbursement && expenseTotal.value.issue, (_, previous) => {
+  if (previous && formError.value === previous) formError.value = ''
+})
 // 换房间时清空上一班组的人选及其份额，保留业务日和时段方便连续排班。
 watch(() => form.value.project_room_id, () => {
   if (isShift && action.value==='create') {
@@ -669,6 +676,12 @@ async function open(kind:string, row?:Row) {
   try {
     const values=activeSpec.value.detailPrefill || cumulativeMode.value ? await request<Row>(props.resource.api+row.id+'/') : row
     if (token!==formGeneration) return
+    // 编辑前复核详情的当前授权，避免把局部可见的费用行预填成完整原单。
+    if (isReimbursement && kind === 'edit' && !values.actions?.includes('edit')) {
+      prefillFailed.value=true
+      formError.value='当前无法编辑完整报销单，请关闭表单并刷新台账。'
+      return
+    }
     if (cumulativeMode.value) {
       const source = values.cumulative
       if (!source) throw new Error('当前权限无法查看累计来源。')
@@ -744,8 +757,9 @@ function payload(keys = fields.value) {
       throw new Error('请填写' + (activeSpec.value?.labels?.[field] ?? fieldLabel(field)) + '。')
     }
     if (field === 'lines') {
-      data.lines = value.map((line:Row) => {
-        for (const k of ['category_code','subcategory_code','amount']) if (!String(line[k] ?? '').trim()) throw new Error('请填写费用明细的科目及金额。')
+      if (expenseTotal.value.issue) throw new Error(expenseTotal.value.issue)
+      data.lines = value.map((line:Row, index:number) => {
+        if (!line.category_code || !line.subcategory_code) throw new Error(`请选择第 ${index+1} 行的一级和二级科目。`)
         return Object.fromEntries(lineFields.filter(k => writable.value.includes('line_'+k) && line[k] !== undefined && line[k] !== null && line[k] !== '').map(k=>[k,cleaned(k,line[k])]))
       })
     } else data[field] = cleaned(field,value)
@@ -1202,7 +1216,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         :receipt-id="form.receipt_id" :effective-on="form.effective_on" :amount="form.amount" />
       <template v-if="fields.includes('lines')">
         <p v-if="prefillBusy || choiceBusy" role="status">正在读取费用明细…</p>
-        <div v-else-if="!prefillFailed" :inert="saving"><ReimbursementLines v-model="form.lines" :projects="choices[relations.project_id]" :allowed="writable" /></div>
+        <div v-else-if="!prefillFailed" :inert="saving">
+          <ReimbursementLines v-model="form.lines" :projects="choices[relations.project_id]" :allowed="writable" />
+          <ReimbursementTotal v-if="writable.includes('line_amount')" :summary="expenseTotal" />
+        </div>
       </template>
     </a-form>
   </a-modal>

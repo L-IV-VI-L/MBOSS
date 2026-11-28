@@ -4,9 +4,13 @@
 
 `POST /api/pm/labor-shares/live-review/` 接收 `cost_id`，返回所属月、成本金额、项目明细、秒数、尾差、依据摘要和当前版本。预览不写入业务数据。`POST /api/pm/labor-shares/live-confirm/` 提交同一成本、`basis` 和 `prior_batch_id`（首版为 null）。实播尾差用 `remainder_project_id` 指定承担项目。零实播人工核对须提交 `decision`（ALLOCATE 或 DEFER）及 `change_reason`，更正也须填原因。确认成功返回 204。来源或范围变化须重新预览，相同请求重送沿用原版。既有 `POST /api/pm/labor-shares/` 继续支持凭编号按确认实播办理。
 
-## 报销终审付款选行
+## 报销明细录入与合计
+
+新建报销单及编辑草稿以 `lines[].amount` 的正数十进制文本提交，最多两位小数。服务端独立计算 `total_amount`。草稿和退回单的列表与详情只对能完整读取原单、能编辑全部来源项目的账号返回 `edit` 动作。保存时重新检查当时的版本、全部原行和目标项目。
 
 费用报销的创建和草稿编辑均在 `lines[]` 中提交 `category_code` 和 `subcategory_code`。二级科目新增四个值，其含义及历史编码见[费用报销单录入字典](system-planning/15-费用报销单录入字段字典.md)。详情、签审快照和付款历史按各自字段权限返回原行编码。
+
+## 报销终审付款选行
 
 `GET /api/finance/reimbursements/{id}/payable-lines/` 返回当前终审快照的费用行及 `action_version`。每行包含 `approved_line_no`、`subcategory`、`description` 和两位小数的字符串 `approved_amount`。具备完整付款金额读权时另返 `paid_amount`、`remaining_amount`，结清行的余额为 `0.00`。金额缺失表示权限受限。
 

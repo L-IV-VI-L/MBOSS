@@ -2,12 +2,14 @@
 
 from datetime import date
 from django.test import TestCase, override_settings
-from apps.core.tests.test_authentication import FAST_HASHERS, submit
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import FinancialAction, Receivable, Reimbursement
 from apps.finance.tests import test_workbench
 from apps.hr.models import Assignment, Employee
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.pm.finance_input_models import SettlementFeedback
+from apps.rbac.services.registry import get_catalog
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -67,6 +69,28 @@ class FinancialActionTests(TestCase):
         self.assertEqual([s["total_amount"] for s in snapshots], ["20.20", "31.80"])
         self.assertEqual(len(detail["approval_history"]), 9)
         self.assertNotIn("edit", detail["actions"])
+
+    def test_reimbursement_edit_requires_all_original_lines_before_offering_total(self):
+        """局部可见的原单仍可查详情，列表和详情均按与提交一致的范围提供整单编辑。"""
+        path, body = self.expense()
+        edit = {k:v for k,v in body.items() if k not in ("request_key", "department_id", "applicant_id")}
+        edit["lines"] = [*edit["lines"], {**edit["lines"][0], "project_id":self.projects[1].pk, "amount":"0.01"}]
+        self.do(path, "edit", "add-other-project", edit)
+        code = "finance.reimbursement"
+        for name, departments, can_edit in (
+            ("partial_total", [self.department.pk], False),
+            ("whole_total", [self.department.pk, self.other.pk], True),
+        ):
+            actor = create_operator(admin=self.admin, catalog=get_catalog(), username=name, password=PASSWORD,
+                department=self.department, department_ids=departments, menus={code}, rights={code:"view edit"})
+            self.assertEqual(sign_in(self.client, actor.username).status_code, 200)
+            detail = self.client.get(path).json()
+            listed = self.client.get("/api/finance/reimbursements/").json()["results"][0]
+            self.assertEqual(len(detail["lines"]), 2 if can_edit else 1)
+            for representation in (detail, listed):
+                self.assertEqual("edit" in representation["actions"], can_edit)
+                self.assertEqual("edit" in representation["action_fields"], can_edit)
+            self.do(path, "edit", name+"-save", edit, expected=204 if can_edit else 403)
 
     def test_discard_only_unsubmitted_and_withdraw_stays_auditable(self):
         path, _ = self.expense()

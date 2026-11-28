@@ -247,6 +247,16 @@ class Reimbursements(FinanceRows):
     def queryset(self):
         return self.model.objects.exclude(status_code="DISCARDED")
 
+    def present(self, row):
+        result = super().present(row)
+        if "edit" in result["actions"]:
+            # 表单将按全部原行重算合计；列表及回填沿用保存时对原单和各项目的完整授权检查。
+            projects = row.lines.exclude(project_id=None).values_list("project_id", flat=True).distinct()
+            if not _full_expense_access(self.policy, row, projects, action="edit"):
+                result["actions"].remove("edit")
+                result["action_fields"].pop("edit", None)
+        return result
+
     def create_record(self, request):
         required = tuple(k for k in EXPENSE_CREATE if k != "over_budget_reason")
         fields = _data(request, (*required, "request_key"), ("over_budget_reason",))

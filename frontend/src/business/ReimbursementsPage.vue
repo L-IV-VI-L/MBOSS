@@ -1,8 +1,10 @@
 <script setup lang="ts">
 /** 按报销单模板录入草稿，并从台账核对已保存的单据。 */
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
 import { groupSubjects } from './reimbursementSubjects'
+import { cents, formatCents, maxCents, reimbursementTotal, uppercaseMoney } from './reimbursementAmounts'
+import ReimbursementTotal from './ReimbursementTotal.vue'
 import './records.css'
 
 interface NamedOption { id: number; name: string; department_id?: number | null; department_ids?: number[] }
@@ -56,7 +58,6 @@ interface ReceiptDetail extends RegisterRow {
 }
 
 const base = '/api/preview/reimbursements/'
-const maxCents = 999999999999999999n
 const maxCount = 2147483647
 const maxLines = 100
 const maxNameLength = 128
@@ -133,71 +134,13 @@ function changeDepartment() {
   if (!employees.value.some(employee => employee.value === form.applicant_id)) form.applicant_id = undefined
 }
 
-/** 报销额在前端用整分计算，数据库仍接收和返回十进制字符串。 */
-function cents(value: string | null | undefined): bigint | null {
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(value?.trim() ?? '')
-  if (!match) return null
-  const magnitude = BigInt(match[2]) * 100n + BigInt((match[3] ?? '').padEnd(2, '0'))
-  return match[1] ? -magnitude : magnitude
-}
-
-const moneyFormatter = new Intl.NumberFormat('zh-CN')
-function formatCents(value: bigint | null, grouping = true) {
-  if (value == null) return '—'
-  const magnitude = value < 0n ? -value : value
-  const integer = grouping ? moneyFormatter.format(magnitude / 100n) : String(magnitude / 100n)
-  return `${value < 0n ? '-' : ''}${integer}.${String(magnitude % 100n).padStart(2, '0')}`
-}
-
 function formatMoney(value: string | null | undefined) {
   return formatCents(cents(value))
 }
 
-/** 只从整分合计派生中文金额，不记录额外的审核金额。 */
-function uppercaseMoney(value: bigint | null) {
-  if (value == null || value < 0n || value > maxCents) return '—'
-  const digits = '零壹贰叁肆伍陆柒捌玖'
-  const places = ['仟', '佰', '拾', '']
-  const groups = ['', '万', '亿', '万亿']
-  const integer = String(value / 100n)
-  const chunks = integer.padStart(Math.ceil(integer.length / 4) * 4, '0').match(/\d{4}/g) ?? []
-  let yuan = ''
-  let zeroBetweenGroups = false
-  for (const [index, chunk] of chunks.entries()) {
-    if (chunk === '0000') {
-      zeroBetweenGroups = yuan !== ''
-      continue
-    }
-    if (yuan && (zeroBetweenGroups || chunk.startsWith('0'))) yuan += '零'
-    let section = ''
-    let zeroWithinGroup = false
-    for (const [place, digit] of [...chunk].entries()) {
-      if (digit === '0') {
-        zeroWithinGroup = section !== ''
-        continue
-      }
-      if (zeroWithinGroup) section += '零'
-      section += digits[Number(digit)] + places[place]
-      zeroWithinGroup = false
-    }
-    yuan += section + groups[chunks.length - index - 1]
-    zeroBetweenGroups = false
-  }
-  const jiao = Number(value / 10n % 10n)
-  const fen = Number(value % 10n)
-  const fraction = (jiao ? `${digits[jiao]}角` : fen ? '零' : '') + (fen ? `${digits[fen]}分` : '')
-  return `${yuan || '零'}元${fraction || '整'}`
-}
-
-const draftTotal = computed(() => {
-  let total = 0n
-  for (const line of form.lines) {
-    if (!line.amount.trim()) continue
-    const amount = cents(line.amount)
-    if (amount == null || amount < 0n) return null
-    total += amount
-  }
-  return total
+const draftTotal = computed(() => reimbursementTotal(form.lines))
+watch(() => draftTotal.value.issue, (_, previous) => {
+  if (previous && formFailure.value === previous) formFailure.value = ''
 })
 
 function remaining(line: DraftLine) {
@@ -364,8 +307,8 @@ async function save() {
     document.getElementById(firstError)?.focus()
     return
   }
-  if (draftTotal.value != null && draftTotal.value > maxCents) {
-    formFailure.value = '报销合计超出金额上限，请核对明细金额。'
+  if (draftTotal.value.issue) {
+    formFailure.value = draftTotal.value.issue
     return
   }
   const lines: ReceiptLine[] = form.lines.map(line => ({
@@ -538,10 +481,7 @@ onUnmounted(() => window.removeEventListener('beforeunload', guardUnload))
           <a-alert class="business-alert" type="error" :message="formFailure" show-icon />
         </div>
         <div class="rb-footer">
-          <div>
-            <div class="rb-total"><span>本次报销合计</span><strong>{{ formatCents(draftTotal) }}</strong><span>元</span></div>
-            <div class="rb-uppercase"><span class="muted">报销金额大写</span><span>{{ uppercaseMoney(draftTotal) }}</span></div>
-          </div>
+          <ReimbursementTotal :summary="draftTotal" />
           <div class="business-actions">
             <a-button :disabled="saving" @click="cancel">取消</a-button>
             <a-button type="primary" html-type="submit" :loading="saving" :disabled="saving || !catalog">保存草稿</a-button>
@@ -618,9 +558,6 @@ onUnmounted(() => window.removeEventListener('beforeunload', guardUnload))
 .reimbursement-editor :deep(.ant-select) { width: 100%; }
 .rb-budget-grid :deep(.ant-form-item) { margin-bottom: 0; }
 .rb-readonly { background: var(--canvas); }
-.rb-total { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; color: var(--muted); }
-.rb-total strong { color: var(--ink); font-size: 22px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.rb-uppercase { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 4px; overflow-wrap: anywhere; }
 .rb-footer { border-top: 1px solid var(--line); padding-top: 16px; }
 .rb-detail-data { grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); gap: 12px 16px; margin: 0; }
 .rb-detail-data dt { color: var(--muted); font-size: 13px; }
