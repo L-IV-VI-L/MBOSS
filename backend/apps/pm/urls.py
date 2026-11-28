@@ -32,6 +32,7 @@ from .services.operations import monthly_refund_rate, record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
 from .shift_candidates import ShiftHostOptions, planned_people
+from .shift_location_api import ShiftProjectOptions, ShiftRoomOptions
 from .shift_filters import ShiftPagination, filter_shifts, shift_filters, visible_rooms
 from .workbench_params import day, instant, request_key, room_link
 from .workbench_commands import PMList, annotated, command_routes
@@ -332,6 +333,8 @@ urlpatterns = [
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
     path("shifts/host-options/", ShiftHostOptions.as_view()),
+    path("shifts/project-options/", ShiftProjectOptions.as_view()),
+    path("shifts/projects/<int:project_id>/room-options/", ShiftRoomOptions.as_view()),
     path("readings/", Readings.as_view()), path("readings/<int:pk>/confirm/", ConfirmReading.as_view()),
     path("monthly-metrics/", MonthlyMetrics.as_view()), path("month-results/", MonthResults.as_view()),
 ]

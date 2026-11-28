@@ -58,6 +58,11 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
         ("host_review", {"hr.employee_cost":"view", "pm.project":"view", "pm.labor_share":"view create"},
          (payroll.pk, operations.pk), {"pm.labor_share"},
          {"pm.project":projects, "hr.employee_cost":{"status_code","period_month","employee_name","cost_amount"}}),
+        ("scheduler", {"pm.shift":"view create", "pm.project":"view", "pm.project_room":"view",
+                       "pm.room":"view", "pm.member":"view", "hr.employee":"view"},
+         (payroll.pk, operations.pk), {"pm.shift"}, {
+             "pm.project":{"name","project_code","starts_on","ends_on"}, "pm.room":{"name"},
+             "hr.employee":{"employee_id","full_name","employee_no","hired_on","left_on"}}),
         ("pm", pm, (payroll.pk, operations.pk), {"hr.employee_cost", "pm.project", "pm.monthly_target", "pm.labor_share", "pm.close_review", "pm.month_result"},
          {"pm.project": projects | {"effective_on", "status_code", "plan_version", "invoice_tax_rate", "expected_collection_on",
                                     "settlement_rate", "base_service_fee", "settlement_preview", "starts_on", "ends_on"},

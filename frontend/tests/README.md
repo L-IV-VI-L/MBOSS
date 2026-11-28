@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[shift-location.spec.ts](shift-location.spec.ts) 使用普通排班账号从菜单换项目、重新选人并保存跨日班次。[project-team.spec.ts](project-team.spec.ts) 从项目详情带入项目并选择直播间。
+
 [payroll-period-assignment.spec.ts](payroll-period-assignment.spec.ts) 验证普通 HR 按工资月选已离职员工原任职、切月清空选项并核对试算应发。
 
 [brand-statements.spec.ts](brand-statements.spec.ts) 验证部门经理品牌对账、跨月更正、负责人查阅及旧月报。

@@ -24,13 +24,15 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
     await expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
   }
   await page.goto('/pm/rooms')
-  await page.getByRole('button',{name:'新建直播间'}).click()
   const modal = page.locator('.ant-modal:visible')
-  // 18–20 号由台账布局和多选回归使用，本场景独立使用 17 号。
-  await modal.locator('#business-room_code').fill('17')
-  await modal.locator('#business-name').fill('项目人员联验房间')
-  await modal.getByRole('button',{name:'提交'}).click()
-  await expect(modal).toBeHidden()
+  // 一个项目含两个直播间，验证从详情带入项目后仍可指定实际排班房间。
+  for (const [code,name] of [['16','项目排班备用房间'],['17','项目人员联验房间']]) {
+    await page.getByRole('button',{name:'新建直播间'}).click()
+    await modal.locator('#business-room_code').fill(code)
+    await modal.locator('#business-name').fill(name)
+    await modal.getByRole('button',{name:'提交'}).click()
+    await expect(modal).toBeHidden()
+  }
   async function select(id:string, text:string) {
     const selectInput = modal.locator('#'+id+'[role="combobox"]')
     await expect(selectInput).toBeEnabled({timeout:30000})
@@ -48,6 +50,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await select('business-client_id','联验品牌')
   await select('business-department_id','联验部门')
   await select('business-room_ids','项目人员联验房间')
+  await select('business-room_ids','项目排班备用房间')
   await modal.locator('#business-starts_on').fill(month+'-01')
   await select('business-leader_id','测试主播')
   await select('business-host_ids','测试主播')
@@ -66,6 +69,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await people.click()
   for (const role of ['内容','运营']) {
     await drawer.getByRole('button',{name:'关联人员',exact:true}).click()
+    await select('team-room','项目人员联验房间')
     await select('team-employee','测试主播')
     await select('team-role',role)
     await modal.locator('#team-from').fill(month+'-01')
@@ -73,6 +77,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
     await expect(drawer.locator('li').filter({hasText:'测试主播'}).filter({hasText:role})).toBeVisible()
   }
   await drawer.getByRole('button',{name:'关联人员',exact:true}).click()
+  await select('team-room','项目人员联验房间')
   await select('team-employee','测试主播')
   await select('team-role','主播')
   await modal.locator('#team-from').fill(month+'-01')
@@ -87,7 +92,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await expect(drawer.locator('li').filter({hasText:'测试经理'})).toBeVisible()
   await drawer.getByRole('button',{name:/Close|关闭/}).click()
   await page.goto('/hr/performance-schemes')
-  await page.locator('article').filter({hasText:'联验排名方案'}).getByRole('button',{name:'关联项目'}).click()
+  await page.locator('article').filter({hasText:'联验排名方案'}).getByRole('button',{name:'关联项目',exact:true}).click()
   await modal.getByRole('combobox',{name:'项目',exact:true}).selectOption({label:'项目详情人员联验'})
   await modal.getByRole('button',{name:'保存关联'}).click()
   await expect(modal.locator('.assigned')).toContainText('联验排名方案')
@@ -133,6 +138,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await drawer.getByRole('tab',{name:'项目人员',exact:true}).click()
   for(const [employee,role] of [['并列主播','主播'],['测试经理','场控']]) {
     await drawer.getByRole('button',{name:'关联人员',exact:true}).click()
+    await select('team-room','项目人员联验房间')
     await select('team-employee',employee)
     await select('team-role',role)
     await modal.locator('#team-from').fill(month+'-01')
@@ -141,6 +147,14 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   }
   await drawer.getByRole('tab',{name:'项目概况',exact:true}).click()
   await drawer.getByRole('button',{name:'创建排班',exact:true}).click()
+  await expect(modal.locator('.ant-select-selection-item').filter({hasText:'项目详情人员联验'})).toBeVisible()
+  const location=modal.locator('#business-project_room_id')
+  await expect(location).toBeEnabled()
+  await expect(modal.locator('.ant-select-selection-item').filter({hasText:'项目人员联验房间'})).toHaveCount(0)
+  await location.click()
+  const rooms=modal.locator('.ant-select-dropdown:visible .ant-select-item-option')
+  await expect(rooms).toHaveCount(2)
+  await rooms.filter({hasText:'项目人员联验房间'}).click()
   await expect(modal.locator('#business-host_id')).toBeDisabled()
   await modal.locator('#business-business_date').fill(month+'-05')
   await modal.locator('#business-planned_start_at').fill(month+'-05T17:00')

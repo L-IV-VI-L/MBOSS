@@ -146,6 +146,32 @@ class WorkbenchBusinessTests(TestCase):
         self.assertEqual(first("pm/shifts")["project_room_id"], room)
         self.assertEqual(Shift.objects.get().created_by_id, self.user.pk)
 
+        # 两步选择按项目读取与创建范围相交，房间名另查字典字段权限。
+        project_options = "/api/pm/shifts/project-options/"
+        room_options = f"/api/pm/shifts/projects/{host.project_id}/room-options/"
+        selected_project, = self.client.get(project_options).json()["results"]
+        self.assertEqual((selected_project["id"], selected_project["name"]), (host.project_id, project["name"]))
+        selected_room, = self.client.get(room_options).json()["results"]
+        self.assertEqual((selected_room["id"], selected_room["room_name"]), (room, "一号直播间"))
+        self.assertEqual(self.client.get(project_options+"?undeclared=1").status_code, 400)
+        self.assertEqual(self.client.get(room_options+"?page_size=101").status_code, 400)
+        self.rules([grant for grant in grants if grant.action != "pm.room.action.view"])
+        self.assertNotIn("room_name", self.client.get(room_options).json()["results"][0])
+        self.rules([replace(grant, fields=tuple(field for field in grant.fields if field.code != "pm.shift.field.host_id"))
+                    if grant.action == "pm.shift.action.create" else grant for grant in grants])
+        self.assertEqual(self.client.get(project_options).json()["count"], 0)
+        self.assertEqual(self.client.get(room_options).status_code, 403)
+        self.rules([replace(grant, scope="DEPT") if grant.action=="pm.project_room.action.view" else grant for grant in grants])
+        self.assertEqual(self.client.get(room_options).json()["count"], 0)
+        for restricted_action in ("pm.project.action.view", "pm.shift.action.create"):
+            self.rules([replace(grant, scope="DEPT") if grant.action==restricted_action else grant for grant in grants])
+            self.assertEqual(self.client.get(project_options).json()["count"], 0)
+            self.assertEqual(self.client.get(room_options).status_code, 403)
+            self.assertEqual(self.client.get("/api/pm/shifts/projects/999999/room-options/").status_code, 403)
+        self.rules([grant for grant in grants if grant.action != "pm.shift.action.create"])
+        self.assertEqual(self.client.get(project_options).status_code, 403)
+        self.rules(grants)
+
         # 第二名主播和场控各按本房间的有效角色选择。重复请求使用同一班次。
         from apps.hr.services.employment import AssignmentDetails, hire_employee
         from apps.pm.services.operations import record_project_member

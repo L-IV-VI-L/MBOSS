@@ -286,6 +286,10 @@
 
 ## 项目排班人员候选
 
+`GET /api/pm/shifts/project-options/` 返回本账号可读且可填写排班必填项的项目，含项目 ID，以及获准的名称和编号。`GET /api/pm/shifts/projects/{项目ID}/room-options/` 按该项目返回已确认的直播间关联，可见字段包括关联 ID、房间 ID、生效日和截止日（不含当日）。房间名称还须有字典名称读取权。
+
+两者接受标准分页参数，先限定授权范围再计算总数。不存在和无权办理的项目均拒绝查询其直播间。创建班次继续向 `POST /api/pm/shifts/` 提交所选关联的 `project_room_id`，服务端按关联所属项目、完整时段和成员角色验证。
+
 `GET /api/pm/shifts/host-options/` 接收 `project_room_id`、`business_date`、带时区的 `planned_start_at` 和 `planned_end_at`，支持 `page`、`page_size`。校验目标直播间建班权限、班次边界和筛选字段读取权。分页返回员工编号及可读的姓名、工号；同一员工最多一项。`POST /api/pm/shifts/` 沿用 `host_id`，提交时按同一班次时段复核人员来源，并执行现有冲突检查。
 
 候选接口可选 `field`，取 `host_id`（默认）、`second_host_id` 或 `control_id`，按对应字段的写权限和角色返回。排班新增允许提交第二名主播和场控；双主播须同时提交十进制百分数 `host_share_percent`、`second_host_share_percent`。保存使用同一幂等键复核人员、份额和时间。班次详情的「计划参与人员」受排班字段、成员及 HR 历史任职权限共同约束。

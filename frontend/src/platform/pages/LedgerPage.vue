@@ -25,6 +25,7 @@ import RosterProjects from '../RosterProjects.vue'
 import RosterGradeHistory from '../RosterGradeHistory.vue'
 import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
+import ShiftLocation from '../ShiftLocation.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
@@ -183,6 +184,12 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+// 换房间时清空上一班组的人选及其份额，保留业务日和时段方便连续排班。
+watch(() => form.value.project_room_id, () => {
+  if (isShift && action.value==='create') {
+    for (const field of ['host_id','second_host_id','control_id',...shiftShareFields]) delete form.value[field]
+  }
+}, {flush:'sync'})
 // 改月时先取消旧任职，避免奖扣组件以新月份查询上一任职的原单。
 watch(() => form.value.period_month, () => {
   if (isPayrollRun && action.value === 'create') delete form.value.assignment_id
@@ -588,7 +595,7 @@ async function loadChoices() {
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
   const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry || isPayrollRun) && k==='assignment_id')
-    && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id')
+    && !(isShift && action.value==='create' && (shiftPersonField(k) || k==='project_room_id')) && !(isInvoice && k==='settlement_feedback_id')
     && !(isReimbursement && k==='applicant_id') && !(isDepartment && k==='parent_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
@@ -606,7 +613,6 @@ async function loadChoices() {
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
           // 优先按已获准读取的项目及状态筛选到账凭据，核销服务还会校验具体有效版本。
-          if (shiftProject.value && path===relations.project_room_id && row.project_id!==shiftProject.value) return []
           if (allocationReceipts && Number.isSafeInteger(current.value?.project_id) && Number.isSafeInteger(row.project_id)
               && row.project_id!==current.value?.project_id) return []
           const id = row[fields.value.includes('assignment_id') && path === '/hr/employees' ? 'id' : resource.identity ?? 'id']
@@ -622,8 +628,6 @@ async function loadChoices() {
     }))
     if (token===formGeneration) {
       choices.value=result
-      const roomChoices=result[relations.project_room_id]
-      if (shiftProject.value && roomChoices?.length===1) form.value.project_room_id=roomChoices[0].value
     }
   } catch (reason) { if (token===formGeneration) formError.value = errorMessage(reason) }
   finally { if (token===formGeneration) choiceBusy.value = false }
@@ -1151,6 +1155,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
         <ScheduleReleaseFields v-if="isRelease && field==='date_from'" v-model:first="form.date_from" v-model:last="form.date_to"
           v-model:chosen="form.shift_revisions" :project="form.project_id ?? current?.project_id" :batch="current?.id" :disabled="saving || prefillBusy" />
+        <ShiftLocation v-else-if="isShift && field==='project_room_id' && action==='create'" v-model="form.project_room_id"
+          :initial-project="shiftProject" :business-date="form.business_date" :disabled="saving" />
         <ShiftHostField v-else-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
           :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
