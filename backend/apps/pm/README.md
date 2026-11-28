@@ -42,7 +42,7 @@
 
 [shift_location_api.py](shift_location_api.py) 在排班创建范围内分页提供可选项目和该项目的直播间关联，房间名称沿用字典授权。
 
-[schedule_release_api.py](schedule_release_api.py) 处理候选、发布和重新发布，核对项目部门、班次来源字段和版本。
+[schedule_release_api.py](schedule_release_api.py) 处理候选、发布和重新发布。计划人员按班次和任职授权投影，历史名单取发布快照，并复核当时所属部门。
 
 正式实播、参与段、场次经营区间及个人归因通过 `live_workbench.py` 办理。使用 `live_declaration.py` 的项目部门和字段授权，复用原有实播、指标确认与更正版本服务。
 

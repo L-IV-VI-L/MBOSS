@@ -296,6 +296,8 @@
 
 ## 项目排班发布
 
+发布候选和冻结班次行可含 `release_crew`。每人按计划岗位返回获准的 `host_id`、`second_host_id` 或 `control_id`，姓名 `full_name` 和计划百分数另按字段授权。只有可见人员才返回该列表。候选采用当前班次与有效任职，快照使用该次发布保存的人员和姓名。
+
 `GET /api/pm/schedule-releases/` 分页查发布历史。`POST` 提交 `project_id`、`date_from`、`date_to`、`shift_revisions` 和可选的 `publish_note`。每个班次含 `id` 和 `revision_no`，首发使用 `Idempotency-Key`。`/{id}/republish/` 通过原批次确定基线，同一基线和内容可安全重试。首次和重新发布的候选分别从 `/options/` 和 `/{id}/options/` 读取，传入项目和起止日。`/{id}/` 按原版返回当前账号可读的冻结时段。
 
 ## 项目排班人员候选

@@ -1,18 +1,20 @@
-"""运营在正式工作台核对班次、发布排班并查看各版本冻结的时间。"""
+"""运营在正式工作台核对班次和人员、发布排班并查看冻结的各版计划。"""
+from collections import defaultdict
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Subquery
 from django.urls import path
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from apps.rbac.services.declarations import Ownership
-from .models import Project, ProjectRoom, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange
+from .models import Project, ProjectRoom, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange, ShiftParticipant
 from .schedule_release_declaration import CREATE, RESOURCE
 from .services.scheduling import release_schedule
+from .shift_candidates import crew_name, project_crew, require_staff_fields, shift_crew_detail
 from .workbench_params import day, request_key
 
 
@@ -137,10 +139,33 @@ class Republish(RowCommand):
         return publish(context, project, data, row.release_code, row.revision_no)
 
 
+def published_crew(policy, owner, snapshot):
+    """按发布时的项目与任职部门读冻结名单；旧版缺少任职归属时仅允许全范围员工读取。"""
+    try:
+        require_staff_fields(policy)
+        policy.require_object("pm.member", "view", owner)
+    except PolicyDenied:
+        return []
+    proofs = {(p["employee_id"], p["role_code"], p.get("member_id")): p
+              for p in (snapshot.get("staffing_review") or {}).get("participants", [])}
+
+    def name_for(person):
+        proof = proofs.get((person["employee_id"], person["role_code"], person.get("member_id")))
+        segments = proof.get("assignments", [proof]) if proof else [{}]
+        owners = [Ownership(department_id=department) for department in dict.fromkeys(s.get("department_id") for s in segments)]
+        try:
+            return crew_name(policy, owners, person.get("employee_name"))
+        except PolicyDenied:
+            return None
+
+    return project_crew(policy, owner, snapshot.get("participants") or [], name_for)
+
+
 class ReleaseDetail(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
+    @report_snapshot()
     def get(self, request, pk):
         validate_query(request)
         row = related(self.policy, RESOURCE, batches(), pk=pk)
@@ -154,7 +179,8 @@ class ReleaseDetail(ResourceAPIView):
             room_fields = self.policy.read_fields("pm.project_room", "view", owner)
             if room_fields["id"] != "PLAIN" or room_fields["project_id"] != "PLAIN":
                 raise PolicyDenied("field")
-            self.policy.require_object("pm.shift", "view", owner)
+            shift_fields = self.policy.read_fields("pm.shift", "view", owner)
+            crew_visible = all(shift_fields[key] == "PLAIN" for key in ("project_room_id", "planned_start_at", "planned_end_at"))
             entries = row.items.select_related("shift__project_room__room").order_by("pk")
             lines = []
             for item in entries:
@@ -162,6 +188,10 @@ class ReleaseDetail(ResourceAPIView):
                 val = {key: snap.get(key) for key in SHIFT_FIELDS if key not in ("id", "base_revision_no")}
                 val.update(id=item.shift_id, base_revision_no=item.shift_revision_no)
                 visible = self.policy.project("pm.shift", "view", owner, val)
+                if crew_visible:
+                    crew = published_crew(self.policy, owner, snap)
+                    if crew:
+                        visible["release_crew"] = crew
                 if "project_room_id" in visible and room_fields["room_id"]=="PLAIN":
                     try:
                         if self.policy.read_fields("pm.room","view",item.shift.project_room.room)["name"]=="PLAIN":
@@ -181,6 +211,7 @@ class ReleaseOptions(ResourceAPIView):
     """首次及重新发布分别要求相应动作，可逐页核对所选天数内的班次。"""
     resource_code = RESOURCE
 
+    @report_snapshot()
     def get(self, request, pk=None):
         params = request.query_params
         validate_query(request, OptionPage.allowed_query_params)
@@ -207,7 +238,12 @@ class ReleaseOptions(ResourceAPIView):
             status_code=Shift.Status.CANCELLED, published=False).order_by("business_date", "planned_start_at", "pk")
         page = OptionPage()
         shifts = page.paginate_queryset(rows.select_related("project_room__room", "project_room__project"), request)
-        names, values = {}, []
+        people = defaultdict(list)
+        for person in ShiftParticipant.objects.filter(shift_id__in=[shift.pk for shift in shifts]).order_by(
+            "shift_id", "display_order", "employee_id", "role_code"
+        ).values("shift_id", "employee_id", "role_code", "performance_share"):
+            people[person["shift_id"]].append(person)
+        names, staff, values = {}, {}, []
         for shift in shifts:
             item = {key: getattr(shift, key) for key in SHIFT_FIELDS if key != "base_revision_no"}
             item["base_revision_no"] = shift.current_revision_no
@@ -216,6 +252,9 @@ class ReleaseOptions(ResourceAPIView):
                 names[link.pk] = link.room.name if can_read_room_name(self.policy, link) else None
             if names[shift.project_room_id]:
                 item["room_name"] = names[shift.project_room_id]
+            crew = shift_crew_detail(self.policy, shift, rows=people[shift.pk], staff_cache=staff)
+            if crew:
+                item["release_crew"] = crew
             values.append(item)
         return page.get_paginated_response(values)
 

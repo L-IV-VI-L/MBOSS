@@ -4,9 +4,10 @@ import { computed, ref, watch } from 'vue'
 import { formatDateTime } from '../shared/dateTime'
 import type { Page } from '../shared/types'
 import { allPages, errorMessage, request } from './api'
+import ScheduleCrew, {type SchedulePerson} from './ScheduleCrew.vue'
 
 type Plan = {id:number; business_date:string; shift_code:string; project_room_id:number; room_name?:string; planned_start_at:string;
-  planned_end_at:string; base_revision_no:number; status_code:string}
+  planned_end_at:string; base_revision_no:number; status_code:string; release_crew?:SchedulePerson[]}
 type Selection = {id:number; revision_no:number}
 const props = defineProps<{project?:number; batch?:number; disabled?:boolean}>()
 const first = defineModel<string>('first')
@@ -74,6 +75,7 @@ watch(() => [props.project, props.batch, first.value, last.value] as const, asyn
         <input type="checkbox" :checked="chosen?.some(row=>row.id===plan.id)" @change="select(plan,($event.target as HTMLInputElement).checked)">
         <span>{{ plan.business_date }} · {{ plan.shift_code }} 班 · {{ plan.room_name ?? ('直播间关联 #'+plan.project_room_id) }}
           <small>{{ formatDateTime(plan.planned_start_at) }} 至 {{ formatDateTime(plan.planned_end_at) }} · 第 {{ plan.base_revision_no }} 版{{ plan.status_code==='CANCELLED' ? ' · 已取消' : '' }}</small>
+          <ScheduleCrew v-if="plan.release_crew?.length" :people="plan.release_crew" />
         </span>
       </label>
     </fieldset>

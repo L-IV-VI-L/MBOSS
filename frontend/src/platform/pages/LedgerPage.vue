@@ -28,6 +28,7 @@ import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
 import ShiftLocation from '../ShiftLocation.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
+import ScheduleCrew from '../ScheduleCrew.vue'
 import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
@@ -1286,7 +1287,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h3>{{ section.title }}</h3>
         <a-table v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">
           <template #bodyCell="{column,record}">
-            <template v-if="column.key==='open_finance_original'">
+            <template v-if="isRelease && column.key==='release_crew'">
+              <ScheduleCrew v-if="record.release_crew?.length" :people="record.release_crew" />
+            </template>
+            <template v-else-if="column.key==='open_finance_original'">
               <a-button v-if="originalResource(record)" type="link" :data-finance-original="record.source_resource+':'+record.source_id"
                 @click="openFinanceOriginal(record)">查看原单</a-button>
             </template>

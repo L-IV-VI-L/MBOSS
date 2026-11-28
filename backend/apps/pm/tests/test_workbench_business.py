@@ -62,6 +62,33 @@ class WorkbenchBusinessTests(TestCase):
         self.rules()
         self.assertEqual(self.client.get(endpoint).status_code, 403)
 
+    def test_frozen_release_crew_checks_all_departments_and_legacy_source_gaps(self):
+        """旧快照缺任职部门只有全范围才可识人；跨部门的冻结任职必须都可读。"""
+        from apps.pm.schedule_release_api import published_crew
+        from apps.rbac.services.declarations import Ownership
+        from apps.rbac.services.policy import for_user
+        grants = []
+        for code in ("pm.project", "pm.member", "pm.project_room", "pm.shift", "hr.employee"):
+            fields = tuple(FieldRule(f"{code}.field.{field.key}", "PLAIN") for field in self.catalog.resources[code].fields
+                           if field.needs_permission and not field.is_sensitive)
+            grants.append(GrantRule(code+".action.view", "ALL", fields=fields))
+        person = {"employee_id":17, "role_code":"HOST", "member_id":4, "employee_name":"发布当时姓名"}
+        one = {"employee_id":17, "role_code":"HOST", "member_id":4, "department_id":self.dept.pk}
+        mixed = {**one, "assignments":[{"department_id":self.dept.pk},{"department_id":self.other.pk}]}
+        original = {"participants":[person]}
+        owner = Ownership(department_id=self.dept.pk)
+
+        def read(proof=None):
+            snap = original if proof is None else {**original,"staffing_review":{"participants":[proof]}}
+            return published_crew(for_user(self.user), owner, snap)
+
+        self.rules(grants)
+        self.assertEqual(read(), [{"host_id":17, "full_name":"发布当时姓名"}])
+        self.rules([replace(g,scope="CUSTOM",departments=(self.dept.pk,)) if g.action=="hr.employee.action.view" else g for g in grants])
+        self.assertEqual(read(one), [{"host_id":17, "full_name":"发布当时姓名"}])
+        self.assertEqual(read(), [])
+        self.assertEqual(read(mixed), [])
+
     def test_hire_create_project_assign_room_role_and_schedule(self):
         # 普通账号持有显式授权，用同一登录会话跨系统操作。
         grants = []
@@ -216,6 +243,7 @@ class WorkbenchBusinessTests(TestCase):
         self.assertEqual(choices.status_code, 200, choices.content)
         candidates = {row["id"]: row for row in choices.json()["results"]}
         self.assertEqual(candidates[double.pk]["base_revision_no"], 1)
+        self.assertEqual(candidates[double.pk]["release_crew"], actual)
         selected = {"id": double.pk, "revision_no": 1}
         data = {**params, "shift_revisions": [selected]}
         self.assertEqual(self.post(endpoint, data | {"shift_revisions": [selected, selected]}, key="bad-release").status_code, 400)
@@ -227,6 +255,12 @@ class WorkbenchBusinessTests(TestCase):
         detail_url = endpoint + str(listed[0]["id"]) + "/"
         original = self.client.get(detail_url).json()["sections"][0]["rows"][0]
         self.assertEqual(original["base_revision_no"], 1)
+        self.assertEqual(original["release_crew"], actual)
+        # 名字更正后首次发布保留原名，再次发布应采用新名称。
+        from apps.hr.models import Employee
+        Employee.objects.filter(pk=crew["CONTROL"]).update(full_name="改名后的场控")
+        changed_choices = self.client.get(detail_url+"options/", params).json()["results"]
+        self.assertEqual(next(s for s in changed_choices if s["id"]==double.pk)["release_crew"][-1]["full_name"], "改名后的场控")
         change = {"base_revision_no": 1, "planned_start_at": group["planned_start_at"],
                   "planned_end_at": current+"T16:00:00+08:00", "change_reason": "增加一个小时"}
         self.assertEqual(self.post(f"/api/pm/shifts/{double.pk}/edit/", change).status_code, 204)
@@ -242,6 +276,19 @@ class WorkbenchBusinessTests(TestCase):
         self.assertEqual(self.client.get(detail_url).json()["sections"][0]["rows"][0],original)
         revised = self.client.get(endpoint+str(latest["id"])+"/").json()["sections"][0]["rows"][0]
         self.assertEqual(revised["base_revision_no"],2)
+        self.assertEqual(revised["release_crew"][-1]["full_name"], "改名后的场控")
+        # 撤下第一名主播和第二位份额，余下人员保持原位置。撤下 HR 姓名仍可按获准编号核对。
+        hidden = {"pm.shift.field.host_id", "pm.shift.field.second_host_share_percent", "hr.employee.field.full_name"}
+        self.rules([replace(g, fields=tuple(f for f in g.fields if f.code not in hidden)) for g in grants])
+        limited = self.client.get(detail_url).json()["sections"][0]["rows"][0]
+        limited_now = next(s for s in self.client.get(endpoint+"options/",params).json()["results"] if s["id"]==double.pk)
+        expected = [{"second_host_id":crew["HOST"]}, {"control_id":crew["CONTROL"]}]
+        self.assertEqual(limited["release_crew"], expected)
+        self.assertEqual(limited_now["release_crew"], expected)
+        self.rules([g for g in grants if g.action != "pm.member.action.view"])
+        self.assertNotIn("release_crew", self.client.get(detail_url).json()["sections"][0]["rows"][0])
+        self.assertNotIn("release_crew", self.client.get(endpoint+"options/",params).json()["results"][0])
+        self.rules(grants)
         self.assertNotEqual(revised["planned_end_at"],original["planned_end_at"])
         # 收回班次版本的明文权限后，旧页面既不能取候选，也不能提交已记住的修订编号。
         self.rules([replace(grant, fields=tuple(f for f in grant.fields if f.code != "pm.shift.field.base_revision_no"))

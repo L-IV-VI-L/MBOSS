@@ -1,5 +1,6 @@
 """按计划全时段解析项目直播间中的可见排班成员。"""
 from collections import Counter
+from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
@@ -32,7 +33,7 @@ def require_staff_fields(policy):
     policy.require_query_fields("hr.employee", "view", ("employee_id", "hired_on", "left_on"))
 
 
-def covered_staff(policy, room, start, end, *, role, employee_id=None):
+def covered_assignments(policy, room, start, end, *, role, employee_id=None):
     """返回覆盖全时段的可读任职。跨午夜调岗须对涉及的每段任职都有员工编号读取权。"""
     window = StaffingScope(room.pk, start, end, [])
     first, last = window.days()
@@ -50,15 +51,25 @@ def covered_staff(policy, room, start, end, *, role, employee_id=None):
     window.rows.extend({"employee_id": person, "member_id": link_id, "role_code": role}
                        for person, link_id in links if counts[person] == 1)
     if not window.rows:
-        return []
+        return {}
     review = check_staffing(window, None, set(), load_staffing_sources([window]))
     # check_staffing 对有完整覆盖的任用返回来源，对缺日或重叠者返回 issues。
     participants = review["participants"]
     source_ids = {slot["assignment_id"] for person in participants for slot in person.get("assignments", [person])}
     allowed = {row.pk: row for row in assignments.filter(pk__in=source_ids)
                if policy.read_fields("hr.employee", "view", row).get("employee_id") == GrantField.ReadState.PLAIN}
-    return [allowed[person["assignment_id"]] for person in participants
-            if all(slot["assignment_id"] in allowed for slot in person.get("assignments", [person]))]
+    result = {}
+    for person in participants:
+        segments = person.get("assignments", [person])
+        if all(slot["assignment_id"] in allowed for slot in segments):
+            result[person["employee_id"]] = [allowed[slot["assignment_id"]] for slot in segments]
+    return result
+
+
+def covered_staff(policy, room, start, end, *, role, employee_id=None):
+    """选人等既有调用以覆盖时段的首段任职标识这名员工。"""
+    jobs = covered_assignments(policy, room, start, end, role=role, employee_id=employee_id)
+    return [segments[0] for segments in jobs.values()]
 
 
 def planned_people(policy, room, start, end, data):
@@ -87,37 +98,70 @@ def planned_people(policy, room, start, end, data):
     return people
 
 
-def shift_crew_detail(policy, shift):
-    """只展示班次字段及相应历史任职均允许查看的人员，避免通过排班读取受限花名册。"""
+def crew_name(policy, segments, name):
+    """跨部门班次只展示每段任职都允许识别的员工；姓名采用各段中最受限的显示方式。"""
+    states = []
+    for job in segments:
+        fields = policy.read_fields("hr.employee", "view", job)
+        if fields["employee_id"] != "PLAIN":
+            return None
+        states.append((job, fields["full_name"]))
+    if not states:
+        return None
+    if any(state == "HIDDEN" for _, state in states):
+        return {}
+    target = next((job for job, state in states if state == "MASKED"), segments[0])
+    return policy.project("hr.employee", "view", target, {"full_name":name}) if name else {}
+
+
+def project_crew(policy, shift, rows, name_for):
+    """当前计划和发布快照共用岗位顺序及份额字段；先定第一、第二主播，再裁剪各人。"""
     states = policy.read_fields("pm.shift", "view", shift)
-    rows = list(shift.participants.filter(role_code__in=("HOST", "CONTROL")).order_by("display_order", "pk"))
-    allowed = {}
-    try:
-        policy.require_object("pm.project_room", "view", shift.project_room)
-        policy.require_object("pm.project", "view", shift.project_room.project)
-        require_staff_fields(policy)
-        for role in {p.role_code for p in rows}:
-            staff = covered_staff(policy, shift.project_room, shift.planned_start_at, shift.planned_end_at, role=role)
-            allowed[role] = {a.employment.employee_id: a for a in staff}
-    except PolicyDenied:
-        return []
     output = []
     host_number = 0
     for person in rows:
+        if person["role_code"] not in ("HOST", "CONTROL"):
+            continue
         field, share_field = "control_id", None
-        if person.role_code == "HOST":
+        if person["role_code"] == "HOST":
             host_number += 1
             field, share_field = (("host_id", "host_share_percent") if host_number == 1
                                   else ("second_host_id", "second_host_share_percent"))
-        job = allowed[person.role_code].get(person.employee_id)
-        if job is None or states.get(field) != GrantField.ReadState.PLAIN:
+        if states.get(field) != GrantField.ReadState.PLAIN:
             continue
-        name = policy.project("hr.employee", "view", job, {"full_name": job.employment.employee.full_name})
-        values = {field: person.employee_id}
-        if share_field and person.performance_share is not None:
-            values[share_field] = format((person.performance_share * 100).normalize(), "f")
+        name = name_for(person)
+        if name is None:
+            continue
+        values = {field: person["employee_id"]}
+        if share_field and person.get("performance_share") is not None:
+            values[share_field] = format((Decimal(person["performance_share"]) * 100).normalize(), "f")
         output.append({**policy.project("pm.shift", "view", shift, values), **name})
     return output
+
+
+def shift_crew_detail(policy, shift, *, rows=None, staff_cache=None):
+    """同一页内复用相同房间及自然日的任职核对结果。人员来自各班当前版本。"""
+    cache = {} if staff_cache is None else staff_cache
+    room, start, end = shift.project_room, shift.planned_start_at, shift.planned_end_at
+    days = StaffingScope(room.pk, start, end, []).days()
+
+    def name_for(person):
+        key = (room.pk, days, person["role_code"])
+        if key not in cache:
+            cache[key] = covered_assignments(policy, room, start, end, role=person["role_code"])
+        jobs = cache[key].get(person["employee_id"])
+        return crew_name(policy, jobs, jobs[0].employment.employee.full_name) if jobs else None
+
+    try:
+        policy.require_object("pm.project_room", "view", room)
+        policy.require_object("pm.project", "view", room.project)
+        require_staff_fields(policy)
+        if rows is None:
+            rows = shift.participants.order_by("display_order", "employee_id", "role_code").values(
+                "employee_id", "role_code", "performance_share")
+        return project_crew(policy, shift, rows, name_for)
+    except PolicyDenied:
+        return []
 
 
 class ShiftHostOptions(ResourceAPIView):
