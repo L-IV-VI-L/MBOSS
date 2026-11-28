@@ -20,6 +20,7 @@ import PayrollSocialSource from '../PayrollSocialSource.vue'
 import PayrollIncomeCalendar from '../PayrollIncomeCalendar.vue'
 import PayrollGrossComposition from '../PayrollGrossComposition.vue'
 import PayrollWageSource from '../PayrollWageSource.vue'
+import PayrollPerformanceSources from '../PayrollPerformanceSources.vue'
 import PayrollFilters from '../PayrollFilters.vue'
 import RosterProjects from '../RosterProjects.vue'
 import RosterGradeHistory from '../RosterGradeHistory.vue'
@@ -897,7 +898,7 @@ function tableColumns(entries:Row[]) {
   }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource','can_allocate','adopted_wages'])
+const internalFields = new Set(['actions','action_fields','action_version','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments'])
 const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
@@ -1253,6 +1254,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         :initial-month="detail.income_calendar.period_month" @open="id=>showDetail({id})" />
       <PayrollGrossComposition v-if="isPayroll && detail.gross_composition" :composition="detail.gross_composition" :gross="detail.gross_amount" />
       <PayrollWageSource v-if="isPayroll && detail.adopted_wages" :segments="detail.adopted_wages" />
+      <PayrollPerformanceSources v-if="isPayroll && detail.adopted_performance_adjustments" :key="detail.id"
+        :sources="detail.adopted_performance_adjustments" />
       <PayrollSocialSource v-if="isPayroll && detail.adopted_social_bill" :bill="detail.adopted_social_bill"
         :deducted="detail.personal_social_amount" />
       <section v-for="section in detailTables" :key="section.title">

@@ -1,5 +1,4 @@
 """可追溯的绩效调整台账，候选只展示当前账号可办理的业务月确认结果。"""
-from functools import lru_cache
 
 from django.urls import path
 
@@ -13,7 +12,7 @@ from .manual_adjustment_declaration import INPUTS, RESOURCE
 from .models import RecordStatus
 from .monthly_roi_api import month_value
 from .services import manual_adjustments as service
-from .services.payroll import _open, confirm_payroll_adjustment
+from .services.payroll import confirm_payroll_adjustment
 from .services.performance_results import get_performance_item_amounts
 
 
@@ -61,16 +60,7 @@ class Adjustments(BusinessListView):
         return service.adjustment_rows()
 
     def present(self, row):
-        result = row.manual_result
-        values = {"id": row.pk, "result_id": result.pk, "business_month": result.period_month,
-                  "result_version": result.revision_no, "result_kind": result.get_category_code_display(),
-                  "employee_name": result.employee.full_name, "original_amount": True, "amount": True,
-                  "reason": row.reason, "period_month": row.period_month if row.confirmed_at else None,
-                  "submitted_by": row.created_by.get_username(), "approved_by": row.confirmed_by.get_username() if row.confirmed_by else None,
-                  "confirmed_at": row.confirmed_at, "status_code": row.status_code, "original_payroll_id": row.original_payroll_record_id}
-        amounts = lru_cache(maxsize=1)(_open)
-        data = self.policy.project(RESOURCE, "view", row, values, plain_loaders={
-            "original_amount": lambda r: amounts(r)["original_amount"], "amount": lambda r: amounts(r)["amount"]})
+        data = service.project_adjustment(self.policy, row)
         eligible = row.status_code == RecordStatus.DRAFT and row.created_by_id != self.policy.current_user().pk
         if eligible:
             try:

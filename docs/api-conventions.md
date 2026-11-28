@@ -100,6 +100,8 @@
 
 **HR 手工绩效调整**　`GET /api/hr/performance-adjustments/results/?business_month=YYYY-MM` 按登记权、可明读的复核字段与历史计薪部门返回当月有效确认版。列表和登记使用 `/api/hr/performance-adjustments/`，登记须带幂等标识并提交 `result_id`、有符号的两位金额 `amount` 和 `reason`。另一有权账号以空请求体提交 `POST /api/hr/performance-adjustments/{id}/confirm/`。列表中 `business_month` 为原绩效月，`period_month` 为确认后的发放月。
 
+`GET /api/hr/payroll/{id}/` 中的可选数组 `adopted_performance_adjustments` 按工资行号排列。每项返回 `line_no`、调整单 `id` 及获准的原单字段。仅在工资行及工资月可明读、该行实际采用的已确认原单可见时返回。原金额与有符号增减额分别受调整单字段授权。
+
 
 ## 项目月度扣罚
 

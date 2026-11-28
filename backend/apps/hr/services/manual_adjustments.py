@@ -3,6 +3,7 @@ from calendar import monthrange
 from collections import defaultdict
 from datetime import date
 from decimal import Decimal
+from functools import cache
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -40,6 +41,44 @@ def require_review_fields(policy, row):
 def adjustment_rows():
     return PayrollAdjustment.objects.filter(manual_result__isnull=False, source_system_code=SOURCE).select_related(
         "manual_result__employee", "manual_result__employment", "employment", "created_by", "confirmed_by")
+
+
+def project_adjustment(policy, row, *, for_payroll=False):
+    """调整台账和工资采用的原单按同一套原属部门、字段授权展示。"""
+    result = row.manual_result
+    values = {"id": row.pk, "result_id": result.pk, "business_month": result.period_month,
+              "result_version": result.revision_no, "result_kind": result.get_category_code_display(),
+              "employee_name": result.employee.full_name, "original_amount": True, "amount": True,
+              "reason": row.reason, "period_month": row.period_month if row.confirmed_at else None,
+              "submitted_by": row.created_by.get_username(),
+              "approved_by": row.confirmed_by.get_username() if row.confirmed_by else None,
+              "confirmed_at": row.confirmed_at, "status_code": row.status_code, "original_payroll_id": row.original_payroll_record_id}
+    if for_payroll:
+        # 工资单已有自己的员工姓名和状态授权，回查依据只补充已采用调整的字段。
+        del values["employee_name"], values["status_code"]
+    # 登记时冻结了原绩效与增减金额；只有明文获准的字段才需要解密。
+    @cache
+    def amounts():
+        return _open(row)
+    return policy.project(RESOURCE, "view", row, values, plain_loaders={
+        "original_amount": lambda _: amounts()["original_amount"], "amount": lambda _: amounts()["amount"]})
+
+
+def payroll_sources(policy, payroll, lines):
+    """只回查这笔工资实际采用的手工调整，原工资中的行号用于逐项对账。"""
+    adopted = {line.adjustment_id for line in lines if line.adjustment_id}
+    if not adopted:
+        return []
+    try:
+        scope = policy.scope(RESOURCE, "view")
+    except PolicyDenied:
+        return []
+    rows = scope.filter(adjustment_rows()).filter(
+        pk__in=adopted, employment_id=payroll.employment_id, period_month=payroll.batch.period_month,
+        status_code=CONFIRMED, confirmed_at__isnull=False,
+    )
+    sources = {row.pk: project_adjustment(policy, row, for_payroll=True) for row in rows}
+    return [{"line_no": line.line_no, **sources[line.adjustment_id]} for line in lines if line.adjustment_id in sources]
 
 
 def result_department(result):

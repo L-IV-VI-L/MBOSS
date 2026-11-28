@@ -114,6 +114,45 @@ class ManualAdjustmentTests(TestCase):
         self.assertFalse(december.lines.filter(adjustment=row).exists())
         original.refresh_from_db()
         self.assertEqual(payroll_amounts(original),before)
+        self.check_paid_adjustment_source(january, original, row, line)
+
+    def check_paid_adjustment_source(self, paid, original, adjustment, line):
+        """同一已发工资分别核验跨月来源、原属部门和两套字段权限。"""
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.hr.manual_adjustment_declaration import RESOURCE
+        from apps.rbac.services.authorization import FieldRule, GrantRule, replace_authorizations
+        from apps.rbac.models import Role
+
+        url = f"/api/hr/payroll/{paid.pk}/"
+        key = "adopted_performance_adjustments"
+        dept = Department.objects.get(code="PAY")
+        outside = Department.objects.create(code="ADJ-OTHER", name="调整单另一部门")
+        actor = create_operator(admin=self.admin, catalog=get_catalog(), username="source_reader", password=PASSWORD,
+            department=dept, department_ids=(dept.pk,), rights={"hr.payroll":"view", RESOURCE:"view"}, menus=("hr.payroll",))
+        self.assertEqual(sign_in(self.client, actor.username, PASSWORD).status_code, 200)
+        source, = self.client.get(url).json()[key]
+        self.assertEqual((source["line_no"],source["id"], source["result_id"], source["original_payroll_id"]),
+                         (line.line_no, adjustment.pk, self.item.pk, original.pk))
+        self.assertEqual((source["business_month"],source["period_month"],source["amount"],source["original_amount"]),
+                         ("2026-11-01","2027-01-01","-125.50","300.00"))
+        self.assertEqual((source["submitted_by"],source["approved_by"]),("manual_submitter","manual_reviewer"))
+        self.assertNotIn(key,self.client.get(f"/api/hr/payroll/{original.pk}/").json())
+        role = Role.objects.get(code=actor.username)
+        pay = GrantRule("hr.payroll.action.view","CUSTOM",(dept.pk,),(
+            FieldRule("hr.payroll.field.payroll_lines","PLAIN"),FieldRule("hr.payroll.field.period_month","PLAIN")))
+        limited = (FieldRule(RESOURCE+".field.reason","MASKED"),FieldRule(RESOURCE+".field.period_month","PLAIN"))
+        def grants(*rules):
+            replace_authorizations(actor=self.admin,catalog=get_catalog(),role_id=role.pk,menus=(),grants=rules)
+        grants(pay, GrantRule(RESOURCE+".action.view","CUSTOM",(dept.pk,),limited))
+        restricted, = self.client.get(url).json()[key]
+        self.assertEqual(restricted,{"line_no":line.line_no,"id":adjustment.pk,"period_month":"2027-01-01","reason":"***"})
+        grants(pay, GrantRule(RESOURCE+".action.view","CUSTOM",(outside.pk,),limited))
+        self.assertNotIn(key,self.client.get(url).json())
+        grants(pay)
+        self.assertNotIn(key,self.client.get(url).json())
+        grants(GrantRule("hr.payroll.action.view","CUSTOM",(dept.pk,)),
+               GrantRule(RESOURCE+".action.view","CUSTOM",(dept.pk,),limited))
+        self.assertNotIn(key,self.client.get(url).json())
 
     def test_other_department_and_masked_review_fields_cannot_approve_or_select_amounts(self):
         from apps.core.tests.workbench_role_fixtures import create_operator

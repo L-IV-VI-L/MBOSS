@@ -18,6 +18,7 @@ from .payroll_models import PayrollAdjustment
 from .payroll_month_totals import add_month_totals, calendar_totals
 from .payroll_wage_source import adopted_wages
 from .services.wage_entries import rows as wage_entries
+from .services.manual_adjustments import payroll_sources as manual_adjustment_sources
 from .wage_entry_declaration import RESOURCE as WAGE_ENTRY
 from .services.payroll import confirmed_net_amount, confirmed_payroll_amount, payroll_adjustment_amount
 from .services.payroll_slip import gross_composition, read_confirmed_payroll_amounts
@@ -135,6 +136,10 @@ class PayrollDetail(ResourceAPIView):
             lines = list(row.lines.order_by("line_no"))
             detail["payroll_lines"] = read_lines(row, lines)
             add_wage_entry_sources(self.policy, detail["payroll_lines"])
+            if states.get("period_month") == "PLAIN":
+                adjustments = manual_adjustment_sources(self.policy, row, lines)
+                if adjustments:
+                    detail["adopted_performance_adjustments"] = adjustments
             # 汇总可反推出本笔应发，因此要求明细和应发均获当前行明文授权。
             if states.get("gross_amount") == "PLAIN":
                 detail["gross_composition"] = gross_composition(detail["payroll_lines"])

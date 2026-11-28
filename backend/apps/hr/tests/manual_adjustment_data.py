@@ -28,7 +28,7 @@ def seed_manual_browser(admin, catalog):
     from apps.hr.services.attendance import AttendanceSource, record_attendance_month
     from apps.hr.services.employment import AssignmentDetails, hire_employee
     from apps.hr.services.payroll import create_payroll_batch, prepare_payroll, confirm_payroll_gross
-    from apps.hr.services.payroll_inputs import record_wage_standard, confirm_wage_standard
+    from apps.hr.services.payroll_inputs import record_wage_standard, confirm_wage_standard, record_social_input, confirm_social_input
     from apps.org.models import Department
 
     month = date(2026,11,1)
@@ -46,4 +46,22 @@ def seed_manual_browser(admin, catalog):
                                business_period_end=date(2026,12,1))
     confirm_payroll_gross(prepare_payroll(batch_id=batch.pk,employment_id=job.pk,
                                           attendance_id=attendance.pk,performance_ids=[item.pk]).pk)
-    return {"MBOSS_E2E_MANUAL_SUBMIT":passwords["submitter"],"MBOSS_E2E_MANUAL_REVIEW":passwords["reviewer"]}
+    # 下一未结月保留真实出勤与社保，供普通 HR 和财务办理补发、回填个税及核对工资来源。
+    following = date(2026,12,1)
+    record_attendance_month(employee_id=job.employee_id, employment_id=job.pk, period_month=following,
+        source=AttendanceSource("MANUAL","manual-dec-attendance","1"), unit_code="DAY",
+        required_units="20", credited_units="20", confirm=True)
+    confirm_social_input(record_social_input(employee_id=job.employee_id, period_month=following,
+        source_system_code="FINANCE",source_record_key="manual-dec-social",source_version_key="1",
+        personal_amount="100",employer_amount="200").pk)
+    credentials = {"MBOSS_E2E_MANUAL_SUBMIT":passwords["submitter"],"MBOSS_E2E_MANUAL_REVIEW":passwords["reviewer"]}
+    for name, rights, menus in (
+        ("PAY", {"hr.payroll_run":"view create confirm_gross confirm_net", "hr.payroll":"view",
+                 "hr.employee":"view", RESOURCE:"view"}, ("hr.payroll_run","hr.payroll")),
+        ("TAX", {"hr.payroll_run":"view register_tax"}, ("hr.payroll_run",)),
+    ):
+        password = secrets.token_urlsafe(22) + "Aa1!"
+        create_operator(admin=admin,catalog=catalog,username="manual_"+name.lower(),password=password,
+                        department=department,department_ids=(department.pk,),rights=rights,menus=menus)
+        credentials["MBOSS_E2E_MANUAL_"+name] = password
+    return credentials

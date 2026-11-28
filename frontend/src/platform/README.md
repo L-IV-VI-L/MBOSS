@@ -61,6 +61,8 @@
 
 [RosterImport.vue](RosterImport.vue) 在员工花名册提供首次入职 Excel 导入。文件或来源标识变动会清除上一次预检。确认后逐行显示获准的工号，可从行内打开员工详情，再返回本批结果。
 
+[PayrollPerformanceSources.vue](PayrollPerformanceSources.vue) 在已发工资的详情中按工资行展开已采用的手工绩效调整，显示两个月份、增减金额及原单审核依据。
+
 项目月预算复用正式台账、详情抽屉和录入表单。从项目详情进入时带入该项目，金额和每日明细直接使用接口保存的十进制结果。
 
 [PayrollFilters.vue](PayrollFilters.vue) 在工资结果中按服务端授权显示月份区间和人员查询条件。

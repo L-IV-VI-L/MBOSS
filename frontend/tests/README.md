@@ -30,7 +30,7 @@
 
 `project-health.spec.ts` 使用项目负责人和部门经理两个会话，操作提报、驳回、再次提报和通过，并在窄屏核对结果。
 
-[manual-performance-adjustments.spec.ts](manual-performance-adjustments.spec.ts) 分别使用登记人和审批人会话，核对历史月补发及发放月。
+[manual-performance-adjustments.spec.ts](manual-performance-adjustments.spec.ts) 通过登记、审批、核薪与财务会话办理跨月补发，并从已确认实发的工资行核对原绩效金额、增减额和调整原因。
 
 [roster-project-links.spec.ts](roster-project-links.spec.ts) 以普通 HR 账号从花名册按姓名查人，批量关联两个品牌并核对持久化的人员角色。
 
