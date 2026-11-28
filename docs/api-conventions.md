@@ -264,7 +264,7 @@
 
 - `GET /api/hr/employees/` 支持姓名或工号模糊查询 `search`、部门／岗位／项目编号 `department_id`、`position_id`、`project_id`，以及含两端的岗级 `grade_min/max` 和入职日期 `hired_from/to`。参数取交集后分页。默认在职，`employment_state=left` 查各次已离职任用，项目按离职最后一天匹配。
 - `GET /api/hr/employees/filter-options/` 返回当前账号可用条件。`GET /api/hr/employees/filter-options/{department_id、position_id 或 project_id}/` 分页读取授权目录。隐藏字段不可用来匹配或推断记录数。
-- 员工详情返回 `projects_for_assignment` 时，可用该任职编号请求 `GET /api/hr/employees/{任职编号}/projects/`。统一分页，结果包括项目编号和名称、授权可见的直播间名、角色、本次任用内的实际适用起止日。项目结束和离职当天计入，成员关系的失效日不计入。
+- 员工详情返回 `projects_for_assignment` 时，可用该任职编号请求 `GET /api/hr/employees/{任职编号}/projects/`。在职、已离职和待入职任用均按同一规则分页，结果包括项目编号和名称、授权可见的直播间名、角色、本次任用内的实际适用起止日。待入职详情可含入职日之后才生效的已确认安排。项目结束和离职当天计入，成员关系的失效日不计入。
 - 在职员工详情含 `can_link_projects=true` 时，可从 `GET /api/hr/employees/{任职编号}/project-links/` 分页读取当天有效且可新增成员的项目、角色与直播间。`POST` 到同一路径，提交 `links` 数组，每项含 `project_id`、`role_code`，直播间角色另含 `project_room_id`。服务端按目标部门、字段和任用重查并整批提交，成功返回 204，超出同时有效的 10 个品牌上限返回 409。
 
 - 有派生字段查询权时，花名册可按 `age_min`、`age_max`（非负整数周岁，含两端）及 `sex`（`M` 或 `F`）筛选。条件与其他筛选取交集，再计算总数。详情可返回 `age`、`sex`，缺少可校验的居民身份证时为 null。字段不授权时按权限策略省略或脱敏。

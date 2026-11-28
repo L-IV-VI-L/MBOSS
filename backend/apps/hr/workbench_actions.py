@@ -122,6 +122,11 @@ def roster_rows(state):
     raise ValidationError("请选择在职、待入职或已离职。")
 
 
+def roster_detail_rows():
+    """档案及关联项目用同一任职行识别在职、离职或待入职的任用。"""
+    return roster_rows("current") | roster_rows("left") | roster_rows("pending")
+
+
 def employee_labels(policy, ids, *, with_number=False):
     """姓名按可见任用投影；只有当前任用的明文工号可作为办理时的核对依据。"""
     labels = {}

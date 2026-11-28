@@ -23,12 +23,12 @@ onMounted(()=>void load(1))
 onUnmounted(()=>{++version})
 </script>
 <template>
-  <section aria-label="本次任用的项目经历">
-    <h3>本次任用的项目经历</h3>
+  <section aria-label="本次任用的关联项目">
+    <h3>本次任用的关联项目</h3>
     <RosterProjectLinkForm v-if="canLink" :assignment="assignment" @saved="load(1)" />
-    <p v-if="loading" role="status">正在读取项目经历…</p>
+    <p v-if="loading" role="status">正在读取关联项目…</p>
     <a-alert v-else-if="error" :message="error" type="error" show-icon />
-    <p v-else-if="!rows.length">此任用期间暂无可见的项目经历。</p>
+    <p v-else-if="!rows.length">本次任用暂无可见的关联项目。</p>
     <ul v-else><li v-for="(row,index) in rows" :key="index">
       <router-link v-if="projectMenu" :to="{path:projectMenu.path,query:{view_project:String(row.project_id)}}">{{row.project_name}}</router-link>
       <strong v-else>{{row.project_name}}</strong> · {{row.role}}<template v-if="row.room_name"> · {{row.room_name}}</template><br>

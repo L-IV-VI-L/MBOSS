@@ -126,7 +126,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await filters.getByRole('button',{name:'查询'}).click()
   const employee = page.getByRole('row').filter({hasText:'测试主播'})
   await employee.getByRole('button',{name:'查看详情'}).click()
-  const history = drawer.getByRole('region',{name:'本次任用的项目经历'})
+  const history = drawer.getByRole('region',{name:'本次任用的关联项目'})
   for(const role of ['内容','运营']) {
     await expect(history.getByRole('listitem').filter({hasText:'项目详情人员联验'}).filter({hasText:role})).toBeVisible()
   }

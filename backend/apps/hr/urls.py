@@ -48,7 +48,7 @@ from .account_binding_api import AccountBindingOptions
 from .services.employment import AssignmentDetails, hire_employee
 from .services.department_hierarchy import hierarchy_for_page
 from .services.positions import create_position
-from .workbench_actions import CatalogCommand, DepartmentCommand, EmployeeCommand, SupplementCommand, catalog_available, employee_available, roster_rows
+from .workbench_actions import CatalogCommand, DepartmentCommand, EmployeeCommand, SupplementCommand, catalog_available, employee_available, roster_detail_rows, roster_rows
 from .workbench_specs import POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
 
 
@@ -248,7 +248,7 @@ class EmployeeDetail(ResourceAPIView):
 
     def get(self, request, pk):
         validate_query(request)
-        row = related(self.policy, self.resource_code, roster_rows("current") | roster_rows("left") | roster_rows("pending"), pk=pk)
+        row = related(self.policy, self.resource_code, roster_detail_rows(), pk=pk)
         job = row.employment
         values = {field: getattr(row, field) for field in ASSIGNMENT_PROFILE}
         values.update(full_name=job.employee.full_name, employee_no=job.employee_no, hired_on=job.hired_on,
@@ -281,6 +281,10 @@ class EmployeeDetail(ResourceAPIView):
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
         if can_read_roster_income(self.policy, row):
             result["income_calendar"] = {"assignment_id":row.pk, "period_month":timezone.localdate().strftime("%Y-%m")}
+        if can_read_projects(self.policy, row):
+            # 已确认的项目安排可提前核对；关联办理仍由当前有效任用决定。
+            result["projects_for_assignment"] = row.pk
+            result["can_link_projects"] = can_link_projects(self.policy, row)
         if row.employment.hired_on > timezone.localdate():
             return Response(result, headers={"Cache-Control":"private, no-store"})
         if readable(self.policy, self.resource_code, *GRADE_HISTORY_FIELDS):
@@ -289,9 +293,6 @@ class EmployeeDetail(ResourceAPIView):
             result["social_for_assignment"] = row.pk
         if wage_permitted(self.policy, row, "view"):
             result["wages_for_assignment"] = row.pk
-        if can_read_projects(self.policy, row):
-            result["projects_for_assignment"] = row.pk
-            result["can_link_projects"] = can_link_projects(self.policy, row)
         return Response(result, headers={"Cache-Control":"private, no-store"})
 
 

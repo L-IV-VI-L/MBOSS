@@ -8,7 +8,7 @@ from apps.pm.models import ConfirmationStatus, LiveRoom, Project, ProjectMember,
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
 from apps.rbac.services.policy import PolicyDenied
-from .workbench_actions import roster_rows
+from .workbench_actions import roster_detail_rows
 
 
 def require_project_fields(policy):
@@ -65,7 +65,7 @@ class RosterProjects(ResourceAPIView):
     action_map = {"get": "view"}
 
     def get(self, request, pk):
-        assignment = related(self.policy, self.resource_code, roster_rows("current") | roster_rows("left"), pk=pk)
+        assignment = related(self.policy, self.resource_code, roster_detail_rows(), pk=pk)
         if not can_read_projects(self.policy, assignment):
             raise PolicyDenied("field")
         job = assignment.employment

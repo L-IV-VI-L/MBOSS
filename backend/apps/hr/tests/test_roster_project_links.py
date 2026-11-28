@@ -70,6 +70,44 @@ class RosterProjectLinkTests(TestCase):
         history=self.client.get(self.url.replace("project-links/","projects/")).json()["results"]
         self.assertEqual({p["project_name"] for p in history},{first.name,second.name})
 
+    def test_pending_roster_lists_first_day_project_and_reads_only_visible_confirmed_overlaps(self):
+        """同一待入职任用按首日查人，详情另列稍后到岗的安排，保留项目和成员各自的权限。"""
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        first_day = self.today + timedelta(days=7)
+        job = hire_employee(full_name="待入职人员", employee_no="LINK-PENDING", hired_on=first_day,
+                            assignment=AssignmentDetails(self.dept.pk, employment_type_code="REGULAR"))
+        assignment = job.assignments.get()
+        visible, later, expired, hidden, draft = self.projects[:5]
+        outside = Department.objects.create(code="OTHER-PENDING", name="其他项目部门")
+        Project.objects.filter(pk=hidden.pk).update(department=outside)
+        for project, start, end in ((visible, self.today, None), (later, first_day+timedelta(days=2), None),
+                                    (expired, self.today, first_day), (hidden, first_day, None), (draft, first_day, None)):
+            relation = record_project_member(project_id=project.pk, employee_id=job.employee_id, role_code="MANAGER",
+                                             valid_from=start, valid_to=end)
+            if project == draft:
+                ProjectMember.objects.filter(pk=relation.pk).update(status_code="DRAFT", confirmed_at=None)
+        operator = create_operator(admin=self.admin, catalog=get_catalog(), username="pending_hr", password=PASSWORD,
+            department=self.dept, department_ids=(self.dept.pk,), menus=("hr.employee",),
+            rights={"hr.employee":"view", "pm.project":"view", "pm.member":"view create"})
+        self.assertEqual(sign_in(self.client, username=operator.username).status_code, 200)
+        path = "/api/hr/employees/"
+        record = f"{path}{assignment.pk}/"
+        for project, count in ((visible,1), (later,0), (expired,0), (draft,0)):
+            self.assertEqual(self.client.get(path, {"employment_state":"pending","project_id":project.pk}).json()["count"], count)
+        detail = self.client.get(record).json()
+        self.assertEqual(detail["projects_for_assignment"], assignment.pk)
+        self.assertIs(detail["can_link_projects"], False)
+        result = self.client.get(record+"projects/").json()
+        self.assertEqual(result["count"], 2)
+        self.assertEqual([(r["project_id"],r["starts_on"]) for r in result["results"]],
+                         [(later.pk, (first_day+timedelta(days=2)).isoformat()), (visible.pk, first_day.isoformat())])
+        self.assertEqual(self.client.get(record+"project-links/").status_code, 403)
+        self.assertEqual(submit(self.client, record+"project-links/", {"links":[self.manager(expired)]}).status_code, 403)
+        # 人员部门同样参与查询范围，只能看项目也不能越过员工档案入口。
+        job.assignments.filter(pk=assignment.pk).update(department=outside)
+        self.assertEqual(self.client.get(record+"projects/").status_code, 403)
+        self.assertEqual(self.client.get(record).status_code, 403)
+
     def test_tenth_allowed_eleventh_rolls_back_all_and_compatible_roles_share_quota(self):
         for project in self.projects[:9]:
             self.member(project)

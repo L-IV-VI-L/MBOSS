@@ -414,6 +414,8 @@
 
 #### HR-04 筛选花名册并查看个人详情 · 部分实现
 
+2026-11-28 待入职人员可按首日项目筛出，再进本人详情核对本次任用已确认的项目安排及日期。[待入职项目验收](stability-and-next-iteration.md#hr-pending-projects)
+
 2026-11-27 补齐按任职记录名称筛选。纯文本旧岗位和目录更名前的名称都可用于查人，再入职按所选任用匹配。[岗位筛选验收](stability-and-next-iteration.md#hr-roster-position-names)
 
 2026-11-25 本地增量覆盖部门、岗级区间、岗位、项目、入职日期、姓名或工号，并接入可校验身份证派生的年龄、性别查询。进入个人详情可核对基础信息与本次任用的项目经历。无证件人员口径仍待确认，5184 待复验。下方现场证据保留原盘点日期。[组合与项目验收](stability-and-next-iteration.md#hr-roster-search) · [身份证派生验收](stability-and-next-iteration.md#hr-identity-demographics)
