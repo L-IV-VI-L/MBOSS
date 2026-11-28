@@ -151,8 +151,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         if selectors[0]=='operating-scope.spec.ts':
             from apps.pm.tests.operating_scope_data import seed_operating_scope
             environment.update(seed_operating_scope(roi_seed,admin,catalog))
-            from apps.pm.tests.shift_operating_data import seed_shift_operating
+            from apps.pm.tests.shift_operating_data import seed_shift_operating, seed_shift_review
             environment.update(seed_shift_operating(admin, catalog))
+            environment.update(seed_shift_review(admin, catalog))
         from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
         environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=selectors[0] == '--grep-invert'))
         if selectors[0] == '--grep-invert':

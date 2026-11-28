@@ -20,7 +20,7 @@
 
 [live-income.spec.ts](live-income.spec.ts) 从工作台填两端累计读数，核对确认差额、原始凭据及更正版本。
 
-[shift-operating-day.spec.ts](shift-operating-day.spec.ts) 从普通账号的项目排班打开日报，逐班核对数值，并检查窄屏布局。
+[shift-operating-day.spec.ts](shift-operating-day.spec.ts) 从普通账号的项目排班打开日报、核对跨日改班、通过或驳回申请，并检查窄屏及旧窗口换单。
 
 [operating-scope.spec.ts](operating-scope.spec.ts) 使用场控、主播及部门经理核对班次经营范围、违规详情，以及排班组合筛选、日期区间与窄屏操作。
 

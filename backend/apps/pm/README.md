@@ -44,6 +44,8 @@
 
 [schedule_release_api.py](schedule_release_api.py) 处理候选、发布和重新发布。计划人员按班次和任职授权投影，历史名单取发布快照，并复核当时所属部门。
 
+[shift_review.py](shift_review.py) 为通过、驳回改班申请提供原计划与拟改计划的对照。两份快照按各自版本及当前班次的授权返回。
+
 正式实播、参与段、场次经营区间及个人归因通过 `live_workbench.py` 办理。使用 `live_declaration.py` 的项目部门和字段授权，复用原有实播、指标确认与更正版本服务。
 
 本应用维护客户、品牌项目、直播间及人员参与等业务资料。正式字段依据见[项目管理字段字典](../../../docs/system-planning/11-项目管理数据库详细字段字典.md)。

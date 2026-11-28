@@ -9,6 +9,7 @@ from apps.infra.api.pagination import APIPagination, validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import check_target, positive_id
 from apps.rbac.models import GrantField
+from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .models import ConfirmationStatus, ProjectMember
 from .services.operations import _decimal
@@ -162,6 +163,28 @@ def shift_crew_detail(policy, shift, *, rows=None, staff_cache=None):
         return project_crew(policy, shift, rows, name_for)
     except PolicyDenied:
         return []
+
+
+def published_crew(policy, owner, snapshot):
+    """按快照的项目与任职部门读当时的人员；缺少任职归属的旧版只允许全范围读取。"""
+    try:
+        require_staff_fields(policy)
+        policy.require_object("pm.member", "view", owner)
+    except PolicyDenied:
+        return []
+    proofs = {(p["employee_id"], p["role_code"], p.get("member_id")): p
+              for p in (snapshot.get("staffing_review") or {}).get("participants", [])}
+
+    def name_for(person):
+        proof = proofs.get((person["employee_id"], person["role_code"], person.get("member_id")))
+        segments = proof.get("assignments", [proof]) if proof else [{}]
+        owners = [Ownership(department_id=department) for department in dict.fromkeys(s.get("department_id") for s in segments)]
+        try:
+            return crew_name(policy, owners, person.get("employee_name"))
+        except PolicyDenied:
+            return None
+
+    return project_crew(policy, owner, snapshot.get("participants") or [], name_for)
 
 
 class ShiftHostOptions(ResourceAPIView):

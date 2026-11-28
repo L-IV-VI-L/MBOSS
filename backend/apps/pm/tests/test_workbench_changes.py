@@ -380,6 +380,45 @@ class ProjectActionTests(TestCase):
         self.assertEqual(link.valid_to.isoformat(),second_day)
         self.assertEqual(project.room_links.get(room=replacement).valid_from,link.valid_to)
 
+    def test_review_preview_checks_each_plan_department_and_old_snapshots(self):
+        """跨部门版本及旧版缺少归属时，当前班次的可读时刻不会自动授权给另一版。"""
+        project, link = self.project()
+        before = project.versions.get()
+        after = ProjectVersion.objects.create(project=project, revision_no=2, effective_from_at=timezone.now(),
+            department=self.other, department_name_snapshot=self.other.name,project_name_snapshot=project.name,
+            project_status_code=project.status_code,recorded_at=timezone.now())
+        start = timezone.now()-timedelta(days=2)
+        shift = Shift.objects.create(project_room=link,project_version=before,shift_key="review-scope",shift_code="A",
+            business_date=timezone.localdate(start),planned_start_at=start,planned_end_at=start+timedelta(hours=1),last_changed_at=start)
+        prior = {"project_version_id":before.pk,"planned_start_at":start.isoformat(),"status_code":"DRAFT"}
+        proposed = {**prior,"project_version_id":after.pk}
+        change = shift.changes.create(revision_no=2, base_revision_no=1, before_snapshot=prior, after_snapshot=proposed)
+        read_keys = ("pending_change_id","planned_start_at","status_code")
+        read = GrantRule("pm.shift.action.view","DEPT",fields=tuple(FieldRule("pm.shift.field."+k,"PLAIN") for k in read_keys))
+        approve = GrantRule("pm.shift.action.approve","DEPT",fields=tuple(FieldRule("pm.shift.field."+k,can_write=True)
+                            for k in ("pending_change_id","review_note")))
+        self.rules((read,approve))
+        path = f"/api/pm/shifts/{shift.pk}/approve/"
+        def preview():
+            response = self.client.get(path, {"pending_change_id":change.pk})
+            self.assertEqual(response.status_code,200)
+            return response.json()
+        data = preview()
+        self.assertEqual(data["before"], {"planned_start_at":start.isoformat(),"status_code":"DRAFT"})
+        self.assertEqual(data["after"], {})
+        self.assertNotIn("change_reason", data)
+        detail_path = f"/api/pm/shifts/{shift.pk}/"
+        self.assertNotIn("sections", self.client.get(detail_path).json())
+        del proposed["project_version_id"]
+        change.after_snapshot = proposed
+        change.save(update_fields=["after_snapshot"])
+        self.assertEqual(preview()["after"], {})
+        self.rules((GrantRule("pm.shift.action.view","ALL",fields=tuple(FieldRule("pm.shift.field."+k,"PLAIN")
+                    for k in ("planned_start_at","pending_change_id"))), approve))
+        self.assertEqual(preview()["after"], {"planned_start_at":start.isoformat()})
+        section = self.client.get(detail_path).json()["sections"][0]
+        self.assertEqual(section["rows"], [{"planned_start_at":start.isoformat()}])
+
     def test_review_shift_change_requires_matching_pending_request(self):
         self.authorize("pm.shift")
         project, link = self.project()
@@ -393,6 +432,21 @@ class ProjectActionTests(TestCase):
         detail = self.client.get(url).json()
         self.assertEqual(detail["sections"][0]["rows"][0]["status_code"],"CANCELLED")
         key = detail["pending_change_id"]
+        for decision in ("approve", "reject"):
+            preview = self.client.get(url+decision+"/", {"pending_change_id":key})
+            self.assertEqual(preview.status_code, 200, preview.content)
+            self.assertIn("no-store", {part.strip() for part in preview["Cache-Control"].split(",")})
+            data = preview.json()
+            self.assertEqual(data["before"]["status_code"], Shift.Status.DRAFT)
+            self.assertEqual(data["after"]["status_code"], Shift.Status.CANCELLED)
+            self.assertEqual(data["before"]["planned_start_at"],data["after"]["planned_start_at"])
+            self.assertEqual((data["pending_change_id"],data["base_revision_no"],data["change_reason"]), (key,1,"历史班次核对"))
+            self.assertNotIn("participants", data["before"])
+            self.assertNotIn("crew", data["after"])
+        target = url+"approve/"
+        self.assertEqual(self.client.get(target, {"pending_change_id":key+1}).status_code,409)
+        self.assertEqual(self.client.get(target, {"pending_change_id":"9"*128}).status_code,400)
+        self.assertEqual(self.client.get(target+"?pending_change_id=1&pending_change_id=1").status_code,400)
         self.assertEqual(self.post(url+"approve/",{"pending_change_id":key+1,"review_note":"通过"}).status_code,400)
         # 可以看班次并签审、但没有待审编号的查看授权时，列表和详情都不能返回待审标识。
         self.rules((
@@ -404,7 +458,21 @@ class ProjectActionTests(TestCase):
         self.assertNotIn("approve",summary.get("actions",[]))
         self.assertNotIn("pending_change_id",summary)
         self.assertNotIn("sections",self.client.get(url).json())
+        self.assertEqual(self.client.get(target, {"pending_change_id":key}).status_code,403)
+        approve = GrantRule("pm.shift.action.approve","ALL",fields=tuple(FieldRule(f"pm.shift.field.{k}","HIDDEN",True)
+                            for k in ("pending_change_id","review_note")))
+        read = GrantRule("pm.shift.action.view","ALL",fields=tuple(FieldRule(f"pm.shift.field.{k}","PLAIN")
+                         for k in ("pending_change_id","planned_start_at")))
+        self.rules((read,))
+        self.assertEqual(self.client.get(target, {"pending_change_id":key}).status_code,403)
+        self.rules((read, approve))
+        limited = self.client.get(target, {"pending_change_id":key}).json()
+        self.assertEqual(set(limited), {"pending_change_id","before","after"})
+        self.assertEqual(set(limited["before"]), {"planned_start_at"})
+        self.assertEqual(set(limited["after"]), {"planned_start_at"})
+        self.assertEqual(self.client.get(url+"reject/", {"pending_change_id":key}).status_code,403)
         self.assertEqual(self.post(url+"approve/",{"pending_change_id":key,"review_note":"通过"}).status_code,204)
+        self.assertEqual(self.client.get(target, {"pending_change_id":key}).status_code,409)
         shift.refresh_from_db()
         self.assertEqual(shift.status_code,Shift.Status.CANCELLED)
 

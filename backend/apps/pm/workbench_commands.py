@@ -4,7 +4,8 @@ from django.db.models import OuterRef, Q, Subquery
 from django.urls import path
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import validate_query
+from apps.infra.api.pagination import report_snapshot, validate_query
+from apps.infra.api.protocol import error_payload
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
@@ -16,6 +17,7 @@ from .services.operations import _project_lock, _required_text
 from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
 from .services.scheduling import review_shift_change, revise_shift
 from .shift_candidates import PERSON_FIELDS, shift_crew_detail
+from .shift_review import review_preview
 from .services.workbench_changes import catalog_change, member_change, room_change
 from .close_source_detail import adopted_project_sources, evidence_lines, management_summary
 from .services.workbench_months import adopted_operating_days, confirm_new_month, month_sources, statement_reference
@@ -229,6 +231,25 @@ class PMCommand(RowCommand):
         return confirm_new_month(row,_required_text(data["change_reason"],"change_reason",4000),gsv_source,key,actor)
 
 
+class ShiftReviewCommand(PMCommand):
+    """签审前锁定用户点选的申请编号；提交沿用行操作自身的锁内核对。"""
+    @report_snapshot()
+    def get(self, request, pk):
+        validate_query(request, ("pending_change_id",))
+        raw = request.query_params.get("pending_change_id", "")
+        if len(raw) > 19:
+            raise ValidationError("待审申请编号无效。")
+        identifier = number(raw)
+        row = related(self.policy, self.resource_code, self.get_queryset(), pk=pk)
+        self.policy.require_write_fields(self.resource_code, self.action, row, self.specs[self.action][0])
+        if self.policy.read_fields(self.resource_code, "view", row)["pending_change_id"] != "PLAIN":
+            raise PolicyDenied("field")
+        if identifier != row.pending_change_id:
+            return Response(error_payload(409), status=409, headers={"Cache-Control":"private, no-store"})
+        change = row.changes.get(pk=identifier)
+        return Response(review_preview(self.policy, row, change), headers={"Cache-Control":"private, no-store"})
+
+
 class PMDetail(ResourceAPIView):
     action_map = {"get":"view"}
     list_view = None
@@ -256,9 +277,9 @@ class PMDetail(ResourceAPIView):
                 result["sections"] = [{"title": "计划参与人员", "rows": crew}]
             pending = row.changes.filter(pk=row.pending_change_id).first() if result.get("pending_change_id") else None
             if pending:
-                section = {"base_revision_no":pending.base_revision_no, "change_reason":pending.reason,
-                           **{k:pending.after_snapshot.get(k) for k in ("planned_start_at","planned_end_at","status_code")}}
-                projected = self.policy.project(self.resource_code,"view",row,section)
+                preview = review_preview(self.policy, row, pending, include_crew=False)
+                projected = {key:preview[key] for key in ("base_revision_no", "change_reason") if key in preview}
+                projected.update(preview["after"])
                 if projected:
                     result.setdefault("sections", []).append({"title":"待审变更内容", "rows":[projected]})
         else:
@@ -318,6 +339,9 @@ def command_routes(routes):
             result.append(path(f"{slug}/<int:pk>/", PMDetail.as_view(resource_code=view.resource_code,list_view=view)))
         commands = specs(kind)
         for action in commands:
-            result.append(path(f"{slug}/<int:pk>/{action}/", PMCommand.as_view(
-                resource_code=view.resource_code,action_map={"post":action},list_view=view,specs=commands)))
+            review = kind == "shift" and action in ("approve", "reject")
+            command = ShiftReviewCommand if review else PMCommand
+            result.append(path(f"{slug}/<int:pk>/{action}/", command.as_view(
+                resource_code=view.resource_code,action_map={"get":action,"post":action} if review else {"post":action},
+                list_view=view,specs=commands)))
     return result

@@ -14,7 +14,7 @@ from apps.rbac.services.declarations import Ownership
 from .models import Project, ProjectRoom, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange, ShiftParticipant
 from .schedule_release_declaration import CREATE, RESOURCE
 from .services.scheduling import release_schedule
-from .shift_candidates import crew_name, project_crew, require_staff_fields, shift_crew_detail
+from .shift_candidates import published_crew, shift_crew_detail
 from .workbench_params import day, request_key
 
 
@@ -137,28 +137,6 @@ class Republish(RowCommand):
         if not all(fields[key] == "PLAIN" for key in REVIEW):
             raise PolicyDenied("field")
         return publish(context, project, data, row.release_code, row.revision_no)
-
-
-def published_crew(policy, owner, snapshot):
-    """按发布时的项目与任职部门读冻结名单；旧版缺少任职归属时仅允许全范围员工读取。"""
-    try:
-        require_staff_fields(policy)
-        policy.require_object("pm.member", "view", owner)
-    except PolicyDenied:
-        return []
-    proofs = {(p["employee_id"], p["role_code"], p.get("member_id")): p
-              for p in (snapshot.get("staffing_review") or {}).get("participants", [])}
-
-    def name_for(person):
-        proof = proofs.get((person["employee_id"], person["role_code"], person.get("member_id")))
-        segments = proof.get("assignments", [proof]) if proof else [{}]
-        owners = [Ownership(department_id=department) for department in dict.fromkeys(s.get("department_id") for s in segments)]
-        try:
-            return crew_name(policy, owners, person.get("employee_name"))
-        except PolicyDenied:
-            return None
-
-    return project_crew(policy, owner, snapshot.get("participants") or [], name_for)
 
 
 class ReleaseDetail(ResourceAPIView):

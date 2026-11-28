@@ -2,6 +2,8 @@
 
 [ScheduleCrew.vue](ScheduleCrew.vue) 在发布候选和历史班次中按岗位列出同一班的可见人员与计划份额。
 
+[ShiftReviewDialog.vue](ShiftReviewDialog.vue) 按打开时的申请编号核对原计划与拟改计划，办理通过或驳回。遇到后继申请时刷新排班列表。
+
 [ReimbursementPayableLine.vue](ReimbursementPayableLine.vue) 供财务在实际付款表单选择终审原行，按授权核对批准、已付与待付金额。
 
 [BrandStatement.vue](BrandStatement.vue) 在项目详情按业务月查询、登记品牌确认的最终 GSV 及更正单。

@@ -1,10 +1,11 @@
 """班次日报样本含直接区间和同一来源的首末累计读数。"""
 
 import secrets
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from apps.core.tests.workbench_role_fixtures import create_operator
+from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
 from apps.pm.models import Client, ConfirmationStatus, LiveRoom, Project, ProjectRoom, ProjectVersion, Shift
 from apps.pm.services.metrics import (
@@ -13,7 +14,8 @@ from apps.pm.services.metrics import (
     record_metric_capture,
     record_session_metric,
 )
-from apps.pm.services.operations import confirm_live_session, record_live_session
+from apps.pm.services.operations import confirm_live_session, record_live_session, record_project_member
+from apps.pm.services.scheduling import create_shift, revise_shift
 from apps.pm.services.workbench_live import register_interval
 
 
@@ -140,3 +142,31 @@ def seed_shift_operating(admin, catalog):
         menus=("pm.shift",),
     )
     return {"MBOSS_E2E_SHIFT_REPORT_PASSWORD": password, "MBOSS_E2E_SHIFT_REPORT_E": str(shift.pk)}
+
+
+def seed_shift_review(admin, catalog):
+    """两天前的跨日计划由原经办人提报改时，普通审核员在正式工作台签审。"""
+    day = timezone.localdate() - timedelta(days=2)
+    first = day - timedelta(days=7)
+    start = datetime.combine(day, time(22), tzinfo=ZoneInfo("Asia/Shanghai"))
+    department = Department.objects.create(code="SHIFT-REVIEW", name="排班复核部")
+    project = Project.objects.create(client=Client.objects.get(client_code="REPORT-CLIENT"),
+        project_code="REVIEW-SHIFT", code_month=day.replace(day=1), sequence_no=94502, name="跨日排班复核项目",
+        create_request_key="review-shift", create_request_fingerprint="9"*64, department=department, starts_on=first)
+    ProjectVersion.objects.create(project=project, revision_no=1, effective_from_at=start-timedelta(days=7),
+        department=department, department_name_snapshot=department.name, project_name_snapshot=project.name,
+        project_status_code=Project.Status.ONGOING, recorded_at=timezone.now())
+    room = ProjectRoom.objects.create(project=project, room=LiveRoom.objects.create(room_code="REVIEW-ROOM", name="夜班房间"),
+        valid_from=first, status_code=ConfirmationStatus.CONFIRMED, confirmed_at=timezone.now())
+    host = hire_employee(full_name="轮班审核主播", employee_no="REVIEW-HOST", hired_on=first,
+                         assignment=AssignmentDetails(department.pk, "主播", "REGULAR")).employee
+    record_project_member(project_id=project.pk, project_room_id=room.pk, employee_id=host.pk, role_code="HOST", valid_from=first)
+    shift = create_shift(project_room_id=room.pk, shift_key="review-overnight", business_date=day, shift_code="E",
+        planned_start_at=start, planned_end_at=start+timedelta(hours=2), participants=[{"role_code":"HOST","employee_id":host.pk}])
+    revise_shift(shift_id=shift.pk, base_revision_no=1, planned_end_at=start+timedelta(hours=2,minutes=30),
+                 reason="补核夜班延长半小时", actor_id=admin.pk)
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    create_operator(admin=admin, catalog=catalog, username="browser_shift_reviewer", password=password,
+        department=department, department_ids=(department.pk,), menus=("pm.shift",),
+        rights={"pm.shift":"view approve reject", "pm.project":"view", "pm.project_room":"view", "pm.member":"view", "hr.employee":"view"})
+    return {"MBOSS_E2E_SHIFT_REVIEW_PASSWORD":password, "MBOSS_E2E_SHIFT_REVIEW_ID":str(shift.pk)}

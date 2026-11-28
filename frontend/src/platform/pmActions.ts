@@ -69,8 +69,8 @@ const actions: ActionCatalog = {
     edit: { label: '调整时间', fields: ['base_revision_no', 'planned_start_at', 'planned_end_at', 'change_reason'], labels, prefill: true },
     cancel: { label: '取消排班', fields: ['base_revision_no', 'change_reason'], labels, prefill: true, danger: true,
       confirm: '取消申请将按该班次的审核规则处理。' },
-    approve: { label: '通过改班申请', fields: ['pending_change_id', 'review_note'], labels, prefill: true },
-    reject: { label: '驳回改班申请', fields: ['pending_change_id', 'review_note'], labels, prefill: true, danger: true },
+    approve: { label: '通过改班申请' },
+    reject: { label: '驳回改班申请', danger: true },
   },
   'pm.reading.menu.manage': {
     confirm: { label: '确认读数' },
