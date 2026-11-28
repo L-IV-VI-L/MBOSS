@@ -5,14 +5,14 @@ from django.urls import path
 
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.rbac.api.base import ResourceAPIView
-from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
+from apps.rbac.api.business import BusinessListView, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
-from apps.rbac.services.policy import PolicyDenied
 from .attendance_api import AttendancePagination, query_month
 from .models import RecordStatus
+from .pay_period_api import PayPeriodAssignments
 from .services import wage_entries as service
 from .services.payroll import confirm_payroll_adjustment, payroll_adjustment_amount
-from .services.payroll_processing import whole_month
+from .services.payroll_processing import payroll_assignments, whole_month
 from .services.payroll_versions import effective_payroll_records
 from .wage_entry_declaration import COMMANDS, CREATE, RESOURCE
 
@@ -70,26 +70,9 @@ class ReviseWageEntry(ConfirmWageEntry):
         service.revise(context, row, data)
 
 
-class WageAssignments(ResourceAPIView):
-    resource_code, action_map = RESOURCE, {"get": "create"}
-
-    def get(self, request):
-        validate_query(request, AttendancePagination.allowed_query_params)
-        self.policy.require_query_fields("hr.employee", "view", ("hired_on", "left_on", "effective_on"))
-        month = query_month(request.query_params.get("period_month"))
-        candidates = self.policy.scope("hr.employee", "view").filter(service.assignments(month))
-        departments = []
-        for dept in candidates.order_by().values_list("department_id", flat=True).distinct():
-            try:
-                check_target(self.policy, RESOURCE, dept, dict.fromkeys(CREATE))
-            except PolicyDenied:
-                continue
-            departments.append(dept)
-        pagination = AttendancePagination()
-        page = pagination.paginate_queryset(candidates.filter(department_id__in=departments).order_by("pk"), request)
-        return pagination.get_paginated_response([self.policy.project("hr.employee", "view", row, {
-            "id": row.pk, "full_name": row.employment.employee.full_name, "employee_no": row.employment.employee_no,
-            "effective_on": row.valid_from, "position_name": row.position_name}) for row in page])
+class WageAssignments(PayPeriodAssignments):
+    resource_code = RESOURCE
+    required_fields = CREATE
 
 
 class ChoicePagination(APIPagination):
@@ -106,7 +89,7 @@ class WageChoices(ResourceAPIView):
         if not raw.isascii() or not raw.isdecimal() or len(raw) > 19:
             raise ValidationError("请选择计薪任职。")
         self.policy.require_query_fields("hr.employee", "view", ("hired_on", "left_on", "effective_on"))
-        assignment = related(self.policy, "hr.employee", service.assignments(month), pk=positive_id(int(raw)))
+        assignment = related(self.policy, "hr.employee", payroll_assignments(month), pk=positive_id(int(raw)))
         self.policy.require_query_fields(RESOURCE, "view", ("period_month", "status_code", "employee_name"))
         # 只列该任用本月已确认、且未被有效应发采用的原单。已有工资的修订仍可沿用原选择。
         candidates = self.policy.scope(RESOURCE, "view").filter(service.current_confirmed()).filter(

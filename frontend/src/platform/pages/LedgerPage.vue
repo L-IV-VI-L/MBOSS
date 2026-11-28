@@ -183,6 +183,18 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+// 改月时先取消旧任职，避免奖扣组件以新月份查询上一任职的原单。
+watch(() => form.value.period_month, () => {
+  if (isPayrollRun && action.value === 'create') delete form.value.assignment_id
+}, {flush:'sync'})
+// 月份或任职变更时，清除原任用选过的绩效及合并依据。工资修订沿用原单。
+watch([() => form.value.period_month, () => form.value.assignment_id], () => {
+  if (isPayrollRun && action.value === 'create') {
+    delete form.value.performance_ids
+    delete form.value.performance_merge_basis
+    delete form.value.adjustment_ids
+  }
+})
 const allocationPreview = ref<InstanceType<typeof AllocationPreview>>()
 const pickingProject = ref<{id:number;month:string}>()
 const allocating = computed(() => (isReceivable || isProjectIncome) && action.value === 'allocate')
@@ -295,6 +307,7 @@ const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目�
   ?? (isProjectIncome ? projectIncomeLabels[key] : undefined)
   ?? (isBudget ? budgetLabels[key] : undefined)
   ?? (isManualAdjustment ? adjustmentLabels[key] : undefined)
+  ?? (isPayrollRun && key==='period_month' ? '工资所属月' : undefined)
   ?? (isWageEntry ? wageEntryLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
@@ -574,7 +587,7 @@ async function loadChoices() {
   const token = ++formGeneration
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
-  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry) && k==='assignment_id')
+  const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry || isPayrollRun) && k==='assignment_id')
     && !(isShift && action.value==='create' && shiftPersonField(k)) && !(isInvoice && k==='settlement_feedback_id')
     && !(isReimbursement && k==='applicant_id') && !(isDepartment && k==='parent_id'))
     .map(k=>relations[k]).filter(Boolean))
@@ -1146,8 +1159,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :assignment="form.assignment_id ?? current?.assignment_id" :month="form.period_month ?? current?.period_month"
           :initial="action==='revise' ? current?.adjustment_ids : undefined" :disabled="saving"
           :can-query="session.menus.some(m=>m.code==='hr.wage_entry.menu.manage')" />
-        <AttendanceAssignment v-else-if="(isAttendance || isWageEntry) && field==='assignment_id' && action"
-          v-model="form.assignment_id" :month="form.period_month" :wage-entry="isWageEntry" :disabled="saving" />
+        <AttendanceAssignment v-else-if="(isAttendance || isWageEntry || isPayrollRun) && field==='assignment_id' && action==='create'"
+          v-model="form.assignment_id" :month="form.period_month" :kind="isPayrollRun ? 'payroll' : isWageEntry ? 'wage' : 'attendance'" :disabled="saving" />
         <DepartmentParent v-else-if="isDepartment && field==='parent_id'" v-model="form.parent_id"
           :editing-id="current?.id" :initial-parent="current?.parent_id" :disabled="saving || prefillBusy" @ready="departmentParentReady=$event" />
         <ReimbursementApplicant v-else-if="isReimbursement && field==='applicant_id' && action==='create'"

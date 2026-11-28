@@ -76,8 +76,8 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   }
   await open('人力资源','工资核算')
   await page.getByRole('button',{name:'试算工资'}).click()
-  await choose('assignment_id','合成WEBPAY')
   await dialog.locator('#business-period_month').fill('2026-11')
+  await choose('assignment_id','合成WEBPAY')
   const adjustments = dialog.locator('#business-adjustment_ids')
   await adjustments.fill('错误编号')
   await adjustments.press('Enter')

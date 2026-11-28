@@ -30,11 +30,15 @@ async function load(){
     }
   }finally{if(token===generation)loading.value=false}
 }
+const inputError=ref(''), dropdownOpen=ref(false)
 watch(()=>[props.assignment,props.month,props.canQuery],(_,prior)=>{
-  if(prior && prior.length)model.value=undefined
+  if(prior && prior.length){
+    model.value=undefined
+    inputError.value=''
+    dropdownOpen.value=false
+  }
   void load()
 },{immediate:true})
-const inputError=ref(''), dropdownOpen=ref(false)
 function closeOptions(event:KeyboardEvent){
   // 第一次 Esc 收起选项，保留正在编辑的试算单；选项已收起时交回外层对话框。
   if(dropdownOpen.value){event.stopPropagation();dropdownOpen.value=false}

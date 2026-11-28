@@ -3,10 +3,24 @@ from calendar import monthrange
 from datetime import date, timedelta
 from django.core.exceptions import ValidationError
 from apps.hr.attendance_models import AttendanceMonth
-from apps.hr.models import RecordStatus
+from django.db.models import F, Q, Value
+from django.db.models.functions import Greatest
+from apps.hr.models import Assignment, RecordStatus
 from apps.hr.payroll_input_models import SocialInput
 from apps.hr.payroll_models import TaxInput
 from .payroll import FeedbackSource, create_payroll_batch, prepare_payroll, record_tax_feedback
+
+
+def payroll_assignments(month):
+    """采用与工资试算相同的计薪起日，历史月含期间内入职或离职的人。"""
+    last = month.replace(day=monthrange(month.year, month.month)[1])
+    employed = Assignment.objects.filter(
+        Q(employment__left_on__isnull=True) | Q(employment__left_on__gte=month),
+        status_code=RecordStatus.CONFIRMED, employment__status_code=RecordStatus.CONFIRMED, employment__hired_on__lte=last,
+    ).annotate(payroll_start=Greatest(F("employment__hired_on"), Value(month)))
+    return employed.filter(
+        Q(valid_to__gt=F("payroll_start")) | Q(valid_to__isnull=True), valid_from__lte=F("payroll_start"),
+    ).select_related("employment__employee")
 
 
 def whole_month(value):
@@ -34,11 +48,8 @@ def workbench_batch_code(job, month):
 def trial_for_assignment(assignment, month, data, actor_id, *, prior=None):
     """只在计薪起日所属部门办理，为单任用建立可独立修订的批次。"""
     job = assignment.employment
-    first = max(job.hired_on, month)
     end = month + timedelta(days=monthrange(month.year, month.month)[1])
-    if first >= end or job.left_on and job.left_on < month or not (
-        assignment.valid_from <= first and (assignment.valid_to is None or first < assignment.valid_to)
-    ):
+    if not payroll_assignments(month).filter(pk=assignment.pk).exists():
         raise ValidationError("请选择工资期间开始时有效的任职。")
     attendance = AttendanceMonth.objects.filter(employee_id=job.employee_id, employment=job, period_month=month,
                                                status_code=RecordStatus.CONFIRMED).order_by("-revision_no").first()

@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[payroll-period-assignment.spec.ts](payroll-period-assignment.spec.ts) 验证普通 HR 按工资月选已离职员工原任职、切月清空选项并核对试算应发。
+
 [brand-statements.spec.ts](brand-statements.spec.ts) 验证部门经理品牌对账、跨月更正、负责人查阅及旧月报。
 
 [attendance-followup.spec.ts](attendance-followup.spec.ts) 使用普通 HR 账号从待补出勤登记零天，在窄屏确认后回查原版及补录版。

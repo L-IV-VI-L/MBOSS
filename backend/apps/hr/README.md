@@ -57,3 +57,4 @@
 [wage_entry_api.py](wage_entry_api.py) 提供员工工资奖扣的登记、确认、更正和试算选单；[wage_entry_declaration.py](wage_entry_declaration.py) 声明原单权限。
 
 正式工资核算与人员月成本由 processing_api.py 提供，试算、确认及修订按工资形成时的任职归属办理。员工本人查询使用单独维护的账号绑定。
+[pay_period_api.py](pay_period_api.py) 提供工资试算与奖扣登记共用的月份任职分页。业务月候选及工资试算用同一计薪起日规则，两个办理入口分别核验自己的创建权。

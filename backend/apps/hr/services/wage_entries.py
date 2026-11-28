@@ -1,31 +1,18 @@
 """登记工资级奖扣，用稳定的原单行识别重送，保留原计薪部门。"""
-from calendar import monthrange
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, F, OuterRef, Q, Value
-from django.db.models.functions import Greatest
+from django.db.models import Exists, OuterRef
 
 from apps.core.models import User
-from apps.hr.models import Assignment, Employee, RecordStatus
+from apps.hr.models import Employee, RecordStatus
 from apps.hr.payroll_models import PayrollAdjustment, PayrollBatch, PayrollRecord
 from apps.hr.services.payroll import FeedbackSource, _amount, record_payroll_adjustment
+from apps.hr.services.payroll_processing import payroll_assignments
 from apps.hr.services.payroll_versions import effective_payroll_records
 from apps.hr.wage_entry_declaration import CREATE, RESOURCE, REVIEW, SOURCE
 from apps.rbac.api.business import check_target, related
 from apps.rbac.services.policy import PolicyDenied, for_user
 from kit import money
-
-
-def assignments(month):
-    """采用与工资试算相同的计薪起日，历史月含期间内入职或离职的人。"""
-    last = month.replace(day=monthrange(month.year, month.month)[1])
-    employed = Assignment.objects.filter(
-        Q(employment__left_on__isnull=True) | Q(employment__left_on__gte=month),
-        status_code=RecordStatus.CONFIRMED, employment__status_code=RecordStatus.CONFIRMED, employment__hired_on__lte=last,
-    ).annotate(payroll_start=Greatest(F("employment__hired_on"), Value(month)))
-    return employed.filter(
-        Q(valid_to__gt=F("payroll_start")) | Q(valid_to__isnull=True), valid_from__lte=F("payroll_start"),
-    ).select_related("employment__employee")
 
 
 def rows():
@@ -58,7 +45,7 @@ def require_open(job_id, month):
 
 def register(policy, assignment_id, month, data):
     """在工作台控制事务内先锁员工，再按计薪日期复查任职和授权。"""
-    history = assignments(month)
+    history = payroll_assignments(month)
     assignment = related(policy, "hr.employee", history, pk=assignment_id)
     Employee.objects.select_for_update().get(pk=assignment.employment.employee_id)
     assignment = related(policy, "hr.employee", history, pk=assignment_id)

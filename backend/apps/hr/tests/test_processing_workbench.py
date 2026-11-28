@@ -8,7 +8,7 @@ from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.hr.tests.processing_fixtures import MONTH, create_employee, create_projects
 from apps.hr.models import Assignment
-from apps.hr.services.employment import AssignmentDetails, transfer_assignment
+from apps.hr.services.employment import AssignmentDetails, leave_employment, rehire_employee, transfer_assignment
 from apps.org.models import Department
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.catalog import synchronize_catalog
@@ -95,6 +95,80 @@ class ProcessingWorkbenchTests(TestCase):
             self.assertEqual([row["id"] for row in result.json()["results"]], [expected])
         self.post("/api/hr/wage-entries/", {"assignment_id": new.pk, "period_month": MONTH.isoformat(),
             "entry_kind": "REWARD", "entry_amount": "1", "source_record_key": "WRONG-JOB", "reason": "月份不符"}, expected=403)
+
+    def test_trial_period_lists_distinct_employments_and_rechecks_chosen_assignment(self):
+        """月中调岗仍用起薪日岗位，同月再入职使用单独工号和出勤。"""
+        runs = "/api/hr/payroll-runs/"
+        choices = runs + "assignments/"
+        new = transfer_assignment(employment_id=self.job.pk, effective_on=date(2026, 11, 10), change_reason="换岗",
+            assignment=AssignmentDetails(self.other.pk, "运营", Assignment.EmploymentType.REGULAR))
+        leave_employment(employment_id=self.job.pk, left_on=date(2026, 11, 12))
+        hired = rehire_employee(employee_id=self.job.employee_id, employee_no="A-NEW", hired_on=date(2026, 11, 20),
+            assignment=AssignmentDetails(self.other.pk, "主管", Assignment.EmploymentType.REGULAR))
+        current = hired.assignments.get()
+        for month, expected in (("2026-10", []), ("2026-11", [self.assignment.pk, current.pk]), ("2026-12", [current.pk])):
+            self.assertEqual([row["id"] for row in self.rows(choices + "?period_month=" + month)], expected)
+        second = self.client.get(choices, {"period_month":"2026-11", "page_size":1, "page":2})
+        self.assertEqual((second.json()["count"], second.json()["results"][0]["employee_no"]), (2, "A-NEW"))
+        self.assertIn("no-store", second["Cache-Control"])
+        self.assertEqual(self.client.get(choices, {"period_month":"2026-13"}).status_code, 400)
+        self.assertEqual(self.client.get(choices + "?period_month=2026-10&period_month=2026-11").status_code, 400)
+        trial = {"period_month":MONTH.isoformat(), "assignment_id":new.pk}
+        self.post(runs, trial, expected=400)
+        self.post(runs, {**trial, "assignment_id":current.pk}, expected=400)  # 新任用尚无确认出勤。
+        self.post(runs, {**trial, "assignment_id":self.assignment.pk})
+        result, = self.rows(runs)
+        self.assertEqual((result["department_name"], result["gross_amount"]), (self.dept.name, "1000.00"))
+
+        # 新工号补齐自己的标准和出勤后，两段工资并存，各自采用本次任用的数据。
+        from apps.hr.services.payroll_inputs import confirm_wage_standard, record_wage_standard
+        confirm_wage_standard(record_wage_standard(employee_id=hired.employee_id, employment_id=hired.pk,
+            valid_from=hired.hired_on, source_system_code="MANUAL", source_record_key="REHIRE-NOV", source_version_key="1",
+            items=[{"item_code":"BASIC", "item_name_snapshot":"基本工资", "amount":"900", "attendance_policy_code":"PRORATE"}]).pk)
+        attendance = "/api/hr/attendance-months/"
+        self.post(attendance, {**trial, "assignment_id":current.pk, "unit_code":"DAY", "required_units":"8",
+                               "credited_units":"4", "source_reference":"再入职核签表"})
+        new_attendance = next(row for row in self.rows(attendance) if row["source_reference"] == "再入职核签表")
+        self.post(f"{attendance}{new_attendance['id']}/confirm/")
+        self.post(runs, {**trial, "assignment_id":current.pk})
+        self.assertCountEqual([(row["assignment_id"], row["attendance_id"], row["gross_amount"])
+                               for row in self.rows(runs)], [
+            (self.assignment.pk, result["attendance_id"], "1000.00"), (current.pk, new_attendance["id"], "450.00")])
+
+    def test_trial_replay_after_backdated_transfer_checks_original_assignment(self):
+        """同部门追溯调岗后重送工资试算，也不能将旧任职的工资当成新任职的结果。"""
+        job, original, _ = create_employee("RETRO", self.dept, hired_on=date(2026, 10, 1))
+        runs = "/api/hr/payroll-runs/"
+        data = {"period_month":MONTH.isoformat(), "assignment_id":original.pk}
+        self.post(runs, data)
+        moved = transfer_assignment(employment_id=job.pk, effective_on=MONTH, change_reason="补登月初岗位调整",
+            assignment=AssignmentDetails(self.dept.pk, "运营", Assignment.EmploymentType.REGULAR))
+        self.assertIn(moved.pk, [r["id"] for r in self.rows(runs+"assignments/?period_month=2026-11")])
+        self.post(runs, data, expected=400)
+        self.post(runs, {**data, "assignment_id":moved.pk}, expected=400)
+        row, = self.rows(runs)
+        self.assertEqual((row["assignment_id"], row["gross_amount"]), (original.pk, "1000.00"))
+
+    def test_trial_choices_require_source_dates_and_target_writable_fields(self):
+        """跨部门可见花名册并不扩大工资办理范围，候选总数只计算能办的任职。"""
+        create_employee("OTHER", self.other)
+        url = "/api/hr/payroll-runs/assignments/?period_month=2026-11"
+        self.role("trial_fields", (GrantRule("hr.payroll_run.action.create", "CUSTOM", (self.dept.pk,), tuple(
+            FieldRule("hr.payroll_run.field."+key, can_write=True) for key in ("assignment_id", "period_month"))),
+            GrantRule("hr.employee.action.view", "ALL")), protected=True)
+        self.assertEqual(sign_in(self.client, self.user.username).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.role("trial_partial", (GrantRule("hr.payroll_run.action.create", "CUSTOM", (self.other.pk,),
+            (FieldRule("hr.payroll_run.field.period_month", can_write=True),)),), protected=True)
+        self.role("trial_dates", (GrantRule("hr.employee.action.view", "ALL", fields=tuple(
+            FieldRule("hr.employee.field."+key, "PLAIN") for key in ("hired_on", "left_on", "effective_on"))),),
+            protected=True)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.content)
+        row, = response.json()["results"]
+        self.assertEqual((response.json()["count"], row["id"]), (1, self.assignment.pk))
+        self.assertNotIn("full_name", row)
+        self.assertEqual(self.client.get("/api/hr/wage-entries/assignments/?period_month=2026-11").status_code, 403)
 
     def test_wage_entry_limits_and_source_read_access(self):
         url = "/api/hr/wage-entries/"

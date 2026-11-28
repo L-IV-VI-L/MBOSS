@@ -41,7 +41,7 @@
 
 [ReimbursementApplicant.vue](ReimbursementApplicant.vue) 在费用报销表单按报销日期、所选部门取人。更换条件即清除原选择，无法查名单时可凭既有填单权限填写员工编号。
 
-[PayrollAdjustmentChoices.vue](PayrollAdjustmentChoices.vue) 在试算和更正工资时按任职及月份选择确认奖扣，兼容其他来源编号。[AttendanceAssignment.vue](AttendanceAssignment.vue) 在奖扣登记时按计薪起日选择历史任职。
+[PayrollAdjustmentChoices.vue](PayrollAdjustmentChoices.vue) 在试算和更正工资时按任职及月份选择确认奖扣，兼容其他来源编号。[AttendanceAssignment.vue](AttendanceAssignment.vue) 在月度出勤、工资奖扣和工资试算中分别按办理权限加载历史任职。
 
 [PayrollGrossComposition.vue](PayrollGrossComposition.vue) 按本笔已确认工资的项目核对加项、减项和综合收入。
 

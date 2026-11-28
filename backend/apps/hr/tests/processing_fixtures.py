@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from django.utils import timezone
 from apps.hr.models import Assignment
 from apps.hr.services.attendance import AttendanceSource, confirm_attendance_month, record_attendance_month
-from apps.hr.services.employment import AssignmentDetails, hire_employee
+from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, transfer_assignment
 from apps.hr.services.payroll_inputs import confirm_social_input, confirm_wage_standard, record_social_input, record_wage_standard
 from apps.org.models import Department
 from apps.pm.models import Client as BrandClient, LiveRoom, Project, ProjectRoom, ProjectVersion
@@ -17,9 +17,9 @@ ZONE = ZoneInfo("Asia/Shanghai")
 
 
 
-def create_employee(key, dept, *, with_attendance=True, social_details=None, wage_items=None):
+def create_employee(key, dept, *, with_attendance=True, social_details=None, wage_items=None, hired_on=MONTH):
     """准备计薪主档；从工作台办理出勤的用例只预置工资标准和社保。"""
-    job = hire_employee(full_name=f"合成{key}", employee_no=key, hired_on=MONTH,
+    job = hire_employee(full_name=f"合成{key}", employee_no=key, hired_on=hired_on,
                         assignment=AssignmentDetails(dept.pk, "主播", Assignment.EmploymentType.REGULAR))
     confirm_wage_standard(record_wage_standard(
         employee_id=job.employee_id, employment_id=job.pk, valid_from=MONTH, source_system_code="MANUAL",
@@ -67,6 +67,19 @@ def seed_processing_browser():
     """提供工资标准、社保及实播，由岗位账号在浏览器办理出勤、工资与分摊。"""
     department = Department.objects.create(code="BROWSER-PAY", name="浏览器计薪部门")
     other = Department.objects.create(code="BROWSER-OPS", name="浏览器分摊部门")
+    # 留下已调岗且已离职的历史工资样本；该人本月的原岗位、工资标准和核签出勤供 HR 补算。
+    past_month = date(2024, 10, 1)
+    past = hire_employee(full_name="历史试算样本", employee_no="HIST-PAY", hired_on=past_month,
+        assignment=AssignmentDetails(department.pk, "主播", Assignment.EmploymentType.REGULAR))
+    confirm_wage_standard(record_wage_standard(employee_id=past.employee_id, employment_id=past.pk,
+        valid_from=past_month, source_system_code="MANUAL", source_record_key="HIST-PAY-WAGE", source_version_key="1",
+        items=[{"item_code":"BASIC", "item_name_snapshot":"基本工资", "amount":"1000", "attendance_policy_code":"PRORATE"}]).pk)
+    transfer_assignment(employment_id=past.pk, effective_on=date(2024, 10, 14), change_reason="月中调岗",
+        assignment=AssignmentDetails(department.pk, "运营", Assignment.EmploymentType.REGULAR))
+    leave_employment(employment_id=past.pk, left_on=date(2024, 10, 29))
+    confirm_attendance_month(record_attendance_month(employee_id=past.employee_id, employment_id=past.pk,
+        period_month=past_month, unit_code="DAY", required_units="20", credited_units="18",
+        source=AttendanceSource("MANUAL", "HIST-PAY-ATT", "1")).pk)
     # 单独的工资标准实操样本：工资构成由普通 HR 在浏览器填写。
     wages = hire_employee(full_name="分项薪标样本", employee_no="WAGE-EDGE", hired_on=MONTH,
         assignment=AssignmentDetails(department.pk, "专员", Assignment.EmploymentType.REGULAR))

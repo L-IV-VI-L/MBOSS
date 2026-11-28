@@ -9,6 +9,7 @@ from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from .employee_cost_models import EmployeeMonthCost
 from .models import Assignment, RecordStatus
+from .pay_period_api import PayPeriodAssignments
 from .payroll_models import PayrollRecord
 from .processing_declaration import COST_CREATE, RUN_COMMANDS, RUN_CREATE
 from .services.employee_costs import confirm_employee_month_cost, get_employee_month_cost_amount, prepare_employee_month_cost
@@ -86,7 +87,15 @@ class PayrollRuns(BusinessListView):
         result = trial_for_assignment(assignment, month, data, context.current_user().pk)
         if result.department_id != assignment.department_id:
             raise PolicyDenied()
+        if result.assignment_id != assignment.pk:
+            raise ValidationError("试算结果的任职与所选任职不一致，请核对任职变更和原工资记录。")
         return result
+
+
+class PayrollAssignments(PayPeriodAssignments):
+    """可选择该工资月任职的经办人须能填写工资试算的两个必填项。"""
+    resource_code = PayrollRuns.resource_code
+    required_fields = PayrollRuns.required_fields
 
 
 class PayrollCommand(RowCommand):
@@ -177,7 +186,11 @@ class CostCommand(RowCommand):
         return confirm_employee_month_cost(row.pk, actor_id=context.current_user().pk)
 
 
-urlpatterns = [path("payroll-runs/", PayrollRuns.as_view()), path("employee-costs/", EmployeeCosts.as_view())]
+urlpatterns = [
+    path("payroll-runs/", PayrollRuns.as_view()),
+    path("payroll-runs/assignments/", PayrollAssignments.as_view()),
+    path("employee-costs/", EmployeeCosts.as_view()),
+]
 for slug, handler in (("payroll-runs", PayrollCommand), ("employee-costs", CostCommand)):
     urlpatterns += [path(f"{slug}/<int:pk>/{action}/", handler.as_view(action_map={"post": action}))
                     for action in handler.specs]
