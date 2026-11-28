@@ -1,13 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import LedgerField from './LedgerField.vue'
-import { lineFields } from './businessResources'
+import { lineFields, options } from './businessResources'
+import { groupSubjects } from '../business/reimbursementSubjects'
 const props = defineProps<{ modelValue: Record<string, any>[]; allowed:string[]; projects?:{value:number;label:string}[] }>()
 const emit = defineEmits<{ 'update:modelValue':[rows:Record<string, any>[]] }>()
 const fields = computed(() => lineFields.filter(key => props.allowed.includes('line_' + key)))
 const required = ['amount','category_code','subcategory_code']
+const subjects = Object.entries(options.subcategory_code).map(([value,label]) => ({value,label}))
 function set(index:number, field:string, value:any) {
-  emit('update:modelValue',props.modelValue.map((row,i)=> i === index ? {...row,[field]:value} : row))
+  const row = props.modelValue[index]
+  const changed = {...row,[field]:value}
+  // 主动换一级科目时重选本行明细。仅打开历史草稿或修改金额时沿用原组合。
+  if (field==='category_code' && value!==row.category_code) delete changed.subcategory_code
+  emit('update:modelValue',props.modelValue.map((original,i)=> i === index ? changed : original))
 }
 function addLine() { emit('update:modelValue', [...props.modelValue, {uiKey:crypto.randomUUID()}]) }
 </script>
@@ -17,6 +23,7 @@ function addLine() { emit('update:modelValue', [...props.modelValue, {uiKey:cryp
       <div class="table-toolbar"><h3>费用明细 {{ index + 1 }}</h3><a-button v-if="modelValue.length > 1" danger type="link" @click="emit('update:modelValue',modelValue.filter((_,i)=>i!==index))">移除</a-button></div>
       <div class="form-grid"><LedgerField v-for="key in fields" :key="key" :field="key" :input-id="'expense-' + line.uiKey + '-' + key"
         :required="required.includes(key)" :choices="key === 'project_id' ? projects : undefined"
+        :field-options="key === 'subcategory_code' ? groupSubjects(line.category_code, subjects) : undefined"
         :model-value="line[key]" @update:model-value="v => set(index,key,v)" /></div>
     </div><a-button v-if="modelValue.length < 100" @click="addLine">添加费用明细</a-button>
   </section>

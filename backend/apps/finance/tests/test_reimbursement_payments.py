@@ -24,7 +24,7 @@ class ReimbursementPaymentTests(TestCase):
     setUp = test_workbench.FinanceWorkbenchTests.setUp
     do = test_workbench_actions.FinancialActionTests.do
 
-    def prepare(self):
+    def prepare(self, lines=None):
         job = hire_employee(full_name="付款演练", employee_no="F04-PAY", hired_on=date(2026,8,1),
                             assignment=AssignmentDetails(department_id=self.department.pk, employment_type_code=Assignment.EmploymentType.REGULAR))
         for project in self.projects:
@@ -33,8 +33,9 @@ class ReimbursementPaymentTests(TestCase):
                 department_name_snapshot=project.department.name, project_name_snapshot=project.name, project_status_code=project.status_code,
                 effective_from_at=at, recorded_at=at)
         base = "/api/finance/reimbursements/"
-        lines = [{"category_code":"MANAGEMENT","subcategory_code":"TRAVEL","amount":amount,"project_id":project}
-                 for amount, project in (("100.00",self.projects[0].pk), ("50.00",None), ("10.00",None))]
+        if lines is None:
+            lines = [{"category_code":"MANAGEMENT","subcategory_code":"TRAVEL","amount":amount,"project_id":project}
+                     for amount, project in (("100.00",self.projects[0].pk), ("50.00",None), ("10.00",None))]
         data = dict(company_name="合成公司",department_id=self.department.pk,applicant_id=job.employee_id,voucher_no="TEST-F04-PAY",
                     reimbursement_date="2026-08-25",attachment_count=0,request_key="f04-create",lines=lines)
         self.assertEqual(submit(self.client,base,data).status_code,204)
@@ -140,6 +141,31 @@ class ReimbursementPaymentTests(TestCase):
                 version=initial["action_version"], expected=400)
         self.do(path, "pay_line", "picker-rest", self.pay(1, "60.01", "PICKER-2", "2026-09-01"))
         self.assertEqual([line["remaining_amount"] for line in self.client.get(url).json()["results"]], ["0.00", "50.00", "10.00"])
+
+    def test_financial_and_management_subjects_survive_approval_and_payment(self):
+        """终审、付款均继承报销原行分类；历史窄科目和合法的旧组合保留原义。"""
+        subjects = [
+            ("FINANCIAL", "HANDLING_FEE", "手续费"),
+            ("FINANCIAL", "FINANCIAL_INTEREST", "财务利息"),
+            ("MANAGEMENT", "RENT_UTILITIES_RENOVATION", "房租水电及装修"),
+            ("MANAGEMENT", "LIVE_PROPS_PURCHASE", "直播及道具采购"),
+            ("SALES", "LIVE_SUPPLIES", "直播耗材采购"),
+            ("MANAGEMENT", "RENT_UTILITIES", "房租及水电"),
+        ]
+        path = self.prepare([{"project_id":self.projects[0].pk, "category_code":first,
+                              "subcategory_code":second, "amount":"8.50"} for first, second, _ in subjects])
+        expected = [(first, second) for first, second, _ in subjects]
+        for event in FinancialAction.objects.filter(action__in=("submit", "general_approve")):
+            frozen = sorted(event.snapshot["lines"], key=lambda line: line["line_no"])
+            self.assertEqual([(line["category_code"], line["subcategory_code"]) for line in frozen], expected)
+        options = self.client.get(path + "payable-lines/").json()["results"]
+        self.assertEqual([line["subcategory"] for line in options], [label for _, _, label in subjects])
+        for number in (1, 2):
+            payload = {**self.pay(number, "8.50", "FIN10-BANK", "2026-09-01"), "expense_category_code":"OTHER"}
+            self.do(path, "pay_line", f"subject-{number}", payload)
+        history = self.client.get(path).json()["payment_history"]
+        self.assertEqual([(line["category_code"], line["subcategory_code"]) for line in history], expected[:2])
+        self.assertEqual(list(ExpenseInput.objects.values_list("expense_category_code", flat=True)), ["OTHER", "OTHER"])
 
     def test_picker_checks_action_amount_and_allocation_scope(self):
         path = self.prepare()

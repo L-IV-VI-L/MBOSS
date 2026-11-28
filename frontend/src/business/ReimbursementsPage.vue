@@ -2,6 +2,7 @@
 /** 按报销单模板录入草稿，并从台账核对已保存的单据。 */
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { errorMessage, request } from '../platform/api'
+import { groupSubjects } from './reimbursementSubjects'
 import './records.css'
 
 interface NamedOption { id: number; name: string; department_id?: number | null; department_ids?: number[] }
@@ -124,7 +125,8 @@ const employees = computed(() => namedOptions(catalog.value?.employees.filter(em
 })))
 
 function subcategories(categoryCode: string | undefined) {
-  return categoryOptions(catalog.value?.subcategories.filter(row => row.category_code === undefined || row.category_code === categoryCode))
+  const available = categoryOptions(catalog.value?.subcategories.filter(row => row.category_code === undefined || row.category_code === categoryCode))
+  return groupSubjects(categoryCode, available) ?? available
 }
 
 function changeDepartment() {

@@ -102,6 +102,11 @@ class ReimbursementSubcategory(models.TextChoices):
     BENEFITS = "BENEFITS", "福利及补贴"
     ALLOCATION_DEPRECIATION = "ALLOCATION_DEPRECIATION", "分摊及设备折旧"
     LIVE_SUPPLIES = "LIVE_SUPPLIES", "直播耗材采购"
+    # 原图列出的综合科目单独编码，使历史房租水电及直播耗材仍可按原义回查。
+    RENT_UTILITIES_RENOVATION = "RENT_UTILITIES_RENOVATION", "房租水电及装修"
+    LIVE_PROPS_PURCHASE = "LIVE_PROPS_PURCHASE", "直播及道具采购"
+    HANDLING_FEE = "HANDLING_FEE", "手续费"
+    FINANCIAL_INTEREST = "FINANCIAL_INTEREST", "财务利息"
     OTHER = "OTHER", "其他费用"
 
 

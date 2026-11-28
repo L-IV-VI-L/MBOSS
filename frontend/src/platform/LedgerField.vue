@@ -4,7 +4,8 @@ import { computed, ref } from 'vue'
 import { labels, options, relations } from './businessResources'
 const props = defineProps<{
   field: string; modelValue?: any; inputId: string; required?: boolean
-  choices?: {value:number;label:string}[]; disabled?: boolean; label?:string; fieldOptions?:Record<string,string>
+  choices?: {value:number;label:string}[]; disabled?: boolean; label?:string
+  fieldOptions?:Record<string,string> | {label:string; options:{value:string;label:string}[]}[]
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value:any] }>()
 const value = computed({get:() => props.modelValue, set:v => emit('update:modelValue', v)})
@@ -18,7 +19,8 @@ function handleSelectKey(event: KeyboardEvent) {
     dropdownOpen.value = false
   }
 }
-const selectOptions = computed(() => Object.entries(props.fieldOptions ?? options[props.field] ?? {}).map(([value,label]) => ({value,label})))
+const selectOptions = computed(() => Array.isArray(props.fieldOptions) ? props.fieldOptions
+  : Object.entries(props.fieldOptions ?? options[props.field] ?? {}).map(([value,label]) => ({value,label})))
 const inputType = computed(() => {
   if (props.field.endsWith('_at')) return 'datetime-local'
   if (props.field.endsWith('_month')) return 'month'

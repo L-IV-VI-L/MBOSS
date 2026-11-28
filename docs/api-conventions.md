@@ -6,6 +6,8 @@
 
 ## 报销终审付款选行
 
+费用报销的创建和草稿编辑均在 `lines[]` 中提交 `category_code` 和 `subcategory_code`。二级科目新增四个值，其含义及历史编码见[费用报销单录入字典](system-planning/15-费用报销单录入字段字典.md)。详情、签审快照和付款历史按各自字段权限返回原行编码。
+
 `GET /api/finance/reimbursements/{id}/payable-lines/` 返回当前终审快照的费用行及 `action_version`。每行包含 `approved_line_no`、`subcategory`、`description` 和两位小数的字符串 `approved_amount`。具备完整付款金额读权时另返 `paid_amount`、`remaining_amount`，结清行的余额为 `0.00`。金额缺失表示权限受限。
 
 分次付款继续提交到原 `pay_line/` 动作，携带本次行号、实付金额、日期、科目、凭据号、请求标识和所查版本。提交时锁定单据校验最新版本及余额。

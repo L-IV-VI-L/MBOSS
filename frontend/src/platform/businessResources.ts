@@ -142,7 +142,8 @@ export const options: Record<string, Record<string,string>> = {
   entry_kind:{REWARD:'奖励',PENALTY:'扣罚',OTHER_PENALTY:'其他扣罚'},
   category_code:{ LABOR:'人工成本',BUSINESS:'主营业务成本',MANAGEMENT:'管理费用',SALES:'销售费用',FINANCIAL:'财务费用',TAX:'营业税金及附加',NON_OPERATING:'营业外支出' },
   subcategory_code:{ EQUIPMENT:'设备采购',TRAVEL:'差旅费用',OFFICE:'办公费用',ENTERTAINMENT:'招待费用',RENT_UTILITIES:'房租水电',BENEFITS:'福利及补贴',
-    ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',OTHER:'其他费用' },
+    ALLOCATION_DEPRECIATION:'分摊及设备折旧',LIVE_SUPPLIES:'直播耗材采购',RENT_UTILITIES_RENOVATION:'房租水电及装修',
+    LIVE_PROPS_PURCHASE:'直播及道具采购',HANDLING_FEE:'手续费',FINANCIAL_INTEREST:'财务利息',OTHER:'其他费用' },
 }
 // 房间只新增实际执行岗位。原有房间 PM 方案保留其历史角色。
 export const roomMemberRoles:Record<string,string> = {HOST:'主播', CONTROL:'场控', CONTENT:'内容', OPERATOR:'运营'}
