@@ -387,6 +387,44 @@ def _full_expense_access(policy, row, projects, *, action=None):
     return True
 
 
+class ReimbursementPayableLines(ResourceAPIView):
+    """付款选行沿用原单及其项目的办理权限，余额另检查付款历史明读范围。"""
+
+    resource_code = "finance.reimbursement"
+    action_map = {"get": "pay_line"}
+
+    def get(self, request, pk):
+        validate_query(request)
+        code, action = self.resource_code, "pay_line"
+        with control_transaction():
+            row = self.policy.scope(code, action).get(Reimbursement.objects.select_for_update(), pk)
+            self.policy.require_write_fields(code, action, row, RULES[code][action].fields)
+            states = self.policy.read_fields(code, "view", row)
+            if states["status_code"] != "PLAIN" or states["approved_line_no"] != "PLAIN":
+                raise PolicyDenied("field")
+            if row.status_code != "APPROVED":
+                raise ValidationError("请先完成终审。")
+            approval = payments.final_approval(row)
+            projects = {line["project_id"] for line in approval.snapshot["lines"] if line["project_id"]}
+            if not _full_expense_access(self.policy, row, projects, action=action):
+                raise PolicyDenied()
+            departments = Project.objects.filter(pk__in=projects).values_list("department_id", flat=True)
+            for dept in departments.distinct():
+                owner = Ownership(department_id=dept)
+                self.policy.require_write_fields(code, action, owner, RULES[code][action].fields)
+                if self.policy.read_fields(code, "view", owner)["approved_line_no"] != "PLAIN":
+                    raise PolicyDenied("field")
+            balance_projects, department_balances = set(), False
+            balance_keys = ("approved_line_no", "payment_history", "paid_amount")
+            if all(states[key] == "PLAIN" for key in balance_keys):
+                covered = self.policy.departments_with_access(code, "view", plain_fields=(*_EXPENSE_LINE_FIELDS, *balance_keys))
+                balance_projects = set(Project.objects.filter(pk__in=projects, department_id__in=covered).values_list("pk", flat=True))
+                # 部门费用后续可归属任一项目。判断可见性与实际是否已分摊无关，以免暴露范围外的付款。
+                department_balances = not Project.objects.exclude(department_id__in=covered).exists()
+            return Response({"action_version": maintenance.version(row),
+                             "results": payments.payable_lines(approval, balance_projects, department_balances)})
+
+
 class AllocationPreview(ResourceAPIView):
     """核销经办人须能读取对应应收余额及到账凭据，才能取得金额试算。"""
 

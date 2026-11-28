@@ -33,6 +33,7 @@ import { rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
 import ReimbursementApplicant from '../ReimbursementApplicant.vue'
+import ReimbursementPayableLine from '../ReimbursementPayableLine.vue'
 import DepartmentParent from '../DepartmentParent.vue'
 import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
@@ -204,9 +205,11 @@ watch([() => form.value.period_month, () => form.value.assignment_id], () => {
   }
 })
 const allocationPreview = ref<InstanceType<typeof AllocationPreview>>()
+const payableLineReady = ref(false)
 const pickingProject = ref<{id:number;month:string}>()
 const allocating = computed(() => (isReceivable || isProjectIncome) && action.value === 'allocate')
-const awaitingPreview = computed(() => allocating.value && !allocationPreview.value?.canSubmit)
+const awaitingPreview = computed(() => (allocating.value && !allocationPreview.value?.canSubmit)
+  || (isReimbursement && action.value === 'pay_line' && !payableLineReady.value))
 const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>()
 // 用十进制文本比较金额，避免大额票据经浏览器浮点数转换后丢失分位差额。
 function comparableAmount(value:unknown) {
@@ -635,6 +638,7 @@ async function loadChoices() {
 }
 
 async function open(kind:string, row?:Row) {
+  payableLineReady.value = false
   cumulativeMode.value = isLiveInterval && kind === 'revise' && row?.reading_mode === 'CUMULATIVE'
   cumulative.value = emptyCumulative()
   current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}; rosterOriginal.value = {}
@@ -1173,6 +1177,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :editing-id="current?.id" :initial-parent="current?.parent_id" :disabled="saving || prefillBusy" @ready="departmentParentReady=$event" />
         <ReimbursementApplicant v-else-if="isReimbursement && field==='applicant_id' && action==='create'"
           v-model="form.applicant_id" :date="form.reimbursement_date" :department="form.department_id" :disabled="saving || choiceBusy" />
+        <ReimbursementPayableLine v-else-if="isReimbursement && action==='pay_line' && field==='approved_line_no' && current"
+          :key="current.id" :record-id="current.id" v-model="form.approved_line_no" :amount="form.paid_amount"
+          :disabled="saving" @ready="payableLineReady=$event" @version="current.action_version=$event" @change-line="delete form.paid_amount" />
         <InvoiceSettlement v-else-if="isInvoice && field==='settlement_feedback_id' && action==='create'" :project-id="form.project_id"
           :month="form.business_period_month" :model-value="form.settlement_feedback_id" :disabled="saving || choiceBusy"
           @select="selectInvoiceSource" />

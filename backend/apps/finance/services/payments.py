@@ -5,7 +5,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import Sum
 from django.utils import timezone
 
-from apps.finance.models import FinancialAction, ReimbursementPaymentLine
+from apps.finance.models import FinancialAction, ReimbursementPaymentLine, ReimbursementSubcategory
+from kit import money
 from apps.finance.services.receivables import _amount
 from apps.pm.finance_input_models import ExpenseInput
 from apps.pm.services.expense_allocation import confirm_expense_allocation, record_expense_allocation
@@ -49,14 +50,35 @@ def _post_expense(payment, actor, *, project_id=None, basis=None):
     return confirm_expense_input(source.pk, actor_id=actor.pk)
 
 
-def _pay(row, data, event, actor):
+def final_approval(row):
+    """选行和实际付款共同采用当前轮次唯一的终审快照。"""
     approvals = list(FinancialAction.objects.filter(
         resource="finance.reimbursement", object_id=row.pk, round_no=row.approval_round,
         action="general_approve", to_state="APPROVED",
     )[:2])
     if len(approvals) != 1 or not isinstance(approvals[0].snapshot.get("lines"), list):
         raise ValidationError("须先核对本轮唯一的终审明细快照，再登记实际付款。")
-    approval = approvals[0]
+    return approvals[0]
+
+
+def payable_lines(approval, balance_projects, department_balances):
+    """按原行汇总同轮次的分次付款。无法读取完整付款范围时只显示获批资料。"""
+    totals = dict(ReimbursementPaymentLine.objects.filter(approval=approval).values("line_no")
+                  .annotate(total=Sum("paid_amount")).values_list("line_no", "total"))
+    result = []
+    for line in sorted(approval.snapshot["lines"], key=lambda part: part["line_no"]):
+        number, project = line["line_no"], line["project_id"]
+        part = {"approved_line_no": number, "description": line["description"],
+                "subcategory": ReimbursementSubcategory(line["subcategory_code"]).label, "approved_amount": line["amount"]}
+        if project in balance_projects or (project is None and department_balances):
+            paid = totals.get(number, money.ZERO)
+            part.update(paid_amount=money.fmt(paid), remaining_amount=money.fmt(money.sub(line["amount"], paid)))
+        result.append(part)
+    return result
+
+
+def _pay(row, data, event, actor):
+    approval = final_approval(row)
     number = str(data["approved_line_no"])
     if not number.isascii() or not number.isdecimal() or len(number) > 3:
         raise ValidationError("请填写终审原单的明细行号。")

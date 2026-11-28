@@ -4,6 +4,12 @@
 
 `POST /api/pm/labor-shares/live-review/` 接收 `cost_id`，返回所属月、成本金额、项目明细、秒数、尾差、依据摘要和当前版本。预览不写入业务数据。`POST /api/pm/labor-shares/live-confirm/` 提交同一成本、`basis` 和 `prior_batch_id`（首版为 null）。实播尾差用 `remainder_project_id` 指定承担项目。零实播人工核对须提交 `decision`（ALLOCATE 或 DEFER）及 `change_reason`，更正也须填原因。确认成功返回 204。来源或范围变化须重新预览，相同请求重送沿用原版。既有 `POST /api/pm/labor-shares/` 继续支持凭编号按确认实播办理。
 
+## 报销终审付款选行
+
+`GET /api/finance/reimbursements/{id}/payable-lines/` 返回当前终审快照的费用行及 `action_version`。每行包含 `approved_line_no`、`subcategory`、`description` 和两位小数的字符串 `approved_amount`。具备完整付款金额读权时另返 `paid_amount`、`remaining_amount`，结清行的余额为 `0.00`。金额缺失表示权限受限。
+
+分次付款继续提交到原 `pay_line/` 动作，携带本次行号、实付金额、日期、科目、凭据号、请求标识和所查版本。提交时锁定单据校验最新版本及余额。
+
 ## 品牌对账确认月 GSV
 
 `GET /api/pm/projects/{id}/brand-statements/?period_month=YYYY-MM` 查询归属月的有效版、可见金额和办理能力。获准写入时返回 `baseline`。向同一地址的 `register/` 提交 `statement_month`、`statement_amount`、`statement_reference`、`statement_received`、`statement_baseline` 和 Idempotency-Key，成功返回 204。金额允许零及六位小数，收单日可跨月。更正须有可区分的账单号或版本。相同请求重送沿用原记录，基线变化后需重新查询。

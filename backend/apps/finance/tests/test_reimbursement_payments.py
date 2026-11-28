@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.declaration import EXPENSE_CREATE, LINE_KEYS
 from apps.finance.models import FinancialAction, Reimbursement, ReimbursementPaymentLine
 from apps.finance.tests import test_workbench, test_workbench_actions
@@ -116,6 +117,61 @@ class ReimbursementPaymentTests(TestCase):
                          [(self.projects[0].pk,"20.00"),(self.projects[1].pk,"30.00")])
         company.refresh_from_db()
         self.assertIsNone(company.expense_input_id)
+
+    def test_picker_uses_final_snapshot_and_same_line_payments(self):
+        """退回后的终审批次、分次付款和重复凭据都与实际付款入口一致。"""
+        path = self.prepare()
+        url = path + "payable-lines/"
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        initial = response.json()
+        self.assertEqual([line["remaining_amount"] for line in initial["results"]], ["100.00", "50.00", "10.00"])
+        self.assertEqual(self.client.get(url, {"project_id": "1"}).status_code, 400)
+        # 通过独立修改活行模拟历史资料漂移，批准金额必须继续取终审快照。
+        Reimbursement.objects.get().lines.filter(line_no=1).update(amount=Decimal("299.00"))
+        partial = self.pay(1, "39.99", "PICKER-1", "2026-08-31")
+        token = self.do(path, "pay_line", "picker-part", partial)
+        self.do(path, "pay_line", "picker-part", partial, version=token)
+        again = self.client.get(url).json()
+        self.assertNotEqual(again["action_version"], initial["action_version"])
+        line = again["results"][0]
+        self.assertEqual((line["approved_amount"], line["paid_amount"], line["remaining_amount"]), ("100.00", "39.99", "60.01"))
+        self.do(path, "pay_line", "picker-stale", self.pay(1, "60.01", "PICKER-2", "2026-09-01"),
+                version=initial["action_version"], expected=400)
+        self.do(path, "pay_line", "picker-rest", self.pay(1, "60.01", "PICKER-2", "2026-09-01"))
+        self.assertEqual([line["remaining_amount"] for line in self.client.get(url).json()["results"]], ["0.00", "50.00", "10.00"])
+
+    def test_picker_checks_action_amount_and_allocation_scope(self):
+        path = self.prepare()
+        self.do(path, "pay_line", "picker-paid", self.pay(1, "10.00", "PICKER-BANK", "2026-09-01"))
+        code = "finance.reimbursement"
+        keys = {*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS), "total_amount", "status_code",
+                "approved_line_no", "payment_history", "paid_amount"}
+        for name, dept, actions, hidden, status in (
+            ("pick_reader", self.department, "view", set(), 403),
+            ("pick_outside", self.other, "view pay_line", set(), 403),
+            ("pick_no_number", self.department, "view pay_line", {"approved_line_no"}, 403),
+            ("pick_no_amount", self.department, "view pay_line", {"paid_amount"}, 200),
+            ("pick_local", self.department, "view pay_line", set(), 200),
+        ):
+            user = create_operator(admin=self.admin, catalog=get_catalog(), username=name, password=PASSWORD,
+                department=dept, department_ids=(dept.pk,), menus={code}, rights={code:actions}, read_fields={code:keys-hidden})
+            self.assertEqual(sign_in(self.client, user.username).status_code, 200)
+            response = self.client.get(path + "payable-lines/")
+            self.assertEqual(response.status_code, status, name)
+            if status == 403:
+                self.assertNotIn("results", response.json())
+                if name == "pick_no_number":
+                    self.do(path, "pay_line", "paper-line", self.pay(3, "1.00", "PAPER-1", "2026-09-01"))
+                continue
+            first, shared, _ = response.json()["results"]
+            self.assertNotIn("remaining_amount", shared)
+            self.assertNotIn("paid_amount", shared)
+            if hidden:
+                self.assertNotIn("paid_amount", first)
+                self.assertNotIn("remaining_amount", first)
+            else:
+                self.assertEqual(first["remaining_amount"], "90.00")
 
     def test_payment_history_respects_each_field_and_department(self):
         path = self.prepare()

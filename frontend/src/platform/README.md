@@ -1,5 +1,7 @@
 # 平台前端
 
+[ReimbursementPayableLine.vue](ReimbursementPayableLine.vue) 供财务在实际付款表单选择终审原行，按授权核对批准、已付与待付金额。
+
 [BrandStatement.vue](BrandStatement.vue) 在项目详情按业务月查询、登记品牌确认的最终 GSV 及更正单。
 
 [主播数据查询](pages/HostReport.vue) 在经营数据与业绩分组，按本次报告及历史人事资料的授权展示筛选条件。
