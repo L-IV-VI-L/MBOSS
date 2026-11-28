@@ -154,6 +154,27 @@ class RosterPagination(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, "employment_state", *QUERY_KEYS)
 
 
+def roster_department_names(policy, rows):
+    """只查本页任职关联且有权明读名称的部门，含已停用的历史部门。"""
+    ids = {row.department_id for row in rows if row.department_id is not None}
+    if not ids:
+        return {}
+    try:
+        departments = policy.departments_with_access("hr.department", "view", plain_fields=("name",))
+    except PolicyDenied:
+        return {}
+    return dict(departments.filter(pk__in=ids).values_list("pk", "name"))
+
+
+def add_roster_department(values, row, names):
+    """任职部门编号和目录名称都可见，才展示目录现名及本段任职留存的名称。"""
+    department_id = values.get("department_id")
+    if department_id in names:
+        values["department_name"] = names[department_id]
+        if row.department_name_snapshot:
+            values["department_name_snapshot"] = row.department_name_snapshot
+
+
 class Employees(BusinessListView):
     resource_code = "hr.employee"
     pagination_class = RosterPagination
@@ -167,11 +188,16 @@ class Employees(BusinessListView):
         "left_on": "employment.left_on", "position_grade_level": "position_grade_level",
     }
 
+    @report_snapshot()
     def get(self, request):
         response = super().get(request)
         response.data["capabilities"]["can_import"] = can_import(self.policy)
         response.data["capabilities"]["payroll_imports"] = available_imports(self.policy)
+        response["Cache-Control"] = "private, no-store"
         return response
+
+    def prepare_page(self, rows):
+        self.department_names = roster_department_names(self.policy, rows)
 
     def queryset(self):
         validate_query(self.request, self.pagination_class.allowed_query_params)
@@ -183,6 +209,7 @@ class Employees(BusinessListView):
 
     def present(self, row):
         values = super().present(row)
+        add_roster_department(values, row, self.department_names)
         commands = command_projection(self.policy, self.resource_code, row, EMPLOYEE_ACTIONS,
                                       available=lambda action: employee_available(self.policy, self.resource_code, row, action))
         # 已获准办理身份映射的管理员可直接核对登录名。未绑定行不显示解除按钮。
@@ -246,6 +273,7 @@ class EmployeeDetail(ResourceAPIView):
     resource_code = "hr.employee"
     action_map = {"get": "view"}
 
+    @report_snapshot()
     def get(self, request, pk):
         validate_query(request)
         row = related(self.policy, self.resource_code, roster_detail_rows(), pk=pk)
@@ -279,6 +307,8 @@ class EmployeeDetail(ResourceAPIView):
                     values[key] = True
                     loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if "department_id" in result:
+            add_roster_department(result, row, roster_department_names(self.policy, [row]))
         if can_read_roster_income(self.policy, row):
             result["income_calendar"] = {"assignment_id":row.pk, "period_month":timezone.localdate().strftime("%Y-%m")}
         if can_read_projects(self.policy, row):

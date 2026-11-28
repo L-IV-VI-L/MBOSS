@@ -259,6 +259,7 @@
 
 ## 花名册查询与项目经历
 
+- `GET /api/hr/employees/` 及任职详情 `GET /api/hr/employees/{id}/` 返回可见的 `department_id`。任职部门编号与该部门目录名称均可明读时，另返回 `department_name`（目录现名）及有留存值的 `department_name_snapshot`（本段任职登记名）。旧记录缺少登记名时省略后者。
 - `GET /api/hr/employees/filter-options/position-names/` 分页返回可见任职记录中去重的岗位名称字符串，可传 `employment_state`、`department_id`。在职取当天、待入职取首日、离职取最后在职日。候选与列表查询均要求 `hr.employee.position_name` 明文查询权，部门和任职状态沿用花名册权限。
 - 列表可传 `position_name` 匹配任职名称，和 `position_id` 互斥。名称须为非空文本，最长 64 个字符。可与搜索、部门等条件取交集。
 

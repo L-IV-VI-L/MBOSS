@@ -58,6 +58,8 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, t
   await entered.getByRole('button',{name:'查看员工档案'}).click()
   const details = page.locator('.ant-drawer-content:visible')
   await expect(details).toContainText(secondNo)
+  const assignedDepartment = /^浏览器计薪部门 · #[0-9]+$/
+  await expect(details.getByText(assignedDepartment)).toBeVisible()
   await expect(details).toContainText('实习生')
   await page.keyboard.press('Escape')
   await expect(form.getByText('导入完成')).toBeVisible()
@@ -82,6 +84,7 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, t
   await page.getByLabel('姓名或工号').fill('批量入职')
   await page.getByRole('button',{name:'查询',exact:true}).click()
   await expect(page.getByRole('row').filter({hasText:'批量入职'})).toHaveCount(2)
+  await expect(page.getByRole('row').filter({hasText:'批量入职'}).getByText(assignedDepartment)).toHaveCount(2)
   await page.getByRole('row').filter({hasText:firstNo}).getByRole('button',{name:'查看详情'}).click()
   await expect(details).toContainText('样例地址')
   await expect(details).toContainText('13900000001')

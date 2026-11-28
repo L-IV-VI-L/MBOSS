@@ -148,6 +148,8 @@ test('花名册按当前、离职和待入职的任职岗位分别查人', async
   await position.selectOption('name:新任职直播岗')
   const departments = await (await page.request.get('/api/hr/departments/?page_size=100')).json()
   const unrelated = departments.results.find((r:{code:string}) => r.code==='browser_team')
+  const currentDepartment = departments.results.find((r:{code:string}) => r.code==='BROWSER-PAY')
+  const formerDepartment = departments.results.find((r:{code:string}) => r.code==='BROWSER-OLD-ROSTER')
   await filters.getByLabel('部门',{exact:true}).selectOption(String(unrelated.id))
   await expect(position).toHaveValue('')
   await expect(position.locator('option[value="name:新任职直播岗"]')).toHaveCount(0)
@@ -172,9 +174,17 @@ test('花名册按当前、离职和待入职的任职岗位分别查人', async
     expect((await output).status()).toBe(200)
     const row = page.getByRole('row').filter({hasText:employee})
     await expect(row.getByText(name,{exact:true})).toBeVisible()
+    const department = status==='left' ? '原直播运营部（现名 直播运营一部） · #'+formerDepartment.id
+      : currentDepartment.name+' · #'+currentDepartment.id
+    await expect(row.getByText(department,{exact:true})).toBeVisible()
     await row.getByRole('button',{name:'查看详情'}).click()
-    await expect(page.locator('.ant-drawer-content').getByText(name,{exact:true}).first()).toBeVisible()
+    if (status==='left') await page.setViewportSize({width:390,height:844})
+    const drawer = page.locator('.ant-drawer-content')
+    await expect(drawer.getByText(name,{exact:true}).first()).toBeVisible()
+    await expect(drawer.getByText(department,{exact:true})).toBeVisible()
+    if (status==='left') await expect(drawer.getByText(department,{exact:true})).toBeInViewport()
     await page.keyboard.press('Escape')
+    if (status==='left') await page.setViewportSize({width:1440,height:1000})
     previous = name
   }
   await page.setViewportSize({width:375,height:800})

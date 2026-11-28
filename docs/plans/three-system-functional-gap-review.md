@@ -416,6 +416,8 @@
 
 #### HR-04 筛选花名册并查看个人详情 · 部分实现
 
+11 月 28 日本地花名册和档案可按任职核对所属部门。部门改名后可对照登记名和现名，再入职可分别核对两个工号的部门。[原图与验收](stability-and-next-iteration.md#hr-roster-department)
+
 2026-11-28 待入职人员可按首日项目筛出，再进本人详情核对本次任用已确认的项目安排及日期。[待入职项目验收](stability-and-next-iteration.md#hr-pending-projects)
 
 2026-11-27 补齐按任职记录名称筛选。纯文本旧岗位和目录更名前的名称都可用于查人，再入职按所选任用匹配。[岗位筛选验收](stability-and-next-iteration.md#hr-roster-position-names)

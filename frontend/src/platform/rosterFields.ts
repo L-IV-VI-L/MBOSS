@@ -1,4 +1,14 @@
 /** 花名册的表单分组；实际可见字段由接口逐字段授权决定。 */
+export function rosterDepartment(row: {department_id?:unknown; department_name?:string; department_name_snapshot?:string}) {
+  if (!Number.isSafeInteger(row.department_id)) return '—'
+  const identifier = '#' + row.department_id
+  if (!row.department_name) return identifier
+  const current = row.department_name + ' · ' + identifier
+  if (!row.department_name_snapshot) return '现名 ' + current
+  if (row.department_name_snapshot === row.department_name) return current
+  return row.department_name_snapshot + '（现名 ' + row.department_name + '） · ' + identifier
+}
+
 const rosterAdditionalJobFields = ['job_title','grade_code','position_grade_level','manager_employee_id']
 export const rosterGroups = [
   {name:'入职与任职', fields:['full_name','hired_on','department_id','position_id','employment_type_code',...rosterAdditionalJobFields]},

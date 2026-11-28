@@ -8,17 +8,21 @@ from django.utils import timezone
 from openpyxl import load_workbook
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Position
+from apps.org.models import Department
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee
 from apps.hr.services.roster_import import build_roster_import_template
 
 
 def seed_roster_import(admin, catalog, dept):
     position = Position.objects.create(department=dept, code="BATCH", name="入职导入样例岗位", default_grade_level=5)
-    # 同一人员两段任用各留原岗位名称，另备一名将来入职的员工。
+    # 旧部门在员工离职后改名；再入职使用另一部门，另备一名将来入职的员工。
     day = timezone.localdate()
+    former = Department.objects.create(code="BROWSER-OLD-ROSTER", name="原直播运营部")
     old = hire_employee(full_name="任职名称联验甲", employee_no="ROSTER-PAST", hired_on=day-timedelta(days=40),
-                        assignment=AssignmentDetails(dept.pk, "旧任职直播岗", "REGULAR"))
+                        assignment=AssignmentDetails(former.pk, "旧任职直播岗", "REGULAR"))
     leave_employment(employment_id=old.pk, left_on=day-timedelta(days=8))
+    former.name = "直播运营一部"
+    former.save(update_fields=["name"])
     rehire_employee(employee_id=old.employee_id, employee_no="ROSTER-PRESENT", hired_on=day,
                     assignment=AssignmentDetails(dept.pk, "新任职直播岗", "REGULAR"))
     hire_employee(full_name="任职名称联验乙", employee_no="ROSTER-FUTURE", hired_on=day+timedelta(days=7),

@@ -30,7 +30,7 @@ import ShiftLocation from '../ShiftLocation.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import ScheduleCrew from '../ScheduleCrew.vue'
 import { isMainlandMobile } from '../../shared/mobile'
-import { rosterDetailGroups, rosterGroups } from '../rosterFields'
+import { rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
 import ReimbursementApplicant from '../ReimbursementApplicant.vue'
@@ -1109,6 +1109,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
         <span v-else-if="isEmployee && column.key==='account_id' && record.account_login" class="ledger-cell">{{record.account_login}}</span>
+        <span v-else-if="isEmployee && column.key==='department_id'" class="ledger-cell">{{rosterDepartment(record)}}</span>
         <span v-else-if="isDepartment && column.key==='parent_id'" class="ledger-cell">{{ record.parent_id === null ? '无上级' : (record.parent_name ?? (Number.isSafeInteger(record.parent_id) ? '#' + record.parent_id : display(column.key,record.parent_id))) }}</span>
         <span v-else-if="isDepartment && column.key==='hierarchy_level'" class="ledger-cell">{{ record.hierarchy_level ? '第 ' + record.hierarchy_level + ' 级' : '—' }}</span>
         <span v-else-if="isReimbursement && (column.key==='department_id' || column.key==='applicant_id')" class="ledger-cell">
@@ -1243,7 +1244,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <section v-for="group in rosterDetailGroups.filter(g=>g.fields.some(field=>detailKeys.includes(field)))" :key="group.name">
           <h3>{{ group.name }}</h3>
           <dl class="record-fields"><template v-for="field in group.fields.filter(f=>detailKeys.includes(f))" :key="field">
-            <dt>{{ detailLabel(field) }}</dt><dd>{{ detailValue(field,detail[field]) }}</dd>
+            <dt>{{ detailLabel(field) }}</dt><dd>{{ field==='department_id' ? rosterDepartment(detail) : detailValue(field,detail[field]) }}</dd>
           </template></dl>
         </section>
         <RosterGradeHistory v-if="detailOpen && detail.grade_history_for_assignment" :key="'grade-'+detail.grade_history_for_assignment" :assignment="detail.grade_history_for_assignment" />

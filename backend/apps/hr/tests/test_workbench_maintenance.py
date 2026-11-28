@@ -319,6 +319,58 @@ class WorkbenchMaintenanceTests(TestCase):
             self.assertEqual(self.client.get(path, query).status_code, 400, query)
         self.assertEqual(self.client.get(path + "?grade_min=1&grade_min=2").status_code, 400)
 
+    def test_roster_departments_follow_each_assignment_and_directory_permissions(self):
+        """换部门、离职再入职、改名和旧任职缺快照，均按各行的部门及目录读权核对。"""
+        today = timezone.localdate()
+        other = Department.objects.create(code="PASTORG", name="原直播部")
+        old = hire_employee(full_name="部门核对员工", employee_no="ORG-PAST", hired_on=today-timedelta(days=50),
+                            assignment=AssignmentDetails(self.dept.pk, "运营", "REGULAR"))
+        last = transfer_assignment(employment_id=old.pk, effective_on=today-timedelta(days=20),
+                                   assignment=AssignmentDetails(other.pk, "运营", "REGULAR"))
+        leave_employment(employment_id=old.pk, left_on=today-timedelta(days=8))
+        current = rehire_employee(employee_id=old.employee_id, employee_no="ORG-NEW", hired_on=today,
+                                  assignment=AssignmentDetails(self.dept.pk, "运营", "REGULAR")).assignments.get()
+        pending = hire_employee(full_name="部门核对新人", employee_no="ORG-FUTURE", hired_on=today+timedelta(days=2),
+                                assignment=AssignmentDetails(other.pk, "运营", "REGULAR")).assignments.get()
+        Department.objects.filter(pk=other.pk).update(name="直播事业部", is_active=False)
+        Assignment.objects.filter(pk=pending.pk).update(department_name_snapshot=None)
+        path = "/api/hr/employees/"
+
+        def check(state, row, expected):
+            listing = self.client.get(path, {"employment_state":state})
+            detail = self.client.get(f"{path}{row.pk}/")
+            self.assertEqual((listing.status_code, detail.status_code), (200, 200))
+            listed = next(item for item in listing.json()["results"] if item["id"] == row.pk)
+            for result in (listed, detail.json()):
+                self.assertEqual({k:v for k,v in result.items() if k.startswith("department_")}, expected)
+
+        current_values = {"department_id":self.dept.pk, "department_name":self.dept.name, "department_name_snapshot":self.dept.name}
+        check("current", current, current_values)
+        check("left", last, {"department_id":other.pk, "department_name":"直播事业部", "department_name_snapshot":"原直播部"})
+        check("pending", pending, {"department_id":other.pk, "department_name":"直播事业部"})
+
+        catalog = get_catalog()
+        reader = User.objects.create_user("roster_org_reader", PASSWORD, must_change_password=False)
+        role = create_role(actor=self.actor, catalog=catalog, code="roster_org_view", name="花名册部门读取")
+        def grants(employee_fields, directory_name):
+            rules = [GrantRule("hr.employee.action.view", "ALL", fields=tuple(
+                FieldRule("hr.employee.field."+field, "PLAIN") for field in employee_fields))]
+            if directory_name is not None:
+                fields = (FieldRule("hr.department.field.name", "PLAIN"),) if directory_name else ()
+                rules.append(GrantRule("hr.department.action.view", "CUSTOM", (self.dept.pk,), fields))
+            replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, grants=tuple(rules))
+        grants(("department_id", "left_on"), True)
+        assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=reader.pk)
+        self.assertEqual(sign_in(self.client, username=reader.username).status_code, 200)
+        check("current", current, current_values)
+        check("left", last, {"department_id":other.pk})
+        grants(("department_id",), False)
+        check("current", current, {"department_id":self.dept.pk})
+        grants(("department_id",), None)
+        check("current", current, {"department_id":self.dept.pk})
+        grants(("left_on",), True)
+        check("current", current, {})
+
     def test_roster_position_names_follow_the_selected_assignment_and_permissions(self):
         """按任职时的名称匹配，旧任用与新部门的其他员工不能串入。"""
         day = timezone.localdate()
