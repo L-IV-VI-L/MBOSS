@@ -1031,7 +1031,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 </script>
 <template>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
-    <a-space wrap><RosterImport v-if="isEmployee && rosterImportAllowed" @saved="load(1)" />
+    <a-space wrap><RosterImport v-if="isEmployee && rosterImportAllowed" :employee-detail-open="detailOpen"
+      @view-employee="id=>showDetail({id})" @saved="load(1)" />
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
       <CountShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
       <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />

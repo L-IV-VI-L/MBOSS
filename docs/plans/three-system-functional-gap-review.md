@@ -392,6 +392,8 @@
 
 #### HR-02 批量导入花名册 · 原 5184 未见实现
 
+11 月 28 日本地补充逐行导入回执。经办人可从同名记录回查各自的工号和员工档案，关闭详情后继续核对本批。5184 待发布。[回执验收](stability-and-next-iteration.md#hr-import-receipt)
+
 11 月 27 日本地正式工作台改用中文表头和中文用工选项。各行可在提交前核对部门、岗位、用工类型和入职日。C-29 中的首次入职范围继续适用，原表可兼容重送。5184 待发布。[新版验收](stability-and-next-iteration.md#hr-roster-chinese-template)
 
 11 月 25 日的正式工作台已按 C-29 接入首次入职模板、逐行预检与整批确认。下列保留 11 月 21 日的现场盘点。[本地办理及验收](stability-and-next-iteration.md#hr-roster-import)

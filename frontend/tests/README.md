@@ -66,7 +66,7 @@
 
 [wage-settings.spec.ts](wage-settings.spec.ts) 从独立薪资设置菜单选择任职、确认工资标准，在窄屏的同一员工行登记和确认六项社保实缴额，并核对查询条件和工资标准合计。
 
-[roster-import.spec.ts](roster-import.spec.ts) 使用普通 HR 导入岗位下载模板、修正重复人员行、导入两名员工并从花名册查回。
+[roster-import.spec.ts](roster-import.spec.ts) 使用普通 HR 导入岗位下载模板、修正错行，给两名同名员工建档；从回执核对各自的工号、用工类型，再用旧版模板重送并从花名册查回。
 
 [project-budget.spec.ts](project-budget.spec.ts) 从项目详情填报月预算，核对首日、最后一日、确认采用与更正后的金额。[project-team.spec.ts](project-team.spec.ts) 覆盖 HR 建绩效方案、项目关联及个人改选，并从项目详情进入排班。
 

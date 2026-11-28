@@ -81,7 +81,11 @@ class RosterImportTests(TestCase):
                 report = submit(client, path+"commit/", body).json()
                 self.assertTrue(report["committed"], report)
                 self.assertEqual(report["rows"][0]["status"], expected)
-                self.assertNotIn("employee_no", report["rows"][0])
+                job = Employment.objects.get()
+                receipt = report["rows"][0]
+                self.assertEqual((receipt["assignment_id"], receipt["employee_no"]), (job.assignments.get().pk, job.employee_no))
+                self.assertEqual(client.get(f'/api/hr/employees/{receipt["assignment_id"]}/').json()["employee_no"], job.employee_no)
+                self.assertFalse({"employee_id", "employment_id"}.intersection(receipt))
             from apps.hr.services.employee_profiles import read_employee_contacts
             from apps.hr.workbench_specs import PRIVATE_PROFILE
             columns = (*ROSTER_IMPORT_COLUMNS, *PRIVATE_PROFILE)
@@ -138,9 +142,30 @@ class RosterImportTests(TestCase):
             mixed = self._inputs(self._row("005"), ["006", *extended[1:]], columns=columns)
             self.assertEqual(submit(client, path+"preflight/", mixed).status_code, 403)
             self.assertEqual(submit(client, path+"commit/", dict(v2, preview_token=preflight["preview_token"])).status_code, 403)
+            blind = submit(client, path+"preflight/", blank).json()
+            blind = submit(client, path+"commit/", dict(blank, preview_token=blind["preview_token"])).json()
+            self.assertTrue(blind["committed"], blind)
+            self.assertFalse({"assignment_id", "employee_no"}.intersection(blind["rows"][0]))
+            # 重送旧行也按今天的工号字段权限返回。可打开任职档案的人仍可能只看到脱敏值。
+            view = GrantRule("hr.employee.action.view", "DEPT", fields=tuple(
+                FieldRule("hr.employee.field."+key, "PLAIN") for key in EMPLOYEE_REQUIRED
+            ) + (FieldRule("hr.employee.field.employee_no", "MASKED"),))
+            replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=(), grants=(*grants, view))
+            masked = submit(client, path+"commit/", body).json()["rows"][0]
+            self.assertEqual((masked["status"], masked["employee_no"]), ("REUSE", "***"))
+            self.assertEqual(masked["assignment_id"], receipt["assignment_id"])
+            # 返聘到另一个部门以后，合法重送首次入职仍只定位原任用。再次打开档案重新检查行权。
+            leave_employment(employment_id=job.pk, left_on=date(2026, 11, 7))
+            rehired = rehire_employee(employee_id=job.employee_id, hired_on=date(2026, 11, 8), assignment=AssignmentDetails(
+                department_id=self.other.pk, position_id=self.other_position.pk, employment_type_code="REGULAR"))
+            with patch("django.utils.timezone.localdate", return_value=date(2026, 11, 9)):
+                history = submit(client, path+"commit/", body).json()["rows"][0]
+                self.assertEqual(history, masked)
+                self.assertEqual(client.get(f'/api/hr/employees/{rehired.assignments.get().pk}/').status_code, 403)
             replace_authorizations(actor=admin, catalog=catalog, role_id=role.pk, menus=(), grants=())
             self.assertEqual(submit(client, path+"commit/", body).status_code, 403)
-            self.assertEqual(Employment.objects.count(), 2)
+            self.assertEqual(client.get(f'/api/hr/employees/{receipt["assignment_id"]}/').status_code, 403)
+            self.assertEqual(Employment.objects.count(), 4)
 
     def _submit(self, params):
         preview = preflight_roster_import(**params)

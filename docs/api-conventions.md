@@ -219,7 +219,7 @@
 
 ## 花名册批量导入
 
-`GET /api/hr/employees/import/template/` 下载空白 XLSX。向同目录 `preflight/` POST JSON，提交 `source_record_key` 及 base64 的 `workbook_data`。返回 `ok`、`file_error`、按 Excel 行号的 `rows`，预检成功时返回 `preview_token`。向 `commit/` POST 原输入并附上该令牌，重新核对权限、目录、证件和来源记录，整批成功才返回 `committed=true`。业务预检错误在 200 报告内，权限不足按平台规范返回 403。行状态为 READY、REUSE、ERROR，确认成功时 READY 表示该次建档。受限资料和历史工号均从单人授权详情查阅；证件原号只写入。
+`GET /api/hr/employees/import/template/` 下载空白 XLSX。向同目录 `preflight/` POST JSON，提交 `source_record_key` 及 base64 的 `workbook_data`。返回 `ok`、`file_error`、按 Excel 行号的 `rows`，预检成功时返回 `preview_token`。向 `commit/` POST 原输入并附上该令牌，重新核对权限、目录、证件和来源记录，整批成功才返回 `committed=true`。业务预检错误在 200 报告内，权限不足按平台规范返回 403。行状态为 READY、REUSE、ERROR，确认成功时 READY 表示该次建档。预检仅回显工作簿任用字段。整批确认成功时，按本次任用的可见任职返回 `assignment_id`，`employee_no` 按花名册查看权显示明文、脱敏或省略。任职详情使用 `GET /api/hr/employees/{assignment_id}/` 重新鉴权。受限联系方式从授权详情查阅，证件原号只写入。
 
 正式模板文件名为 `mboss-roster-v4.xlsx`，使用中文表头。旧版 6、12、13 列英文模板继续按原顺序解析。中文用工类型和英文编码归一后再核对来源行。预检和确认的 `rows` 在成功解析任职资料时还回显本次上传的 `department_code`、`position_code`、`employment_type_code` 和 `hired_on`，类型为稳定编码，日期为 `YYYY-MM-DD`。
 

@@ -61,6 +61,28 @@ def can_import(policy):
         return False
 
 
+def roster_receipts(policy, imported_rows):
+    """按本次任用找到花名册实际可查看的任职；工号单独按字段投影。"""
+    try:
+        scope = policy.scope(RESOURCE, "view")
+    except PolicyDenied:
+        return {}
+    jobs = [row["employment_id"] for row in imported_rows]
+    roster = roster_rows("current") | roster_rows("left") | roster_rows("pending")
+    receipts = {}
+    for assignment in scope.filter(roster.filter(employment_id__in=jobs)):
+        visible = policy.project(RESOURCE, "view", assignment, {
+            "id": assignment.pk, "employee_no": assignment.employment.employee_no,
+        })
+        receipt = {}
+        if type(visible.get("id")) is int:
+            receipt["assignment_id"] = visible["id"]
+        if "employee_no" in visible:
+            receipt["employee_no"] = visible["employee_no"]
+        receipts[assignment.employment_id] = receipt
+    return receipts
+
+
 class RosterImport(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"post": "import"}
@@ -71,6 +93,7 @@ class RosterImport(ResourceAPIView):
         if int(request.META.get("CONTENT_LENGTH") or 0) > WORKBOOK_JSON_BYTES:
             raise ValidationError("文件过大。")
         expected = {"source_record_key", "workbook_data"}
+        receipts = {}
         if self.commit:
             expected.add("preview_token")
         if not isinstance(request.data, dict) or set(request.data) != expected:
@@ -83,11 +106,13 @@ class RosterImport(ResourceAPIView):
                 if report["committed"]:
                     count = sum(row["status"] == "READY" for row in report["rows"])
                     record_change(actor=request.user, action="policy.write", resource="hr.employee.action.import", count=count)
+                    receipts = roster_receipts(policy, report["rows"])
         else:
             report = preflight_roster_import(**request.data, access=ImportAccess(self.policy))
         # 回显本次上传的任职资料，供经办人逐行核对。历史档案及私密资料从授权花名册查看。
         echo = ("line", "full_name", "department_code", "position_code", "employment_type_code", "hired_on", "status", "messages")
-        report["rows"] = [{k: row[k] for k in echo if k in row} for row in report["rows"]]
+        report["rows"] = [{**{k: row[k] for k in echo if k in row}, **receipts.get(row.get("employment_id"), {})}
+                          for row in report["rows"]]
         return Response(report, headers={"Cache-Control": "private, no-store"})
 
 

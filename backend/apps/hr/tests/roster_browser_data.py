@@ -37,7 +37,8 @@ def seed_roster_import(admin, catalog, dept):
         for key, name in (("001", "批量入职甲"), (second, "批量入职乙")):
             # 同一台账先用中文建档，再用旧版编码重送。两个员工采用不同用工类型。
             kind = ("正式员工" if localized else "REGULAR") if name.endswith("甲") else ("实习生" if localized else "INTERN")
-            book.active.append((key, name, dept.code, position.code, kind, "2024-01-10",
+            # 同名两人通过不同来源行与证件区分，导入后分别回查各自工号。
+            book.active.append((key, "批量入职同名", dept.code, position.code, kind, "2024-01-10",
                                 "13900000001", "样例地址", "样例联系人",
                                 "1234567" if suffix == "PHONE" and key == "002" else "13900000002", "OTHER",
                                 "SAMPLE-"+name[-1:].encode().hex(), None if key == "001" else 0))
