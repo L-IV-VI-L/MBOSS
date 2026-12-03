@@ -18,7 +18,11 @@
 | 共享池及更正 | 确认 100,000 元结款的 10% 提成池，四人各 2,500 元。结款修订为 120,000 元后各为 3,000 元，已发工资每人只核 500 元差额。验证双连接同池确认、写入中断回滚、错项目来源与来源字段受限。 |
 | 来源覆盖与阈值 | 按已确认参与段汇总后再求月 ROI，核对临界值附近命中。消耗为零或个人结果确认后又补进参播记录时，核算须提示重新核对。 |
 
-用例见[规则与发布](../../backend/apps/hr/tests/test_custom_commission_rules.py)、[工资与共享池](../../backend/apps/hr/tests/test_custom_commission_month.py)、[个人来源完整性](../../backend/apps/hr/tests/test_custom_commission_roi.py)和[工作台实操](../../frontend/tests/custom-commission.spec.ts)。线上 5184 尚待发布复验。
+用例见[规则与发布](../../backend/apps/hr/tests/test_custom_commission_rules.py)、[工资与共享池](../../backend/apps/hr/tests/test_custom_commission_month.py)、[个人来源完整性](../../backend/apps/hr/tests/test_custom_commission_roi.py)和[工作台实操](../../frontend/tests/custom-commission.spec.ts)。
+
+2026-12-03 在 5184 演练实例部署主线版本 `d3fa240`。升级前校验了备份 `before-commission-20261203-143318-025190`，覆盖原有 111 张表。执行 `hr.0021_custom_commission_rule` 和 `hr.0022_commission_run_shares` 后新增项目角色规则、月度核算和个人分额三张表。原有业务行、账号、授权关联、上传文件和加密配置均已核对。登录页和代理健康接口可访问，54 份静态文件与发布清单一致，受保护接口要求登录。
+
+在 5184 的 Edge 中使用原演练账号打开「绩效方案」，从授权项目列表选择项目，以本人 GSV 18,000 元、提成比例 1% 试算。页面与接口均返回 180.00 元。此次在线复验只试算，随后退出账号。
 
 <a id="fin-project-labor-report"></a>
 

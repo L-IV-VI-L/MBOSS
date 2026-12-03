@@ -7,7 +7,7 @@
 
 ## HR 项目角色提成
 
-HR 可为项目内的主播、场控、运营和管理角色配置提成，按月发布。项目经办人预览已确认业绩，确认后由工资核算采用个人绩效。独立计提和项目共享池等分已有正式取数路径。使用名次、权重或个人结款的方案可保存和试算，正式发布须有对应依据。晚到提成在工资核算页预留入口。5184 待发布。[操作步骤](platform-user-guide.md#project-role-commission) · [验收记录](plans/stability-and-next-iteration.md#project-role-commission)
+HR 可为项目内的主播、场控、运营和管理角色配置提成，按月发布。项目经办人预览已确认业绩，确认后由工资核算采用个人绩效。独立计提和项目共享池等分已有正式取数路径。使用名次、权重或个人结款的方案可保存和试算，正式发布须有对应依据。晚到提成在工资核算页预留入口。2026-12-03 已将主线版本 `d3fa240` 部署到 5184，登录页、代理健康接口及业务接口的登录保护已通过复核。[操作步骤](platform-user-guide.md#project-role-commission) · [验收记录](plans/stability-and-next-iteration.md#project-role-commission)
 
 实现提交 `548a5e4` 已并入 GitHub 主线。隔离 MySQL 的 96 项后端测试及 Edge 的 9 条工作台流程全部通过，包含共享池双连接并发确认、已发工资差额及跨项目工资回查。
 
