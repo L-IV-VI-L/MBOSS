@@ -34,7 +34,9 @@ def source_files(root):
             relative = path.relative_to(root)
             if any(part in excluded or part.startswith('.') for part in relative.parts):
                 continue
-            if path.is_file() and (path.suffix == '.py' or path.name in {'README.md', 'requirements.txt', 'requirements.lock.txt'}):
+            # Windows 本机识别依赖这一份随代码发布的脚本，按完整路径纳入清单。
+            ocr_worker = relative.as_posix() == 'backend/apps/pm/services/gsv_ocr_engine.ps1'
+            if path.is_file() and (ocr_worker or path.suffix == '.py' or path.name in {'README.md', 'requirements.txt', 'requirements.lock.txt'}):
                 if path.name.startswith('test_'):
                     continue
                 yield path, relative

@@ -41,6 +41,16 @@ class DeploymentToolTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_release(self.output)
 
+    def test_only_the_runtime_ocr_script_is_included(self):
+        folder = self.source / 'backend/apps/pm/services'
+        folder.mkdir(parents=True)
+        for name in ('gsv_ocr_engine.ps1', 'local-debug.ps1'):
+            (folder / name).write_text('# 模拟文件', encoding='utf-8')
+        package(self.source, self.output)
+        files = verify_release(self.output)['files']
+        self.assertIn('backend/apps/pm/services/gsv_ocr_engine.ps1', files)
+        self.assertNotIn('backend/apps/pm/services/local-debug.ps1', files)
+
     def test_release_extra_file_and_overwrite_are_rejected(self):
         package(self.source, self.output)
         with self.assertRaises(ValueError):

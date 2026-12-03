@@ -33,13 +33,19 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|self-gsv|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
 
     def test_self_gsv(self):
         """主播、场控和独立复核人从正式页面登记、回查截图并确认个人差额。"""
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
             self.skipTest('可见预览由业务联验入口启动。')
         self.run_workflows(['self-gsv.spec.ts'])
+
+    def test_self_gsv_ocr_live(self):
+        """使用本机已安装的 OCR 语言包读取模拟截图，从登录到登记走真实接口。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览由业务联验入口启动。')
+        self.run_workflows(['self-gsv-ocr-live.spec.ts'])
 
     def test_platform_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
@@ -165,7 +171,7 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
-        if 'self-gsv.spec.ts' in selectors:
+        if selectors[0] in ('self-gsv.spec.ts', 'self-gsv-ocr-live.spec.ts'):
             from apps.pm.tests.self_gsv_browser_data import seed_self_gsv
             environment.update(seed_self_gsv(roi_seed, admin, catalog))
         if selectors[0] == 'custom-commission.spec.ts':

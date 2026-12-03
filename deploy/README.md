@@ -12,6 +12,8 @@
 
 本机操作入口与边界见[部署演练说明](../docs/local-deployment.md)。正式服务器的 HTTPS 终止、服务账号 ACL、Windows 服务自启及备份保管策略需另行确认验收。此目录不放真实环境文件或证书。
 
+截图识别使用 Windows 本机简体中文 OCR。发布工具仅收录其固定运行脚本，并为脚本建立与代码相同的文件摘要。[本机要求](../docs/local-deployment.md#本人-gsv-截图识别)
+
 部署约定：
 
 - 前端在 frontend/ 中构建，产物位于 frontend/dist/。

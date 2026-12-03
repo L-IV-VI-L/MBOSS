@@ -2,8 +2,10 @@
 /** 由登记表管理待提交的文件；打开已留存图片时再次使用当前权限取回。 */
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, errorMessage, selfGsvScreenshot } from '../api'
-const props=defineProps<{label:string; path?:string|null; file:File|null; editable:boolean; disabled:boolean}>()
-const emit=defineEmits<{change:[file:File|null]; readable:[value:boolean]; checking:[value:boolean]}>()
+import GsvRecognition from './GsvRecognition.vue'
+import type { ReadingTarget, RecognitionContext } from './selfGsv'
+const props=defineProps<{label:string; path?:string|null; file:File|null; editable:boolean; disabled:boolean; recognition?:RecognitionContext}>()
+const emit=defineEmits<{change:[file:File|null]; readable:[value:boolean]; checking:[value:boolean]; fill:[target:ReadingTarget,amount:string]; unavailable:[status:403|409]}>()
 const input=ref<HTMLInputElement|null>(null), url=ref(''), error=ref(''), loading=ref(false), zoom=ref(false)
 const selectionError=ref(''), checking=ref(false)
 let generation=0, selection=0
@@ -88,6 +90,8 @@ async function select(event:Event) {
       </a-button>
     </div>
     <button v-if="editable&&file" type="button" class="link" :disabled="disabled||checking" @click="emit('change',null)">撤回本次选择</button>
+    <GsvRecognition v-if="editable&&recognition&&url" :key="url" :source="recognition" :file="file" :disabled="disabled||checking"
+      @fill="(target,amount)=>emit('fill',target,amount)" @unavailable="emit('unavailable',$event)" />
     <p v-if="selectionError" role="alert">{{selectionError}}</p>
     <p v-if="error" role="alert">{{error}} <button v-if="path&&!url&&!file" type="button" class="link" @click="load">重新读取</button></p>
     <a-modal v-model:open="zoom" :title="label" :footer="null" :width="780">

@@ -21,6 +21,8 @@ from apps.rbac.services.policy import PolicyDenied, for_user
 from .models import LiveParticipant, PersonalGsvEntry, PersonalGsvImage
 from .self_gsv_declaration import RESOURCE, WRITE
 from .services import self_gsv as service
+from .services.gsv_ocr_amounts import candidate_amounts
+from .services.gsv_ocr_engine import OcrImageError, OcrUnavailable, recognize_lines
 
 
 def allowed(check, *args):
@@ -137,18 +139,32 @@ class ScreenshotBounds(FileUploadHandler):
         return None
 
 
-class SaveEntry(ResourceAPIView):
+class EntryImageForm(ResourceAPIView):
+    """登记与预识别共用同一上传边界和本人权限。"""
+
     resource_code = RESOURCE
     action_map = {"post": "create"}
     parser_classes = (MultiPartParser,)
+    max_images = 1
 
     def initial(self, request, *args, **kwargs):
         # 在 CSRF 可能读取 multipart 正文之前限制请求总量。单张原件仍按实际字节独立检查。
         length = request.META.get("CONTENT_LENGTH", "")
-        if not re.fullmatch(r"[0-9]{1,12}", str(length)) or int(length) > 2 * service.image_limit() + 65536:
+        if not re.fullmatch(r"[0-9]{1,12}", str(length)) or int(length) > self.max_images * service.image_limit() + 65536:
             raise service.LargeScreenshot()
         request._request.upload_handlers.insert(0, ScreenshotBounds(request._request))
         super().initial(request, *args, **kwargs)
+
+    def writable_participant(self, pk):
+        actor = self.policy.current_user()
+        row = self.policy.scope(RESOURCE, "create").get(service.participants().filter(employee__account_id=actor.pk), pk)
+        service.require_read(self.policy, row)
+        self.policy.require_write_fields(RESOURCE, "create", row, WRITE)
+        return row
+
+
+class SaveEntry(EntryImageForm):
+    max_images = 2
 
     def post(self, request, pk):
         validate_query(request)
@@ -161,15 +177,63 @@ class SaveEntry(ResourceAPIView):
         values = {"before": data.get("before"), "after": data.get("after"),
                   "expected_revision": revision(data.get("expected_revision")), "submit": data["submit"] == "1"}
         if files:
-            actor = self.policy.current_user()
-            row = self.policy.scope(RESOURCE, "create").get(service.participants().filter(employee__account_id=actor.pk), pk)
-            service.require_read(self.policy, row)
-            self.policy.require_write_fields(RESOURCE, "create", row, WRITE)
+            self.writable_participant(pk)
         images = {key: service.prepare_image(file) for key, file in files.items()}
         with control_transaction():
             entry = service.save_entry(for_user(request.user), pk, values, images)
             record_change(actor=request.user, action="policy.write", target=entry, resource=RESOURCE + ".action.create")
         return Response(status=204)
+
+
+class RecognizeScreenshot(EntryImageForm):
+    """只预览候选金额。识别在事务外执行，回传前再检查授权和留存图版本。"""
+
+    @staticmethod
+    def current_entry(row, expected):
+        entry = row.gsv_entries.order_by("-revision").first()
+        if not entry or entry.revision != expected:
+            raise service.StaleEntry()
+        return entry
+
+    def post(self, request, pk):
+        validate_query(request)
+        row = self.writable_participant(pk)
+        fields, files = request.data, request.FILES
+        if any(len(fields.getlist(key)) != 1 for key in fields):
+            raise ValidationError("请选择一张要识别的截图。")
+        expected = None
+        if set(fields) == {"screenshot"} and set(files) == {"screenshot"}:
+            content = service.prepare_image(files["screenshot"])["content"]
+        elif not files and set(fields) == {"slot", "expected_revision"} and fields["slot"] in {"screenshot", "screenshot_after"}:
+            expected = revision(fields["expected_revision"])
+            entry = self.current_entry(row, expected)
+            image = getattr(entry, fields["slot"])
+            if not image:
+                raise ValidationError("当前登记中尚无此截图。")
+            content = checked_content(image)
+        else:
+            raise ValidationError("请选择本人要识别的截图。")
+        try:
+            amounts = candidate_amounts(recognize_lines(content))
+        except OcrImageError:
+            return Response({"detail": "当前截图无法识别，可更换图片或手工填写。"}, status=422)
+        except OcrUnavailable:
+            return Response({"detail": "本机识别暂不可用，可稍后重试或手工填写。"}, status=503)
+        # 处理期间员工可能已换账号、撤权，或原时段/原图已发生更正。
+        with report_snapshot():
+            current = self.writable_participant(pk)
+            if expected is not None:
+                self.current_entry(current, expected)
+            record_read(actor=request.user, resource=RESOURCE, action="recognize", target=pk)
+            return Response({"candidates": amounts})
+
+
+def checked_content(image):
+    """下载与识别前均验证旧版截图的原始摘要。"""
+    content = bytes(image.content)
+    if sha256(content).hexdigest() != image.sha256:
+        raise ValidationError("留存截图的摘要校验失败。")
+    return content
 
 
 class ReviewEntry(ResourceAPIView):
@@ -212,9 +276,7 @@ class EntryImage(ResourceAPIView):
         image = PersonalGsvImage.objects.filter(pk=getattr(entry, slot + "_id")).first()
         if image is None:
             raise PolicyDenied()
-        content = bytes(image.content)
-        if sha256(content).hexdigest() != image.sha256:
-            raise ValidationError("留存截图的摘要校验失败。")
+        content = checked_content(image)
         record_read(actor=request.user, resource=RESOURCE, action="screenshot", target=entry.pk)
         response = HttpResponse(content, content_type=image.media_type)
         response["Content-Disposition"] = content_disposition_header(False, image.filename)
@@ -226,6 +288,7 @@ class EntryImage(ResourceAPIView):
 urlpatterns = [
     path("", PersonalEntries.as_view()),
     path("<int:pk>/", SaveEntry.as_view()),
+    path("<int:pk>/recognize/", RecognizeScreenshot.as_view()),
     path("<int:pk>/review/", ReviewEntry.as_view()),
     path("versions/<int:entry_id>/<str:slot>/", EntryImage.as_view(), name="pm-self-gsv-image"),
 ]

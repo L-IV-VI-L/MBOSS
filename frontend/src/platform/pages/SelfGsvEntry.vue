@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { Modal } from 'ant-design-vue'
 import { ApiError, errorMessage, request, saveSelfGsv } from '../api'
-import { decimalYuan, displayYuan, intervalLabel, microYuan, roleNames, statusNames, type SelfGsvRow } from './selfGsv'
+import { decimalYuan, displayYuan, intervalLabel, microYuan, roleNames, statusNames, type ReadingTarget, type SelfGsvRow } from './selfGsv'
 import GsvScreenshot from './GsvScreenshot.vue'
 const props=defineProps<{row:SelfGsvRow; review:boolean; historyOnly:boolean}>()
 const emit=defineEmits<{close:[]; saved:[notice:string]; refresh:[]}>()
@@ -14,6 +14,16 @@ const editing=ref(!props.historyOnly && !props.review && props.row.can_write && 
 const portions=ref<Record<number,string>>({})
 const historyRevision=ref<number|null>(props.historyOnly?props.row.history[0]?.revision??null:null)
 const busy=ref(false), error=ref(''), conflict=ref(false)
+const recognition=computed(()=>({participant:props.row.participant_id,revision:entry?.revision??0,before:before.value,after:after.value}))
+function fillReading(target:ReadingTarget,amount:string) {
+  if(!editing.value || busy.value || conflict.value) return
+  if(target==='before') before.value=amount
+  else after.value=amount
+}
+function refreshRequired(status:403|409) {
+  conflict.value=true
+  error.value=status===409 ? '这段登记或经营区间已更新，请重新读取后核对。' : '当前登记权限已变化，请重新读取。'
+}
 const intervals=props.row.intervals??[]
 const split=computed(()=>props.review && props.row.can_review && intervals.length>1)
 const difference=computed(()=>{
@@ -109,8 +119,10 @@ onBeforeUnmount(()=>window.removeEventListener('beforeunload',beforeUnload))
       <section aria-label="截图留存">
         <h3>截图留存</h3>
         <p v-if="editing" class="help">提交时至少上传一张抖音后台截图。两个读数分开截图时，可再添加下播截图。</p>
-        <GsvScreenshot label="留存截图" :path="entry?.screenshot_url" :file="file" :editable="editing" :disabled="busy" @change="file=$event" @readable="beforeReadable=$event" @checking="checkingBefore=$event" />
-        <GsvScreenshot v-if="editing||afterFile||entry?.screenshot_after_url" label="下播截图（选填）" :path="entry?.screenshot_after_url" :file="afterFile" :editable="editing" :disabled="busy" @change="afterFile=$event" @readable="afterReadable=$event" @checking="checkingAfter=$event" />
+        <GsvScreenshot label="留存截图" :path="entry?.screenshot_url" :file="file" :editable="editing" :disabled="busy||conflict"
+          :recognition="{...recognition,slot:'screenshot'}" @fill="fillReading" @unavailable="refreshRequired" @change="file=$event" @readable="beforeReadable=$event" @checking="checkingBefore=$event" />
+        <GsvScreenshot v-if="editing||afterFile||entry?.screenshot_after_url" label="下播截图（选填）" :path="entry?.screenshot_after_url" :file="afterFile" :editable="editing" :disabled="busy||conflict"
+          :recognition="{...recognition,slot:'screenshot_after'}" @fill="fillReading" @unavailable="refreshRequired" @change="afterFile=$event" @readable="afterReadable=$event" @checking="checkingAfter=$event" />
       </section>
       <p v-if="review&&row.review_issue" role="status" class="help">{{row.review_issue}}</p>
       <section v-else-if="split" aria-label="分摊经营区间">

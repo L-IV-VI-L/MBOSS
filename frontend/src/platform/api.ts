@@ -90,6 +90,19 @@ export async function saveSelfGsv(participant:number, form:FormData): Promise<vo
   await send('/api/pm/self-gsv/'+participant+'/', 'POST', form, true)
 }
 
+/** 仅识别本人在该参与段选择的图片。已留存图片由服务端按登记版本定位。 */
+export async function recognizeSelfGsv(participant:number, revision:number, slot:'screenshot'|'screenshot_after', file:File|null): Promise<{candidates:string[]}> {
+  const form=new FormData()
+  if (file) {
+    form.set('screenshot',file)
+  } else {
+    form.set('slot',slot)
+    form.set('expected_revision',String(revision))
+  }
+  const response=await send('/api/pm/self-gsv/'+participant+'/recognize/','POST',form,true)
+  return response.json()
+}
+
 export async function selfGsvScreenshot(path:string): Promise<Blob> {
   const response=await send(path,'GET',undefined,true)
   return response.blob()

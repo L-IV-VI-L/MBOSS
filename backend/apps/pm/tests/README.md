@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[截图识别测试](test_self_gsv_ocr.py) 验证金额标签、空间位置、单位、本人权限、撤权和识别中的留存版本更换。[识别器测试](test_gsv_ocr_engine.py) 核对本机 OCR 调用和故障处理。
+
 [个人 GSV 验证](test_self_gsv.py) 以真实账号检查截图、按月汇总、部门复核、撤权、版本冲突和薪资来源更正。
 
 [test_brand_statements.py](test_brand_statements.py) 验证品牌月报换版、跨月收单、重复提交、字段权限及原实播来源失效。

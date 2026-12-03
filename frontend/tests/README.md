@@ -2,6 +2,10 @@
 
 [个人 GSV 登记用例](self-gsv.spec.ts) 使用主播、场控和复核人三个独立会话。覆盖 390px 窄屏、上传失败重试、已保存截图、历史版本、本人月累计，以及跨两个经营区间的差额分摊。隔离浏览器夹具为 `FrontendBrowserTests.test_self_gsv`。
 
+[本机 OCR 联验](self-gsv-ocr-live.spec.ts) 在隔离库中用主播账号上传六张自动绘制的模拟截图，核对真实的引擎结果、员工采纳和提交后的差额。提供简体中文 OCR 的 Windows 宿主可运行 `FrontendBrowserTests.test_self_gsv_ocr_live`。
+
+该用例还固定识别接口响应，验证换图时的迟到结果、多候选选择、已有读数的替换确认、识别失败后的重试和手填。浏览器运行真实的截图预览、表单与登记服务。
+
 [自定义提成用例](custom-commission.spec.ts) 从正式绩效方案页面配置个人与整体业绩，核对分段精度、并列分额、草稿刷新和发布后临时试算。涵盖窄屏结果、迟到响应，以及从当月版本进入项目核对真实来源。通用方案与成员绑定可单独运行 Django 的 `FrontendBrowserTests.test_commission_library`。
 
 [经营费用补录用例](manual-expenses.spec.ts) 分别用财务登记和确认会话办理部门手续费，核对确认前后的有效版本，再按费用月份查回更正凭据。

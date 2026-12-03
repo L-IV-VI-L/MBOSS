@@ -7,6 +7,7 @@ const screenshot={
 const revisedScreenshot={name:'更正读数.png',mimeType:'image/png',
   buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNQcGj4/+EZAAnKA7bpKxs5AAAAAElFTkSuQmCC','base64')}
 const damaged={...screenshot,name:'损坏的读数.png',buffer:screenshot.buffer.subarray(0,32)}
+const recognizeUrl=/\/api\/pm\/self-gsv\/\d+\/recognize\/$/
 async function enter(page:Page, role:'host'|'control'|'review') {
   await page.goto('/login')
   await page.getByLabel('登录名',{exact:true}).fill('browser_gsv_'+role)
@@ -21,6 +22,77 @@ async function enter(page:Page, role:'host'|'control'|'review') {
   await page.getByLabel('业务月份').fill('2026-11')
   await expect(page.getByRole('region',{name:'我的参与时段'})).toBeVisible()
 }
+test('主播核对截图候选后再填读数，更换图片会丢弃旧结果',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844})
+  await enter(page,'host')
+  await page.getByRole('button',{name:'登记读数'}).click()
+  const editor=page.getByRole('dialog'), proof=editor.getByLabel('留存截图',{exact:true})
+  const before=editor.getByLabel('上播前累计 GSV（元）'), after=editor.getByLabel('下播时累计 GSV（元）')
+  const panel=editor.getByRole('region',{name:'截图 GSV 识别'})
+  await before.fill('50')
+  let saveCalls=0
+  page.on('request',r=>{if(r.method()==='POST'&&/\/api\/pm\/self-gsv\/\d+\/$/.test(r.url())) saveCalls++})
+  // 识别接口的响应在本用例固定，以可靠重现多候选、换图时乱序返回及引擎不可用。
+  let releaseOld!:()=>void
+  const oldResult=new Promise<void>(resolve=>{releaseOld=resolve})
+  let recentAttempts=0
+  await page.route(recognizeUrl,async route=>{
+    const body=route.request().postDataBuffer()!.toString('latin1')
+    expect(body).toContain('name="screenshot"')
+    if(body.includes('old.png')){
+      await oldResult
+      await route.fulfill({json:{candidates:['99999']}})
+    }else if(++recentAttempts===1){
+      await route.fulfill({json:{candidates:['0','15500.123456']}})
+    }else if(recentAttempts===2){
+      await route.fulfill({status:503,json:{code:'service_unavailable'}})
+    }else if(recentAttempts===3){
+      await route.fulfill({json:{candidates:[]}})
+    }else{
+      await route.fulfill({status:403,json:{code:'forbidden'}})
+    }
+  })
+  const waiting=page.waitForRequest(recognizeUrl)
+  await proof.setInputFiles({...screenshot,name:'old.png'})
+  await waiting
+  await expect(panel).toContainText('正在识别')
+  await proof.setInputFiles({...revisedScreenshot,name:'new.png'})
+  const choices=panel.getByRole('combobox',{name:'候选 GSV 金额'})
+  await expect(choices).toBeVisible()
+  const late=page.waitForResponse(r=>recognizeUrl.test(r.url()) && r.request().postDataBuffer()!.includes(Buffer.from('old.png')))
+  releaseOld()
+  await late
+  await expect(choices.getByRole('option')).toHaveCount(3)
+  await expect(panel.getByRole('button',{name:'填入下播时'})).toBeDisabled()
+  await choices.selectOption('15500.123456')
+  await expect(before).toHaveValue('50')
+  await expect(after).toHaveValue('')
+  await panel.getByRole('button',{name:'填入下播时'}).click()
+  await expect(after).toHaveValue('15500.123456')
+  await choices.selectOption('0')
+  await panel.getByRole('button',{name:'填入上播前'}).click()
+  await expect(panel.getByRole('group',{name:'核对替换读数'})).toContainText('50 元')
+  await panel.getByRole('button',{name:'保留原值'}).click()
+  await expect(before).toHaveValue('50')
+  await panel.getByRole('button',{name:'填入上播前'}).click()
+  await panel.getByRole('button',{name:'确认替换'}).click()
+  await expect(before).toHaveValue('0')
+  await expect(editor.locator('.delta')).toContainText('15,500.123456')
+  await expect(panel.getByText('已填入上播前读数')).toBeVisible()
+  await page.screenshot({path:info.outputPath('gsv-ocr-mobile.png'),animations:'disabled'})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)
+  await proof.setInputFiles({...screenshot,name:'empty.png'})
+  await expect(panel).toContainText('暂时无法识别')
+  await panel.getByRole('button',{name:'重试识别'}).click()
+  await expect(panel).toContainText('未识别到明确的 GSV 金额')
+  await after.fill('37')
+  await expect(editor.getByRole('button',{name:'提交登记'})).toBeEnabled()
+  await proof.setInputFiles({...screenshot,name:'no-access.png'})
+  await expect(editor.getByRole('alert')).toContainText('登记权限已变化')
+  await expect(editor.getByRole('button',{name:'提交登记'})).toBeDisabled()
+  expect(saveCalls).toBe(0)
+})
+
 test('主播和场控分别登记本人差额，截图可重开、更正、分段复核',async({page,browser},info)=>{
   test.setTimeout(150000)
   await page.setViewportSize({width:390,height:844})
@@ -31,6 +103,22 @@ test('主播和场控分别登记本人差额，截图可重开、更正、分�
   await expect(page.getByRole('button',{name:'登记复核'})).toHaveCount(0)
   await hostList.getByRole('button',{name:'登记读数'}).click()
   const hostEntry=page.getByRole('dialog')
+  // 已留存图片从登记版本读取；联验不依赖操作系统安装具体中文识别模型。
+  let firstArchived=true
+  await page.route(recognizeUrl,route=>{
+    const body=route.request().postDataBuffer()!.toString('latin1')
+    if(body.includes('name="slot"')){
+      expect(body).toContain('name="expected_revision"\r\n\r\n1')
+      expect(body).toContain('name="slot"\r\n\r\nscreenshot\r\n')
+      expect(body).not.toContain('filename=')
+      if(firstArchived){
+        firstArchived=false
+        return route.fulfill({status:409,json:{code:'conflict'}})
+      }
+      return route.fulfill({json:{candidates:['15500']}})
+    }
+    return route.fulfill({json:{candidates:[]}})
+  })
   await hostEntry.getByLabel('上播前累计 GSV（元）').fill('10000')
   await hostEntry.getByLabel('留存截图',{exact:true}).setInputFiles(screenshot)
   await expect(hostEntry.getByRole('button',{name:'提交登记'})).toBeDisabled()
@@ -41,9 +129,16 @@ test('主播和场控分别登记本人差额，截图可重开、更正、分�
   const thumb=hostEntry.getByAltText('留存截图预览',{exact:true})
   await expect(thumb).toBeVisible()
   await expect.poll(()=>thumb.evaluate((img:HTMLImageElement)=>img.complete && img.naturalWidth>0)).toBe(true)
+  await hostEntry.getByRole('button',{name:'识别 GSV'}).click()
+  await expect(hostEntry.getByRole('alert')).toContainText('已更新')
+  await hostEntry.getByRole('button',{name:'重新读取'}).click()
+  await hostList.getByRole('button',{name:'继续填写'}).click()
   await hostEntry.getByLabel('下播时累计 GSV（元）').fill('9999')
   await expect(hostEntry.getByRole('alert')).toContainText('下播读数须大于或等于')
-  await hostEntry.getByLabel('下播时累计 GSV（元）').fill('15500')
+  await hostEntry.getByRole('button',{name:'识别 GSV'}).click()
+  await expect(hostEntry.getByLabel('下播时累计 GSV（元）')).toHaveValue('9999')
+  await hostEntry.getByRole('button',{name:'填入下播时'}).click()
+  await hostEntry.getByRole('button',{name:'确认替换'}).click()
   await expect(hostEntry.locator('.delta')).toContainText('5,500.00')
   expect(await hostEntry.evaluate(el=>el.getBoundingClientRect().width<=innerWidth)).toBe(true)
   await expect(hostEntry.getByRole('button',{name:'提交登记'})).toBeEnabled()
@@ -67,6 +162,7 @@ test('主播和场控分别登记本人差额，截图可重开、更正、分�
   await expect(hostTotal).toContainText('5,600.123456')
   await expect(hostTotal.getByRole('group',{name:'已复核登记'})).toContainText('0.00')
   await hostList.getByRole('button',{name:'历史登记'}).click()
+  await expect(page.getByRole('dialog',{name:'历史登记'}).getByRole('region',{name:'截图 GSV 识别'})).toHaveCount(0)
   await expect(page.getByRole('dialog',{name:'历史登记'}).getByAltText('历史留存截图预览')).toBeVisible()
   await page.getByRole('dialog',{name:'历史登记'}).locator('.actions').getByRole('button',{name:'关闭',exact:true}).click()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true)

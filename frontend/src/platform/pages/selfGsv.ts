@@ -1,5 +1,14 @@
 import { formatDateTime } from '../../shared/dateTime'
 
+export type ReadingTarget = 'before' | 'after'
+export type RecognitionContext = {
+  participant:number
+  revision:number
+  slot:'screenshot'|'screenshot_after'
+  before:string
+  after:string
+}
+
 export type SelfGsvEntry = {
   id:number
   revision:number
