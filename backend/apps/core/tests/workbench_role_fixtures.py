@@ -42,14 +42,14 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
     hr["hr.wage_entry"] = "view create confirm revise"
     hr["hr.wage_standard"] = "view create import confirm"
     hr["hr.social_bill"] = "view create import confirm"
-    finance = {"pm.project": "view", "finance.income": "view create confirm"}
+    finance = {"pm.project": "view", "finance.income": "view create confirm", "finance.project_labor":"view", "pm.month_result":"view"}
     pm = {"pm.project": "view settlement_terms invoice_terms collection_plan", "pm.month_metric": "view", "pm.monthly_target": "view create revise confirm", "hr.employee_cost": "view", "pm.labor_share": "view create",
           "pm.close_review": "view close_month", "pm.month_result": "view", "finance.income": "view"}
     projects = {"name", "project_code"}
     roles = (
         ("hr", hr, (payroll.pk,), {"hr.employee", "hr.payroll", "hr.payroll_run", "hr.employee_cost", "hr.attendance_month", "hr.wage_entry"},
          {"hr.employee": {"employee_id", "full_name", "employee_no", "department_name", "position_name", "hired_on", "left_on", "effective_on"}}),
-        ("finance", finance, (payroll.pk,), {"pm.project", "finance.income"}, {"pm.project": projects}),
+        ("finance", finance, (payroll.pk,), {"pm.project", "finance.income", "finance.project_labor", "pm.month_result"}, {"pm.project": projects}),
         # 税务经办人按本部门工资回填，可以核对原应发与个税，独立于 HR 核薪和财务结算岗。
         ("tax", {"hr.payroll_run":"view register_tax"}, (payroll.pk,), {"hr.payroll_run"},
          {"hr.payroll_run":{"period_month","employee_name","batch_code","batch_revision","gross_amount",

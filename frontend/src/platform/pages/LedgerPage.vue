@@ -1087,6 +1087,11 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 async function loadLanding() {
   const from = route.query
   await load()
+  if (props.resource.menu==='pm.month_result.menu.manage' && route.path===props.resource.path &&
+      typeof from.view_month_result==='string' && /^[1-9]\d*$/.test(from.view_month_result)) {
+    const id = Number(from.view_month_result)
+    if (Number.isSafeInteger(id)) await showDetail({id})
+  }
   if (isPayroll && route.path === props.resource.path && typeof from.view_payroll==='string' && /^[1-9]\d*$/.test(from.view_payroll)) {
     const id = Number(from.view_payroll)
     if (Number.isSafeInteger(id)) await showDetail({id})

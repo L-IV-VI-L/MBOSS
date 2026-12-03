@@ -6,6 +6,7 @@ import { systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
 
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
+  'finance.project_labor.menu.list': () => import('./pages/ProjectLaborReport.vue'),
   'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),
   'pm.host_report.menu.manage': () => import('./pages/HostReport.vue'),
   'pm.revenue_board.menu.manage': () => import('./pages/RevenueBoard.vue'),

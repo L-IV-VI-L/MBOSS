@@ -5,8 +5,10 @@ from apps.finance.models import Receivable, Reimbursement
 from apps.finance.commands import RULES
 from .manual_expense_declaration import MANUAL_EXPENSE
 from .invoice_declaration import INVOICE
-from .income_declaration import INCOME, RECONCILIATION
+from .income_declaration import INCOME, RECONCILIATION, with_list_menu
 from .project_income_declaration import PROJECT_INCOME
+from apps.rbac.services.business_resources import form_resource
+from apps.pm.models import MonthResult
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.rbac.services.declarations import (
     ActionSpec, FieldClass, FieldSpec, MenuSpec, ModuleSpec, Ownership, OwnershipAdapter, ResourceSpec,
@@ -88,4 +90,8 @@ MODULE = ModuleSpec("finance", "财务管理", (
                "applicant_name_snapshot", "department_name_snapshot",
                "assignment","expense_input_id","expense_allocation_id"), (), "/finance/reimbursements"),
     INVOICE, INCOME, RECONCILIATION, PROJECT_INCOME,
+    with_list_menu(form_resource("project_labor", "项目人工成本报表", MonthResult, "/finance/project-labor",
+        {"id":"月结编号", "period_month":"业务月", "project_name":"项目名称", "revision_no":"月结版次",
+         "selected_income_amount":"月结采用收入", "labor_cost":"项目人工成本", "labor_percent":"人工成本占比",
+         "requires_source_review":"来源待复核"}, department_path="project_version.department_id")),
 ))

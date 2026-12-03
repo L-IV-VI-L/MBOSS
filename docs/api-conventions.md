@@ -4,6 +4,10 @@
 
 `POST /api/pm/labor-shares/live-review/` 接收 `cost_id`，返回所属月、成本金额、项目明细、秒数、尾差、依据摘要和当前版本。预览不写入业务数据。`POST /api/pm/labor-shares/live-confirm/` 提交同一成本、`basis` 和 `prior_batch_id`（首版为 null）。实播尾差用 `remainder_project_id` 指定承担项目。零实播人工核对须提交 `decision`（ALLOCATE 或 DEFER）及 `change_reason`，更正也须填原因。确认成功返回 204。来源或范围变化须重新预览，相同请求重送沿用原版。既有 `POST /api/pm/labor-shares/` 继续支持凭编号按确认实播办理。
 
+## 财务项目人工成本
+
+`GET /api/finance/project-labor/?period_month=YYYY-MM` 返回当月可见的已确认月结，按项目去重取最新版。`page` 和 `page_size` 只改变明细。`totals` 跨页汇总，两位小数字符串分别表示元和百分数。缺数或来源待复核时对应金额为 `null`，分母为零时占比为 `null`，无确认项目时合计为空对象。
+
 ## 报销明细录入与合计
 
 新建报销单及编辑草稿以 `lines[].amount` 的正数十进制文本提交，最多两位小数。服务端独立计算 `total_amount`。草稿和退回单的列表与详情只对能完整读取原单、能编辑全部来源项目的账号返回 `edit` 动作。保存时重新检查当时的版本、全部原行和目标项目。

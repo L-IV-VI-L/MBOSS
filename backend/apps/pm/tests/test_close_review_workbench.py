@@ -84,6 +84,59 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertEqual(updated,{key:format(getattr(frozen,key),".2f") for key in updated})
         self.assertEqual(updated["profit_amount"],"580.00")
 
+    def test_finance_labor_report_reconciles_project_months_across_pages_and_revisions(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.org.models import Department
+        from apps.pm.models import ProjectVersion
+        url = "/api/finance/project-labor/"
+        def report(**params):
+            response = self.client.get(url,{"period_month":"2026-11", "page_size":"1", **params})
+            self.assertEqual(response.status_code,200,response.content)
+            return response.json()
+        self.assertEqual(report()["totals"],{})
+        def close(key,cost,income):
+            self.labor(key,cost)
+            fact = self._settlement(feedback_key=key, financial_record_key=key, source_record_key=key,
+                                    recognized_income_amount=income)
+            args = dict(period_month="2026-11", source_digest=self.preview()["source_digest"],
+                        cost_scope="CHECKED", sales_treatment="EXCLUDE")
+            self.post(args,204)
+            return fact,args
+        close("REPORT-A","360","1000")
+        self.project,self.version = self.other,self.other_version
+        self.command = f"{self.url}{self.version.pk}/close_month/"
+        original,args = close("REPORT-B","40","0")
+        a,b = report(),report(page="2")
+        self.assertEqual(a["count"],2)
+        self.assertEqual(a["results"][0]["labor_percent"],"36.00")
+        self.assertIsNone(b["results"][0]["labor_percent"])
+        self.assertEqual(a["totals"],dict(labor_cost="400.00",selected_income_amount="1000.00",labor_percent="40.00"))
+        self.assertEqual(a["totals"],b["totals"])
+        self.assertEqual(report(period_month="2026-12")["count"],0)
+        self._settlement(feedback_key="REPORT-B", financial_record_key="REPORT-B", source_record_key="REPORT-B",
+                         recognized_income_amount="100",source_version_key="2",supersedes_id=original.pk,correction_reason="补核收入")
+        b = report(page="2")
+        self.assertTrue(b["results"][0]["requires_source_review"])
+        self.assertEqual(b["totals"],dict(labor_cost="400.00",selected_income_amount=None,labor_percent=None))
+        self.post({**args,"source_digest":self.preview()["source_digest"],"change_reason":"采用已核对收入",
+                   "base_result_id":b["results"][0]["id"]},204)
+        self.assertEqual(report()["totals"]["labor_percent"],"36.36")
+        self.assertEqual(report(page="2")["results"][0]["revision_no"],2)
+        limited = create_operator(admin=self.user,catalog=get_catalog(),username="labor_income_only",password=PASSWORD,
+            department=self.department,department_ids=(self.department.pk,),rights={"finance.project_labor":"view","pm.month_result":"view"},
+            menus={"finance.project_labor"},read_fields={"pm.month_result":{"period_month","selected_income_amount"}})
+        sign_in(self.client,limited.username)
+        visible = report()
+        self.assertEqual(visible["totals"],{"selected_income_amount":"1100.00"})
+        self.assertNotIn("labor_percent",visible["results"][0])
+        self.assertNotIn("labor_cost",visible["results"][0])
+        self.assertNotIn("project_name",visible["results"][0])
+        outside = Department.objects.create(code="other-report", name="其他月结部门")
+        ProjectVersion.objects.filter(pk=self.other_version.pk).update(department=outside)
+        scoped = report()
+        self.assertEqual(scoped["count"],1)
+        self.assertEqual(scoped["totals"],{"selected_income_amount":"1000.00"})
+
     def test_full_sources_replay_and_correction_freeze_project_month(self):
         first, second = self.labor("WB-A","360"), self.labor("WB-B","40")
         income = self._settlement(recognized_income_amount="1000")

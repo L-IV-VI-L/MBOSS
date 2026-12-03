@@ -1,5 +1,7 @@
 # 页面
 
+[项目人工成本报表](ProjectLaborReport.vue) 按月查看项目人工、收入和占比，可回查月结原单。
+
 [RevenueBoard.vue](RevenueBoard.vue) 提供按业务月及项目条件查询确认收入和回查结算原单的入口。
 
 [HostReport.vue](HostReport.vue) 是「项目管理 → 经营数据与业绩 → 主播数据查询」，按业务日起止查询每人实播总时长并保留翻页条件。
