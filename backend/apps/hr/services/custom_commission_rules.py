@@ -109,9 +109,7 @@ def publish_rule(*, project_id, rule_id, revision, actor_id):
     plan = create_plan(plan_code=f"ProjectCommission{rule.pk}", name=rule.name, actor_id=actor_id)
     version = create_configured_plan_version(plan_id=plan.pk, valid_from=rule.effective_month,
                                              **compiler.version_fields(), actor_id=actor_id)
-    actual = trial_plan_version(version_id=version.pk, inputs={
-        source_code(source): rule.sample_inputs[alias] for alias, source in compiler.inputs.items()
-    })
+    actual = trial_plan_version(version_id=version.pk, inputs=compiler.sample_values(rule.sample_inputs))
     if format(actual, ".2f") != expected:
         raise ValidationError("正式版本与试算金额不同。")
     version.status_code = RecordStatus.CONFIRMED

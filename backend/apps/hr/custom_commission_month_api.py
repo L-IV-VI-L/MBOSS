@@ -6,16 +6,18 @@ from rest_framework.response import Response
 
 from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
-from apps.pm.models import MonthlyMetric, MonthlyTarget, PerformanceAttribution, ProjectMember, SettlementFeedback
+from apps.pm.models import LiveParticipant, MonthlyMetric, MonthlyTarget, PerformanceAttribution, ProjectMember, SettlementFeedback
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import positive_id, related
 from apps.rbac.services.control import control_transaction
+from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 
 from .models import MemberPlan, ProjectCommissionRule
 from .monthly_roi_api import month_value
 from .project_plan_declaration import MONTH_FIELDS, RESOURCE
 from .services.custom_commission_month import member_scope, month_rule, review_month
+from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
 
 
 def _plain(policy, resource, obj, fields):
@@ -59,7 +61,7 @@ def can_review_member(policy, member):
     return True
 
 
-def _source_rights(policy, keys, evidence):
+def _source_rights(policy, keys, evidence, member):
     metrics = {"project_gsv": "final_gsv", "project_ad_spend": "total_ad_spend"}
     for pk, resource, model, fields in (
         (evidence["metric_id"], "pm.month_metric", MonthlyMetric, [metrics[c] for c in keys & metrics.keys()]),
@@ -74,6 +76,12 @@ def _source_rights(policy, keys, evidence):
     for pk in evidence["attributions"]:
         row = related(policy, "pm.attribution", PerformanceAttribution.objects.all(), pk=pk)
         _plain(policy, "pm.attribution", row, personal_fields)
+    if LIVE_SECONDS in keys:
+        rows = LiveParticipant.objects.filter(pk__in=evidence["live_participant_ids"]).select_related(
+            "session__project_version", "session__project_room__project",
+        )
+        for row in list(rows) or [Ownership(department_id=member.project.department_id)]:
+            _plain(policy, "pm.participant", row, PARTICIPANT_FIELDS)
 
 
 class CommissionMonth(ResourceAPIView):
@@ -137,7 +145,7 @@ class CommissionMonth(ResourceAPIView):
                 _plain(policy, "finance.income", obj, ("settlement_amount",))
             result = review_month(member, month, settlement, data.get("coverage_note"),
                                   version=data.get("version"), reason=data.get("reason"), actor=request.user.pk, expected_rule_id=expected_rule,
-                                  authorize_member=authorize, authorize_evidence=lambda keys, origins: _source_rights(policy, keys, origins))
+                                  authorize_member=authorize, authorize_evidence=lambda keys, origins: _source_rights(policy, keys, origins, member))
             if "version" not in data:
                 record_read(actor=request.user, resource=RESOURCE, action="commission.month.preview", target=member.pk)
                 return Response(result, headers={"Cache-Control": "private, no-store"})

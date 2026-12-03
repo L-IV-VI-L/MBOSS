@@ -79,6 +79,19 @@ class PerformanceInput(ReviewableRecord):
         ]
 
 
+class PerformanceInputParticipant(models.Model):
+    """正式时薪所采用的参与段物理版本。同一段在一个输入版本中只采用一次。"""
+
+    performance_input = models.ForeignKey(PerformanceInput, on_delete=models.PROTECT, related_name="hour_segments")
+    participant = models.ForeignKey("pm.LiveParticipant", on_delete=models.PROTECT, related_name="+")
+
+    class Meta:
+        db_table = "hr_performance_input_participant"
+        constraints = [
+            models.UniqueConstraint(fields=["performance_input", "participant"], name="hr_perf_input_part_unique"),
+        ]
+
+
 class PerformanceInputSource(models.Model):
     """一条确定的个人归因、项目覆盖或品牌经营与财务采用值。"""
 

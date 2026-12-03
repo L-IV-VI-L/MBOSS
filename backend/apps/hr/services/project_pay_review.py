@@ -16,6 +16,7 @@ from apps.pm.models import MonthlyMetric, MonthlyTarget, Project
 from .monthly_roi import room_roi_coverage
 from .monthly_roi_workbench import month_end
 from .performance import PERSONAL_MONTH_ROI, _definitions, trial_plan_version
+from .performance_hours import LIVE_SECONDS, hours_evidence
 from .performance_inputs import (
     ATTRIBUTION_FIELDS,
     _attributions,
@@ -63,6 +64,10 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
         ids = coverage["expected_attribution_ids"]
     origins = dict(attributions=ids, metric_id=metric.pk if metric else None,
                    target_id=target.pk if target else None, settlement_id=settlement_id)
+    hours = None
+    if LIVE_SECONDS in definitions:
+        hours = hours_evidence(member, job.pk, month, end)
+        origins["live_participant_ids"] = hours[0]
     if authorize_sources:
         authorize_sources(definitions.keys(), origins)
     if coverage is not None:
@@ -71,7 +76,8 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
             raise ValidationError("本月参与段或所需个人归因尚未核齐。")
     rows = _attributions(ids, member, month, end, by_business_date=True)
     amounts, _, _, missing = _take_metrics(
-        definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True, personal_coverage=coverage
+        definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True,
+        personal_coverage=coverage, hours=hours
     )
     if "project_settlement" in definitions:
         source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)
@@ -81,6 +87,8 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
     elif settlement_id is not None or note:
         raise ValidationError("本方案不采用结款依据。")
     if missing:
+        if hours is not None and hours[1] is None:
+            raise ValidationError("尚缺该月本人已确认的实播参与段，或参与段任用归属待核。")
         raise ValidationError("尚缺确认的经营来源或目标。")
     values = {k: format(v, "f") for k, v in amounts.items()}
     total = trial_plan_version(version_id=binding.plan_version_id, inputs=values)

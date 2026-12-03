@@ -21,7 +21,7 @@ SOURCES = {
     "PERSONAL_SETTLEMENT": ("本人结款", "CNY", False),
     "PROJECT_NET_SETTLEMENT": ("项目净结款", "CNY", False),
     "PROJECT_NET_PROFIT": ("项目净利润", "CNY", False),
-    "HOURS": ("本人实际时长（小时）", "HOUR", False),
+    "HOURS": ("本人实际时长（小时）", "HOUR", True),
     "ROI": ("本人月度 ROI（个人 GSV ÷ 个人消耗）", "RATIO", True),
     "RANK": ("项目内个人名次", "RANK", False),
     "COMPLETION": ("完成率（比例值）", "RATIO", False),
@@ -30,7 +30,12 @@ SOURCES = {
 
 def source_code(source):
     """将界面目录编号映射至正式绩效引擎的输入字段。"""
-    return PERSONAL_MONTH_ROI if source == "ROI" else source.lower()
+    return {"ROI": PERSONAL_MONTH_ROI, "HOURS": "personal_live_seconds"}.get(source, source.lower())
+
+
+def engine_value(source, number):
+    """界面按小时填写。引擎以秒比较边界，并在乘完时薪后才折算成金额。"""
+    return number * 3600 if source == "HOURS" else number
 
 
 def source_precision(source):
@@ -151,6 +156,7 @@ class CommissionFormula:
             if item.get("minimum") not in (None, ""):
                 key_code = source_code(source)
                 threshold = decimal_text(item["minimum"], nonnegative=True)
+                threshold = format(engine_value(source, Decimal(threshold)), "f")
                 limits.append({"kind": "compare", "operator": "GTE", "left": {"kind": "input", "code": key_code},
                                "right": constant(threshold, self.units[key_code])})
         distribution = config.get("distribution")
@@ -222,7 +228,7 @@ class CommissionFormula:
                 if type(branch.get("inclusive")) is not bool or (last is not None and upper <= last):
                     raise ValidationError("档位须按上界递增并明确边界归属。")
                 cond = {"kind": "compare", "operator": "LTE" if branch["inclusive"] else "LT",
-                        "left": selector, "right": constant(format(upper, "f"), unit)}
+                        "left": selector, "right": constant(format(engine_value(self.inputs[key], upper), "f"), unit)}
                 last = upper
             conditions.append((cond, branch.get("calculation")))
         return conditions
@@ -258,8 +264,9 @@ class CommissionFormula:
             return call("MUL", self._input(expr["input"], units=("CNY",)), constant(self._percent(expr["percent"]), "RATIO"))
         if kind == "HOURLY":
             self._shape(expr, "input", "hourly_rate")
-            return call("MUL", self._input(expr["input"], units=("HOUR",)),
-                        constant(decimal_text(expr["hourly_rate"], nonnegative=True), "CNY"))
+            seconds = self._input(expr["input"], units=("HOUR",))
+            rate = constant(decimal_text(expr["hourly_rate"], nonnegative=True), "CNY")
+            return call("DIV", call("MUL", seconds, rate), constant("3600", "RATIO"))
         if kind in ("ADD", "SUB", "MUL", "DIV"):
             self._shape(expr, "left", "right")
             return call(kind, self._expression(expr["left"], depth + 1), self._expression(expr["right"], depth + 1))
@@ -305,7 +312,7 @@ class CommissionFormula:
                                 "no_match_policy": "INCOMPLETE", "contribution": "ADD", "unit_code": "CNY",
                                 "negative_policy": "INCOMPLETE", "rules": self.rules}]}
 
-    def trial(self, sample):
+    def sample_values(self, sample):
         if not isinstance(sample, dict) or set(sample) != set(self.inputs):
             raise ValidationError("请为每一项来源提供试算数值。")
         values = {}
@@ -315,7 +322,11 @@ class CommissionFormula:
                 raise ValidationError("输入小数位超出该来源的精度。")
             if number < 0 or (source == "RANK" and (number < 1 or number != number.to_integral_value())):
                 raise ValidationError("业绩来源值或名次无效。")
-            values[source_code(source)] = number
+            values[source_code(source)] = format(engine_value(source, number), "f")
+        return values
+
+    def trial(self, sample):
+        values = {code: performance_input_decimal(code, value) for code, value in self.sample_values(sample).items()}
         refs = self.references(values)
         with localcontext() as context:
             context.prec = WORKING_PRECISION

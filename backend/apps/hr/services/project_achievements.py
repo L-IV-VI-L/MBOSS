@@ -24,7 +24,7 @@ def intersect_periods(start, end, member, assignment):
     return (lower, upper) if lower < upper else None
 
 
-def live_hours(participants):
+def live_seconds(participants):
     """同员工同品牌重叠的实际参播时间取并集，跨午夜仍以开播业务日选入。"""
     seconds = 0
     previous_end = None
@@ -34,7 +34,11 @@ def live_hours(participants):
             span = row.left_at - start
             seconds += span.days * 86400 + span.seconds
         previous_end = max(start, row.left_at)
-    return money.fmt(Decimal(seconds) / 3600, 2)
+    return seconds
+
+
+def live_hours(participants):
+    return money.fmt(Decimal(live_seconds(participants)) / 3600, 2)
 
 
 def rank_hosts(rows):

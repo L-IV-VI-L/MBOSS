@@ -7,10 +7,14 @@ const props=defineProps<{ projectId:number; memberId:number; planId?:number; ini
 const emit=defineEmits<{close:[]}>()
 const month=ref(props.initialMonth ?? ''), settlement=ref<number>(), note=ref(''), reason=ref(''), busy=ref(false), failure=ref('')
 type Preview={amount:string;version:string;needs_reason:boolean;performance_item_id:number|null;evidence:{
- distribution?:string;recipient_count?:number;pool_amount?:string;employment_id:number;plan_version_id:number;attributions:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
+ distribution?:string;recipient_count?:number;pool_amount?:string;employment_id:number;plan_version_id:number;attributions:number[];live_participant_ids?:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
 const preview=ref<Preview>()
 const inputLabels:Record<string,string>={project_gsv:'项目 GSV',personal_gsv:'个人 GSV',project_gmv:'项目 GMV',personal_gmv:'个人 GMV',
- personal_month_roi:'个人月度 ROI',project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
+ personal_live_seconds:'本人实播时长',personal_month_roi:'个人月度 ROI',project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
+function duration(seconds:string){
+ const n=Number(seconds)
+ return [Math.floor(n/3600)+' 小时', Math.floor(n%3600/60)+' 分', n%60+' 秒'].join(' ')
+}
 type Row=Record<string,any>
 // 自定义方案随项目角色和月份匹配，读取当月配置后再决定是否要求结款原单。
 const customInfo=ref<{needs_settlement:boolean;fields:string[];distribution:string}>(), resolving=ref(false)
@@ -75,7 +79,8 @@ async function act(confirm:boolean){
  <template v-if="preview">
   <p role="status">当月绩效 <strong>{{ preview.amount }} 元</strong> · 方案版本 #{{ preview.evidence.plan_version_id }}</p>
   <p v-if="preview.evidence.distribution==='EQUAL'">共享池 {{ preview.evidence.pool_amount }} 元 · 领取人数 {{ preview.evidence.recipient_count }} 人</p>
-  <p v-for="(v,k) in preview.evidence.inputs" :key="k">{{ inputLabels[k] ?? k }}　{{ v }}</p>
+  <p v-for="(v,k) in preview.evidence.inputs" :key="k">{{ inputLabels[k] ?? k }}　{{ k==='personal_live_seconds'?duration(v):v }}</p>
+  <p v-if="preview.evidence.live_participant_ids?.length">已确认实播参与段 #{{ preview.evidence.live_participant_ids.join('、') }}</p>
   <p>任用 #{{ preview.evidence.employment_id }}<span v-if="preview.evidence.metric_id"> · 月报 #{{ preview.evidence.metric_id }}</span><span v-if="preview.evidence.target_id"> · 目标 #{{ preview.evidence.target_id }}</span><span v-if="preview.evidence.settlement_id"> · 结款 #{{ preview.evidence.settlement_id }}</span><span v-if="preview.evidence.attributions.length"> · 归因 #{{ preview.evidence.attributions.join('、') }}</span></p>
   <p v-if="preview.performance_item_id">已确认，工资核算可采用绩效结果 #{{ preview.performance_item_id }}。</p>
   <a-form-item v-if="preview.needs_reason && allowedFields.includes('reason')" label="更正依据" html-for="pay-correction"><a-input id="pay-correction" v-model:value="reason" :maxlength="500" :disabled="busy" /></a-form-item>

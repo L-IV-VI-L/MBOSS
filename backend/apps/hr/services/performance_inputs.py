@@ -13,7 +13,8 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.hr.models import Employee, Employment, MemberPlan, RecordStatus
-from apps.hr.performance_input_models import PerformanceInput, PerformanceInputSource
+from apps.hr.performance_input_models import PerformanceInput, PerformanceInputParticipant, PerformanceInputSource
+from apps.hr.services.performance_hours import LIVE_SECONDS, changed_hours_sources, hours_evidence
 from apps.hr.services.monthly_roi import changed_monthly_roi_sources, personal_gsv, room_roi_coverage
 from apps.hr.services.performance import PERSONAL_MONTH_ROI, SCOPE_FIELDS, _definitions, plan_completion_codes
 from apps.pm.finance_input_models import SettlementFeedback
@@ -389,7 +390,7 @@ def _inputs_needing_source_review():
     )
     return PerformanceInput.objects.filter(
         _monthly_sources_need_review() | _invalidated_rollups_need_review(sources, invalid_rollup)
-        | Exists(stale_lines) | Exists(new_binding) | changed_monthly_roi_sources(sources),
+        | Exists(stale_lines) | Exists(new_binding) | changed_monthly_roi_sources(sources) | changed_hours_sources(),
     )
 
 
@@ -420,6 +421,8 @@ def assert_performance_input_sources_current(performance_input_id):
             raise ValidationError(NO_LIVE_REVIEW_MESSAGE)
         if rows.filter(changed_monthly_roi_sources(sources)).exists():
             raise ValidationError("整月实播范围或归因版本已变化，请重新核对该任用、房间和角色的全部实播段。")
+        if rows.filter(changed_hours_sources()).exists():
+            raise ValidationError("时薪采用的实播参与段或任用已变化，请重新核对该月时长。")
         raise ValidationError("采用的项目来源已有确认更正，请从原绩效输入更正后复核。")
 
 
@@ -570,9 +573,19 @@ def _sum_values(values):
 
 
 def _take_metrics(definitions, attributions, metric, target, scopes, *, managed, scope_complete, full_month,
-                  personal_coverage=None):
+                  personal_coverage=None, hours=None):
     adopted, manifests, lines, missing = {}, {}, [], []
     source_definitions = definitions.copy()
+    seconds = source_definitions.pop(LIVE_SECONDS, None)
+    if seconds is not None:
+        if not full_month or managed or seconds[1] != "RATIO" or not hours or hours[1] is None:
+            missing.append("本人已确认实播参与段及任用归属")
+        else:
+            adopted[LIVE_SECONDS] = Decimal(hours[1])
+            manifests[LIVE_SECONDS] = {
+                "unit_code": "RATIO", "source_system_code": "PM", "source_kind": "LIVE_PARTICIPANT",
+                "source_version_ids": hours[0], "duration_seconds": hours[1],
+            }
     roi = source_definitions.pop(PERSONAL_MONTH_ROI, None)
     if roi is not None:
         # 将分子和分母按归因原单逐行冻结；更正或新增参与段沿用已有整月复核。
@@ -836,6 +849,7 @@ def record_performance_input(
     missing = ["任用"] if employment_id is None else []
     member, metric, target = None, None, None
     lines, values = [], {}
+    hours = None
     if binding is None:
         if settlement_requested:
             raise ValidationError({"settlement_feedback_id": "请选择适用品牌结款的单品牌方案。"})
@@ -878,6 +892,8 @@ def record_performance_input(
                 MonthlyTarget, target_id, project_id, start, "target_id", require_current=uses_target and full_month,
             )
             if member is not None:
+                if LIVE_SECONDS in definitions and full_month and binding.project_room_id and employment_id:
+                    hours = hours_evidence(member, employment_id, start, end)
                 monthly_personal = _requires_monthly_personal_coverage(binding, start, end)
                 from .project_role_plans import TEMPLATE as paid_template
                 role_month = full_month and (binding.trial_snapshot or {}).get("template") == paid_template
@@ -890,7 +906,7 @@ def record_performance_input(
                         missing.append("整月实播范围待核：" + issues[0]["message"])
         adopted, manifests, numeric_lines, missing_metrics = _take_metrics(
             definitions, attributions, metric, target, scopes, managed=managed, scope_complete=scope_complete,
-            full_month=full_month, personal_coverage=coverage,
+            full_month=full_month, personal_coverage=coverage, hours=hours,
         )
         if coverage is not None and coverage["issues"]:
             # 已选来源行仍可逐条回查，只有该指标已核全时才能写入月合计。
@@ -948,6 +964,10 @@ def record_performance_input(
         PerformanceInputSource(performance_input=record, line_no=index, **line)
         for index, line in enumerate(lines, start=1)
     ])
+    if hours and hours[1] is not None:
+        PerformanceInputParticipant.objects.bulk_create([
+            PerformanceInputParticipant(performance_input=record, participant_id=pk) for pk in hours[0]
+        ])
     return _mark_confirmed(record, actor_id) if confirm else record
 
 

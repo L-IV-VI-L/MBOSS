@@ -316,6 +316,7 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
               </select></label>
             </div>
             <p v-if="sourceFor(v)?.available===false" class="inline-note">{{ sourceFor(v)?.label }}仅支持试算，待接入正式业绩来源后可发布。</p>
+            <p v-else-if="v.source==='HOURS'" class="inline-note">按场次业务月汇总本人在该角色已确认的实播参与段，重叠时间计一次。试算样例以小时填写。</p>
           </div>
           <details :open="showAdvanced" @toggle="showAdvanced=($event.target as HTMLDetailsElement).open">
             <summary>更多取数设置</summary>

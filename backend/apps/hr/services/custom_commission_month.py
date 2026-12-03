@@ -11,7 +11,7 @@ from apps.hr.commission_run_models import CommissionRun, CommissionShare
 from apps.hr.models import Employee, MemberPlan, PerformanceInput
 from apps.pm.models import Project, ProjectMember
 
-from .commission_formula import CommissionFormula, equal_share_amount, source_code
+from .commission_formula import CommissionFormula, equal_share_amount
 from .monthly_roi_workbench import month_end
 from .performance import confirm_member_plan
 from .performance_inputs import _binding, _contains, _project_end, record_performance_input
@@ -21,7 +21,7 @@ from .project_pay_review import month_evidence
 
 REAL_SOURCES = {
     "personal_gsv", "personal_ad_spend", "personal_month_roi", "project_gsv", "project_settlement",
-    "project_ad_spend", "target_gsv", "target_settlement",
+    "project_ad_spend", "target_gsv", "target_settlement", "personal_live_seconds",
 }
 
 
@@ -88,7 +88,7 @@ def _binding_for_month(rule, member, month, end, actor):
         return _binding(existing[0].pk, rule.plan_version_id, month, end)
     # 角色绑定的验证样例属于方案，不把某人的真实业绩写进可复用的样例快照。
     formula = CommissionFormula(rule.configuration)
-    sample = {source_code(source): rule.sample_inputs[key] for key, source in formula.inputs.items()}
+    sample = formula.sample_values(rule.sample_inputs)
     expected = formula.trial(rule.sample_inputs)["amount"]
     return confirm_member_plan(
         version_id=rule.plan_version_id, scope_code=scope["scope_code"], scope_id=member.project_room_id or member.project_id,

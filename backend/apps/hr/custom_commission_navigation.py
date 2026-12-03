@@ -5,7 +5,8 @@ from functools import lru_cache
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 
-from apps.pm.models import MonthlyMetric, MonthlyTarget, PerformanceAttribution, SettlementFeedback
+from apps.pm.models import LiveParticipant, MonthlyMetric, MonthlyTarget, PerformanceAttribution, SettlementFeedback
+from apps.pm.services.live_fact_versions import with_current_live_participants
 from apps.pm.project_team_api import roster_relation_visible, roster_room_links
 from apps.pm.services.metrics import with_current_performance_attribution
 from apps.rbac.services.declarations import Ownership
@@ -14,6 +15,7 @@ from .custom_commission_month_api import member_review_fields
 from .project_plan_declaration import RESOURCE
 from .services.custom_commission_month import review_distribution
 from .services.monthly_roi_workbench import month_end
+from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
 from .services.performance_inputs import _contains, _project_end, performance_settlement_sources, with_current_month_source
 
 
@@ -52,6 +54,16 @@ def source_access(policy, project, month, end):
         except PolicyDenied:
             return False
 
+    @lru_cache(maxsize=1)
+    def participants():
+        grouped = defaultdict(list)
+        rows = with_current_live_participants(LiveParticipant.objects.filter(
+            session__project_room__project=project, session__business_date__gte=month, session__business_date__lt=end,
+        )).select_related("session__project_version", "session__project_room__project")
+        for row in rows:
+            grouped[(row.employee_id, row.role_code, row.session.project_room_id)].append(row)
+        return grouped
+
     @lru_cache(maxsize=None)
     def project_allowed(codes):
         metrics = {"project_gsv": "final_gsv", "project_ad_spend": "total_ad_spend"}
@@ -65,12 +77,15 @@ def source_access(policy, project, month, end):
         return "project_settlement" not in codes or any(has_access("finance.income", row, fields) for row in settlements())
 
     def person_allowed(codes, member):
+        key = (member.employee_id, member.role_code, member.project_room_id)
+        if LIVE_SECONDS in codes and not all(has_access("pm.participant", row, PARTICIPANT_FIELDS)
+                                            for row in participants().get(key, (fallback,))):
+            return False
         fields = codes & {"personal_gsv", "personal_ad_spend"}
         if "personal_month_roi" in codes:
             fields = fields | {"personal_gsv", "personal_ad_spend"}
         if not fields:
             return True
-        key = (member.employee_id, member.role_code, member.project_room_id)
         existing = personal_sources().get(key, {})
         return all(has_access("pm.attribution", row, fields) for row in existing.values() or (fallback,))
 

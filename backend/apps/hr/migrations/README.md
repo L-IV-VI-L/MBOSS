@@ -1,5 +1,7 @@
 # 人力资源数据库迁移
 
+[0023](0023_performance_input_participant.py) 新增绩效输入与实播参与段的关联表。按时薪核算时保存采用的参与段版本，用于工资核对及来源更正。
+
 [0021](0021_custom_commission_rule.py) 新增角色方案草稿及发布版本关联，同一项目、角色和生效月只允许一个已发布版本。[0022](0022_commission_run_shares.py) 新增提成核算批次与个人分额，约束同一批次中每个任用只有一笔分额。两项迁移仅建立结构。
 
 [0020_other_wage_penalty.py](0020_other_wage_penalty.py) 在现有工资调整类别中增加「其他扣罚」，保留既有记录。

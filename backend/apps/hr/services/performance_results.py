@@ -126,7 +126,7 @@ def _frozen_inputs(source, definitions):
 
 
 def _project_snapshot(source):
-    return {
+    snapshot = {
         "performance_input_id": source.pk, "input_revision_no": source.revision_no,
         "input_source_ids": list(source.sources.values_list("id", flat=True)),
         "member_plan_id": source.member_plan_id, "plan_version_id": source.plan_version_id,
@@ -135,6 +135,11 @@ def _project_snapshot(source):
         "business_period_start": source.business_period_start.isoformat(),
         "business_period_end": source.business_period_end.isoformat(),
     }
+    hours = (source.extra_source_manifest or {}).get("personal_live_seconds")
+    if hours:
+        snapshot["live_participant_ids"] = hours["source_version_ids"]
+        snapshot["duration_seconds"] = hours["duration_seconds"]
+    return snapshot
 
 
 def _calculate_project(source):

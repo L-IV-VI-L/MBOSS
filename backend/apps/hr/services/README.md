@@ -1,5 +1,7 @@
 # 人力资源服务
 
+[实播时间](performance_hours.py) 按业务月、员工、角色和直播间读取已确认的参与段，保留参与段物理版本，供绩效和工资复核采用。
+
 [提成公式](commission_formula.py) 校验指标单位、适用下限与分段条件，并用示例名单试算等额或加权分配。[角色方案](custom_commission_rules.py) 保存草稿，按项目、角色和业务月匹配已发布版本。[月度提成](custom_commission_month.py) 支持独立计提和项目等额池。依赖示例权重或名次的规则仅供试算。
 
 [department_hierarchy.py](department_hierarchy.py) 根据可读的部门上级链给当前目录页计算级别及直接上级名称。
