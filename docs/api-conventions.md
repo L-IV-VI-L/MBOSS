@@ -1,5 +1,18 @@
 # 后端 API 规范
 
+## 项目角色自定义提成
+
+所列路径均在 `/api/hr/` 下。项目列表和规则列表沿用平台分页。项目、成员、来源金额和方案字段分别执行已有资源授权。
+
+| 操作 | 请求与结果 |
+| --- | --- |
+| 选择项目、读取规则 | `GET custom-commission-rules/project-options/` 返回可读项目。`GET custom-commission-rules/?project_id=…` 返回方案、来源目录、单位、精度、是否接通正式取数及编辑权限。 |
+| 样例试算 | `POST custom-commission-rules/trial/` 传项目、配置、样例值，可带样例领取人。返回金额、计算明细与模拟分配。 |
+| 保存及发布 | `POST custom-commission-rules/` 保存草稿。更新时带草稿编号和当前 `revision`。`POST custom-commission-rules/{id}/publish/` 传项目与修订号。同项目、角色和生效月只能发布一个版本。 |
+| 月度核算 | `GET custom-commission/month-review/` 传 `member_id` 和 `period_month` 读取可办字段。`POST` 同一路径预览实际来源，选结款时补 `settlement_feedback_id` 和 `coverage_note`。确认时回传预览的 `version`，更正补 `reason`。成功返回 204，重读可回查绩效编号。 |
+
+按项目、角色、业务月及领取范围识别同一笔提成。月度确认在同一事务中校验当月原单、锁定领取范围、记录各人分额并生成绩效。工资明细仅在有相关读权时附带提成项目、角色、方案及版本。
+
 ## 主播人工分摊
 
 `POST /api/pm/labor-shares/live-review/` 接收 `cost_id`，返回所属月、成本金额、项目明细、秒数、尾差、依据摘要和当前版本。预览不写入业务数据。`POST /api/pm/labor-shares/live-confirm/` 提交同一成本、`basis` 和 `prior_batch_id`（首版为 null）。实播尾差用 `remainder_project_id` 指定承担项目。零实播人工核对须提交 `decision`（ALLOCATE 或 DEFER）及 `change_reason`，更正也须填原因。确认成功返回 204。来源或范围变化须重新预览，相同请求重送沿用原版。既有 `POST /api/pm/labor-shares/` 继续支持凭编号按确认实播办理。
