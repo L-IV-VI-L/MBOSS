@@ -11,6 +11,7 @@ from functools import lru_cache
 from rest_framework.response import Response
 
 from .commission_scheme_api import urlpatterns as scheme_urls
+from .custom_commission_api import urlpatterns as custom_commission_urls
 from .withdraw_hire_api import WithdrawHire
 from .attendance_api import urlpatterns as attendance_urls
 from .monthly_roi_api import urlpatterns as monthly_roi_urls
@@ -359,6 +360,6 @@ for prefix, resource, handler, specs in (
             resource_code=resource, action_map={"post": command})))
 
 urlpatterns += processing_urls + manual_adjustment_urls + wage_entry_urls
-urlpatterns += scheme_urls
+urlpatterns += scheme_urls + custom_commission_urls
 urlpatterns += roster_import_urls + workbook_urls
 urlpatterns += wage_urls

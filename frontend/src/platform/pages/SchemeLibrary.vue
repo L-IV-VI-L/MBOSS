@@ -3,6 +3,7 @@
 import { computed,onMounted,ref,watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
+import CustomCommissionRules from '../CustomCommissionRules.vue'
 import SchemeBinding from '../SchemeBinding.vue'
 import SchemeLinkedProjects from '../SchemeLinkedProjects.vue'
 import { bases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition } from '../commissionSchemes'
@@ -98,6 +99,7 @@ onMounted(load)
 <template>
   <header class="page-heading"><h1>绩效方案</h1><a-button v-if="canCreate" type="primary" @click="openCreate">创建绩效方案</a-button></header>
   <a-alert v-if="error" type="error" :message="error" role="alert" show-icon><template #action><a-button @click="load">重试</a-button></template></a-alert>
+  <CustomCommissionRules v-if="!loading && !error" :simple-rules="rows" />
   <section class="panel library" aria-label="方案库"><p v-if="loading" role="status">正在读取方案…</p><p v-else-if="!rows.length && !error">暂无绩效方案</p>
     <article v-for="s in rows" :key="s.id"><div><h2>{{ s.plan_name || '绩效方案' }}</h2><p><span v-if="Number.isSafeInteger(s.id)">方案 #{{ s.id }} · </span>{{ bases[s.basis] || '—' }} · {{ typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
       <p>{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p></div>

@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.hr.models import Employee, Employment, MemberPlan, RecordStatus
 from apps.hr.performance_input_models import PerformanceInput, PerformanceInputSource
 from apps.hr.services.monthly_roi import changed_monthly_roi_sources, personal_gsv, room_roi_coverage
-from apps.hr.services.performance import SCOPE_FIELDS, _definitions, plan_completion_codes
+from apps.hr.services.performance import PERSONAL_MONTH_ROI, SCOPE_FIELDS, _definitions, plan_completion_codes
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import MonthlyMetric, MonthlyTarget, PerformanceAttribution, Project, ProjectMember
 from apps.pm.services.finance_inputs import with_current_settlement_feedback
@@ -210,11 +210,25 @@ def _full_month(start, end):
 
 
 def _requires_monthly_personal_coverage(binding, start, end):
-    """整月同时采用个人 GSV 与个人消耗时，在同一组完整实播来源上核对两项。"""
+    """按实际参与段核全整月双指标、个人 ROI 或自定义方案采用的单项金额。"""
     if binding.scope_code != MemberPlan.Scope.ROOM or not _full_month(start, end):
         return False
     schema = _definitions(binding.plan_version.input_schema, parameter=False)
-    return all(schema.get(code) == (None, "CNY") for code in ("personal_gsv", "personal_ad_spend"))
+    personal = {"personal_gsv", "personal_ad_spend"}
+    if schema.get(PERSONAL_MONTH_ROI) == (None, "RATIO") or all(schema.get(code) == (None, "CNY") for code in personal):
+        return True
+    return any(schema.get(code) == (None, "CNY") for code in personal) and hasattr(binding.plan_version, "projectcommissionrule")
+
+
+def monthly_coverage_issues(coverage, definitions):
+    """只使用一项个人指标的方案可在另一项待补时核算，ROI 同时要求分子、分母。"""
+    optional = set()
+    if PERSONAL_MONTH_ROI not in definitions:
+        if "personal_gsv" not in definitions:
+            optional.add("MISSING_GSV")
+        if "personal_ad_spend" not in definitions:
+            optional.add("MISSING_SPEND")
+    return [issue for issue in coverage["issues"] if issue["code"] not in optional]
 
 
 def get_monthly_roi_coverage(*, employment_id, member_plan_id, period_month, attribution_ids=None):
@@ -555,9 +569,16 @@ def _sum_values(values):
     return result
 
 
-def _take_metrics(definitions, attributions, metric, target, scopes, *, managed, scope_complete, full_month):
+def _take_metrics(definitions, attributions, metric, target, scopes, *, managed, scope_complete, full_month,
+                  personal_coverage=None):
     adopted, manifests, lines, missing = {}, {}, [], []
-    for code, (_, unit) in definitions.items():
+    source_definitions = definitions.copy()
+    roi = source_definitions.pop(PERSONAL_MONTH_ROI, None)
+    if roi is not None:
+        # 将分子和分母按归因原单逐行冻结；更正或新增参与段沿用已有整月复核。
+        source_definitions.setdefault("personal_gsv", (None, "CNY"))
+        source_definitions.setdefault("personal_ad_spend", (None, "CNY"))
+    for code, (_, unit) in source_definitions.items():
         parts = []
         complete = True
         if code in ATTRIBUTION_FIELDS and not managed:
@@ -616,6 +637,20 @@ def _take_metrics(definitions, attributions, metric, target, scopes, *, managed,
             "unit_code": unit, "source_system_code": "PM", "source_kind": source_kind,
             "source_version_ids": [source_id for _, source_id, _ in parts],
         }
+    if roi is not None:
+        if not full_month or roi[1] != "RATIO" or not personal_coverage or personal_coverage["status"] != "COMPLETE":
+            missing.append(PERSONAL_MONTH_ROI)
+        else:
+            adopted[PERSONAL_MONTH_ROI] = Decimal(personal_coverage["roi"])
+            manifests[PERSONAL_MONTH_ROI] = {
+                "unit_code": "RATIO", "source_kind": KIND.ATTRIBUTION, "source_system_code": "PM",
+                "personal_gsv": personal_coverage["personal_gsv"], "personal_ad_spend": personal_coverage["personal_ad_spend"],
+                "source_version_ids": personal_coverage["expected_attribution_ids"],
+            }
+        for code in ("personal_gsv", "personal_ad_spend"):
+            if code not in definitions:
+                adopted.pop(code, None)
+                manifests.pop(code, None)
     return adopted, manifests, lines, missing
 
 
@@ -693,6 +728,33 @@ def _mark_confirmed(record, actor_id):
     return record
 
 
+def _check_commission_entry(binding, employment_id, month, commission_run, managed_requests):
+    """在项目/员工锁内限制同一项目角色的输入链，旧入口仍可重读既有来源。"""
+    from apps.hr.models import CommissionShare, ProjectCommissionRule
+
+    if binding is None:
+        if commission_run is not None:
+            raise ValidationError("自定义提成必须关联计薪角色。")
+        return
+    project_id = binding.project_room.project_id if binding.project_room_id else binding.project_id
+    if commission_run is not None:
+        if (
+            commission_run.project_id != project_id or commission_run.rule.plan_version_id != binding.plan_version_id
+            or commission_run.role_code != binding.role_code or commission_run.period_month != month
+            or commission_run.subject not in (0, employment_id)
+        ):
+            raise ValidationError("提成核算记录与任用、项目角色或月份不匹配。")
+        return
+    # 旧管理岗可按多项目范围登记，覆盖的品牌同样不能再单独计提一次。
+    project_ids = [project_id] if project_id else ProjectMember.objects.filter(
+        pk__in=[item.member_id for item in managed_requests]).values("project_id")
+    if ProjectCommissionRule.objects.filter(plan_version_id=binding.plan_version_id).exists() or (
+        CommissionShare.objects.filter(employment_id=employment_id, run__project_id__in=project_ids,
+            run__role_code=binding.role_code, run__period_month=month).exists()
+    ):
+        raise ValidationError("本项目角色的自定义提成须由月度提成入口统一确认。")
+
+
 @transaction.atomic
 def record_performance_input(
     *, input_key, employee_id, period_month, business_period_start, business_period_end,
@@ -700,7 +762,7 @@ def record_performance_input(
     source_file_id=None, employment_id=None, member_plan_id=None, plan_version_id=None, member_id=None,
     attribution_ids=(), monthly_metric_id=None, target_id=None, managed_projects=(), supersedes_id=None,
     correction_reason=None, remark=None, confirm=False, actor_id=None,
-    settlement_feedback_id=None, settlement_coverage_note=None,
+    settlement_feedback_id=None, settlement_coverage_note=None, commission_run=None,
 ):
     """校验并固定采用的权威版本；资料缺失以待补齐状态保存。"""
     period_month = _month(period_month)
@@ -768,6 +830,7 @@ def record_performance_input(
         raise ValidationError({"supersedes_id": "更正须保留原员工、期间和已明确的任用，并填写原因。"})
     _employment(employee_id, employment_id, start, end)
     binding = _binding(member_plan_id, plan_version_id, start, end)
+    _check_commission_entry(binding, employment_id, period_month, commission_run, managed_requests)
     if previous is not None and previous.member_plan_id is not None and binding is None:
         raise ValidationError({"member_plan_id": "更正须保留原业务范围和角色。"})
     missing = ["任用"] if employment_id is None else []
@@ -822,16 +885,17 @@ def record_performance_input(
                 if monthly_personal:
                     coverage = room_roi_coverage(employee_id, binding.project_room_id, binding.role_code, start, end,
                                                  attribution_ids, employment_id)
-                    if coverage["issues"]:
-                        missing.append("整月实播范围待核：" + coverage["issues"][0]["message"])
+                    issues = monthly_coverage_issues(coverage, definitions)
+                    if issues:
+                        missing.append("整月实播范围待核：" + issues[0]["message"])
         adopted, manifests, numeric_lines, missing_metrics = _take_metrics(
             definitions, attributions, metric, target, scopes, managed=managed, scope_complete=scope_complete,
-            full_month=full_month,
+            full_month=full_month, personal_coverage=coverage,
         )
         if coverage is not None and coverage["issues"]:
             # 已选来源行仍可逐条回查，只有该指标已核全时才能写入月合计。
             for code in ("personal_gsv", "personal_ad_spend"):
-                if coverage[code] is None:
+                if code in definitions and coverage[code] is None:
                     adopted.pop(code, None)
                     manifests.pop(code, None)
                     if code not in missing_metrics:

@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|payroll-processing)\.spec\.ts'])
 
     def test_platform_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
@@ -50,6 +50,12 @@ class FrontendBrowserTests(LiveServerTestCase):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
             self.skipTest('可见预览由业务联验入口启动。')
         self.run_workflows(['operating-scope.spec.ts', 'shift-operating-day.spec.ts'])
+
+    def test_custom_commission(self):
+        """普通经办人办理角色提成，并走工资核算和历史工资查询流程。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览由业务联验入口启动。')
+        self.run_workflows(['custom-commission.spec.ts', 'payroll-processing.spec.ts'])
 
     def run_workflows(self, selectors):
         self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
@@ -146,6 +152,20 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if selectors[0] == 'custom-commission.spec.ts':
+            from apps.core.tests.workbench_role_fixtures import create_operator
+            department = roi_seed.projects[0].department
+            password = secrets.token_urlsafe(24) + 'Aa1!'
+            operator = create_operator(
+                admin=admin, catalog=catalog, username='browser_custom_commission',
+                password=password, department=department, department_ids=(department.pk,),
+                menus=('hr.commission_scheme', 'pm.project'),
+                rights={'hr.commission_scheme': 'view create', 'hr.scheme_choice': 'view create',
+                        'pm.project': 'view', 'pm.project_room': 'view', 'pm.room': 'view',
+                        'pm.member': 'view', 'hr.employee': 'view', 'hr.project_plan': 'view review_month',
+                        'pm.attribution': 'view'},
+            )
+            environment.update(MBOSS_E2E_CUSTOM_USER=operator.username, MBOSS_E2E_CUSTOM_PASSWORD=password)
         if selectors[0] == '--grep-invert':
             environment['MBOSS_E2E_HR05_PASSWORD'] = hierarchy_password
         if selectors[0]=='operating-scope.spec.ts':
@@ -155,7 +175,9 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(seed_shift_operating(admin, catalog))
             environment.update(seed_shift_review(admin, catalog))
         from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
-        environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=selectors[0] == '--grep-invert'))
+        # 发薪流程还会用普通查询账号按项目核对已确认工资。
+        needs_payroll_roles = selectors[0] == '--grep-invert' or 'payroll-processing.spec.ts' in selectors
+        environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=needs_payroll_roles))
         if selectors[0] == '--grep-invert':
             from apps.hr.tests.scheme_binding_data import seed_scheme_team
             from apps.finance.tests.manual_expense_data import seed_manual_expenses

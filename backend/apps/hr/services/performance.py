@@ -34,6 +34,7 @@ COMPLETION_METRICS = {
     "project_settlement_completion": ("project_settlement", "target_settlement"),
 }
 ROUNDING_POLICY = "HALF_UP"
+PERSONAL_MONTH_ROI = "personal_month_roi"
 MAX_DEPTH = 8
 MAX_VARIABLES = 16
 MAX_SAMPLES = 16
@@ -72,8 +73,8 @@ RULE = {
 }
 
 
-def _decimal(value):
-    if isinstance(value, str) and len(value) > 48:
+def _decimal(value, *, max_places=8):
+    if isinstance(value, str) and len(value) > max(48, max_places + 18):
         raise ValidationError("试算数值过长。")
     if type(value) is int and value.bit_length() > 54:
         raise ValidationError("试算数值超出有效范围。")
@@ -81,9 +82,14 @@ def _decimal(value):
         result = d(value)
     except (TypeError, ValueError):
         raise ValidationError("试算数值必须是有效的十进制数。") from None
-    if not result.is_finite() or result.copy_abs() >= MAX_AMOUNT or result.as_tuple().exponent < -8:
+    if not result.is_finite() or result.copy_abs() >= MAX_AMOUNT or result.as_tuple().exponent < -max_places:
         raise ValidationError("试算数值超出有效范围或支持精度。")
     return result
+
+
+def performance_input_decimal(code, value):
+    """月 ROI 保存整月除法的有效精度，以免选档前先舍入跨过费率边界。"""
+    return _decimal(value, max_places=64 if code == PERSONAL_MONTH_ROI else 8)
 
 
 def _code(value, limit=48):
@@ -510,7 +516,7 @@ def _trial(version, expression, inputs):
     parameters = _definitions(version.parameter_values, parameter=True)
     if not isinstance(inputs, dict) or set(inputs) != set(definitions):
         raise ValidationError("试算必须明确提供每项已声明输入，缺失值不能按零处理。")
-    values = {code: (_decimal(inputs[code]), unit) for code, (_, unit) in definitions.items()}
+    values = {code: (performance_input_decimal(code, inputs[code]), unit) for code, (_, unit) in definitions.items()}
     if version.engine_version == CONFIGURED_ENGINE_VERSION:
         from apps.hr.services.configured_performance import execute_components
 

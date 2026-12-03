@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[自定义提成用例](custom-commission.spec.ts) 从正式绩效方案页面配置个人与整体业绩，核对分段试算的精度、并列人员的分额以及重新打开的项目角色草稿。
+
 [经营费用补录用例](manual-expenses.spec.ts) 分别用财务登记和确认会话办理部门手续费，核对确认前后的有效版本，再按费用月份查回更正凭据。
 
 [shift-location.spec.ts](shift-location.spec.ts) 使用普通排班账号从菜单换项目、重新选人并保存跨日班次。[project-team.spec.ts](project-team.spec.ts) 从项目详情带入项目并选择直播间。

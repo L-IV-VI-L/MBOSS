@@ -1,0 +1,154 @@
+"""按项目读取和发布自定义提成规则，写事务同时校验 HR 方案及项目关联授权。"""
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.urls import path
+from rest_framework.response import Response
+
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.services.authorization_audit import record_change
+from apps.pm.models import Project
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import check_target, positive_id
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.declarations import Ownership
+from apps.rbac.services.policy import PolicyDenied, for_user
+from .models import ProjectCommissionRule
+from .scheme_declaration import BIND, CONFIG, SCHEME
+from .services.commission_formula import SOURCES, source_precision
+from .services.custom_commission_rules import publish_rule, save_draft, trial_configuration
+
+
+LINK_FIELDS = ("project_id", "scheme_id", "audience")
+READ_RULE = ("id", "plan_name", "basis", "rule")
+HEADERS = {"Cache-Control": "private, no-store"}
+
+
+class RulePagination(APIPagination):
+    """列表的分页器与资源入口共用项目筛选白名单。"""
+    allowed_query_params = (*APIPagination.allowed_query_params, "project_id")
+
+
+def readable_rule_projects(context):
+    # 方案为全局 HR 主数据。读取项目规则还要同时具有项目及关联字段明文权限。
+    states = context.read_fields(SCHEME, "view", Ownership())
+    if any(states.get(key) != "PLAIN" for key in READ_RULE):
+        raise PolicyDenied("field")
+    names = context.departments_with_access("pm.project", "view", plain_fields=("id", "name"))
+    bindings = context.departments_with_access(BIND, "view", plain_fields=LINK_FIELDS)
+    return context.scope("pm.project", "view").filter(Project.objects.filter(
+        department_id__in=names.values("pk")
+    )).filter(department_id__in=bindings.values("pk"))
+
+
+def readable_project(context, project_id, lock=False):
+    """复用相同的方案/项目读范围，杜绝通过直传项目编号读取规则。"""
+    queryset = readable_rule_projects(context)
+    if lock:
+        queryset = queryset.select_for_update()
+    project = queryset.filter(pk=positive_id(project_id)).first()
+    if project is None:
+        raise PolicyDenied()
+    return project
+
+
+def _can_write(context, project):
+    check_target(context, SCHEME, None, dict.fromkeys(CONFIG))
+    check_target(context, BIND, project.department_id, dict.fromkeys(LINK_FIELDS))
+
+
+def _present(rule):
+    """仅在目标项目及方案规则均可明读后返回完整草稿。"""
+    return {"id": rule.pk, "project_id": rule.project_id, "role_code": rule.role_code, "name": rule.name,
+            "effective_month": rule.effective_month.strftime("%Y-%m"), "configuration": rule.configuration,
+            "sample_inputs": rule.sample_inputs, "revision": rule.revision,
+            "status": "PUBLISHED" if rule.plan_version_id else "DRAFT", "plan_version_id": rule.plan_version_id}
+
+
+class CommissionProjectOptions(ResourceAPIView):
+    resource_code = SCHEME
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request):
+        pagination = APIPagination()
+        validate_query(request, pagination.allowed_query_params)
+        page = pagination.paginate_queryset(readable_rule_projects(self.policy).order_by("name", "pk"), request)
+        response = pagination.get_paginated_response([{"id": project.pk, "name": project.name} for project in page])
+        response["Cache-Control"] = HEADERS["Cache-Control"]
+        return response
+
+
+class CustomCommissionRules(ResourceAPIView):
+    """在 HR 方案库维护整份草稿，项目关联和方案字段写权限缺一不可。"""
+
+    resource_code = SCHEME
+    action_map = {"get": "view", "post": "create"}
+
+    @report_snapshot()
+    def get(self, request):
+        pagination = RulePagination()
+        validate_query(request, pagination.allowed_query_params)
+        value = request.query_params.get("project_id", "")
+        if not value.isascii() or not value.isdigit() or len(value) > 19:
+            raise ValidationError("请选择项目。")
+        project = readable_project(self.policy, int(value))
+        try:
+            _can_write(self.policy, project)
+            can_edit = True
+        except PolicyDenied:
+            can_edit = False
+        rows = ProjectCommissionRule.objects.filter(project=project).order_by("-effective_month", "role_code", "-pk")
+        page = pagination.paginate_queryset(rows, request)
+        response = pagination.get_paginated_response([_present(rule) for rule in page])
+        response.data.update(can_edit=can_edit, sources=[{"code": code, "label": label, "unit": unit,
+                                                          "precision": source_precision(code), "available": available}
+                             for code, (label, unit, available) in SOURCES.items()])
+        response["Cache-Control"] = HEADERS["Cache-Control"]
+        return response
+
+    def post(self, request, pk=None):
+        validate_query(request)
+        if not isinstance(request.data, dict):
+            raise ValidationError("请求数据无效。")
+        data = dict(request.data)
+        with transaction.atomic(durable=True), control_transaction():
+            context = for_user(request.user)
+            project = readable_project(context, data.pop("project_id", None), lock=True)
+            _can_write(context, project)
+            actor = context.current_user()
+            revision = data.pop("revision", None)
+            if pk is None:
+                rule_id = data.pop("id", None)
+                rule = save_draft(project_id=project.pk, actor_id=actor.pk, data=data, rule_id=rule_id, revision=revision)
+            else:
+                if data:
+                    raise ValidationError("发布请求只需项目、版本和草稿编号。")
+                rule = publish_rule(project_id=project.pk, actor_id=actor.pk, rule_id=pk, revision=revision)
+            record_change(actor=actor, resource=f"{SCHEME}.action.create", action="policy.write", target=rule)
+        return Response(_present(rule), headers=HEADERS)
+
+
+class CommissionTrial(ResourceAPIView):
+    """由经办人输入的样例仅在内存运算，不读取项目原数或保存工资。"""
+
+    resource_code = SCHEME
+    action_map = {"post": "view"}
+
+    def post(self, request):
+        validate_query(request)
+        required = {"project_id", "configuration", "sample_inputs"}
+        if (not isinstance(request.data, dict) or not required.issubset(request.data)
+                or set(request.data) - (required | {"recipients"})):
+            raise ValidationError("试算请求无效。")
+        readable_project(self.policy, request.data["project_id"])
+        return Response(trial_configuration(request.data["configuration"], request.data["sample_inputs"],
+                                            request.data.get("recipients")), headers=HEADERS)
+
+
+urlpatterns = [
+    path("custom-commission-rules/", CustomCommissionRules.as_view()),
+    path("custom-commission-rules/project-options/", CommissionProjectOptions.as_view()),
+    path("custom-commission-rules/trial/", CommissionTrial.as_view()),
+    path("custom-commission-rules/<int:pk>/publish/", CustomCommissionRules.as_view(action_map={"post": "create"})),
+]

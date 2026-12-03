@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 
 from apps.hr.models import PerformancePlanComponent
 from apps.hr.services.performance import (
-    MAX_AMOUNT, MAX_DEPTH, ROUNDING_POLICY, UNITS, WORKING_PRECISION,
+    MAX_AMOUNT, MAX_DEPTH, PERSONAL_MONTH_ROI, ROUNDING_POLICY, UNITS, WORKING_PRECISION,
     NoMatchingTier, UndefinedCompletionRate, _code, _decimal, _definitions, _evaluate_completion, _evaluate_tier,
 )
 from kit.money import ZERO, add, div, mul, round_money, sub
@@ -178,7 +178,10 @@ def normalize_components(components, input_schema, parameter_values):
 
     inputs = _definitions(input_schema, parameter=False)
     parameters = _definitions(parameter_values, parameter=True)
-    supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS | {"project_settlement": (None, "CNY")}
+    # 个人月 ROI 是本人月内已确认归因汇总之比，有别于单段 ROI。
+    supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS | {
+        "project_settlement": (None, "CNY"), PERSONAL_MONTH_ROI: (None, "RATIO"),
+    }
     if any(code not in supported or unit != supported[code][1] for code, (_, unit) in inputs.items()):
         raise ValidationError("输入须引用已支持的绩效取数指标和单位。")
     if not isinstance(components, list) or not 1 <= len(components) <= MAX_COMPONENTS:

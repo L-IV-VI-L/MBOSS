@@ -17,7 +17,7 @@ from apps.hr.services.configured_performance import ComponentRun, execute_compon
 from apps.hr.services.payroll_crypto import open_payroll_payload, seal_payroll_payload
 from apps.hr.services.performance import (
     CONFIGURED_ENGINE_VERSION, MAX_AMOUNT, WORKING_PRECISION, NoMatchingTier, UndefinedCompletionRate,
-    _configuration, _decimal, _definitions, _evaluate,
+    _configuration, _definitions, _evaluate, performance_input_decimal,
 )
 from apps.hr.services.performance_inputs import (
     PROJECT_SETTLEMENT, SETTLEMENT_COMPLETION, _id, _month, _text, assert_performance_input_sources_current,
@@ -121,7 +121,7 @@ def _frozen_inputs(source, definitions):
             if value is not None or not isinstance(extra, dict) or extra.get("unit_code") != unit:
                 raise ValidationError("已冻结的输入位置或单位与方案定义不一致。")
             value = extra.get("value")
-        values[code] = (None if value is None else _decimal(value), unit)
+        values[code] = (None if value is None else performance_input_decimal(code, value), unit)
     return values
 
 
@@ -147,6 +147,17 @@ def _calculate_project(source):
         or trial.get("configuration_digest") != version.configuration_digest
     ):
         raise ValidationError("绩效输入所引用的绑定、方案版本及确认依据不一致。")
+    # 自定义角色方案只能采用经过正式来源核对、已分配至本任用的输入。
+    from apps.hr.models import ProjectCommissionRule, CommissionShare
+    share = CommissionShare.objects.select_related("run").filter(source=source).first()
+    if share is None and ProjectCommissionRule.objects.filter(plan_version=version).exists():
+        raise ValidationError("自定义提成须通过项目角色月度核算办理。")
+    project_id = binding.project_room.project_id if binding.project_room_id else binding.project_id
+    if share is None and project_id and CommissionShare.objects.filter(
+        employment_id=source.employment_id, run__project_id=project_id,
+        run__role_code=binding.role_code, run__period_month=source.period_month,
+    ).exists():
+        raise ValidationError("该任用在本项目角色已有自定义提成，请先核对已确认来源。")
     snapshot = _project_snapshot(source)
     try:
         expression = _configuration(version)
@@ -165,6 +176,18 @@ def _calculate_project(source):
         run = execute_components(expression, values, parameters)
         reason = f"确认输入缺少必要指标：{'、'.join(missing)}。" if missing else run.failure
         amounts = PerformanceAmounts() if reason else PerformanceAmounts(run.gross, run.deduction, ZERO, run.net)
+        if share is not None and not reason:
+            from .commission_formula import equal_share_amount
+            if run.deduction != ZERO:
+                raise ValidationError("自定义提成分配只接受已核对的正向计提项。")
+            allocated = equal_share_amount(run.net, share.run.member_count, share.ordinal)
+            amounts = PerformanceAmounts(allocated, ZERO, ZERO, allocated)
+            snapshot["commission_allocation"] = {
+                "run": share.run_id, "revision": share.run.revision, "rule_id": share.run.rule_id,
+                "project_id": share.run.project_id, "role_code": share.run.role_code,
+                "total": str(run.net), "recipient_count": share.run.member_count, "ordinal": share.ordinal,
+                "share": str(allocated),
+            }
         return Calculation(snapshot, amounts, incomplete_reason=reason, components=run.components)
     component = version.components.get()
     rule = version.rules.get()

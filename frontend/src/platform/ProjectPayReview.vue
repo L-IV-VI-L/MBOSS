@@ -3,21 +3,38 @@
 import { computed, ref, watch } from 'vue'
 import { allPages, ApiError, errorMessage, request } from './api'
 import type { Page } from '../shared/types'
-const props=defineProps<{ projectId:number; memberId:number; planId:number; name:string; fields:string[]; usesSettlement:boolean }>()
+const props=defineProps<{ projectId:number; memberId:number; planId?:number; name:string; fields:string[]; usesSettlement:boolean }>()
 const emit=defineEmits<{close:[]}>()
 const month=ref(''), settlement=ref<number>(), note=ref(''), reason=ref(''), busy=ref(false), failure=ref('')
 type Preview={amount:string;version:string;needs_reason:boolean;performance_item_id:number|null;evidence:{
- employment_id:number;plan_version_id:number;attributions:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
+ distribution?:string;recipient_count?:number;pool_amount?:string;employment_id:number;plan_version_id:number;attributions:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
 const preview=ref<Preview>()
 const inputLabels:Record<string,string>={project_gsv:'项目 GSV',personal_gsv:'个人 GSV',project_gmv:'项目 GMV',personal_gmv:'个人 GMV',
- project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
+ personal_month_roi:'个人月度 ROI',project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
 type Row=Record<string,any>
-const settlements=ref<{value:number;label:string}[]>([]), loadingSources=ref(false)
+// 自定义方案随项目角色和月份匹配，读取当月配置后再决定是否要求结款原单。
+const customInfo=ref<{needs_settlement:boolean;fields:string[];distribution:string}>(), resolving=ref(false)
+const needsSettlement=computed(()=>props.planId ? props.usesSettlement : !!customInfo.value?.needs_settlement)
+const allowedFields=computed(()=>props.planId ? props.fields : customInfo.value?.fields??[])
+const customEndpoint='/api/hr/custom-commission/month-review/'
 watch(month,async(value,_,cleanup)=>{
  let current=true
  cleanup(()=>{current=false})
+ customInfo.value=undefined;resolving.value=false
+ if(props.planId || !value)return
+ resolving.value=true
+ try {
+   const info=await request<{needs_settlement:boolean;fields:string[];distribution:string}>(customEndpoint+'?member_id='+props.memberId+'&period_month='+encodeURIComponent(value))
+   if(current)customInfo.value=info
+ }catch(err){if(current)failure.value=err instanceof ApiError && err.status===400?'该月份缺少可用的已发布角色方案或业绩来源。':errorMessage(err)}
+ finally{if(current)resolving.value=false}
+})
+const settlements=ref<{value:number;label:string}[]>([]), loadingSources=ref(false)
+watch([month,needsSettlement],async([value,required],_,cleanup)=>{
+ let current=true
+ cleanup(()=>{current=false})
  settlements.value=[]; settlement.value=undefined;loadingSources.value=false
- if(!props.usesSettlement || !value) return
+ if(!required || !value) return
  loadingSources.value=true
  try{
    const api='/api/finance/income/'
@@ -30,13 +47,13 @@ watch(month,async(value,_,cleanup)=>{
  finally{if(current)loadingSources.value=false}
 })
 const canConfirm=computed(()=>preview.value && !preview.value.performance_item_id &&
- (!preview.value.needs_reason || (props.fields.includes('reason') && !!reason.value.trim())))
+ (!preview.value.needs_reason || (allowedFields.value.includes('reason') && !!reason.value.trim())))
 watch([month,settlement,note],()=>{preview.value=undefined;reason.value='';failure.value=''})
 async function act(confirm:boolean){
  if(busy.value || !month.value) return
  failure.value='';busy.value=true
- const path='/api/hr/project-plans/'+props.planId+'/month-review/'
- const data={member_id:props.memberId,period_month:month.value,...(props.usesSettlement ? {settlement_feedback_id:settlement.value,coverage_note:note.value} : {})}
+ const path=props.planId?'/api/hr/project-plans/'+props.planId+'/month-review/':customEndpoint
+ const data={member_id:props.memberId,period_month:month.value,...(needsSettlement.value ? {settlement_feedback_id:settlement.value,coverage_note:note.value} : {})}
  try{
    if(confirm && canConfirm.value) await request(path,'POST',{...data,version:preview.value!.version,...(reason.value ? {reason:reason.value} : {})})
    preview.value=await request<Preview>(path,'POST',data)
@@ -49,16 +66,19 @@ async function act(confirm:boolean){
  <p>{{ name }}</p>
  <a-alert v-if="failure" type="error" show-icon role="alert" :message="failure" />
  <a-form layout="vertical"><a-form-item label="业务月" html-for="role-pay-month"><a-input id="role-pay-month" v-model:value="month" type="month" :disabled="busy" /></a-form-item>
- <template v-if="usesSettlement"><a-form-item label="本项目当月确认结款" html-for="role-settlement"><a-select id="role-settlement" v-model:value="settlement" :options="settlements" show-search option-filter-prop="label" :loading="loadingSources" :disabled="busy || !month" placeholder="选择结算单号及金额" /></a-form-item>
+ <p v-if="resolving" role="status">正在读取当月适用方案…</p>
+ <a-alert v-if="customInfo?.distribution==='EQUAL'" type="info" message="将为本项目本角色的全部合格人员等额分配。核对无误后，一次确认全池分额。" />
+ <template v-if="needsSettlement"><a-form-item label="本项目当月确认结款" html-for="role-settlement"><a-select id="role-settlement" v-model:value="settlement" :options="settlements" show-search option-filter-prop="label" :loading="loadingSources" :disabled="busy || !month" placeholder="选择结算单号及金额" /></a-form-item>
  <a-form-item label="整月结款覆盖依据" html-for="role-coverage"><a-textarea id="role-coverage" v-model:value="note" :maxlength="2000" :disabled="busy" /></a-form-item></template>
  <template v-if="preview">
   <p role="status">当月绩效 <strong>{{ preview.amount }} 元</strong> · 方案版本 #{{ preview.evidence.plan_version_id }}</p>
+  <p v-if="preview.evidence.distribution==='EQUAL'">共享池 {{ preview.evidence.pool_amount }} 元 · 领取人数 {{ preview.evidence.recipient_count }} 人</p>
   <p v-for="(v,k) in preview.evidence.inputs" :key="k">{{ inputLabels[k] ?? k }}　{{ v }}</p>
   <p>任用 #{{ preview.evidence.employment_id }}<span v-if="preview.evidence.metric_id"> · 月报 #{{ preview.evidence.metric_id }}</span><span v-if="preview.evidence.target_id"> · 目标 #{{ preview.evidence.target_id }}</span><span v-if="preview.evidence.settlement_id"> · 结款 #{{ preview.evidence.settlement_id }}</span><span v-if="preview.evidence.attributions.length"> · 归因 #{{ preview.evidence.attributions.join('、') }}</span></p>
   <p v-if="preview.performance_item_id">已确认，工资核算可采用绩效结果 #{{ preview.performance_item_id }}。</p>
-  <a-form-item v-if="preview.needs_reason && fields.includes('reason')" label="更正依据" html-for="pay-correction"><a-input id="pay-correction" v-model:value="reason" :maxlength="500" :disabled="busy" /></a-form-item>
+  <a-form-item v-if="preview.needs_reason && allowedFields.includes('reason')" label="更正依据" html-for="pay-correction"><a-input id="pay-correction" v-model:value="reason" :maxlength="500" :disabled="busy" /></a-form-item>
  </template></a-form>
  <template #footer><a-button :disabled="busy" @click="emit('close')">关闭</a-button>
- <a-button :loading="busy" :disabled="!month || (usesSettlement && (!settlement || !note.trim()))" @click="act(false)">核对当月来源</a-button>
+ <a-button :loading="busy" :disabled="!month || resolving || (!planId && !customInfo) || (needsSettlement && (!settlement || !note.trim()))" @click="act(false)">核对当月来源</a-button>
  <a-button type="primary" :disabled="!canConfirm" :loading="busy" @click="act(true)">确认月度绩效</a-button></template>
 </a-modal></template>

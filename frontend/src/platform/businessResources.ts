@@ -88,6 +88,7 @@ export const labels: Record<string,string> = {
   date_from:'首个业务日',date_to:'末个业务日',shift_revisions:'班次及版本',published_at:'发布时间',publish_note:'发布备注',
   ...payrollProcessingLabels, ...closeReviewLabels, ...rosterLabels,
   unit_code:'出勤单位',required_units:'应出勤量',credited_units:'计薪实际出勤量',rest_units:'休息量',adjustment_reason:'出勤更正原因',
+  commission_project:'提成所属项目',commission_rule:'提成方案',
   plan_name:'方案名称',room_name:'直播间名称',payout_mode:'计薪方式',plan_version_id:'方案版本编号',
   sample_gsv:'试算个人 GSV（元）',sample_spend:'试算个人消耗（元）',expected_roi:'预期 ROI',
   actual_start_at:'实际上播时间',actual_end_at:'实际下播时间',planned_shift_id:'来源排班',session_id:'实播场次',

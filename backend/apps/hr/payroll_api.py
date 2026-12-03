@@ -15,6 +15,7 @@ from apps.rbac.services.policy import PolicyDenied
 from .payroll_filters import PAY, PayrollPagination, _month, filter_payroll, query_fields, readable_payroll_jobs
 from .roster_filters import readable
 from .payroll_models import PayrollAdjustment
+from .performance_result_models import PerformanceItem
 from .payroll_month_totals import add_month_totals, calendar_totals
 from .payroll_wage_source import adopted_wages
 from .services.wage_entries import rows as wage_entries
@@ -35,6 +36,44 @@ def read_lines(row, lines):
     amounts = read_confirmed_payroll_amounts(row, lines)["lines"]
     return [{**item, "wage_standard_id": line.wage_standard_id, "performance_item_id": line.performance_item_id,
              "adjustment_id": line.adjustment_id} for line, item in zip(lines, amounts, strict=True)]
+
+
+def add_commission_sources(policy, lines):
+    """在工资明细按项目、绑定及字段权限回查被采用的自定义方案版本。"""
+    by_id = {line["performance_item_id"]: line for line in lines if line["performance_item_id"]}
+    if not by_id:
+        return
+    from .custom_commission_api import readable_rule_projects
+    try:
+        projects = readable_rule_projects(policy)
+        scope = policy.scope("hr.project_plan", "view")
+    except PolicyDenied:
+        return
+    # 从工资行指向的原绩效回查，保证跨项目或规则换版后仍展示当时采用的方案。
+    from .models import MemberPlan
+    items = PerformanceItem.objects.filter(
+        pk__in=by_id, member_plan__in=scope.filter(MemberPlan.objects.all()),
+        performance_input__commission_share__run__project__in=projects,
+    ).select_related("performance_input__commission_share__run__rule", "member__project",
+                     "member_plan__project", "member_plan__project_room__project")
+    for item in items:
+        try:
+            policy.require_object("pm.member", "view", item.member)
+            member_fields = policy.read_fields("pm.member", "view", item.member)
+            fields = policy.read_fields("hr.project_plan", "view", item.member_plan)
+        except PolicyDenied:
+            continue
+        if member_fields.get("employee_id") != "PLAIN":
+            continue
+        line = by_id[item.pk]
+        if fields.get("project_id") == "PLAIN":
+            line["commission_project"] = item.member.project.name
+        if fields.get("role_code") == member_fields.get("role_code") == "PLAIN":
+            line["role_code"] = item.member_plan.role_code
+        if fields.get("plan_name") == "PLAIN":
+            line["commission_rule"] = item.performance_input.commission_share.run.rule.name
+        if fields.get("plan_version_id") == "PLAIN":
+            line["plan_version_id"] = item.plan_version_id
 
 
 def add_wage_entry_sources(policy, lines):
@@ -136,6 +175,7 @@ class PayrollDetail(ResourceAPIView):
             lines = list(row.lines.order_by("line_no"))
             detail["payroll_lines"] = read_lines(row, lines)
             add_wage_entry_sources(self.policy, detail["payroll_lines"])
+            add_commission_sources(self.policy, detail["payroll_lines"])
             if states.get("period_month") == "PLAIN":
                 adjustments = manual_adjustment_sources(self.policy, row, lines)
                 if adjustments:

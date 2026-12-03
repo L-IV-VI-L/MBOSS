@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[方案与试算](test_custom_commission_rules.py) 验证草稿、发布权限、分段精度和并列分配。[个人月度 ROI](test_custom_commission_roi.py) 核对已确认时段的选档精度、零消耗和补入时段后的重算。[月度核算](test_custom_commission_month.py) 覆盖跨项目角色、旧新来源防重、共享池更正差额与并发确认。
+
 [scheme_binding_data.py](scheme_binding_data.py) 提供 HR 与项目两个经办账号、同名成员和隔离品牌，配合工作台验证方案软关联及个人改选。
 
 [test_workbench_payroll.py](test_workbench_payroll.py) 验证工资单及员工档案两个收入日历入口的月份、来源版本、本人绑定及字段权限。[test_payroll_employee_summary.py](test_payroll_employee_summary.py) 核对两次任用、跨页合计与历史部门。

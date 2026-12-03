@@ -551,6 +551,7 @@ class MemberPlan(ReviewableRecord):
         ]
 
 
+from apps.hr.commission_run_models import CommissionRun, CommissionShare  # noqa: E402,F401
 from apps.hr.attendance_models import AttendanceEvidence, AttendanceMonth  # noqa: E402,F401
 from apps.hr.performance_input_models import PerformanceInput, PerformanceInputSource  # noqa: E402,F401
 from apps.hr.special_event_models import SpecialEvent  # noqa: E402,F401
@@ -588,3 +589,29 @@ class PersonalSchemeChoice(HrRecord):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["project", "employee"], name="hr_project_person_choice")]
+
+
+class ProjectCommissionRule(HrRecord):
+    """保存项目角色的自定义草稿，发布后固定生效月份与可执行版本。"""
+
+    project = models.ForeignKey("pm.Project", on_delete=models.PROTECT)
+    role_code = models.CharField(max_length=32)
+    name = models.CharField(max_length=128)
+    effective_month = models.DateField()
+    configuration = models.JSONField()
+    sample_inputs = models.JSONField(default=dict)
+    revision = models.PositiveIntegerField(default=1)
+    plan_version = models.OneToOneField(PerformancePlanVersion, null=True, on_delete=models.PROTECT)
+    # 草稿可同月并存。发布时以非空月份建立跨数据库可执行的唯一约束。
+    published_month = models.DateField(null=True)
+
+    class Meta:
+        db_table = "hr_project_commission_rule"
+        constraints = [
+            models.UniqueConstraint(fields=["project", "role_code", "published_month"], name="hr_role_pub_month_uniq"),
+            models.CheckConstraint(
+                condition=(Q(published_month__isnull=True, plan_version__isnull=True)
+                           | Q(published_month__isnull=False, published_month=F("effective_month"), plan_version__isnull=False)),
+                name="hr_role_pub_state",
+            ),
+        ]

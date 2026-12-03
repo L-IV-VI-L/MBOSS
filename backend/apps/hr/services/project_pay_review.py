@@ -15,7 +15,7 @@ from apps.pm.models import MonthlyMetric, MonthlyTarget, Project
 
 from .monthly_roi import room_roi_coverage
 from .monthly_roi_workbench import month_end
-from .performance import _definitions, trial_plan_version
+from .performance import PERSONAL_MONTH_ROI, _definitions, trial_plan_version
 from .performance_inputs import (
     ATTRIBUTION_FIELDS,
     _attributions,
@@ -24,6 +24,7 @@ from .performance_inputs import (
     _member,
     _take_metrics,
     month_source_usage,
+    monthly_coverage_issues,
     record_performance_input,
     with_current_month_source,
 )
@@ -33,15 +34,8 @@ from .performance_results import (
 )
 
 
-@transaction.atomic
-def review_paid_month(
-    binding, member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None
-):
-    """先预览来源和金额，确认时重新取数；更正沿用已有输入及绩效结果链。"""
-    Project.objects.select_for_update().get(pk=member.project_id)
-    Employee.objects.select_for_update().get(pk=member.employee_id)
-    end = month_end(month)
-    binding = _binding(binding.pk, binding.plan_version_id, month, end)
+def month_evidence(binding, member, month, end, settlement_id, note, *, authorize_sources=None):
+    """按成员实际参与范围读取当月已确认来源，返回可复核的金额与凭据。"""
     _member(binding, member.pk, member.employee_id, month, end)
     jobs = list(
         Employment.objects.filter(
@@ -61,22 +55,23 @@ def review_paid_month(
         with_current_month_source(MonthlyTarget.objects.filter(**lookup)).first() if target_needed else None
     )
     ids = []
-    if definitions.keys() & ATTRIBUTION_FIELDS.keys():
+    coverage = None
+    if definitions.keys() & ATTRIBUTION_FIELDS.keys() or PERSONAL_MONTH_ROI in definitions:
         coverage = room_roi_coverage(
             member.employee_id, member.project_room_id, member.role_code, month, end, None, job.pk
         )
-        optional = {
-            flag
-            for code, flag in (("personal_gsv", "MISSING_GSV"), ("personal_ad_spend", "MISSING_SPEND"))
-            if code not in definitions
-        }
-        issues = [issue for issue in coverage["issues"] if issue["code"] not in optional]
+        ids = coverage["expected_attribution_ids"]
+    origins = dict(attributions=ids, metric_id=metric.pk if metric else None,
+                   target_id=target.pk if target else None, settlement_id=settlement_id)
+    if authorize_sources:
+        authorize_sources(definitions.keys(), origins)
+    if coverage is not None:
+        issues = monthly_coverage_issues(coverage, definitions)
         if issues or any(p["member_id"] != member.pk for p in coverage["participants"]):
             raise ValidationError("本月参与段或所需个人归因尚未核齐。")
-        ids = coverage["expected_attribution_ids"]
     rows = _attributions(ids, member, month, end, by_business_date=True)
     amounts, _, _, missing = _take_metrics(
-        definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True
+        definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True, personal_coverage=coverage
     )
     if "project_settlement" in definitions:
         source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)
@@ -96,13 +91,24 @@ def review_paid_month(
         binding_id=binding.pk,
         plan_version_id=binding.plan_version_id,
         month=month.isoformat(),
-        attributions=ids,
-        metric_id=metric.pk if metric else None,
-        target_id=target.pk if target else None,
-        settlement_id=settlement_id,
+        **origins,
         coverage=note,
         amount=str(total),
     )
+    return job, total, evidence
+
+
+@transaction.atomic
+def review_paid_month(
+    binding, member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None
+):
+    """先预览来源和金额，确认时重新取数；更正沿用已有输入及绩效结果链。"""
+    Project.objects.select_for_update().get(pk=member.project_id)
+    Employee.objects.select_for_update().get(pk=member.employee_id)
+    end = month_end(month)
+    binding = _binding(binding.pk, binding.plan_version_id, month, end)
+    job, total, evidence = month_evidence(binding, member, month, end, settlement_id, note)
+    ids = evidence["attributions"]
     digest = sha256(json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     scope = (
         {"member_plan__project_room_id": member.project_room_id}

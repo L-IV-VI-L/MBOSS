@@ -9,6 +9,7 @@ from apps.hr.project_plan_declaration import REQUIRED as PAID_REQUIRED, RESOURCE
 from apps.hr.project_plan_api import projected as paid_projection
 from apps.hr.services.project_role_plans import paid_rows
 from apps.hr.workbench_actions import employee_names
+from apps.hr.custom_commission_month_api import can_review_member, published_roles
 from apps.hr.commission_scheme_api import binding_departments
 from apps.infra.api.pagination import validate_query
 from apps.org.models import Department
@@ -100,6 +101,7 @@ class ProjectDetail(ResourceAPIView):
         room_ids = {row["id"] for row in links if type(row.get("id")) is int}
 
         members = []
+        commission_roles = published_roles(project.pk)
         query = ProjectMember.objects.select_related("project").filter(project=project, status_code="CONFIRMED")
         for member in visible(policy, "pm.member", query).order_by("valid_from", "pk"):
             # 建档成员的关联由项目负责人/主播字段授权；实际房间关系还须可见对应绑定。
@@ -111,6 +113,9 @@ class ProjectDetail(ResourceAPIView):
                 continue
             data = policy.project("pm.member", "view", member, {key: getattr(member, key) for key in ("id", *MEMBER_WRITE)})
             if "project_room_id" in data and data["project_room_id"] == member.project_room_id:
+                # 自定义计提按成员的实际项目角色校验权限，正式预览和确认再复验。
+                if data.get("id") == member.pk and member.role_code in commission_roles and can_review_member(policy, member):
+                    data["custom_month_review"] = True
                 members.append(data)
         employee_ids = {row["employee_id"] for row in members if type(row.get("employee_id")) is int}
         member_names = employee_names(policy, employee_ids) if employee_ids else {}

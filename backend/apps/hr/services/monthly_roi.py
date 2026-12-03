@@ -24,15 +24,21 @@ def _other_employment(employment_id):
 
 
 def changed_monthly_roi_sources(sources):
-    """供批量的工资采用与导出查询判断：整月双指标输入有新归因或遗漏参与时间。"""
-    # 本查询从绩效输入关联参与段。时间总和只统计 GSV 行，每个归因只计一次。
+    """工资采用与导出前，查出整月个人指标新增归因或遗漏实际参与时间的输入。"""
     facts = with_current_live_participants(LiveParticipant.objects.filter(
         employee_id=OuterRef("employee_id"), role_code=OuterRef("member_plan__role_code"),
         session__project_room_id=OuterRef("member_plan__project_room_id"),
         session__business_date__gte=OuterRef("business_period_start"),
         session__business_date__lt=OuterRef("business_period_end"),
     ))
-    lines = PerformanceInputSource.objects.filter(metric_code="personal_gsv")
+    # 每条经营区间只计时一次。只采用消耗的自定义方案以消耗行核对。
+    personal_gsv_lines = PerformanceInputSource.objects.filter(metric_code="personal_gsv")
+    lines = PerformanceInputSource.objects.filter(
+        Q(metric_code="personal_gsv") | (
+            Q(metric_code="personal_ad_spend") &
+            ~Exists(personal_gsv_lines.filter(performance_input_id=OuterRef("performance_input_id")))
+        )
+    )
     accounted = lines.filter(performance_input_id=OuterRef(OuterRef("pk")), attribution__live_participant_id=OuterRef("pk"))
     durations = accounted.values("performance_input_id").annotate(total=Sum("attribution__session_metric__duration_seconds"))
     missing_time = facts.annotate(accounted_seconds=Subquery(durations.values("total")[:1])).filter(
@@ -51,7 +57,11 @@ def changed_monthly_roi_sources(sources):
     return (
         Q(status_code__in=("DRAFT", "CONFIRMED"), member_plan__scope_code="ROOM", business_period_start__day=1, business_period_end__day=1,
           business_period_end__lte=F("business_period_start") + timedelta(days=31))
-        & Exists(sources.filter(metric_code="personal_gsv")) & Exists(sources.filter(metric_code="personal_ad_spend"))
+        & (
+            (Exists(sources.filter(metric_code="personal_gsv")) & Exists(sources.filter(metric_code="personal_ad_spend")))
+            | (Q(plan_version__projectcommissionrule__isnull=False) &
+               Exists(sources.filter(metric_code__in=("personal_gsv", "personal_ad_spend"))))
+        )
         & (Exists(missing_time) | Exists(extra)
            | Exists(sources.filter(metric_code="personal_ad_spend", attribution__session_metric__ad_spend__isnull=True)))
     )

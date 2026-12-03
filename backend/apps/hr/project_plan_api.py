@@ -14,6 +14,7 @@ from apps.rbac.api.business import BusinessListView, check_target, positive_id, 
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
 
+from .custom_commission_month_api import CommissionMonth
 from .monthly_roi_api import month_value
 from .project_plan_declaration import MONTH_FIELDS, REQUIRED, RESOURCE, WRITE
 from .services.project_pay_review import review_paid_month
@@ -228,6 +229,7 @@ class MonthReview(ProjectPlans):
 
 
 urlpatterns = [
+    path("custom-commission/month-review/", CommissionMonth.as_view()),
     path("project-plans/", ProjectPlans.as_view()),
     path("project-plans/trial/", Trial.as_view()),
     path("project-plans/<int:pk>/month-review/", MonthReview.as_view()),

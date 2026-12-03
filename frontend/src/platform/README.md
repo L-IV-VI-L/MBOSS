@@ -1,5 +1,7 @@
 # 平台前端
 
+[自定义提成编辑器](CustomCommissionRules.vue) 使用[公式表单](CommissionFormula.vue)编辑分档、分段与受领资格，由服务端返回试算明细。项目人员行的[月度角色绩效](ProjectPayReview.vue)核对正式来源后确认个人结果。
+
 [ScheduleCrew.vue](ScheduleCrew.vue) 在发布候选和历史班次中按岗位列出同一班的可见人员与计划份额。
 
 [ShiftReviewDialog.vue](ShiftReviewDialog.vue) 按打开时的申请编号核对原计划与拟改计划，办理通过或驳回。遇到后继申请时刷新排班列表。

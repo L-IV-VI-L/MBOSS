@@ -1,0 +1,125 @@
+"""在已授权的项目成员上核对、确认月度个人提成或整池分额。"""
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from rest_framework.response import Response
+
+from apps.infra.api.pagination import validate_query
+from apps.infra.services.authorization_audit import record_change, record_read
+from apps.pm.models import MonthlyMetric, MonthlyTarget, PerformanceAttribution, ProjectMember, SettlementFeedback
+from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import positive_id, related
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.policy import PolicyDenied, for_user
+
+from .models import MemberPlan, ProjectCommissionRule
+from .monthly_roi_api import month_value
+from .project_plan_declaration import MONTH_FIELDS, RESOURCE
+from .services.custom_commission_month import member_scope, month_rule, review_month
+
+
+def _plain(policy, resource, obj, fields):
+    """来源字段被隐藏或脱敏时，核算入口也不能披露对应数值。"""
+    policy.require_object(resource, "view", obj)
+    states = policy.read_fields(resource, "view", obj)
+    if any(states.get(key) != "PLAIN" for key in fields):
+        raise PolicyDenied("field")
+
+
+def _rights(policy, member):
+    from .custom_commission_api import readable_project
+    readable_project(policy, member.project_id)
+    _plain(policy, "pm.member", member, ("employee_id", "role_code", "project_room_id"))
+    binding = MemberPlan(**member_scope(member))
+    _plain(policy, RESOURCE, binding, ("month_result",))
+    policy.require_object(RESOURCE, "review_month", binding)
+    fields = policy.object_write_fields(RESOURCE, "review_month", binding, MONTH_FIELDS)
+    if not {"member_id", "period_month", "version"}.issubset(fields):
+        raise PolicyDenied("field")
+    return fields
+
+
+def published_roles(project_id):
+    """项目名单只取一次已发布角色，逐人复核权限前先排除无方案的角色。"""
+    return set(ProjectCommissionRule.objects.filter(project_id=project_id, plan_version__isnull=False)
+               .values_list("role_code", flat=True).distinct())
+
+
+def can_review_member(policy, member):
+    """判断已配置正式规则的成员是否对当前经办人开放月度核对。"""
+    try:
+        _rights(policy, member)
+    except PolicyDenied:
+        return False
+    return True
+
+
+def _source_rights(policy, keys, evidence):
+    metrics = {"project_gsv": "final_gsv", "project_ad_spend": "total_ad_spend"}
+    for pk, resource, model, fields in (
+        (evidence["metric_id"], "pm.month_metric", MonthlyMetric, [metrics[c] for c in keys & metrics.keys()]),
+        (evidence["target_id"], "pm.monthly_target", MonthlyTarget, keys & {"target_gsv", "target_settlement"}),
+        (evidence["settlement_id"], "finance.income", SettlementFeedback, ("settlement_amount",)),
+    ):
+        if pk:
+            _plain(policy, resource, related(policy, resource, model.objects.all(), pk=pk), fields)
+    personal_fields = keys & {"personal_gsv", "personal_ad_spend"}
+    if "personal_month_roi" in keys:
+        personal_fields.update(("personal_gsv", "personal_ad_spend"))
+    for pk in evidence["attributions"]:
+        row = related(policy, "pm.attribution", PerformanceAttribution.objects.all(), pk=pk)
+        _plain(policy, "pm.attribution", row, personal_fields)
+
+
+class CommissionMonth(ResourceAPIView):
+    resource_code = RESOURCE
+    action_map = {"get": "review_month", "post": "review_month"}
+
+    def _member(self, policy, value):
+        return related(policy, "pm.member", ProjectMember.objects.select_related("project", "project_room").filter(
+                           status_code="CONFIRMED"), pk=positive_id(value))
+
+    def get(self, request):
+        validate_query(request, ("member_id", "period_month"))
+        raw = request.query_params.get("member_id", "")
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 19:
+            raise ValidationError("请提供项目成员编号。")
+        member = self._member(self.policy, int(raw))
+        fields = _rights(self.policy, member)
+        rule, mode = month_rule(member, month_value(request.query_params.get("period_month")))
+        needs = any(row["code"] == "project_settlement" for row in rule.plan_version.input_schema)
+        if needs and not {"settlement_feedback_id", "coverage_note"}.issubset(fields):
+            raise PolicyDenied("field")
+        record_read(actor=request.user, resource=RESOURCE, action="commission.month.options", target=member.pk)
+        return Response({"fields": fields, "needs_settlement": needs, "distribution": mode},
+                        headers={"Cache-Control": "private, no-store"})
+
+    def post(self, request):
+        validate_query(request)
+        data = request.data
+        if not isinstance(data, dict) or not {"member_id", "period_month"} <= data.keys() or data.keys() - set(MONTH_FIELDS):
+            raise ValidationError("请核对项目成员、月份和原单字段。")
+        if "version" in data and (not isinstance(data["version"], str) or len(data["version"]) != 64):
+            raise ValidationError("请选择刚刚核对的来源版本。")
+        if "reason" in data and (not isinstance(data["reason"], str) or len(data["reason"]) > 500):
+            raise ValidationError("更正说明最多 500 字。")
+        with transaction.atomic(), control_transaction():
+            policy = for_user(request.user)
+            member = self._member(policy, data["member_id"])
+            def authorize(row):
+                if not data.keys() <= set(_rights(policy, row)):
+                    raise PolicyDenied("field")
+            authorize(member)
+            settlement = data.get("settlement_feedback_id")
+            if settlement is not None:
+                obj = related(policy, "finance.income", SettlementFeedback.objects.filter(project_id=member.project_id),
+                              pk=positive_id(settlement))
+                _plain(policy, "finance.income", obj, ("settlement_amount",))
+            result = review_month(member, month_value(data["period_month"]), settlement, data.get("coverage_note"),
+                                  version=data.get("version"), reason=data.get("reason"), actor=request.user.pk,
+                                  authorize_member=authorize, authorize_evidence=lambda keys, origins: _source_rights(policy, keys, origins))
+            if "version" not in data:
+                record_read(actor=request.user, resource=RESOURCE, action="commission.month.preview", target=member.pk)
+                return Response(result, headers={"Cache-Control": "private, no-store"})
+            record_change(actor=request.user, resource=RESOURCE + ".action.review_month", action="policy.write", target=result)
+        return Response(status=204)

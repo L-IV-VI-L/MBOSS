@@ -1,5 +1,7 @@
 # 页面
 
+[SchemeLibrary.vue](SchemeLibrary.vue) 展示简单绩效方案及项目自定义提成方案。经办人选择项目和实际角色后，可以保存草稿、核对试算并发布生效月份。
+
 [项目人工成本报表](ProjectLaborReport.vue) 按月查看项目人工、收入和占比，可回查月结原单。
 
 [RevenueBoard.vue](RevenueBoard.vue) 提供按业务月及项目条件查询确认收入和回查结算原单的入口。

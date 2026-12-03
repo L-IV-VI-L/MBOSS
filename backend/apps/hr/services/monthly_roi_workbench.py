@@ -40,6 +40,7 @@ def member_options(member, month):
     bindings = MemberPlan.objects.filter(
         scope_code=MemberPlan.Scope.ROOM, project_room_id=member.project_room_id, role_code=member.role_code,
         valid_from__lt=end, status_code=RecordStatus.CONFIRMED, plan_version__status_code=RecordStatus.CONFIRMED,
+        plan_version__projectcommissionrule__isnull=True,
     ).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=month)).exclude(
         revisions__status_code=RecordStatus.CONFIRMED,
     ).select_related("plan", "plan_version").order_by("valid_from", "pk")

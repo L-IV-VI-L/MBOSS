@@ -26,6 +26,7 @@ type ProjectDetail = {project:Row; rooms:Row[]; members:Row[]; plans:Row[]; paid
 const router = useRouter()
 const tab = ref<typeof props.initialTab | 'income' | 'sales' | 'gsv' | 'transfer'>(props.initialTab)
 const selectedEmployee = ref<number>()
+const customReview=ref<Row>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
 const workLinks=[['pm.monthly_target','查看项目月预算'],['pm.shift','创建排班'],['pm.reading','经营录数与每日审核'],['hr.payroll_run','月底工资初审']]
@@ -149,7 +150,7 @@ async function save() {
 </script>
 <template>
   <a-drawer open title="项目详情" :width="'min(860px, 100vw)'" :closable="!saving" :mask-closable="!saving"
-    :keyboard="!mode && !payReview && !saving" @close="emit('close')">
+    :keyboard="!mode && !payReview && !customReview && !saving" @close="emit('close')">
     <p v-if="loading" role="status">正在读取项目详情…</p>
     <a-alert v-else-if="failure" type="error" show-icon role="alert" :message="failure">
       <template #action><a-button size="small" @click="refresh">重试</a-button></template>
@@ -199,6 +200,7 @@ async function save() {
           <div v-for="plan in paidFor(row)" :key="'pay'+plan.id">历史计薪方案 · {{ plan.plan_name }}（{{ period(plan) }}）
             <a-button v-if="plan.month_fields?.length" size="small" @click="payReview={member:row,plan}">核对月度绩效</a-button></div>
         </div>
+        <a-button v-if="row.custom_month_review" @click="customReview=row">按项目角色核算</a-button>
         <a-button v-if="detail.scheme_binding_link && selectableEmployees.has(row.employee_id)" @click="selectedEmployee=row.employee_id;tab='plans'">选择绩效方案</a-button>
       </li></ul>
       </a-tab-pane>
@@ -228,6 +230,7 @@ async function save() {
       </a-form>
     </template>
   </a-modal>
+  <ProjectPayReview v-if="customReview" :project-id="props.projectId" :member-id="customReview.id" :fields="[]" :uses-settlement="false" :name="[customReview.employee_name, display('role_code',customReview.role_code)].filter(Boolean).join(' · ')" @close="customReview=undefined" />
   <ProjectPayReview v-if="payReview" :project-id="props.projectId" :member-id="payReview.member.id" :plan-id="payReview.plan.id" :fields="payReview.plan.month_fields"
     :uses-settlement="payReview.plan.needs_settlement" :name="[payReview.member.employee_name,payReview.plan.plan_name].filter(Boolean).join(' · ')" @close="payReview=undefined" />
 </template>
