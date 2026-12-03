@@ -6,10 +6,11 @@
 
 | 操作 | 请求与结果 |
 | --- | --- |
-| 选择项目、读取规则 | `GET custom-commission-rules/project-options/` 返回可读项目。`GET custom-commission-rules/?project_id=…` 返回方案、来源目录、单位、精度、是否接通正式取数及编辑权限。 |
+| 选择项目、读取规则 | `GET custom-commission-rules/project-options/` 返回可读项目。`GET custom-commission-rules/?project_id=…` 返回方案、来源目录和编辑权限。可选 `period_month=YYYY-MM`，逐行返回 `month_status`（CURRENT 当月适用、FUTURE 待生效、HISTORICAL 历史、DRAFT 草稿）及 `can_review_month`。当月版本与正式核算共用解析口径，覆盖分页外的版本。 |
+| 选择当月核算人员 | `GET custom-commission-rules/{id}/review-members/` 必须传 `project_id`、`role_code`、`period_month`。服务端重新核对该版本及经办权限，返回项目名、方案名和可办理的人员。正式月核算仍需再次核对实际来源。 |
 | 样例试算 | `POST custom-commission-rules/trial/` 传项目、配置、样例值，可带样例领取人。返回金额、计算明细与模拟分配。 |
 | 保存及发布 | `POST custom-commission-rules/` 保存草稿。更新时带草稿编号和当前 `revision`。`POST custom-commission-rules/{id}/publish/` 传项目与修订号。同项目、角色和生效月只能发布一个版本。 |
-| 月度核算 | `GET custom-commission/month-review/` 传 `member_id` 和 `period_month` 读取可办字段。`POST` 同一路径预览实际来源，选结款时补 `settlement_feedback_id` 和 `coverage_note`。确认时回传预览的 `version`，更正补 `reason`。成功返回 204，重读可回查绩效编号。 |
+| 月度核算 | `GET custom-commission/month-review/` 传 `member_id` 和 `period_month` 读取可办字段。`POST` 同一路径预览实际来源，选结款时补 `settlement_feedback_id` 和 `coverage_note`。从指定版进入时同时携带 `expected_rule_id`，版本已变须重新选择。确认时回传预览的 `version`，更正补 `reason`。成功返回 204，重读可回查绩效编号。 |
 
 按项目、角色、业务月及领取范围识别同一笔提成。月度确认在同一事务中校验当月原单、锁定领取范围、记录各人分额并生成绩效。工资明细仅在有相关读权时附带提成项目、角色、方案及版本。
 

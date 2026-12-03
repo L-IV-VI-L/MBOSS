@@ -38,7 +38,7 @@
 | HR-11 排名提成 | 不同业绩名次采用不同佣金比例。 | HR 方案可配置各名次的佣金比例，排名范围为同一项目的主播 GSV。HR-23 业绩查询已采用并列跳号（1、1、3）。 | 工资计算遇到并列时采用的佣金和分配规则待确认。[查询口径](../../plans/stability-and-next-iteration.md#hr-project-achievements) |
 | HR-12 佣金平分 | 用约定比例建立佣金池，在参与人员间平分。 | HR 方案可保存平分规则及佣金比例。 | 工资取数、参与人员及尾差分配另行确认。届时验两人平分、期间换人及金额除不尽。 |
 | HR-13 岗位佣金 | 选择岗位，输入自定义佣金比例。 | 本地方案表单可直接选择有权查看的在用岗位，能区分不同部门的同名岗位。保存后可查岗位、比例和获准查看的停用状态。 | 5184 待复验，工资取数及正式计算另行确认。[选择与回读](../../plans/stability-and-next-iteration.md#hr-position-commission) |
-| HR-14 绑定绩效方案 | 项目可软关联，为单人或全体当前成员选择方案。 | HR 方案库可回查简单方案的项目关联，也可按项目、实际角色和生效月份发布自定义版本。已确认业绩支持独立计提或整体等分，同人跨项目分别计提后可一并入薪。 | 简单方案复制后须补齐适用范围。排名、权重及缺少正式取数的指标可试算。2026-12-03 已部署到 5184，版本为 `d3fa240`。[项目角色与工资验收](../../plans/stability-and-next-iteration.md#project-role-commission) · [关联回查](../../plans/stability-and-next-iteration.md#hr-scheme-linked-projects) · [双入口与人员验收](../../plans/stability-and-next-iteration.md#scheme-team-review) |
+| HR-14 绑定绩效方案 | 项目可软关联，为单人或全体当前成员选择方案。 | 「通用方案库」可建档、绑定人员及回查关联。「项目角色方案」按项目和核算月列出适用版本，可在独立页编辑、试算，随后进入项目档案核对当月人员。已确认业绩支持独立计提或整体等分，同人跨项目分别计提后可一并入薪。 | 从通用方案复制后须补齐角色、来源、分配方式和生效月份。排名、权重及缺少正式取数的指标可试算。[项目角色与工资验收](../../plans/stability-and-next-iteration.md#project-role-commission) · [关联回查](../../plans/stability-and-next-iteration.md#hr-scheme-linked-projects) · [双入口与人员验收](../../plans/stability-and-next-iteration.md#scheme-team-review) |
 | HR-15 手工调整绩效 | 已确认绩效可登记增减，含总经理绩效。 | HR 登记原绩效、差额及原因，由另一名审批人确认。已结月差额保留原归属月，进入下一个未结工资月。可按姓名、归属月、发放月和审批状态查单。 | 复核草稿、跨月补差及工资实际采用的调整行。5184 待发布。[调整查询](../../plans/stability-and-next-iteration.md#hr-adjustment-query) · [工资回查](../../plans/stability-and-next-iteration.md#hr-pay-adjustment-source) · [登记与审批](../../plans/stability-and-next-iteration.md#hr-manual-performance) |
 
 ## 工资与社保（6 项）
