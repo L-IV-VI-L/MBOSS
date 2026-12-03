@@ -34,7 +34,8 @@ async function send(path: string, method: string, body?: BodyInit, binary = fals
     const csrf = await request<{ csrf_token: string }>('/api/core/auth/csrf/')
     headers['X-CSRFToken'] = csrf.csrf_token
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
-    headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json'
+    // 含截图的表单交给浏览器生成 multipart 边界，使读数与文件在同一次写入中提交。
+    if (!(body instanceof FormData)) headers['Content-Type'] = binary ? 'application/octet-stream' : 'application/json'
   }
   if (body instanceof File) headers['X-File-Name'] = encodeURIComponent(body.name)
   let response: Response
@@ -83,6 +84,15 @@ export async function uploadFile(file: File): Promise<void> {
 
 export function invoiceFile(path:string, file?:File):Promise<Response> {
   return send(path,file ? 'POST' : 'GET',file,true)
+}
+
+export async function saveSelfGsv(participant:number, form:FormData): Promise<void> {
+  await send('/api/pm/self-gsv/'+participant+'/', 'POST', form, true)
+}
+
+export async function selfGsvScreenshot(path:string): Promise<Blob> {
+  const response=await send(path,'GET',undefined,true)
+  return response.blob()
 }
 
 /** 下载名称取自 download 动作的响应，不能用 view 返回的文件名补全。 */

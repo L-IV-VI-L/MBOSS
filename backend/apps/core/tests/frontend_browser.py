@@ -9,7 +9,7 @@ import secrets
 import socket
 import subprocess
 import time
-from datetime import date
+from datetime import date, timedelta
 from urllib.request import urlopen
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,7 +33,13 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|self-gsv|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
+
+    def test_self_gsv(self):
+        """主播、场控和独立复核人从正式页面登记、回查截图并确认个人差额。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览由业务联验入口启动。')
+        self.run_workflows(['self-gsv.spec.ts'])
 
     def test_platform_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
@@ -159,8 +165,18 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if 'self-gsv.spec.ts' in selectors:
+            from apps.pm.tests.self_gsv_browser_data import seed_self_gsv
+            environment.update(seed_self_gsv(roi_seed, admin, catalog))
         if selectors[0] == 'custom-commission.spec.ts':
             from apps.core.tests.workbench_role_fixtures import create_operator
+            from apps.pm.services.operations import confirm_live_participant, record_live_participant, record_project_member
+            # 场控在同一场次实际参与半小时，独立测试其时薪，不沿用主播的一小时。
+            control = record_project_member(project_id=roi_seed.projects[0].pk, project_room_id=roi_seed.room.pk,
+                employee_id=roi_seed.manager.employee_id, role_code='CONTROL', valid_from=date(2026, 11, 1))
+            confirm_live_participant(record_live_participant(session_id=roi_seed.session.pk, member_id=control.pk,
+                employee_id=roi_seed.manager.employee_id, role_code='CONTROL',
+                joined_at=roi_seed.start + timedelta(minutes=15), left_at=roi_seed.start + timedelta(minutes=45)).pk)
             department = roi_seed.projects[0].department
             password = secrets.token_urlsafe(24) + 'Aa1!'
             operator = create_operator(
@@ -170,7 +186,7 @@ class FrontendBrowserTests(LiveServerTestCase):
                 rights={'hr.commission_scheme': 'view create', 'hr.scheme_choice': 'view create',
                         'pm.project': 'view', 'pm.project_room': 'view', 'pm.room': 'view',
                         'pm.member': 'view', 'hr.employee': 'view', 'hr.project_plan': 'view review_month',
-                        'pm.attribution': 'view'},
+                        'pm.attribution': 'view', 'pm.participant': 'view', 'pm.live_session': 'view'},
             )
             environment.update(MBOSS_E2E_CUSTOM_USER=operator.username, MBOSS_E2E_CUSTOM_PASSWORD=password)
         if selectors[0] == '--grep-invert':

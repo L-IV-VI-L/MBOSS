@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[个人 GSV 验证](test_self_gsv.py) 以真实账号检查截图、按月汇总、部门复核、撤权、版本冲突和薪资来源更正。
+
 [test_brand_statements.py](test_brand_statements.py) 验证品牌月报换版、跨月收单、重复提交、字段权限及原实播来源失效。
 
 [test_revenue_board.py](test_revenue_board.py) 核对收入跨页汇总、空月与零额、历史项目字段、更正及来源权限。

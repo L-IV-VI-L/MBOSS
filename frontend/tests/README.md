@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[个人 GSV 登记用例](self-gsv.spec.ts) 使用主播、场控和复核人三个独立会话。覆盖 390px 窄屏、上传失败重试、已保存截图、历史版本、本人月累计，以及跨两个经营区间的差额分摊。隔离浏览器夹具为 `FrontendBrowserTests.test_self_gsv`。
+
 [自定义提成用例](custom-commission.spec.ts) 从正式绩效方案页面配置个人与整体业绩，核对分段精度、并列分额、草稿刷新和发布后临时试算。涵盖窄屏结果、迟到响应，以及从当月版本进入项目核对真实来源。通用方案与成员绑定可单独运行 Django 的 `FrontendBrowserTests.test_commission_library`。
 
 [经营费用补录用例](manual-expenses.spec.ts) 分别用财务登记和确认会话办理部门手续费，核对确认前后的有效版本，再按费用月份查回更正凭据。

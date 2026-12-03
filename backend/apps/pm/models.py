@@ -606,3 +606,4 @@ from apps.pm.allocation_models import LaborAllocation, LaborAllocationBatch, Lab
 from apps.pm.month_result_models import MonthResult, MonthResultSource  # noqa: E402,F401
 from apps.pm.business_day_models import BusinessDayReview  # noqa: E402,F401
 from apps.pm.transfer_models import ProjectDepartmentTransfer  # noqa: E402,F401
+from apps.pm.self_gsv_models import PersonalGsvEntry, PersonalGsvImage  # noqa: E402,F401
