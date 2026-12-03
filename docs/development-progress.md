@@ -7,6 +7,8 @@
 
 ## P1 本人 GSV 与实播时薪
 
+2026-12-03，截图识别随 `be2f672` 合入 GitHub 主线并部署至 5184。用六张模拟图检查金额、单位及相邻指标，Edge 实操从 20,000 元和 23,500.50 元得到本段 GSV 3,500.50 元。员工核对后提交才更新已提交累计，复核后进入已复核累计。真实抖音截图的识别效果待业务样图验证。[截图识别验收](plans/stability-and-next-iteration.md#self-gsv-ocr)
+
 主播和场控按本人参与段手填上播前及下播时的抖音读数，提交时留存截图，按业务月查看已提交和已复核金额。HR 可以按本人确认 GSV 计提，或按已确认实播时长和项目角色单价计薪。在此基础上，当前登记页已支持从新选图片和已保存的当前原图识别候选金额，由员工核对后填入读数。[个人登记](platform-user-guide.md#self-gsv) · [方案与工资](platform-user-guide.md#project-role-commission)
 
 实现 `89c595d` 已合入 GitHub `main`，并部署至本机 5184。隔离 MySQL 的 155 项回归、16 条 Edge 操作流程通过。截图登记确认后，30 元个人 GSV 按 10% 生成 3.00 元工资绩效行；实播时间与 GSV 可单独或组合使用。[本轮验收](plans/stability-and-next-iteration.md#self-gsv-hourly)

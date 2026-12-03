@@ -8,6 +8,8 @@
 
 其他实例升级时，先备份并核验目标库，检查 `migrate --plan` 后应用迁移，再校验、发布工作台目录并部署同版前端。普通业务账号按岗位配置菜单、动作、数据范围和字段。已有员工的账号绑定由管理员核对后维护。
 
+2026-12-03，5184 演练工作台已切换至含截图识别的 `be2f672`。发布前用归档内的 Windows 中文 OCR 核对六张模拟图，检查演练库无待执行迁移。上线后逐个校验 56 个静态文件，并在 Edge 复验个人登记、窄屏复核和匿名识别请求的登录保护。`demo_operator` 在检查的 11 月、12 月均无可登记的本人参与段。试用识别时，请用有登记权限、已绑定主播或场控员工且当月有本人参与段的账号。[本人 GSV](http://127.0.0.1:5184/pm/self-gsv) · [截图识别验收](plans/stability-and-next-iteration.md#self-gsv-ocr)
+
 2026-12-03，5184 演练工作台更新至 `89c595d`。切换前已校验演练库及私有文件备份，应用 `pm.0020_personal_gsv` 和 `hr.0023_performance_input_participant`，发布工作台目录。逐一检查了 56 个静态资源。原业务数据、账号和普通角色授权已核对。演练账号在桌面、手机宽度均可打开本人登记、复核，并在绩效方案试算 0.5 小时 × 80 元 = 40.00 元。[本人 GSV](http://127.0.0.1:5184/pm/self-gsv) · [绩效方案](http://127.0.0.1:5184/hr/performance-schemes)
 
 2026-12-03，5184 演练工作台使用 `E:/MBOSS/.cache/manual-browser-20261120/releases/a66d932`。前端从该目录的 `frontend` 提供页面，后端从 `server-source/backend` 启动并监听本机 8014，沿用 3307 的演练库。切换时确认无待执行迁移，校验了 54 个静态文件，并用登记账号在桌面和 390px 窄屏复验了绩效方案试算。[绩效方案](http://127.0.0.1:5184/hr/performance-schemes) · [服务健康](http://127.0.0.1:5184/api/infra/health/) · [本版发布验收](plans/stability-and-next-iteration.md#project-role-commission)
