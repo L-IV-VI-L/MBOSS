@@ -8,6 +8,7 @@
 | --- | --- |
 | 查本人记录 | `GET ?month=YYYY-MM&mode=self` 返回本人实际参与段、登记版次、截图读取地址、本人已提交及已复核月累计。 |
 | 保存或提交 | 向 `{participant_id}/` 发 multipart POST，传 `expected_revision`、`before`、`after`、`submit`（0 待补、1 提交），图片字段为 `screenshot`、`screenshot_after`。提交需两项读数及至少一张有效截图，可沿用原版截图。首次版次传 0。 |
+| 识别当前截图 | 向 `{participant_id}/recognize/` 发 multipart POST。新选图传一个 `screenshot` 文件；已留存原图传 `expected_revision` 和 `slot`（`screenshot` 或 `screenshot_after`）。返回 `{"candidates":["23500.5"]}` 一类十进制元金额，缺少明确匹配时为空数组。识别不创建登记、归因或工资记录。留存版本变化返回 409，图片无法识别返回 422，本机引擎不可用返回 503。 |
 | 查待复核、确认 | `GET ?month=YYYY-MM&mode=review` 查获授权的其他员工待复核记录。向 `{participant_id}/review/` 发 JSON POST，传登记版次 `expected_revision`、预览的 `review_token`。跨多个经营区间时另传 `portions`，逐项含 `interval_id`、`amount`。版本已改变时返回 409，重新读取后核对。 |
 | 读截图 | 通过该版返回的受保护地址 GET 获取 PNG 或 JPEG。业务版本与图片原件同事务入库，数据库快照包含旧版原件。 |
 
