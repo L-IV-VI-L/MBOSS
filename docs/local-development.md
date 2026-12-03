@@ -8,6 +8,8 @@
 
 其他实例升级时，先备份并核验目标库，检查 `migrate --plan` 后应用迁移，再校验、发布工作台目录并部署同版前端。普通业务账号按岗位配置菜单、动作、数据范围和字段。已有员工的账号绑定由管理员核对后维护。
 
+2026-12-03，5184 演练工作台更新至 `89c595d`。切换前已校验演练库及私有文件备份，应用 `pm.0020_personal_gsv` 和 `hr.0023_performance_input_participant`，发布工作台目录。逐一检查了 56 个静态资源。原业务数据、账号和普通角色授权已核对。演练账号在桌面、手机宽度均可打开本人登记、复核，并在绩效方案试算 0.5 小时 × 80 元 = 40.00 元。[本人 GSV](http://127.0.0.1:5184/pm/self-gsv) · [绩效方案](http://127.0.0.1:5184/hr/performance-schemes)
+
 2026-12-03，5184 演练工作台使用 `E:/MBOSS/.cache/manual-browser-20261120/releases/a66d932`。前端从该目录的 `frontend` 提供页面，后端从 `server-source/backend` 启动并监听本机 8014，沿用 3307 的演练库。切换时确认无待执行迁移，校验了 54 个静态文件，并用登记账号在桌面和 390px 窄屏复验了绩效方案试算。[绩效方案](http://127.0.0.1:5184/hr/performance-schemes) · [服务健康](http://127.0.0.1:5184/api/infra/health/) · [本版发布验收](plans/stability-and-next-iteration.md#project-role-commission)
 
 2026-11-24，5184 演练工作台固定使用 `E:/MBOSS/.cache/manual-browser-20261120/releases/ab73fed/frontend`，专用后端监听 8014。通过受控目录发布同步角色计薪与月度初审权限，沿用原会话、账号和业务库。逐文件验证 37 个构建产物，已用原账号重新打开建档与角色计薪入口。[项目档案](http://127.0.0.1:5184/pm/projects) · [项目流程验收](plans/stability-and-next-iteration.md#project-pay-flow-1124)
