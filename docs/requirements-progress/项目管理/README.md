@@ -4,6 +4,8 @@
 
 **8 个模块，33 项原图需求。** 2026-11-21 的 5184 演练工作台盘点为 **2 项已实现、17 项部分实现、14 项未见实现**。表中粗体沿用该次现场结论。“本地”指此后已在本地正式工作台验证、待发布到演练实例的功能。“预览”指独立业务预览中已有的能力。[现场逐项核对](../../plans/three-system-functional-gap-review.md#project-management) · [本地增量](../../plans/three-system-functional-gap-review.md#local-iteration) · [预览验收记录](../../plans/pm-hr-implementation.md)
 
+主播和场控可在各自已确认的实播参与段手填抖音累计读数，上传一至两张截图，查本人月累计和历史登记。另一名经办人复核后接入已有的个人 GSV 归因。截图自动识别列入后续开发。[员工与复核人操作](../../platform-user-guide.md#self-gsv)
+
 ## 项目档案与权限（6 项）
 
 | 编号与功能 | 功能要求 | 已开发的形式与进度 | 实现与验收要点 |

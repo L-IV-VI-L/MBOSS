@@ -1,5 +1,16 @@
 # 后端 API 规范
 
+## 个人 GSV 登记和复核
+
+以下接口位于 `/api/pm/self-gsv/`。金额以元表示，最多六位小数。业务月使用实播场次的业务日。
+
+| 操作 | 请求与结果 |
+| --- | --- |
+| 查本人记录 | `GET ?month=YYYY-MM&mode=self` 返回本人实际参与段、登记版次、截图读取地址、本人已提交及已复核月累计。 |
+| 保存或提交 | 向 `{participant_id}/` 发 multipart POST，传 `expected_revision`、`before`、`after`、`submit`（0 待补、1 提交），图片字段为 `screenshot`、`screenshot_after`。提交需两项读数及至少一张有效截图，可沿用原版截图。首次版次传 0。 |
+| 查待复核、确认 | `GET ?month=YYYY-MM&mode=review` 查获授权的其他员工待复核记录。向 `{participant_id}/review/` 发 JSON POST，传登记版次 `expected_revision`、预览的 `review_token`。跨多个经营区间时另传 `portions`，逐项含 `interval_id`、`amount`。版本已改变时返回 409，重新读取后核对。 |
+| 读截图 | 通过该版返回的受保护地址 GET 获取 PNG 或 JPEG。业务版本与图片原件同事务入库，数据库快照包含旧版原件。 |
+
 ## 项目角色自定义提成
 
 所列路径均在 `/api/hr/` 下。项目列表和规则列表沿用平台分页。项目、成员、来源金额和方案字段分别执行已有资源授权。

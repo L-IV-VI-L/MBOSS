@@ -5,6 +5,10 @@
 
 当前优先办理录入、补录与确认。人工成本分摊的适用岗位待业务确认，数据看板本轮暂缓。
 
+## P1 本人 GSV 与实播时薪
+
+主播和场控按本人参与段手填上播前及下播时的抖音读数，提交时留存截图，按业务月查看已提交和已复核金额。HR 可以按本人确认 GSV 计提，或按已确认实播时长和项目角色单价计薪。截图识别留待下一阶段。[个人登记](platform-user-guide.md#self-gsv) · [方案与工资](platform-user-guide.md#project-role-commission)
+
 ## HR 项目角色提成
 
 绩效方案默认按项目、核算月和实际角色查询。经办人可直接定位当月版本，或切到「通用方案库」办理关联。在独立编辑页配置取数对象、业绩指标及分配方式，试算后核对个人金额或池额与分额。有权限的经办人可从适用版本进入项目核算，核对已确认业绩后由工资采用个人绩效。名次、权重、个人结款支持样例试算。晚到提成保留在工资核算入口。[操作步骤](platform-user-guide.md#project-role-commission) · [改版验收](plans/stability-and-next-iteration.md#project-role-commission)
