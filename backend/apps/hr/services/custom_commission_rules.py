@@ -126,9 +126,14 @@ def publish_rule(*, project_id, rule_id, revision, actor_id):
     return rule
 
 
+def effective_project_rules(project_id, business_month):
+    """正式核算与列表共用这一组可用版本，各角色首先匹配最近生效月。"""
+    return ProjectCommissionRule.objects.select_related("plan_version__plan").filter(
+        project_id=project_id, published_month__lte=business_month.replace(day=1),
+        plan_version__status_code=RecordStatus.CONFIRMED,
+    ).order_by("-published_month")
+
+
 def resolve_project_rule(project_id, role_code, business_month):
     """按核算业务月与实际角色选最近已生效版本，排除草稿和其他项目。"""
-    return ProjectCommissionRule.objects.select_related("plan_version__plan").filter(
-        project_id=project_id, role_code=role_code, published_month__lte=business_month.replace(day=1),
-        plan_version__status_code=RecordStatus.CONFIRMED,
-    ).order_by("-published_month").first()
+    return effective_project_rules(project_id, business_month).filter(role_code=role_code).first()

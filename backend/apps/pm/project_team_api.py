@@ -54,6 +54,24 @@ def names(policy, resource, query):
     return values
 
 
+def roster_room_links(policy, project):
+    links = []
+    for link in visible(policy, "pm.project_room", ProjectRoom.objects.select_related("project").filter(
+            project=project, status_code="CONFIRMED")).order_by("pk"):
+        data = policy.project("pm.project_room", "view", link, {key: getattr(link, key) for key in
+            ("id", "project_id", "room_id", "valid_from", "valid_to")})
+        if data.get("project_id") == project.pk:
+            links.append(data)
+    return links
+
+
+def roster_relation_visible(member, project_fields, room_ids):
+    if member.project_room_id is not None:
+        return member.project_room_id in room_ids
+    source = {"PROJECT_LEAD": "leader_id", "HOST": "host_ids"}.get(member.role_code)
+    return not source or project_fields.get(source) == "PLAIN"
+
+
 class ProjectDetail(ResourceAPIView):
     """读取建档名单、实际直播间成员及角色方案，数据均可回到各来源台账。"""
     resource_code = "pm.project"
@@ -86,13 +104,7 @@ class ProjectDetail(ResourceAPIView):
                 if reference in found:
                     info[field[:-3] + "_name"] = found[reference]
 
-        links = []
-        for link in visible(policy, "pm.project_room", ProjectRoom.objects.select_related("project").filter(
-                project=project, status_code="CONFIRMED")).order_by("pk"):
-            data = policy.project("pm.project_room", "view", link, {key: getattr(link, key) for key in
-                ("id", "project_id", "room_id", "valid_from", "valid_to")})
-            if data.get("project_id") == pk:
-                links.append(data)
+        links = roster_room_links(policy, project)
         room_names = names(policy, "pm.room", LiveRoom.objects.filter(pk__in=[
             row["room_id"] for row in links if type(row.get("room_id")) is int]))
         for row in links:
@@ -105,11 +117,7 @@ class ProjectDetail(ResourceAPIView):
         query = ProjectMember.objects.select_related("project").filter(project=project, status_code="CONFIRMED")
         for member in visible(policy, "pm.member", query).order_by("valid_from", "pk"):
             # 建档成员的关联由项目负责人/主播字段授权；实际房间关系还须可见对应绑定。
-            if member.project_room_id is None:
-                source = {"PROJECT_LEAD": "leader_id", "HOST": "host_ids"}.get(member.role_code)
-                if source and project_fields.get(source) != "PLAIN":
-                    continue
-            elif member.project_room_id not in room_ids:
+            if not roster_relation_visible(member, project_fields, room_ids):
                 continue
             data = policy.project("pm.member", "view", member, {key: getattr(member, key) for key in ("id", *MEMBER_WRITE)})
             if "project_room_id" in data and data["project_room_id"] == member.project_room_id:

@@ -1,6 +1,6 @@
 # 页面
 
-[SchemeLibrary.vue](SchemeLibrary.vue) 展示简单绩效方案及项目自定义提成方案。经办人选择项目和实际角色后，可以保存草稿、核对试算并发布生效月份。
+[SchemeLibrary.vue](SchemeLibrary.vue) 默认打开按项目和核算月查询的角色方案。「通用方案库」页签提供通用方案的创建、关联项目及回查。项目角色方案编辑与试算使用独立页面。
 
 [项目人工成本报表](ProjectLaborReport.vue) 按月查看项目人工、收入和占比，可回查月结原单。
 

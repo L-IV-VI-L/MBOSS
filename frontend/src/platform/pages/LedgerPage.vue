@@ -39,6 +39,7 @@ import DepartmentParent from '../DepartmentParent.vue'
 import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
+import CommissionReviewMembers from '../CommissionReviewMembers.vue'
 import HealthLight from '../HealthLight.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
 import InvoiceProjectBasis from '../InvoiceProjectBasis.vue'
@@ -156,6 +157,22 @@ function searchAdjustments(clear=false) {
 }
 const isRoiPlan = props.resource.menu === 'hr.roi_plan.menu.manage'
 const isProject = props.resource.menu === 'pm.project.menu.manage'
+const commissionQueryKeys = ['commission_project','commission_rule','commission_role','commission_month'] as const
+const hasCommissionQuery = computed(() => isProject && commissionQueryKeys.some(key => key in route.query))
+const commissionContext = computed(() => {
+  if (!hasCommissionQuery.value) return
+  const [project, rule, role, month] = commissionQueryKeys.map(key => route.query[key])
+  if (typeof project !== 'string' || !/^[1-9]\d*$/.test(project) || !Number.isSafeInteger(Number(project))
+    || typeof rule !== 'string' || !/^[1-9]\d*$/.test(rule) || !Number.isSafeInteger(Number(rule))
+    || typeof role !== 'string' || !/^[A-Z_]{1,32}$/.test(role)
+    || typeof month !== 'string' || !/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month)) return
+  return {projectId:Number(project),ruleId:Number(rule),role,month}
+})
+function closeCommissionContext() {
+  const query = {...route.query}
+  for (const key of commissionQueryKeys) delete query[key]
+  void router.replace({path:route.path,query})
+}
 const isBudget = props.resource.menu === 'pm.monthly_target.menu.manage'
 const budgetMonthFilter = ref(false)
 const budgetProject = computed(() => {
@@ -1332,7 +1349,12 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :source-path="'/api/pm/live-sessions/'+funnelSession+'/funnel-sources/'"
       :definition-path="'/api/pm/live-sessions/'+funnelSession+'/funnel-definitions/'" />
   </a-drawer>
-  <ProjectTeam v-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
+  <CommissionReviewMembers v-if="commissionContext" :key="route.fullPath" v-bind="commissionContext" @close="closeCommissionContext" />
+  <a-modal v-else-if="hasCommissionQuery" open title="核算入口无效" :footer="null" @cancel="closeCommissionContext">
+    <p>请返回绩效方案库，重新选择项目、角色和月份。</p>
+    <a-button @click="closeCommissionContext">关闭</a-button>
+  </a-modal>
+  <ProjectTeam v-else-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
     <a-button v-if="financeSource" type="link" @click="returnToProjectIncome">返回项目月收入依据</a-button>

@@ -3,6 +3,38 @@ export const methods = { PERCENT_OF:'全额乘比例', FIXED:'固定金额', HOU
 export type Method = keyof typeof methods
 export type Input = {key:string;source:string;minimum?:string}
 export type Source = {code:string;label:string;unit:string;available:boolean;precision?:number}
+export type CommissionMode = '' | 'INDEPENDENT' | 'EQUAL' | 'WEIGHTED'
+export type TrialRecipient = {id:number; rank:number|null; weight:string}
+export type SourceHistory = Record<string, Record<string, {sample?:string; minimum?:string}>>
+export interface CommissionConfiguration {
+  inputs: Input[]
+  distribution: {mode: CommissionMode; rank?:number}
+  calculation: Expression
+  editor_state?: {formula:Editor; recipients?:TrialRecipient[]; legacy?:string; inputHistory?:SourceHistory; inputScopes?:Record<string,SourceScope>}
+}
+export type SourceScope = 'PERSONAL'|'PROJECT'|'OTHER'|''
+export interface CommissionRuleRow {
+  id:number
+  name:string
+  project_id:number
+  role_code:string
+  effective_month:string
+  revision:number
+  status:string
+  configuration:CommissionConfiguration
+  sample_inputs:Record<string,string>
+}
+export interface TrialDetail {
+  rule?:string
+  bands?:{position:number; base:string; rate:string; amount:string}[]
+}
+export interface CommissionTrial {
+  amount:string
+  total:string
+  recipient_count:number
+  shares:{id:number; amount:string; details?:TrialDetail[]}[]
+  details:TrialDetail[]
+}
 export type Expression = {type:Method;input?:string;amount?:string;percent?:string;hourly_rate?:string;bands?:{upper:string|null;percent:string}[];branches?:{upper:string|null;inclusive:boolean;calculation:Expression}[];left?:Expression;right?:Expression}
 export interface Editor {
   type:Method; input:string; selectedInputs?:Partial<Record<Method,string>>; percent:string; amount:string; hourly_rate:string; ratio:string
@@ -45,7 +77,13 @@ export function forgetInput(editor:Editor, key:string, visible:boolean) {
 /** 外部维护的草稿以业务算式为准，界面缓存只用于恢复未选中模式的录入值。 */
 export function readEditor(calculation:Expression|undefined,cached?:Editor):Editor {
   const active=calculation?.type ? editExpression(calculation) : emptyEditor()
-  if(cached) {
+  // 早期草稿可能只记录生效算式；不完整的编辑缓存不能用于切换方式或清理变量。
+  function complete(value:Editor):boolean {
+    return !!value && Array.isArray(value.bands) && Array.isArray(value.branches)
+      && value.branches.every(branch=>branch && complete(branch.editor))
+      && (!value.left || complete(value.left)) && (!value.right || complete(value.right))
+  }
+  if(cached && complete(cached)) {
     try {
       if(JSON.stringify(compile(cached))===JSON.stringify(compile(active)))return cached
     }catch { /* 旧的界面缓存结构损坏时，回到正式表达式。 */ }

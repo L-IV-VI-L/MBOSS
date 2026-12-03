@@ -4,7 +4,8 @@ import { computed } from 'vue'
 import { emptyEditor, methods, type Editor, type Method } from './customCommission'
 const props=withDefaults(defineProps<{editor:Editor; inputs:{key:string;label:string}[]; depth?:number}>(),{depth:0})
 const complex=new Set<Method>(['ADD','SUB','MUL','DIV','CONDITIONAL'])
-const options=computed(()=>Object.entries(methods).filter(([k])=>props.depth<5 || !complex.has(k as Method)))
+const options=computed(()=>Object.entries(methods).filter(([k])=>k===props.editor.type || props.depth<5 || !complex.has(k as Method)))
+const chooseInput=computed(()=>props.inputs.length!==1 || props.inputs[0]?.key!==props.editor.input)
 function change(value:Method) {
   const e=props.editor
   // 不同量纲的公式单独记住所用指标，切回时薪不沿用 GSV。
@@ -25,7 +26,7 @@ function addBranch(){props.editor.branches.splice(-1,0,{upper:'',inclusive:false
 <template>
 <div class="formula">
 <label>计算方式<select aria-label="计算方式" :value="editor.type" @change="change(($event.target as HTMLSelectElement).value as Method)"><option v-for="[k,v] in options" :key="k" :value="k">{{ v }}</option></select></label>
-<label v-if="['INPUT','HOURLY','CONDITIONAL','PERCENT_OF','PROGRESSIVE'].includes(editor.type)">{{ editor.type==='CONDITIONAL'?'选档指标':'计提指标' }}<select v-model="editor.input" :aria-label="editor.type==='CONDITIONAL'?'选档指标':'计提指标'"><option value="" disabled>选择指标</option><option v-for="v in inputs" :key="v.key" :value="v.key">{{ v.label }}</option></select></label>
+<label v-if="chooseInput && ['INPUT','HOURLY','CONDITIONAL','PERCENT_OF','PROGRESSIVE'].includes(editor.type)">{{ editor.type==='CONDITIONAL'?'选档指标':'计提指标' }}<select v-model="editor.input" :aria-label="editor.type==='CONDITIONAL'?'选档指标':'计提指标'"><option value="" disabled>选择指标</option><option v-for="v in inputs" :key="v.key" :value="v.key">{{ v.label }}</option></select></label>
 <label v-if="editor.type==='FIXED'">固定金额（元）<input v-model="editor.amount" inputmode="decimal"></label>
 <label v-if="editor.type==='HOURLY'">时薪（元/小时）<input v-model="editor.hourly_rate" inputmode="decimal"></label>
 <label v-if="editor.type==='PERCENT_OF'">提成比例（%）<input v-model="editor.percent" inputmode="decimal"></label>

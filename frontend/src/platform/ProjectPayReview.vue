@@ -3,9 +3,9 @@
 import { computed, ref, watch } from 'vue'
 import { allPages, ApiError, errorMessage, request } from './api'
 import type { Page } from '../shared/types'
-const props=defineProps<{ projectId:number; memberId:number; planId?:number; name:string; fields:string[]; usesSettlement:boolean }>()
+const props=defineProps<{ projectId:number; memberId:number; planId?:number; initialMonth?:string; ruleId?:number; name:string; fields:string[]; usesSettlement:boolean }>()
 const emit=defineEmits<{close:[]}>()
-const month=ref(''), settlement=ref<number>(), note=ref(''), reason=ref(''), busy=ref(false), failure=ref('')
+const month=ref(props.initialMonth ?? ''), settlement=ref<number>(), note=ref(''), reason=ref(''), busy=ref(false), failure=ref('')
 type Preview={amount:string;version:string;needs_reason:boolean;performance_item_id:number|null;evidence:{
  distribution?:string;recipient_count?:number;pool_amount?:string;employment_id:number;plan_version_id:number;attributions:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
 const preview=ref<Preview>()
@@ -24,11 +24,13 @@ watch(month,async(value,_,cleanup)=>{
  if(props.planId || !value)return
  resolving.value=true
  try {
-   const info=await request<{needs_settlement:boolean;fields:string[];distribution:string}>(customEndpoint+'?member_id='+props.memberId+'&period_month='+encodeURIComponent(value))
+   const query=new URLSearchParams({member_id:String(props.memberId),period_month:value})
+   if(props.ruleId) query.set('expected_rule_id',String(props.ruleId))
+   const info=await request<{needs_settlement:boolean;fields:string[];distribution:string}>(customEndpoint+'?'+query)
    if(current)customInfo.value=info
  }catch(err){if(current)failure.value=err instanceof ApiError && err.status===400?'该月份缺少可用的已发布角色方案或业绩来源。':errorMessage(err)}
  finally{if(current)resolving.value=false}
-})
+},{immediate:true})
 const settlements=ref<{value:number;label:string}[]>([]), loadingSources=ref(false)
 watch([month,needsSettlement],async([value,required],_,cleanup)=>{
  let current=true
@@ -53,7 +55,7 @@ async function act(confirm:boolean){
  if(busy.value || !month.value) return
  failure.value='';busy.value=true
  const path=props.planId?'/api/hr/project-plans/'+props.planId+'/month-review/':customEndpoint
- const data={member_id:props.memberId,period_month:month.value,...(needsSettlement.value ? {settlement_feedback_id:settlement.value,coverage_note:note.value} : {})}
+ const data={member_id:props.memberId,period_month:month.value,...(props.ruleId ? {expected_rule_id:props.ruleId} : {}),...(needsSettlement.value ? {settlement_feedback_id:settlement.value,coverage_note:note.value} : {})}
  try{
    if(confirm && canConfirm.value) await request(path,'POST',{...data,version:preview.value!.version,...(reason.value ? {reason:reason.value} : {})})
    preview.value=await request<Preview>(path,'POST',data)
@@ -65,7 +67,7 @@ async function act(confirm:boolean){
 <a-modal open title="核对月度角色绩效" :closable="!busy" :keyboard="!busy" :mask-closable="false" @cancel="emit('close')">
  <p>{{ name }}</p>
  <a-alert v-if="failure" type="error" show-icon role="alert" :message="failure" />
- <a-form layout="vertical"><a-form-item label="业务月" html-for="role-pay-month"><a-input id="role-pay-month" v-model:value="month" type="month" :disabled="busy" /></a-form-item>
+ <a-form layout="vertical"><a-form-item label="业务月" html-for="role-pay-month"><a-input id="role-pay-month" v-model:value="month" type="month" :disabled="busy || !!initialMonth" /></a-form-item>
  <p v-if="resolving" role="status">正在读取当月适用方案…</p>
  <a-alert v-if="customInfo?.distribution==='EQUAL'" type="info" message="将为本项目本角色的全部合格人员等额分配。核对无误后，一次确认全池分额。" />
  <template v-if="needsSettlement"><a-form-item label="本项目当月确认结款" html-for="role-settlement"><a-select id="role-settlement" v-model:value="settlement" :options="settlements" show-search option-filter-prop="label" :loading="loadingSources" :disabled="busy || !month" placeholder="选择结算单号及金额" /></a-form-item>

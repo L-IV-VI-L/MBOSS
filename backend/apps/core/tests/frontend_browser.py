@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|payroll-processing)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
 
     def test_platform_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
@@ -56,6 +56,13 @@ class FrontendBrowserTests(LiveServerTestCase):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
             self.skipTest('可见预览由业务联验入口启动。')
         self.run_workflows(['custom-commission.spec.ts', 'payroll-processing.spec.ts'])
+
+    def test_commission_library(self):
+        """通用方案从建档、岗位口径到项目成员关联的独立回归。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
+            self.skipTest('可见预览由业务联验入口启动。')
+        self.run_workflows(['project-team.spec.ts', 'scheme-create-link.spec.ts',
+                            'scheme-member-review.spec.ts', 'scheme-position.spec.ts'])
 
     def run_workflows(self, selectors):
         self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
@@ -176,19 +183,22 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(seed_shift_review(admin, catalog))
         from apps.core.tests.workbench_role_fixtures import seed_month_browser_roles
         # 发薪流程还会用普通查询账号按项目核对已确认工资。
-        needs_payroll_roles = selectors[0] == '--grep-invert' or 'payroll-processing.spec.ts' in selectors
+        needs_payroll_roles = selectors[0] == '--grep-invert' or any(
+            spec in selectors for spec in ('payroll-processing.spec.ts', 'scheme-create-link.spec.ts'))
         environment.update(seed_month_browser_roles(admin, catalog, include_scheme_link=needs_payroll_roles))
-        if selectors[0] == '--grep-invert':
+        if 'scheme-member-review.spec.ts' in selectors:
             from apps.hr.tests.scheme_binding_data import seed_scheme_team
+            environment.update(seed_scheme_team(admin, catalog))
+        if selectors[0] == '--grep-invert' or 'project-team.spec.ts' in selectors:
+            from apps.hr.tests.achievement_report_data import seed_achievement_report
+            environment.update(seed_achievement_report(roi_seed, admin, catalog))
+        if selectors[0] == '--grep-invert':
             from apps.finance.tests.manual_expense_data import seed_manual_expenses
             environment.update(seed_manual_expenses(admin,catalog))
-            environment.update(seed_scheme_team(admin, catalog))
             from apps.hr.tests.self_payroll_browser_data import seed_self_payroll
             environment.update(seed_self_payroll(admin, catalog))
             from apps.hr.tests.roster_project_browser_data import seed_roster_projects
             environment.update(seed_roster_projects(admin, catalog))
-            from apps.hr.tests.achievement_report_data import seed_achievement_report
-            environment.update(seed_achievement_report(roi_seed, admin, catalog))
             from apps.hr.tests.manual_adjustment_data import seed_manual_browser
             environment.update(seed_manual_browser(admin, catalog))
         if selectors[0]=='project-health.spec.ts':

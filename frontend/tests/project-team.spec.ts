@@ -11,8 +11,9 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await expect(page.getByRole('navigation',{name:'主导航'})).toBeVisible()
 
   await page.goto('/hr/performance-schemes')
+  await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   for (const name of ['联验排名方案','联验平分方案']) {
-    await page.getByRole('button',{name:'创建绩效方案'}).click()
+    await page.getByRole('button',{name:'新建通用方案'}).click()
     const form=page.getByRole('dialog')
     await form.getByLabel('方案名称').fill(name)
     if(name==='联验排名方案') await form.getByLabel('第 1 名佣金比例').fill('5')
@@ -92,6 +93,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await expect(drawer.locator('li').filter({hasText:'测试经理'})).toBeVisible()
   await drawer.getByRole('button',{name:/Close|关闭/}).click()
   await page.goto('/hr/performance-schemes')
+  await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   await page.locator('article').filter({hasText:'联验排名方案'}).getByRole('button',{name:'关联项目',exact:true}).click()
   await modal.getByRole('combobox',{name:'项目',exact:true}).selectOption({label:'项目详情人员联验'})
   await modal.getByRole('button',{name:'保存关联'}).click()

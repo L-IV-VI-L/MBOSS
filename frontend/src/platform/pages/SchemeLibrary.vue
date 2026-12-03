@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** HR 独立创建规则，已保存的方案可以随后关联多个项目。 */
-import { computed,onMounted,ref,watch } from 'vue'
+import { computed,nextTick,ref,watch } from 'vue'
+import { useRoute,useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
 import CustomCommissionRules from '../CustomCommissionRules.vue'
@@ -9,6 +10,12 @@ import SchemeLinkedProjects from '../SchemeLinkedProjects.vue'
 import { bases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition } from '../commissionSchemes'
 type Place={id:number;name:string;is_active?:boolean;project_code?:string}
 const endpoint='/api/hr/performance-schemes/'
+const route=useRoute(), router=useRouter()
+const library=computed(()=>route.query.tab==='library')
+const editing=computed(()=>!library.value && typeof route.query.edit==='string' && !!route.query.edit)
+const roleTab=ref<HTMLButtonElement>(), libraryTab=ref<HTMLButtonElement>()
+const roleList=ref<InstanceType<typeof CustomCommissionRules>>()
+const loaded=ref(false)
 const rows=ref<Row[]>([]), projects=ref<Place[]>([])
 const positions=ref<SchemePosition[]>([]), loadingPositions=ref(false), positionError=ref('')
 let positionRequest=0
@@ -30,13 +37,15 @@ const loading=ref(false),saving=ref(false),canCreate=ref(false),error=ref(''),di
 const numbersOk=computed(()=> (kind.value==='RANK'?rates.value:[rate.value]).every(v=>/^(?:0|[1-9]\d{0,2})(?:\.\d{1,4})?$/.test(v) && Number(v)<=100))
 const validDraft = computed(()=>!!name.value.trim() && numbersOk.value && (kind.value!=='POSITION' || !!positionId.value))
 async function load(){
-  loading.value=true;error.value='';canCreate.value=false;canLink.value=false;canReview.value=false
+  if(loading.value) return
+  loaded.value=false;loading.value=true;error.value='';canCreate.value=false;canLink.value=false;canReview.value=false
   try{
     const page=await request<{count:number;results:Row[];next:string|null;previous:string|null;capabilities:{can_create:boolean;create_fields:string[];can_choose_project:boolean;can_view_linked_projects:boolean}}>(endpoint)
     rows.value=await allPages<Row>(endpoint,page)
     canCreate.value=page.capabilities.can_create && ['plan_name','basis','rule','manual_adjustment'].every(f=>page.capabilities.create_fields.includes(f))
     canLink.value=page.capabilities.can_choose_project
     canReview.value=page.capabilities.can_view_linked_projects
+    loaded.value=true
   }catch(reason){rows.value=[];error.value=errorMessage(reason)}finally{loading.value=false}
 }
 async function loadPositions(){
@@ -65,7 +74,7 @@ async function save(chooseProject=false){
   try{
     const rule=kind.value==='RANK'?{kind:kind.value,rates:rates.value}:{kind:kind.value,rate:rate.value,...(kind.value==='POSITION'?{position_id:positionId.value}:{})}
     const id=await createWithId(endpoint,{plan_name:name.value.trim(),basis:basis.value,rule,manual_adjustment:manual.value},saveKey.value)
-    creating.value=false;message.success('已创建绩效方案')
+    creating.value=false;message.success('已创建通用方案')
     // 后台刷新方案库，办理下一步无需等候整个库的分页回读。
     void load()
     if(chooseProject) {
@@ -94,22 +103,56 @@ async function bind(row:Row){
 function closeBinding() {
   ++bindingVersion; binding.value=undefined; projectId.value=undefined; projects.value=[]
 }
-onMounted(load)
+function ensureLoad() {
+  if(!loaded.value) void load()
+}
+watch(library, show=>{ if(show) ensureLoad() }, {immediate:true})
+async function switchTab(toLibrary:boolean, focus=false) {
+  if(library.value!==toLibrary) {
+    await router.push({query:{...route.query,...roleList.value?.filters(),tab:toLibrary?'library':undefined,edit:undefined}})
+  }
+  if(focus) {
+    await nextTick()
+    const target=toLibrary ? libraryTab.value : roleTab.value
+    target?.focus()
+  }
+}
+function moveTab(event:KeyboardEvent) {
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
+  event.preventDefault()
+  void switchTab(event.key==='Home' ? false : event.key==='End' ? true : !library.value, true)
+}
 </script>
 <template>
-  <header class="page-heading"><h1>绩效方案</h1><a-button v-if="canCreate" type="primary" @click="openCreate">创建绩效方案</a-button></header>
-  <a-alert v-if="error" type="error" :message="error" role="alert" show-icon><template #action><a-button @click="load">重试</a-button></template></a-alert>
-  <CustomCommissionRules v-if="!loading && !error" :simple-rules="rows" />
-  <section class="panel library" aria-label="方案库"><p v-if="loading" role="status">正在读取方案…</p><p v-else-if="!rows.length && !error">暂无绩效方案</p>
-    <article v-for="s in rows" :key="s.id"><div><h2>{{ s.plan_name || '绩效方案' }}</h2><p><span v-if="Number.isSafeInteger(s.id)">方案 #{{ s.id }} · </span>{{ bases[s.basis] || '—' }} · {{ typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
-      <p>{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p></div>
-      <div class="scheme-actions">
-        <a-button v-if="canReview && s.id && s.plan_name" type="link" @click="reviewing=s">查看已关联项目</a-button>
-        <a-button v-if="canLink && s.id && s.plan_name && s.basis && s.rule && typeof s.rule==='object'" @click="bind(s)">关联项目</a-button>
-      </div></article>
-  </section>
+  <template v-if="!editing">
+    <header class="page-heading"><h1>绩效方案</h1><a-button v-if="library && canCreate" type="primary" @click="openCreate">新建通用方案</a-button></header>
+    <div class="scheme-tabs" role="tablist" aria-label="方案类型" @keydown="moveTab">
+      <button id="role-scheme-tab" ref="roleTab" role="tab" :aria-selected="!library" :tabindex="library ? -1 : 0" aria-controls="role-scheme-panel" @click="switchTab(false)">项目角色方案</button>
+      <button id="general-scheme-tab" ref="libraryTab" role="tab" :aria-selected="library" :tabindex="library ? 0 : -1" aria-controls="general-scheme-panel" @click="switchTab(true)">通用方案库</button>
+    </div>
+  </template>
+  <div v-if="!library" id="role-scheme-panel" :role="editing ? undefined : 'tabpanel'" :aria-labelledby="editing ? undefined : 'role-scheme-tab'">
+    <CustomCommissionRules ref="roleList" :simple-rules="rows" :simple-loading="loading" :simple-error="error" @load-library="ensureLoad" />
+  </div>
+  <div v-else id="general-scheme-panel" role="tabpanel" aria-labelledby="general-scheme-tab">
+    <a-alert v-if="error" type="error" :message="error" role="alert" show-icon><template #action><a-button @click="load">重试</a-button></template></a-alert>
+    <section v-else class="panel library" aria-label="通用方案列表">
+      <p v-if="loading" role="status">正在读取方案…</p>
+      <p v-else-if="!rows.length">暂无通用方案。</p>
+      <article v-for="s in rows" :key="s.id">
+        <div><h2>{{ s.plan_name || '通用方案' }}</h2>
+          <p><span v-if="Number.isSafeInteger(s.id)">方案 #{{ s.id }} · </span>{{ bases[s.basis] || '—' }} · {{ s.rule && typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
+          <p>{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p>
+        </div>
+        <div class="scheme-actions">
+          <a-button v-if="canReview && s.id && s.plan_name" type="link" @click="reviewing=s">查看已关联项目</a-button>
+          <a-button v-if="canLink && s.id && s.plan_name && s.basis && s.rule && typeof s.rule==='object'" @click="bind(s)">关联项目</a-button>
+        </div>
+      </article>
+    </section>
+  </div>
   <SchemeLinkedProjects v-if="reviewing" :scheme-id="reviewing.id" :name="reviewing.plan_name" @close="reviewing=undefined" />
-  <a-modal :open="creating" title="创建绩效方案" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="creating=false">
+  <a-modal :open="creating" title="新建通用方案" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="creating=false">
     <template #footer><div class="scheme-actions">
       <a-button :disabled="saving" @click="creating=false">取消</a-button>
       <a-button :type="canLink ? 'default' : 'primary'" :disabled="saving || !validDraft" @click="save()">保存方案</a-button>
@@ -145,6 +188,11 @@ onMounted(load)
   </a-modal>
 </template>
 <style scoped>
+.scheme-tabs{display:flex;gap:22px;border-bottom:1px solid var(--line);margin-bottom:18px}
+.scheme-tabs button{position:relative;min-height:44px;padding:0 2px;border:0;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
+.scheme-tabs button[aria-selected=true]{color:var(--primary,#23549b);font-weight:650}
+.scheme-tabs button[aria-selected=true]::after{position:absolute;content:'';bottom:-1px;left:0;right:0;height:3px;background:currentColor;border-radius:2px 2px 0 0}
+.scheme-tabs button:focus-visible{outline:2px solid var(--primary,#23549b);outline-offset:-3px}
 .library{padding:8px 20px}.library article{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:16px 0}.library article+article{border-top:1px solid var(--line)}
 .library h2{font-size:17px;margin:0}.library p,.scheme-form p{margin:4px 0;color:var(--muted);overflow-wrap:anywhere}
 .scheme-form{border:0;padding:0;margin:0;display:grid;gap:12px}.scheme-form label,.project-select{display:grid;gap:4px}.project-select{margin-bottom:16px}

@@ -29,7 +29,12 @@ def _plain(policy, resource, obj, fields):
 def _rights(policy, member):
     from .custom_commission_api import readable_project
     readable_project(policy, member.project_id)
-    _plain(policy, "pm.member", member, ("employee_id", "role_code", "project_room_id"))
+    return member_review_fields(policy, member)
+
+
+def member_review_fields(policy, member, *, require_id=False):
+    read = ("employee_id", "role_code", "project_room_id")
+    _plain(policy, "pm.member", member, (*read, "id") if require_id else read)
     binding = MemberPlan(**member_scope(member))
     _plain(policy, RESOURCE, binding, ("month_result",))
     policy.require_object(RESOURCE, "review_month", binding)
@@ -79,14 +84,25 @@ class CommissionMonth(ResourceAPIView):
         return related(policy, "pm.member", ProjectMember.objects.select_related("project", "project_room").filter(
                            status_code="CONFIRMED"), pk=positive_id(value))
 
+    def _check_selected(self, policy, member, month, rule, expected):
+        from .custom_commission_navigation import review_candidates
+        if str(rule.pk) != str(expected):
+            raise ValidationError("当月方案已更新，请重新选择适用方案。")
+        eligible = review_candidates(policy, member.project, {member.role_code: rule}, month)
+        if not any(row.pk == member.pk for row in eligible.get(member.role_code, ())):
+            raise PolicyDenied()
+
     def get(self, request):
-        validate_query(request, ("member_id", "period_month"))
+        validate_query(request, ("member_id", "period_month", "expected_rule_id"))
         raw = request.query_params.get("member_id", "")
         if not raw.isascii() or not raw.isdigit() or len(raw) > 19:
             raise ValidationError("请提供项目成员编号。")
         member = self._member(self.policy, int(raw))
         fields = _rights(self.policy, member)
-        rule, mode = month_rule(member, month_value(request.query_params.get("period_month")))
+        month = month_value(request.query_params.get("period_month"))
+        rule, mode = month_rule(member, month)
+        if "expected_rule_id" in request.query_params:
+            self._check_selected(self.policy, member, month, rule, request.query_params["expected_rule_id"])
         needs = any(row["code"] == "project_settlement" for row in rule.plan_version.input_schema)
         if needs and not {"settlement_feedback_id", "coverage_note"}.issubset(fields):
             raise PolicyDenied("field")
@@ -97,8 +113,9 @@ class CommissionMonth(ResourceAPIView):
     def post(self, request):
         validate_query(request)
         data = request.data
-        if not isinstance(data, dict) or not {"member_id", "period_month"} <= data.keys() or data.keys() - set(MONTH_FIELDS):
+        if not isinstance(data, dict) or not {"member_id", "period_month"} <= data.keys() or data.keys() - set(MONTH_FIELDS) - {"expected_rule_id"}:
             raise ValidationError("请核对项目成员、月份和原单字段。")
+        expected_rule = positive_id(data["expected_rule_id"]) if "expected_rule_id" in data else None
         if "version" in data and (not isinstance(data["version"], str) or len(data["version"]) != 64):
             raise ValidationError("请选择刚刚核对的来源版本。")
         if "reason" in data and (not isinstance(data["reason"], str) or len(data["reason"]) > 500):
@@ -107,16 +124,19 @@ class CommissionMonth(ResourceAPIView):
             policy = for_user(request.user)
             member = self._member(policy, data["member_id"])
             def authorize(row):
-                if not data.keys() <= set(_rights(policy, row)):
+                if not data.keys() - {"expected_rule_id"} <= set(_rights(policy, row)):
                     raise PolicyDenied("field")
             authorize(member)
+            month = month_value(data["period_month"])
+            if expected_rule:
+                self._check_selected(policy, member, month, month_rule(member, month)[0], expected_rule)
             settlement = data.get("settlement_feedback_id")
             if settlement is not None:
                 obj = related(policy, "finance.income", SettlementFeedback.objects.filter(project_id=member.project_id),
                               pk=positive_id(settlement))
                 _plain(policy, "finance.income", obj, ("settlement_amount",))
-            result = review_month(member, month_value(data["period_month"]), settlement, data.get("coverage_note"),
-                                  version=data.get("version"), reason=data.get("reason"), actor=request.user.pk,
+            result = review_month(member, month, settlement, data.get("coverage_note"),
+                                  version=data.get("version"), reason=data.get("reason"), actor=request.user.pk, expected_rule_id=expected_rule,
                                   authorize_member=authorize, authorize_evidence=lambda keys, origins: _source_rights(policy, keys, origins))
             if "version" not in data:
                 record_read(actor=request.user, resource=RESOURCE, action="commission.month.preview", target=member.pk)

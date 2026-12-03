@@ -1,6 +1,6 @@
 # 平台前端
 
-[自定义提成编辑器](CustomCommissionRules.vue) 使用[公式表单](CommissionFormula.vue)编辑分档、分段与受领资格，由服务端返回试算明细。项目人员行的[月度角色绩效](ProjectPayReview.vue)核对正式来源后确认个人结果。
+[项目角色方案](CustomCommissionRules.vue)按项目和月份列出角色实际适用版本。[独立编辑页](CommissionRuleEditor.vue)使用[公式表单](CommissionFormula.vue)编辑分档、分段与领取资格，[试算结果](CommissionTrialResult.vue)展示服务端金额及分额。[项目核算人员](CommissionReviewMembers.vue)按所选版本读取可办理成员，再到[月度角色绩效](ProjectPayReview.vue)核对正式来源。
 
 [ScheduleCrew.vue](ScheduleCrew.vue) 在发布候选和历史班次中按岗位列出同一班的可见人员与计划份额。
 

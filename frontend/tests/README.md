@@ -1,6 +1,6 @@
 # 浏览器联验
 
-[自定义提成用例](custom-commission.spec.ts) 从正式绩效方案页面配置个人与整体业绩，核对分段试算的精度、并列人员的分额以及重新打开的项目角色草稿。
+[自定义提成用例](custom-commission.spec.ts) 从正式绩效方案页面配置个人与整体业绩，核对分段精度、并列分额、草稿刷新和发布后临时试算。涵盖窄屏结果、迟到响应，以及从当月版本进入项目核对真实来源。通用方案与成员绑定可单独运行 Django 的 `FrontendBrowserTests.test_commission_library`。
 
 [经营费用补录用例](manual-expenses.spec.ts) 分别用财务登记和确认会话办理部门手续费，核对确认前后的有效版本，再按费用月份查回更正凭据。
 

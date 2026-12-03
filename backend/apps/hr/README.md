@@ -2,6 +2,8 @@
 
 [自定义提成方案接口](custom_commission_api.py) 按项目授权读取或保存角色草稿、试算并发布版本。[月度核算接口](custom_commission_month_api.py) 从项目成员的实际角色核对已确认业绩，再生成个人绩效。[核算批次与分额模型](commission_run_models.py) 保留每次修订及各任用采用的绩效来源。
 
+[核算人员筛选](custom_commission_navigation.py)为方案列表和项目档案共用。按项目、角色和业务月核对成员与来源权限，再由月度核算接口校验预期版本并确认绩效。
+
 [payroll_api.py](payroll_api.py) 从有效工资详情或可见人事档案提供个人收入日历，按稳定员工定位各月工资单。[payroll_month_totals.py](payroll_month_totals.py) 按行授权与币种汇总。
 
 [手工绩效调整](manual_adjustment_api.py) 提供原绩效候选、登记、独立复核和按归属月、发放月、姓名、状态查单。已发工资的手工调整依据与调整台账共用[调整服务](services/manual_adjustments.py)中的原单字段投影。

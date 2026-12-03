@@ -188,6 +188,29 @@ class CustomRuleAPITests(TestCase):
         self.assertEqual(submit(self.client, API+"trial/", {"project_id": self.project.pk, "configuration": config(),
                                                          "sample_inputs": {"base": "10000"}}).status_code, 403)
 
+    def test_month_status_uses_published_project_and_role_across_pages(self):
+        self.login("monthly-rule-reader", {key: "view" for key in RIGHTS})
+        expected = {}
+        for role, month, status in (("HOST", "2026-10", "HISTORICAL"), ("HOST", "2026-11", "CURRENT"),
+                                    ("HOST", "2026-12", "FUTURE"), ("HOST", "2026-11", "DRAFT"),
+                                    ("CONTROL", "2026-10", "CURRENT")):
+            row = save_draft(project_id=self.project.pk, actor_id=None, data=draft() | {
+                "role_code": role, "effective_month": month})
+            if status != "DRAFT":
+                publish_rule(project_id=self.project.pk, rule_id=row.pk, revision=row.revision, actor_id=None)
+            expected[row.pk] = status
+        query = {"project_id": self.project.pk, "period_month": "2026-11", "page_size": 1}
+        seen = {}
+        for number in range(1, len(expected) + 1):
+            response = self.client.get(API, query | {"page": number})
+            self.assertEqual(response.status_code, 200, response.content)
+            row, = response.json()["results"]
+            seen[row["id"]] = row["month_status"]
+            self.assertFalse(row["can_review_month"])
+        self.assertEqual(seen, expected)
+        for invalid in ("", "2026-13", "2026-11-01", "0000-01"):
+            self.assertEqual(self.client.get(API, query | {"period_month": invalid}).status_code, 400)
+
     def test_trial_only_sources_and_management_roles_fail_closed(self):
         for role, source, mode, rank in (("MANAGER", "PERSONAL_GSV", "INDEPENDENT", None),
                                          ("HOST", "PERSONAL_SETTLEMENT", "INDEPENDENT", None),

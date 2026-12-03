@@ -9,11 +9,12 @@ test('HR 保存后直接选择项目，取消关联保留方案，同名方案�
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
   await nav.getByRole('link',{name:'绩效方案',exact:true}).click()
+  await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   const title='联验同名个人绩效'
-  const create=page.getByRole('dialog',{name:'创建绩效方案',exact:true})
+  const create=page.getByRole('dialog',{name:'新建通用方案',exact:true})
   const binding=page.getByRole('dialog',{name:'关联项目 · '+title,exact:true})
   async function save(rate:string) {
-    await page.getByRole('button',{name:'创建绩效方案',exact:true}).click()
+    await page.getByRole('button',{name:'新建通用方案',exact:true}).click()
     await create.getByLabel('方案名称').fill(title)
     await create.getByLabel('第 1 名佣金比例').fill(rate)
     const receipt=page.waitForResponse(r=>r.url().endsWith('/api/hr/performance-schemes/') && r.request().method()==='POST')

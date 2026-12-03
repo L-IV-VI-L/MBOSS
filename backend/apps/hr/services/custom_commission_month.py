@@ -31,6 +31,11 @@ def month_rule(member, month):
     rule = resolve_project_rule(member.project_id, member.role_code, month)
     if not rule or not rule.plan_version_id:
         raise ValidationError("该项目角色在所选月份尚无已发布方案。")
+    return rule, review_distribution(rule)
+
+
+def review_distribution(rule):
+    """正式核算与入口判定均要求来源已接入、领取与分配方式可执行。"""
     codes = {item["code"] for item in rule.plan_version.input_schema}
     if codes - REAL_SOURCES:
         raise ValidationError("方案所需指标尚无完整的已确认来源，请先核对。")
@@ -42,7 +47,7 @@ def month_rule(member, month):
         raise ValidationError("该分配方式的领取资格或权重尚待核对。")
     if mode == "EQUAL" and (not codes or any(not c.startswith(("project_", "target_")) for c in codes)):
         raise ValidationError("共享池需要同一项目的整体来源。")
-    return rule, mode
+    return mode
 
 
 def member_scope(member):
@@ -103,12 +108,14 @@ def _previous_share(previous, employment_id):
 
 
 @transaction.atomic
-def review_month(member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None,
+def review_month(member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None, expected_rule_id=None,
                  authorize_member=None, authorize_evidence=None):
     """仅确认时写入；同一项目下池、分额和绩效均在同一事务，重复确认返回已有结果。"""
     Project.objects.select_for_update().get(pk=member.project_id)
     member = ProjectMember.objects.select_related("project", "project_room").get(pk=member.pk)
     rule, mode = month_rule(member, month)
+    if expected_rule_id is not None and rule.pk != expected_rule_id:
+        raise ValidationError("当月方案已更新，请重新选择适用方案。")
     end = month_end(month)
     codes = {item["code"] for item in rule.plan_version.input_schema}
     members = _members(member, mode, month, end, any(c.startswith("personal_") for c in codes))

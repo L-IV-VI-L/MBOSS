@@ -1,214 +1,252 @@
 <script setup lang="ts">
-/** 项目角色规则、样例和各计提方式的参数随同一份草稿保存。正式结果由计薪服务计算。 */
+/** 按授权项目和业务月查角色方案；月份适用性及可核算成员由后端判定。 */
 import { computed, onMounted, ref, watch } from 'vue'
-import { message } from 'ant-design-vue'
-import { request, allPages, errorMessage, ApiError } from './api'
+import { useRoute, useRouter } from 'vue-router'
+import { allPages, errorMessage, request } from './api'
 import type { Page } from '../shared/types'
 import { display } from './businessResources'
-import { bases, ruleText, type Scheme } from './commissionSchemes'
-import CommissionFormula from './CommissionFormula.vue'
-import { compile, emptyEditor, readEditor, rankEditor, forgetInput, type Expression, type Source, type Input, type Editor } from './customCommission'
-const endpoint='/api/hr/custom-commission-rules/'
-const props=defineProps<{simpleRules:Scheme[]}>()
-type Mode=''|'INDEPENDENT'|'EQUAL'|'WEIGHTED'
-type Recipient={id:number;rank:number|null;weight:string}
-type InputHistory=Record<string,Record<string,{sample?:string;minimum?:string}>>
-type Configuration={inputs:Input[];distribution:{mode:Mode;rank?:number};calculation:Expression;editor_state?:{formula:Editor;recipients?:Recipient[];legacy?:string;inputHistory?:InputHistory}}
-type Row={id:number;name:string;project_id:number;role_code:string;effective_month:string;revision:number;status:string;configuration:Configuration;sample_inputs:Record<string,string>}
-type Trial={amount:string;total:string;recipient_count:number;shares:{id:number;amount:string}[];details:{code:string;amount:string;rule?:string;bands?:{position:number;base:string;rate:string;amount:string}[]}[]}
-const visible=ref(true)
-const projectOptions=ref<{id:number;name:string;project_code?:string}[]>([]), project=ref<number>()
-const roles=['HOST','CONTROL','CONTENT','OPERATOR','PM','MANAGER','GENERAL_MANAGER','DEPUTY_GENERAL_MANAGER']
-const sources=ref<Source[]>([]), rows=ref<Row[]>([]), canEdit=ref(false), loading=ref(false), issue=ref(''), busy=ref(false)
-const editing=ref(false), current=ref<Row>(), editError=ref(''), name=ref(''), role=ref('HOST'), month=ref('')
-const inputs=ref<Input[]>([]), samples=ref<Record<string,string>>({}), editor=ref(emptyEditor()), mode=ref<Mode>('INDEPENDENT')
-const inputHistory=ref<InputHistory>({})
-const recipients=ref<Recipient[]>([]), rank=ref('')
-const simpleId=ref<number>(), legacy=ref('')
-const copyOptions=computed(()=>props.simpleRules.filter(s=>s.id && s.plan_name && bases[s.basis] && s.rule && typeof s.rule==='object'))
-const trial=ref<Trial>(), saved=ref(''), discard=ref(false)
-const isPublished=computed(()=>current.value?.status==='PUBLISHED')
-const publishIssue=computed(()=>{
-  if(!mode.value || !role.value || inputs.value.some(i=>!i.source))return '请补全取数对象、项目角色和分配方式。'
-  if(rank.value || mode.value==='WEIGHTED')return '名次及权重使用试算名单，待接入已确认的正式依据。'
-  if(inputs.value.some(v=>!sources.value.find(s=>s.code===v.source)?.available))return '包含仅支持试算的指标，请选择已接入的正式来源后发布。'
-  const personal=inputs.value.some(v=>v.source.startsWith('PERSONAL_') || v.source==='ROI')
-  if(personal && mode.value==='EQUAL')return '共享池应使用本项目的整体业绩来源。'
-  if(personal && ['MANAGER','GENERAL_MANAGER','DEPUTY_GENERAL_MANAGER'].includes(role.value))return '管理角色没有本人直播间归因，请选择项目来源。'
-  return ''
+import { bases, type Scheme } from './commissionSchemes'
+import type { CommissionRuleRow, Source } from './customCommission'
+import { ruleSummary } from './commissionRuleSummary'
+import { session } from './session'
+import CommissionRuleEditor from './CommissionRuleEditor.vue'
+
+type Project = {id: number; name: string; project_code?: string}
+type MonthStatus = 'CURRENT' | 'DRAFT' | 'FUTURE' | 'HISTORICAL'
+type Version = CommissionRuleRow & {month_status?: MonthStatus; can_review_month?: boolean}
+const props = defineProps<{simpleRules: Scheme[]; simpleLoading: boolean; simpleError: string}>()
+const emit = defineEmits<{loadLibrary: []}>()
+const route = useRoute()
+const router = useRouter()
+const endpoint = '/api/hr/custom-commission-rules/'
+const now = new Date()
+const defaultMonth = new Intl.DateTimeFormat('sv-SE',{year:'numeric', month:'2-digit', timeZone:'Asia/Shanghai'}).format(now)
+const projectOptions = ref<Project[]>([])
+const projectLoading = ref(true)
+const projectError = ref('')
+const projectId = ref('')
+const month = ref(defaultMonth)
+const selected = computed(() => projectOptions.value.find(p => String(p.id) === projectId.value))
+watch(() => [route.query.project,route.query.month] as const, ([p,m]) => {
+  projectId.value = typeof p === 'string' ? p : ''
+  month.value = typeof m === 'string' && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(m) ? m : defaultMonth
+}, {immediate:true,flush:'sync'})
+const edit = computed(() => typeof route.query.edit === 'string' ? route.query.edit : '')
+const sources = ref<Source[]>([])
+const rows = ref<Version[]>([])
+const canEdit = ref(false)
+const loading = ref(false)
+const issue = ref('')
+const expanded = ref<string[]>([])
+const copyOpen = ref(false)
+const simpleId = ref<number>()
+const copyOptions = computed(() => props.simpleRules.filter(s => s.id && s.plan_name && bases[s.basis] && s.rule && typeof s.rule === 'object'))
+const labels: Record<MonthStatus, string> = {CURRENT:'当月适用', DRAFT:'草稿', FUTURE:'待生效', HISTORICAL:'历史版本'}
+let requestId = 0
+
+const groups = computed(() => {
+  const roles = new Map<string, Version[]>()
+  for (const row of rows.value) {
+    const versions = roles.get(row.role_code) ?? []
+    versions.push(row)
+    roles.set(row.role_code, versions)
+  }
+  return Array.from(roles.entries(), ([role, versions]) => {
+    const current = versions.find(v => v.month_status === 'CURRENT')
+    const first = current ?? versions[0]!
+    return {role, current, first, rest: versions.filter(v => v !== first)}
+  }).sort((a,b) => display('role_code',a.role).localeCompare(display('role_code',b.role),'zh-CN'))
 })
-const canPublish=computed(()=>!publishIssue.value)
-const variables=computed(()=>inputs.value.map(v=>({key:v.key,label:(sources.value.find(s=>s.code===v.source)?.label??v.source)+' · '+v.key})))
-const config=computed<Configuration>(()=>({inputs:inputs.value,distribution:{mode:mode.value,...(rank.value?{rank:Number(rank.value)}:{})},calculation:compile(editor.value),editor_state:{formula:editor.value,recipients:recipients.value,inputHistory:inputHistory.value,...(legacy.value?{legacy:legacy.value}:{})}}))
-const trialAmountLabel=computed(()=>{
-  if(mode.value!=='INDEPENDENT')return '试算池额'
-  return inputs.value.some(v=>v.source==='RANK')?'当前样例金额':'个人试算金额'
+const editRequest = computed(() => {
+  if (!selected.value || !edit.value) return null
+  if (edit.value === 'new') return canEdit.value ? {mode: 'new' as const} : null
+  const match = /^(simple-|copy-)?([1-9]\d*)$/.exec(edit.value)
+  if (!match) return null
+  if (match[1] === 'simple-') {
+    const simple = copyOptions.value.find(s => String(s.id) === match[2])
+    return canEdit.value && simple ? {mode:'simple' as const, simple} : null
+  }
+  const row = rows.value.find(r => String(r.id) === match[2])
+  if (!row || (match[1] === 'copy-' && !canEdit.value)) return null
+  return {mode: match[1] ? 'copy' as const : 'edit' as const, row}
 })
-const document=computed(()=>({project_id:project.value,name:name.value.trim(),role_code:role.value,effective_month:month.value,configuration:config.value,sample_inputs:samples.value}))
-const signature=computed(()=>JSON.stringify(document.value))
-const dirty=computed(()=>saved.value!==signature.value)
-let readVersion=0
-watch(signature,()=>{trial.value=undefined;editError.value=''}, {flush:'sync'})
-async function projects(){
-  issue.value=''
-  try {projectOptions.value=await allPages(endpoint+'project-options/')}
-  catch(err){
-    if(err instanceof ApiError && err.status===403)visible.value=false
-    else issue.value=errorMessage(err)
+const mayOpenProjects = computed(() => session.menus.some(menu => menu.code === 'pm.project.menu.manage'))
+
+async function readProjects() {
+  projectLoading.value = true
+  projectError.value = ''
+  try { projectOptions.value = await allPages<Project>(endpoint+'project-options/') }
+  catch (e) { projectOptions.value = []; projectError.value = errorMessage(e) }
+  finally { projectLoading.value = false }
+}
+async function load(clear = true) {
+  const token = ++requestId
+  if (clear) {
+    rows.value = []
+    expanded.value = []
+    sources.value = []
+    canEdit.value = false
   }
-}
-async function load(){
-  const token=++readVersion
-  rows.value=[];canEdit.value=false;sources.value=[];issue.value=''
-  if(!project.value)return
-  loading.value=true
-  try{
-    const data=await request<Page<Row> & {sources:Source[];can_edit:boolean}>(endpoint+'?project_id='+project.value)
-    const complete=await allPages<Row>(endpoint,data)
-    if(token===readVersion){rows.value=complete;sources.value=data.sources;canEdit.value=data.can_edit}
-  }catch(err){if(token===readVersion)issue.value=errorMessage(err)}
-  finally{if(token===readVersion)loading.value=false}
-}
-onMounted(projects)
-watch(project,load)
-function open(row?:Row,copy=false){
-  current.value=copy?undefined:row
-  name.value=(row?.name??'')+(copy?'（副本）':'')
-  role.value=row?.role_code??'HOST';month.value=row?.effective_month.slice(0,7)??''
-  // 通过 JSON 快照解除与列表的响应式共享，取消编辑不会影响已保存的版本。
-  const cfg:Configuration|undefined=row?JSON.parse(JSON.stringify(row.configuration)):undefined
-  inputs.value=cfg?.inputs??[{key:'base',source:sources.value[0]?.code??''}]
-  samples.value=Object.fromEntries(Object.entries(row?.sample_inputs??{}).map(([k,v])=>[k,String(v??'')]))
-  editor.value=readEditor(cfg?.calculation,cfg?.editor_state?.formula)
-  legacy.value=cfg?.editor_state?.legacy??''
-  mode.value=row?(cfg?.distribution?.mode??''):'INDEPENDENT'
-  inputHistory.value=cfg?.editor_state?.inputHistory??{}
-  rank.value=String(cfg?.distribution?.rank??'')
-  recipients.value=cfg?.editor_state?.recipients??[{id:1,rank:1,weight:'1'}]
-  trial.value=undefined;editError.value='';saved.value=signature.value;editing.value=true;discard.value=false
-}
-function copySimple(){
-  const s=copyOptions.value.find(v=>v.id===simpleId.value)
-  if(!s || !s.rule || typeof s.rule==='string')return
-  open()
-  name.value=s.plan_name+'（副本）';role.value='';mode.value=''
-  legacy.value='原方案 #'+s.id+' · '+s.plan_name+' · '+bases[s.basis]+' · '+ruleText(s)
-  // 原简单方案未记录来源范围，保留原指标说明，交由经办人选择对应的正式来源。
-  inputs.value=[{key:'base',source:''}]
-  if(s.rule.kind==='RANK'){
-    inputs.value.push({key:'rank',source:'RANK'});editor.value=rankEditor(s.rule.rates??[])
-  }else editor.value={...emptyEditor(),percent:s.rule.rate??''}
-}
-function close(){
-  if(busy.value)return
-  if(!isPublished.value && dirty.value){discard.value=true;return}
-  editing.value=false
-}
-function precisionHint(source:string){
-  const precision=sources.value.find(s=>s.code===source)?.precision
-  if(precision===undefined)return ''
-  return precision ? '最多 '+precision+' 位小数' : '整数'
-}
-function changeSource(input:Input,next:string){
-  if(next===input.source)return
-  // 同一变量可切换计提口径，各来源的样例和适用下限须独立保存。
-  const previous=inputHistory.value[input.key]??={}
-  if(input.source)previous[input.source]={sample:samples.value[input.key],minimum:input.minimum}
-  input.source=next
-  samples.value[input.key]=previous[next]?.sample??''
-  if(previous[next]?.minimum!==undefined)input.minimum=previous[next].minimum
-  else delete input.minimum
-  forgetInput(editor.value,input.key,true)
-}
-function addInput(){
-  let n=2
-  while(inputs.value.some(v=>v.key==='v'+n)) n++
-  inputs.value.push({key:'v'+n,source:sources.value.find(s=>!inputs.value.some(v=>v.source===s.code))?.code??''})
-}
-function addRecipient(){
-  recipients.value.push({id:Math.max(0,...recipients.value.map(p=>p.id))+1,rank:1,weight:'1'})
-}
-function removeInput(i:number){
-  const used=(expr:Expression):boolean=>expr.input===inputs.value[i].key || !!expr.branches?.some(b=>used(b.calculation)) || !!(expr.left && used(expr.left)) || !!(expr.right && used(expr.right))
-  if(used(config.value.calculation)){editError.value='当前公式仍在使用该指标，请先调整公式。';return}
-  const [v]=inputs.value.splice(i,1)
-  if(v){
-    delete samples.value[v.key]
-    delete inputHistory.value[v.key]
-    forgetInput(editor.value,v.key,false)
-  }
-}
-async function act(action:'trial'|'save'|'publish'){
-  if(busy.value)return
-  if(action==='trial'){
-    const missing=inputs.value.find(v=>!v.source || !samples.value[v.key]?.trim())
-    if(missing){editError.value='请为指标 '+missing.key+' 选择来源并填写样例值。';return}
-  }
-  if(rank.value && (!/^[1-9][0-9]*$/.test(rank.value) || !Number.isSafeInteger(Number(rank.value)))){
-    editError.value='可领取名次须为正整数。';return
-  }
-  busy.value=true;editError.value=''
+  issue.value = ''
+  if (!selected.value) { loading.value = false; return }
+  if (clear) loading.value = true
   try {
-    if(action==='trial'){
-      trial.value=await request<Trial>(endpoint+'trial/','POST',{project_id:project.value,configuration:config.value,sample_inputs:samples.value,recipients:recipients.value.map(p=>({...p,rank:p.rank || null}))})
-      return
-    }
-    const row=action==='save'
-      ? await request<Row>(endpoint,'POST',{...document.value,...(current.value?{id:current.value.id,revision:current.value.revision}:{})})
-      : await request<Row>(endpoint+current.value!.id+'/publish/','POST',{project_id:project.value,revision:current.value!.revision})
-    open(row);rows.value=[row,...rows.value.filter(r=>r.id!==row.id)]
-    message.success(action==='save'?'已保存草稿':'已发布方案')
-  }catch(err){editError.value=errorMessage(err)}
-  finally{busy.value=false}
+    const params = new URLSearchParams({project_id:String(selected.value.id),period_month:month.value,page_size:'100'})
+    const first = await request<Page<Version> & {sources:Source[];can_edit:boolean}>(endpoint+'?'+params)
+    const records = await allPages(endpoint, first)
+    if (token !== requestId) return
+    rows.value = records
+    sources.value = first.sources
+    canEdit.value = first.can_edit
+  } catch (e) {
+    if (token === requestId) { issue.value = errorMessage(e); rows.value = []; canEdit.value = false }
+  } finally {
+    if (token === requestId) loading.value = false
+  }
+}
+onMounted(readProjects)
+watch([selected,month], () => { copyOpen.value = false; void load() })
+watch(edit, (next, old) => {
+  if (old && !next && selected.value) void load(false)
+  if (next.startsWith('simple-')) emit('loadLibrary')
+}, {immediate:true})
+function filters() { return {project:projectId.value || undefined,month:month.value} }
+defineExpose({filters})
+function filterBy(query: {project?:string;month?:string}) {
+  // 路由鉴权异步完成；连续选项目和月份时，以已选的两个控件值一起更新地址。
+  if (query.project !== undefined) projectId.value = query.project
+  if (query.month !== undefined) month.value = query.month
+  void router.replace({query:{...route.query,...filters(),edit:undefined}})
+}
+function open(key:string) {
+  void router.push({query:{...route.query,...filters(),edit:key}})
+}
+function close() {
+  void router.replace({query:{...route.query,edit:undefined}})
+}
+function saved(row: CommissionRuleRow) {
+  if (row.project_id !== selected.value?.id) return
+  rows.value = [row,...rows.value.filter(r => r.id !== row.id)]
+  if (edit.value !== String(row.id)) void router.replace({query:{...route.query,edit:String(row.id)}})
+}
+function toggleRole(role:string) {
+  expanded.value = expanded.value.includes(role) ? expanded.value.filter(r => r !== role) : [...expanded.value,role]
+}
+function chooseTemplate() {
+  simpleId.value = undefined
+  copyOpen.value = true
+  emit('loadLibrary')
+}
+function useTemplate() {
+  if (!simpleId.value || !copyOptions.value.some(s => s.id === simpleId.value)) return
+  copyOpen.value = false
+  open('simple-'+simpleId.value)
+}
+function review(row: Version) {
+  if (!row.can_review_month || row.month_status !== 'CURRENT' || !mayOpenProjects.value) return
+  void router.push({path:'/pm/projects',query:{commission_project:String(row.project_id),commission_role:row.role_code,
+    commission_month:month.value,commission_rule:String(row.id)}})
 }
 </script>
 <template>
-<section v-if="visible" class="panel custom-rules" aria-label="自定义提成方案">
- <div class="heading"><h2>自定义提成方案</h2><a-button v-if="canEdit" @click="open()">新建自定义方案</a-button></div>
- <label>适用项目<select v-model="project" aria-label="适用项目"><option :value="undefined" disabled>选择项目</option><option v-for="p in projectOptions" :key="p.id" :value="p.id">{{ p.name }} · {{ p.project_code??('#'+p.id) }}</option></select></label>
- <div v-if="canEdit && copyOptions.length" class="source-row"><label>从简单方案复制<select v-model="simpleId" aria-label="从简单方案复制"><option :value="undefined" disabled>选择原方案</option><option v-for="s in copyOptions" :key="s.id" :value="s.id">{{ s.plan_name }} · #{{ s.id }}</option></select></label><a-button :disabled="!simpleId" @click="copySimple">复制简单方案</a-button></div>
- <a-alert v-if="issue" type="error" role="alert" :message="issue"><template #action><a-button @click="project?load():projects()">重试</a-button></template></a-alert>
- <p v-if="loading" role="status">正在读取项目方案…</p><p v-else-if="project && !rows.length && !issue">该项目暂无自定义方案。</p>
- <article v-for="row in rows" :key="row.id"><div><strong>{{ row.name }}</strong><p>{{ display('role_code',row.role_code) }} · {{ row.effective_month.slice(0,7) }} 起 · {{ row.status==='PUBLISHED'?'已发布':'草稿' }} · 修订 {{ row.revision }}</p></div>
- <a-space wrap><a-button @click="open(row)">{{ row.status==='DRAFT' && canEdit?'编辑草稿':'查看方案' }}</a-button><a-button v-if="canEdit" @click="open(row,true)">复制为草稿</a-button></a-space></article>
-</section>
-<a-modal v-if="editing" open :title="current ? name : '新建自定义方案'" :width="800" :mask-closable="false" :keyboard="!busy" :closable="!busy" @cancel="close">
- <section class="commission-editor">
- <p>{{ projectOptions.find(p=>p.id===project)?.name }} · {{ isPublished?'已发布':current?'草稿':'新草稿' }}</p>
- <p v-if="legacy">{{ legacy }}</p>
- <fieldset :disabled="busy || isPublished || !canEdit">
- <legend>适用范围</legend><div class="fields"><label>方案名称<input v-model="name" maxlength="128"></label><label>项目角色<select v-model="role" aria-label="项目角色"><option value="" disabled>选择角色</option><option v-for="r in roles" :key="r" :value="r">{{ display('role_code',r) }}</option></select></label><label>生效月份<input v-model="month" type="month"></label></div>
- </fieldset>
- <fieldset :disabled="busy || isPublished || !canEdit"><legend>取数与样例</legend>
- <div v-for="(v,i) in inputs" :key="v.key" class="source-row"><label>取数对象和指标 · {{ v.key }}<select :value="v.source" :aria-label="'取数对象和指标 · '+v.key" @change="changeSource(v,($event.target as HTMLSelectElement).value)">
- <option value="" disabled>选择取数对象和指标</option><option v-for="s in sources" :key="s.code" :value="s.code" :disabled="inputs.some(other=>other.key!==v.key && other.source===s.code)">{{ s.label }}{{ s.available?'':'（仅试算）' }}</option></select></label>
- <label>样例值 · {{ v.key }}<input v-model="samples[v.key]" inputmode="decimal" autocomplete="off" :placeholder="precisionHint(v.source)"></label>
- <label>适用下限 · {{ v.key }}（可选）<input v-model="v.minimum" inputmode="decimal" placeholder="不限"></label>
- <a-button v-if="inputs.length>1 && !isPublished && canEdit" :disabled="busy" @click="removeInput(i)">移除指标</a-button></div>
- <a-button v-if="!isPublished && canEdit" :disabled="busy || inputs.length>=sources.length" @click="addInput">添加指标</a-button></fieldset>
- <fieldset :disabled="busy || isPublished || !canEdit"><legend>计算与分配</legend>
- <CommissionFormula :editor="editor" :inputs="variables"/>
- <label>分配方式<select v-model="mode" aria-label="分配方式"><option value="" disabled>选择分配方式</option><option value="INDEPENDENT">按人独立计提</option><option value="EQUAL">共享池等额分配</option><option value="WEIGHTED">共享池按权重分配（仅试算）</option></select></label>
- </fieldset>
- <fieldset :disabled="busy || isPublished || !canEdit"><legend>试算名单与领取资格</legend>
- <label>可领取名次（留空表示全员）<input v-model="rank" inputmode="numeric" pattern="[1-9][0-9]*"></label>
- <p v-if="publishIssue" role="status">{{ publishIssue }}</p>
- <div v-for="(p,i) in recipients" :key="p.id" class="source-row"><span>样例人员 #{{ p.id }}</span>
- <label>样例名次<input v-model.number="p.rank" type="number" min="1" step="1"></label>
- <label v-if="mode==='WEIGHTED'">分配权重<input v-model="p.weight" inputmode="decimal"></label>
- <a-button v-if="!isPublished && canEdit && recipients.length>1" :disabled="busy" @click="recipients.splice(i,1)">移除此人</a-button></div>
- <a-button v-if="!isPublished && canEdit" :disabled="busy || recipients.length>=200" @click="addRecipient">增加试算人员</a-button></fieldset>
- <a-alert v-if="editError" type="error" role="alert" :message="editError"/>
- <section v-if="trial" aria-label="试算结果" class="preview"><strong>{{ trialAmountLabel }} {{ trial.amount }} 元</strong>
- <div v-for="(d,i) in trial.details" :key="i"><p v-if="d.rule">命中规则 {{ d.rule }}</p><p v-for="(b,n) in d.bands" :key="n">第 {{ n+1 }} 段 · 基数 {{ b.base }} · 费率 {{ b.rate }} · 金额 {{ b.amount }} 元</p></div>
- <p>领取人数 {{ trial.recipient_count }} 人 · 合计 {{ trial.total }} 元</p><ul><li v-for="p in trial.shares" :key="p.id">样例人员 #{{ p.id }} · {{ p.amount }} 元<span v-if="rank || inputs.some(v=>v.source==='RANK')"> · 名次 {{ recipients.find(r=>r.id===p.id)?.rank }}</span></li></ul></section>
- </section>
- <template #footer><a-space wrap><a-button :disabled="busy" @click="close">关闭</a-button><a-button :disabled="busy" @click="act('trial')">试算金额</a-button>
- <template v-if="!isPublished && canEdit"><a-button :disabled="busy || !name.trim() || !month || !role" @click="act('save')">保存草稿</a-button>
- <a-popconfirm v-if="current" title="发布此版本并按所选月份生效？" ok-text="确认发布" cancel-text="返回" :disabled="busy || dirty || !canPublish" @confirm="act('publish')"><a-button type="primary" :disabled="busy || dirty || !canPublish">发布版本</a-button></a-popconfirm></template></a-space></template>
-</a-modal>
-<a-modal :open="discard" title="放弃未保存的修改？" ok-text="放弃修改" cancel-text="继续编辑" @ok="editing=false;discard=false" @cancel="discard=false"/>
+  <div v-if="edit" class="rule-workspace">
+    <p v-if="loading || projectLoading || (edit.startsWith('simple-') && simpleLoading)" role="status">正在读取方案…</p>
+    <CommissionRuleEditor v-else-if="editRequest && selected" :key="selected.id + ':' + edit" v-bind="editRequest" :project="selected"
+      :sources="sources" :can-edit="canEdit" @close="close" @saved="saved" />
+    <div v-else class="panel unavailable"><p role="alert">{{ issue || projectError || simpleError || '此方案当前不可查看或编辑。' }}</p>
+      <a-button @click="close">返回方案列表</a-button></div>
+  </div>
+  <section v-else class="panel table-panel role-schemes" aria-label="项目角色方案">
+    <div class="controls">
+      <div class="filters">
+        <label>适用项目<select aria-label="适用项目" :value="selected?.id ?? ''" :disabled="projectLoading"
+          @change="filterBy({project:($event.target as HTMLSelectElement).value})">
+          <option value="" disabled>选择项目</option><option v-for="p in projectOptions" :key="p.id" :value="p.id">{{ p.name }} · {{ p.project_code || '#'+p.id }}</option>
+        </select></label>
+        <label>核算月<input type="month" aria-label="核算月" :value="month" required
+          @change="filterBy({month:($event.target as HTMLInputElement).value || defaultMonth})"></label>
+      </div>
+      <div v-if="canEdit" class="actions">
+        <a-button @click="chooseTemplate">从通用方案复制</a-button>
+        <a-button type="primary" @click="open('new')">新建项目角色方案</a-button>
+      </div>
+    </div>
+    <a-alert v-if="projectError || issue" type="error" role="alert" :message="projectError || issue"><template #action>
+      <a-button @click="projectError ? readProjects() : load()">重试</a-button></template></a-alert>
+    <p v-else-if="projectLoading || loading" class="empty" role="status">正在读取{{ projectLoading ? '项目' : '方案' }}…</p>
+    <p v-else-if="!selected" class="empty" role="status">{{ projectOptions.length ? '选择项目后，可查看该项目各角色的提成方案。' : '当前没有可查看的项目。' }}</p>
+    <p v-else-if="!groups.length" class="empty" role="status">本项目还没有角色方案。</p>
+    <div v-else class="table-scroll"><table aria-label="项目角色方案版本">
+      <colgroup><col class="role-col"><col><col class="month-col"><col class="status-col"><col class="action-col"></colgroup>
+      <thead><tr><th>项目角色</th><th>方案名称与规则</th><th>生效月份</th><th>适用状态</th><th>操作</th></tr></thead>
+      <tbody v-for="group in groups" :key="group.role">
+        <tr v-for="(row,i) in expanded.includes(group.role) ? [group.first,...group.rest] : [group.first]" :key="row.id" :class="{prior:i>0}">
+          <td data-label="项目角色"><strong v-if="i===0">{{ display('role_code',group.role) }}</strong><span v-else>{{ display('role_code',group.role) }}</span>
+            <button v-if="!i && group.rest.length" class="row-link disclosure" :aria-expanded="expanded.includes(group.role)" @click="toggleRole(group.role)">
+              {{ expanded.includes(group.role) ? '收起其他版本' : '展开其他版本' }}（{{ group.rest.length }}）</button>
+          </td>
+          <td data-label="方案与规则"><strong>{{ row.name }}</strong><p class="summary">{{ ruleSummary(row.configuration,sources) }}</p></td>
+          <td data-label="生效月份"><time>{{ row.effective_month.slice(0,7) }}</time></td>
+          <td data-label="适用状态"><span class="status" :class="{current:row.month_status==='CURRENT'}">{{ row.month_status ? labels[row.month_status] : '待核对' }}</span>
+            <p v-if="!group.current && !i" class="summary">当月无适用版本</p></td>
+          <td data-label="操作"><div class="row-actions">
+            <button class="row-link" @click="open(String(row.id))">{{ row.status==='DRAFT' && canEdit ? '编辑草稿' : '查看方案' }}</button>
+            <button v-if="row.month_status==='CURRENT' && row.can_review_month && mayOpenProjects" class="row-link" @click="review(row)">去项目核算</button>
+            <button v-if="canEdit" class="row-link secondary" @click="open('copy-'+row.id)">复制为草稿</button>
+          </div></td>
+        </tr>
+      </tbody>
+    </table></div>
+  </section>
+  <a-modal :open="copyOpen" title="从通用方案复制" ok-text="使用此方案" cancel-text="取消" :ok-button-props="{disabled:!simpleId}"
+    @ok="useTemplate" @cancel="copyOpen=false">
+    <p v-if="simpleLoading" role="status">正在读取通用方案…</p>
+    <a-alert v-else-if="simpleError" type="error" :message="simpleError" role="alert"><template #action>
+      <a-button @click="emit('loadLibrary')">重试</a-button></template></a-alert>
+    <p v-else-if="!copyOptions.length" role="status">当前没有可复制的通用方案。</p>
+    <label v-else class="template-select">通用方案<select v-model="simpleId" aria-label="通用方案"><option disabled :value="undefined">选择通用方案</option>
+      <option v-for="s in copyOptions" :key="s.id" :value="s.id">{{ s.plan_name }} · #{{ s.id }}</option></select></label>
+  </a-modal>
 </template>
 <style scoped>
-.custom-rules{padding:16px 20px;margin-bottom:16px}.heading,.custom-rules article,.source-row,.fields{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.heading,.custom-rules article{align-items:center;justify-content:space-between}.custom-rules article{border-top:1px solid var(--line);padding:12px 0}.custom-rules h2{font-size:17px;margin:0 0 8px}.custom-rules p,.commission-editor p{color:var(--muted);margin:6px 0}.custom-rules label,.commission-editor :deep(label){display:grid;gap:4px;min-width:0}.custom-rules label{max-width:360px}.custom-rules select,.commission-editor :deep(select),.commission-editor :deep(input:not([type=checkbox])){width:100%;min-height:36px;padding:4px 8px;border:1px solid var(--border-strong,#a6b2c3);border-radius:6px;background:var(--surface);font:inherit}.commission-editor,.commission-editor :deep(.formula){display:grid;gap:10px}.commission-editor :deep(fieldset){border:1px solid var(--line);border-radius:6px;margin:4px 0;padding:10px 12px;min-width:0}.commission-editor :deep(legend){width:auto;border:0;margin:0;font-size:14px;font-weight:600}.fields label,.source-row label{flex:1 1 150px}.source-row{margin:0 0 10px}.commission-editor :deep(.check){display:flex;align-items:center;gap:6px}.commission-editor :deep(.formula>button){justify-self:start}.preview{background:var(--primary-soft);padding:12px;border-radius:6px}
+.role-schemes { overflow:hidden;min-width:0 }
+.controls,.empty,.unavailable { padding:24px }
+.controls,.filters,.actions,.row-actions { display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px }
+.controls { justify-content:space-between;gap:20px;border-bottom:1px solid var(--line) }
+.filters { flex:1;gap:16px }
+.filters label,.template-select { display:grid;gap:6px;min-width:0;font-weight:500 }
+.filters label:first-child { flex:1 1 220px;max-width:360px }
+.filters select,.filters input,.template-select select { width:100%;height:36px;padding:4px 10px;color:var(--ink);background:var(--surface);border:1px solid #a6b2c3;border-radius:8px;font:inherit }
+.actions,.row-actions { align-items:center;gap:8px }
+.empty { margin:0;color:var(--muted) }
+.role-schemes :deep(.ant-alert) { margin:16px }
+.table-scroll { overflow-x:auto }
+table { width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px }
+.role-col { width:17% }.month-col { width:12% }.status-col { width:13% }.action-col { width:22% }
+td { overflow-wrap:anywhere }
+th,td { padding:16px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line) }
+th:first-child,td:first-child { padding-left:24px }
+th:last-child,td:last-child { padding-right:24px }
+th { padding-top:12px;padding-bottom:12px;color:var(--muted);font-weight:500;background:var(--canvas);white-space:nowrap }
+td:first-child { min-width:100px }.summary { margin:4px 0 0;color:var(--muted);font-size:13px;line-height:1.6;overflow-wrap:anywhere }
+tbody:last-child tr:last-child td { border-bottom:0 }
+.prior td { background:var(--canvas) }
+time,.status { white-space:nowrap;font-variant-numeric:tabular-nums }
+.status { color:var(--muted) }.status.current { color:var(--success);font-weight:600 }
+.row-link { background:transparent;border:0;padding:2px 0;cursor:pointer;color:var(--primary);font:inherit;text-align:left }
+.row-link:hover { text-decoration:underline }.secondary,.disclosure { color:var(--muted) }
+.disclosure { display:block;margin-top:4px;font-size:13px;white-space:nowrap }
+.row-actions { align-items:baseline;column-gap:12px }
+@media(max-width:760px) {
+  .controls,.empty,.unavailable { padding:16px }.controls { align-items:stretch;gap:16px }
+  .filters { flex:1 1 100%;align-items:stretch;gap:12px }.filters label:first-child { flex:2 1 145px }
+  .actions { width:100%;justify-content:flex-end }
+  .table-scroll { overflow:visible }table,tbody,tr,td { display:block }colgroup { display:none }
+  thead { position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden }
+  tr { padding:16px;border-bottom:1px solid var(--line) }.prior { background:var(--canvas) }
+  td,td:first-child,td:last-child { display:grid;grid-template-columns:78px 1fr;gap:0 8px;border:0;padding:3px 0 }
+  td::before { content:attr(data-label);grid-column:1;grid-row:1;color:var(--muted);font-size:13px }
+  td>* { grid-column:2 }.row-actions { flex-wrap:wrap }
+  .row-actions .row-link,.disclosure { min-height:32px }
+}
 </style>

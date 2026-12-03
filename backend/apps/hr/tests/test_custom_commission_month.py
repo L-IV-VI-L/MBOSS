@@ -1,6 +1,7 @@
 """项目角色独立计薪、同池修订、取数权限及数据库事务的回归。"""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from decimal import Decimal
 from threading import Barrier
 from unittest.mock import patch
@@ -30,6 +31,7 @@ from apps.hr.services.performance_results import get_performance_item_amounts, g
 from apps.hr.services.project_pay_review import review_paid_month
 from apps.hr.tests import test_performance_inputs as fx
 from apps.infra.models import AuditLog
+from apps.org.models import Department
 from apps.pm.models import LiveRoom, ProjectRoom
 from apps.pm.services.operations import record_project_member
 from apps.rbac.services.catalog import synchronize_catalog
@@ -190,17 +192,37 @@ class CommissionMonthTests(TestCase):
         admin = User.objects.create_superuser("commission-admin", PASSWORD, must_change_password=False)
         catalog = get_catalog()
         synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
-        publish(self.room_member, "1")
+        rule = publish(self.room_member, "1")
         client = Client(enforce_csrf_checks=True)
         data = {"member_id": self.room_member.pk, "period_month": "2026-11"}
         url = "/api/hr/custom-commission/month-review/"
         rights = {"hr.project_plan": "view review_month", "hr.commission_scheme": "view",
-                  "hr.scheme_choice": "view", "pm.project": "view", "pm.member": "view", "pm.month_metric": "view"}
+                  "hr.scheme_choice": "view", "pm.project": "view", "pm.project_room": "view", "pm.member": "view", "pm.month_metric": "view"}
         dept = self.projects[0].department
+        rules_api = "/api/hr/custom-commission-rules/"
+        member_api = f"{rules_api}{rule.pk}/review-members/"
+        project_month = {"project_id": self.projects[0].pk, "period_month": "2026-11"}
+        selection = project_month | {"role_code": "HOST"}
         for name, limited, status in (("without-source", {"pm.month_metric": {"id"}}, 403), ("with-source", {}, 200)):
             actor = create_operator(admin=admin, catalog=catalog, username=name, password=PASSWORD, department=dept,
                 department_ids=(dept.pk,), rights=rights, menus={"hr.project_plan"}, read_fields=limited)
             sign_in(client, actor.username)
+            page = client.get(rules_api, project_month)
+            self.assertEqual(page.status_code, 200, page.content)
+            current, = page.json()["results"]
+            self.assertEqual((current["month_status"], current["can_review_month"]), ("CURRENT", status == 200))
+            choices = client.get(member_api, selection)
+            self.assertEqual(choices.status_code, status, choices.content)
+            if status == 200:
+                self.assertEqual(choices.json()["members"], [
+                    {"id": self.room_member.pk, "employee_id": self.room_member.employee_id, "employee_name": None}])
+                for changed in ({"role_code": "MANAGER"}, {"period_month": "2026-10"}, {"project_id": self.projects[1].pk}):
+                    self.assertEqual(client.get(member_api, selection | changed).status_code, 403)
+                self.assertEqual(client.get(url, data | {"expected_rule_id": rule.pk}).status_code, 200)
+                self.assertEqual(submit(client, url, data | {"expected_rule_id": rule.pk + 1}).status_code, 400)
+                self.assertEqual(submit(client, url, data | {"expected_rule_id": rule.pk}).status_code, 200)
+            else:
+                self.assertEqual(client.get(url, data | {"expected_rule_id": rule.pk}).status_code, 403)
             response = submit(client, url, data)
             self.assertEqual(response.status_code, status, response.content)
             if status == 200:
@@ -220,6 +242,58 @@ class CommissionMonthTests(TestCase):
         add_commission_sources(for_user(restricted), hidden)
         self.assertEqual(hidden, [{"performance_item_id": item.pk}])
         self.assertEqual(PerformanceItem.objects.count(), 1)
+
+    def test_review_entry_uses_original_source_scope_and_full_pool_members(self):
+        project = self.projects[0]
+        rule = publish(self.room_member, "1", "EQUAL")
+        current_department = Department.objects.create(code="new-team", name="调整后部门")
+        project.department = current_department
+        project.save(update_fields=["department"])
+        admin = User.objects.create_superuser("entry-admin", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        rights = {"hr.project_plan": "view review_month", "hr.commission_scheme": "view", "hr.scheme_choice": "view",
+                  "pm.project": "view", "pm.project_room": "view", "pm.member": "view", "pm.month_metric": "view"}
+        actor = create_operator(admin=admin, catalog=catalog, username="new-team-reviewer", password=PASSWORD,
+            department=current_department, department_ids=(current_department.pk,), rights=rights, menus=())
+        client = Client(enforce_csrf_checks=True)
+        sign_in(client, actor.username)
+        url = f"/api/hr/custom-commission-rules/{rule.pk}/review-members/"
+        query = {"project_id": project.pk, "period_month": "2026-11", "role_code": "HOST"}
+        # 11 月的真实月报仍归原部门，12 月的来源尚待登记，可先进入核对。
+        self.assertEqual(client.get(url, query).status_code, 403)
+        query["period_month"] = "2026-12"
+        self.assertEqual(client.get(url, query).status_code, 200)
+        record_project_member(project_id=project.pk, project_room_id=self.room.pk, employee_id=self.manager.employee_id,
+                              role_code="HOST", valid_from=END + timedelta(days=1))
+        self.assertEqual(client.get(url, query).status_code, 403)
+
+    def test_personal_gsv_picker_and_settlement_picker_use_their_own_source_rights(self):
+        project = self.projects[0]
+        personal = publish(self.room_member, "1", source="PERSONAL_GSV")
+        management = publish(self.managed_members[0], "1", source="PROJECT_SETTLEMENT")
+        fx.PerformanceInputTests._settlement(self, "navigation-income", settlement_amount="12000")
+        admin = User.objects.create_superuser("source-admin", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        rights = {"hr.project_plan": "view review_month", "hr.commission_scheme": "view", "hr.scheme_choice": "view",
+                  "pm.project": "view", "pm.project_room": "view", "pm.member": "view", "pm.attribution": "view",
+                  "finance.income": "view"}
+        client = Client(enforce_csrf_checks=True)
+        query = {"project_id": project.pk, "period_month": "2026-11"}
+        for limited in (False, True):
+            actor = create_operator(admin=admin, catalog=catalog, username=f"entry-source-{int(limited)}", password=PASSWORD,
+                department=project.department, department_ids=(project.department_id,), rights=rights, menus=(),
+                read_fields={"finance.income": ("id",)} if limited else {})
+            sign_in(client, actor.username)
+            url = "/api/hr/custom-commission-rules/"
+            page = client.get(url, query)
+            self.assertEqual(page.status_code, 200, page.content)
+            self.assertEqual({row["id"]: row["can_review_month"] for row in page.json()["results"]},
+                             {personal.pk: True, management.pk: not limited})
+            selected = client.get(f"{url}{personal.pk}/review-members/", query | {"role_code": "HOST"})
+            self.assertEqual(selected.status_code, 200, selected.content)
+            self.assertEqual([row["id"] for row in selected.json()["members"]], [self.room_member.pk])
 
 
 class ConcurrentCommissionTests(TransactionTestCase):

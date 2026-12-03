@@ -2,6 +2,7 @@
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.urls import path
 from rest_framework.response import Response
 
@@ -14,9 +15,11 @@ from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .models import ProjectCommissionRule
+from .monthly_roi_api import month_value
 from .scheme_declaration import BIND, CONFIG, SCHEME
 from .services.commission_formula import SOURCES, source_precision
-from .services.custom_commission_rules import publish_rule, save_draft, trial_configuration
+from .services.custom_commission_rules import effective_project_rules, publish_rule, resolve_project_rule, save_draft, trial_configuration
+from .workbench_actions import employee_names
 
 
 LINK_FIELDS = ("project_id", "scheme_id", "audience")
@@ -26,7 +29,7 @@ HEADERS = {"Cache-Control": "private, no-store"}
 
 class RulePagination(APIPagination):
     """列表的分页器与资源入口共用项目筛选白名单。"""
-    allowed_query_params = (*APIPagination.allowed_query_params, "project_id")
+    allowed_query_params = (*APIPagination.allowed_query_params, "project_id", "period_month")
 
 
 def readable_rule_projects(context):
@@ -99,8 +102,28 @@ class CustomCommissionRules(ResourceAPIView):
         except PolicyDenied:
             can_edit = False
         rows = ProjectCommissionRule.objects.filter(project=project).order_by("-effective_month", "role_code", "-pk")
+        month = month_value(request.query_params["period_month"]) if "period_month" in request.query_params else None
+        if month:
+            current = effective_project_rules(project.pk, month).filter(role_code=OuterRef("role_code"))
+            rows = rows.select_related("plan_version").annotate(current_id=Subquery(current.values("pk")[:1]))
         page = pagination.paginate_queryset(rows, request)
-        response = pagination.get_paginated_response([_present(rule) for rule in page])
+        results = [_present(rule) for rule in page]
+        if month:
+            from .custom_commission_navigation import review_candidates
+            candidates = review_candidates(self.policy, project, {
+                rule.role_code: rule for rule in page if rule.pk == rule.current_id
+            }, month, first_only=True)
+            for rule, result in zip(page, results):
+                if rule.pk == rule.current_id:
+                    status = "CURRENT"
+                elif rule.published_month is None:
+                    status = "DRAFT"
+                elif rule.published_month > month:
+                    status = "FUTURE"
+                else:
+                    status = "HISTORICAL"
+                result.update(month_status=status, can_review_month=status == "CURRENT" and bool(candidates.get(rule.role_code)))
+        response = pagination.get_paginated_response(results)
         response.data.update(can_edit=can_edit, sources=[{"code": code, "label": label, "unit": unit,
                                                           "precision": source_precision(code), "available": available}
                              for code, (label, unit, available) in SOURCES.items()])
@@ -129,6 +152,33 @@ class CustomCommissionRules(ResourceAPIView):
         return Response(_present(rule), headers=HEADERS)
 
 
+class CommissionReviewMembers(ResourceAPIView):
+    """从项目档案打开已选版本，只给出本次可办理的成员。"""
+    resource_code = SCHEME
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request, pk):
+        from .custom_commission_navigation import review_candidates
+        validate_query(request, ("project_id", "role_code", "period_month"))
+        raw = request.query_params.get("project_id", "")
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 19:
+            raise ValidationError("请选择项目。")
+        project = readable_project(self.policy, int(raw))
+        month = month_value(request.query_params.get("period_month"))
+        role = request.query_params.get("role_code", "")
+        rule = resolve_project_rule(project.pk, role, month)
+        if rule is None or rule.pk != pk:
+            raise PolicyDenied()
+        members = review_candidates(self.policy, project, {role: rule}, month).get(role, [])
+        if not members:
+            raise PolicyDenied()
+        names = employee_names(self.policy, {row.employee_id for row in members})
+        return Response({"project_name": project.name, "rule_name": rule.name, "members": [
+            {"id": row.pk, "employee_id": row.employee_id, "employee_name": names.get(row.employee_id)} for row in members
+        ]}, headers=HEADERS)
+
+
 class CommissionTrial(ResourceAPIView):
     """由经办人输入的样例仅在内存运算，不读取项目原数或保存工资。"""
 
@@ -150,5 +200,6 @@ urlpatterns = [
     path("custom-commission-rules/", CustomCommissionRules.as_view()),
     path("custom-commission-rules/project-options/", CommissionProjectOptions.as_view()),
     path("custom-commission-rules/trial/", CommissionTrial.as_view()),
+    path("custom-commission-rules/<int:pk>/review-members/", CommissionReviewMembers.as_view()),
     path("custom-commission-rules/<int:pk>/publish/", CustomCommissionRules.as_view(action_map={"post": "create"})),
 ]
