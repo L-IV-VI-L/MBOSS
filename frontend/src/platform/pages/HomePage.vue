@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue'
 import { errorMessage, request } from '../api'
 import { session } from '../session'
 import UiIcon from '../../shared/UiIcon.vue'
+import DutyShortcut from './DutyShortcut.vue'
 import { systemGroups, systemLinks, visibleSystems } from '../resourceMenus'
 const health = ref('正在检查…'), error = ref('')
 const entries = computed(visibleSystems)
@@ -15,6 +16,7 @@ onMounted(async () => {
 <template>
   <div class="page-heading"><div><h1>你好，{{ session.user?.display_name || session.user?.username }}</h1><p>选择系统进入工作区。</p></div><div class="health-pill" role="status"><span class="status-dot" :class="{ offline: health !== '服务在线' }"></span>{{ health }}</div></div>
   <a-alert v-if="error" :message="error" type="warning" class="form-alert" />
+  <DutyShortcut />
   <div class="home-columns">
     <section aria-labelledby="system-heading"><div class="section-heading"><h2 id="system-heading">我的系统</h2></div>
       <div v-if="entries.length" class="quick-grid">

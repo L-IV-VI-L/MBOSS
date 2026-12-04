@@ -33,7 +33,13 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
+
+    def test_live_duty(self):
+        """用两个普通场控账号和独立复核人验证完整交接，身份与数据库均真实隔离。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
+            self.skipTest('此场景由隔离浏览器联验执行。')
+        self.run_workflows(['live-duty.spec.ts'])
 
     def test_self_gsv(self):
         """主播、场控和独立复核人从正式页面登记、回查截图并确认个人差额。"""
@@ -171,6 +177,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if selectors[0] == 'live-duty.spec.ts':
+            from apps.pm.tests.live_duty_data import seed_live_duty
+            environment.update(seed_live_duty(admin, catalog)[0])
         if selectors[0] in ('self-gsv.spec.ts', 'self-gsv-ocr-live.spec.ts'):
             from apps.pm.tests.self_gsv_browser_data import seed_self_gsv
             environment.update(seed_self_gsv(roi_seed, admin, catalog))

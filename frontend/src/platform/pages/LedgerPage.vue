@@ -29,6 +29,7 @@ import ShiftHostField from '../ShiftHostField.vue'
 import ShiftLocation from '../ShiftLocation.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import ScheduleCrew from '../ScheduleCrew.vue'
+import DutyShortcut from './DutyShortcut.vue'
 import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
@@ -1361,6 +1362,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <p v-if="financeSource?.asOf">截至 {{ financeSource.asOf }}</p>
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
+      <DutyShortcut v-if="isShift && detailOpen && Number.isSafeInteger(detail.id)" :shift-id="detail.id" :business-date="detail.business_date" />
       <template v-if="isEmployee">
         <section v-for="group in rosterDetailGroups.filter(g=>g.fields.some(field=>detailKeys.includes(field)))" :key="group.name">
           <h3>{{ group.name }}</h3>

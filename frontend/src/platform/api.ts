@@ -90,6 +90,12 @@ export async function saveSelfGsv(participant:number, form:FormData): Promise<vo
   await send('/api/pm/self-gsv/'+participant+'/', 'POST', form, true)
 }
 
+/** 接交班上传原图后可试读两项支付金额，保存动作仍需本人明确核对。 */
+export async function dutyUpload<T>(action:'recognize'|'readings', form:FormData): Promise<T> {
+  const reply=await send('/api/pm/self-gsv/duty/'+action+'/', 'POST', form, true)
+  return reply.status===204 ? undefined as T : reply.json()
+}
+
 /** 仅识别本人在该参与段选择的图片。已留存图片由服务端按登记版本定位。 */
 export async function recognizeSelfGsv(participant:number, revision:number, slot:'screenshot'|'screenshot_after', file:File|null): Promise<{candidates:string[]}> {
   const form=new FormData()

@@ -108,6 +108,10 @@ workspace.spec.ts 新增私有文件真实往返：选择后离开确认、上�
 
 [preview.mjs](preview.mjs) 使用同一真实后端夹具自动登录虚构管理员，供本机查看 UI。构建后运行 `scripts/verify_models.py --frontend-preview`（使用项目 Python）；需要桌面会话和本机 Edge。窗口关闭或四小时到期后，夹具关闭前后端、清理随机库和临时授权。不写入开发库，不保存浏览器凭证；退出登录后可关闭窗口并重跑命令获得新预览。强制终止父进程可能打断清理，应优先正常关闭浏览器。
 
+## 直播业绩交接联验
+
+`FrontendBrowserTests.test_live_duty` 在隔离库创建当天已发布的相邻班次。浏览器分别登录主播、前后场控和运营账号，从工作台进入登记、上传一张共用交接截图并核对各自的月台账。场控使用 390 × 844 的触屏视口，上传合成凭据。[浏览器用例](live-duty.spec.ts)
+
 ## 业务页面联验
 
 [business-browser.mjs](business-browser.mjs) 操作真实项目创建、方案试算确认及员工任用服务。构建和启动命令见[本机业务预览](../README.md#本机业务预览)。验证使用随机 MySQL 库、合成数据和回环 LiveServer，测试结束清理。

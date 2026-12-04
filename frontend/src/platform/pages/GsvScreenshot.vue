@@ -4,9 +4,10 @@ import { onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, errorMessage, selfGsvScreenshot } from '../api'
 import GsvRecognition from './GsvRecognition.vue'
 import type { ReadingTarget, RecognitionContext } from './selfGsv'
-const props=defineProps<{label:string; path?:string|null; file:File|null; editable:boolean; disabled:boolean; recognition?:RecognitionContext}>()
+const props=defineProps<{label:string; path?:string|null; file:File|null; editable:boolean; disabled:boolean; recognition?:RecognitionContext; camera?:boolean}>()
 const emit=defineEmits<{change:[file:File|null]; readable:[value:boolean]; checking:[value:boolean]; fill:[target:ReadingTarget,amount:string]; unavailable:[status:403|409]}>()
 const input=ref<HTMLInputElement|null>(null), url=ref(''), error=ref(''), loading=ref(false), zoom=ref(false)
+const cameraInput=ref<HTMLInputElement|null>(null)
 const selectionError=ref(''), checking=ref(false)
 let generation=0, selection=0
 function clearPreview() {
@@ -84,8 +85,13 @@ async function select(event:Event) {
         <small v-else-if="path">已留存</small>
         <small v-else>{{editable?'PNG 或 JPG，单张不超过 4 MiB':'未上传'}}</small>
       </div>
-      <input ref="input" type="file" accept="image/png,image/jpeg" :aria-label="label" :disabled="disabled" hidden @change="select" />
-      <a-button v-if="editable" class="pick" size="small" :aria-label="(file||path?'更换':'选择')+label" :disabled="disabled" @click="input?.click()">
+      <template v-if="editable&&camera">
+        <input ref="cameraInput" type="file" accept="image/png,image/jpeg" capture="environment" aria-label="拍照" :disabled="disabled" hidden @change="select" />
+        <a-button class="pick" size="small" :disabled="disabled" @click="cameraInput?.click()">拍照</a-button>
+      </template>
+      <input ref="input" type="file" accept="image/png,image/jpeg" :aria-label="camera?'相册选图':label" :disabled="disabled" hidden @change="select" />
+      <a-button v-if="editable&&camera" class="pick" size="small" :disabled="disabled" @click="input?.click()">相册选图</a-button>
+      <a-button v-else-if="editable" class="pick" size="small" :aria-label="(file||path?'更换':'选择')+label" :disabled="disabled" @click="input?.click()">
         {{file||path?'更换':'选择图片'}}
       </a-button>
     </div>

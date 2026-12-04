@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { onBeforeRouteLeave } from 'vue-router'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
 import { errorMessage, request } from '../api'
 import { session } from '../session'
 import SelfGsvEntry from './SelfGsvEntry.vue'
+import DutyWorkspace from './DutyWorkspace.vue'
 import { displayYuan, intervalLabel, roleNames, statusNames, type SelfGsvRow } from './selfGsv'
 type Mode='self'|'review'
 type MonthData={rows:SelfGsvRow[]; total_gsv:string|null; confirmed_gsv:string|null; can_review:boolean}
 const mode=ref<Mode>('self')
 const month=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date()).slice(0,7))
+const route=useRoute(), duty=ref<InstanceType<typeof DutyWorkspace>|null>(null)
+watch(()=>route.query.month,value=>{if(typeof value==='string'&&/^\d{4}-\d{2}$/.test(value)) month.value=value},{immediate:true})
 const data=ref<MonthData|null>(null), reviewAllowed=ref(false), loading=ref(false), error=ref(''), notice=ref('')
 const opened=ref<SelfGsvRow|null>(null), editor=ref<InstanceType<typeof SelfGsvEntry>|null>(null)
 const historyOnly=ref(false)
@@ -30,7 +33,7 @@ watch([month,mode],()=>{notice.value=''; void load()},{immediate:true})
 onBeforeUnmount(()=>{generation++})
 onBeforeRouteLeave(()=>{
   if(!session.user || session.user.must_change_password || !session.menus.some(item=>item.code==='pm.self_gsv.menu.manage')) return true
-  return editor.value?.canLeave()??true
+  return editor.value?.canLeave()??duty.value?.canLeave()??true
 })
 function saved(text:string) {opened.value=null; notice.value=text; void load()}
 function openRow(row:SelfGsvRow, history=false) {historyOnly.value=history; opened.value=row}
@@ -43,13 +46,15 @@ function action(row:SelfGsvRow) {
 </script>
 <template>
   <section aria-labelledby="gsv-title" class="self-gsv">
-    <header class="page-heading"><div><h1 id="gsv-title">个人 GSV 登记</h1><p>按本人实际参与的直播时段，登记抖音后台上播前和下播时的累计读数。</p></div></header>
+    <header class="page-heading"><div><h1 id="gsv-title">直播业绩登记</h1></div></header>
+    <DutyWorkspace ref="duty" :month="month">
+      <template #month><div class="toolbar"><label>业务月份 <input v-model="month" type="month" required /></label>
+        <a-button :loading="loading" :disabled="!month" @click="load(); duty?.refresh()">刷新</a-button></div></template>
+    <h2 class="gsv-section-heading">个人 GSV 登记</h2>
     <div v-if="reviewAllowed" class="views" aria-label="登记视图">
       <button type="button" :aria-pressed="mode==='self'" @click="mode='self'">我的登记</button>
       <button type="button" :aria-pressed="mode==='review'" @click="mode='review'">登记复核</button>
     </div>
-    <div class="toolbar"><label>业务月份 <input v-model="month" type="month" required /></label>
-      <a-button :loading="loading" :disabled="!month" @click="load">刷新</a-button></div>
     <p v-if="notice" role="status" class="notice">{{notice}}</p>
     <a-alert v-if="error" type="error" role="alert" :message="error" show-icon />
     <p v-else-if="loading" role="status">正在读取本月登记…</p>
@@ -80,10 +85,12 @@ function action(row:SelfGsvRow) {
       </section>
     </template>
     <SelfGsvEntry v-if="opened" ref="editor" :row="opened" :review="mode==='review'" :history-only="historyOnly" @close="opened=null" @saved="saved" @refresh="opened=null; load()" />
+    </DutyWorkspace>
   </section>
 </template>
 <style scoped>
 .self-gsv{display:grid;gap:16px;min-width:0}.self-gsv .page-heading{margin:0}
+.gsv-section-heading{margin:8px 0 0;font-size:1.08rem}
 .views,.toolbar,.toolbar label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.views{border-bottom:1px solid var(--line);gap:20px}
 .views button{border:0;border-bottom:2px solid transparent;background:none;color:var(--muted);font:inherit;padding:8px 2px;cursor:pointer}
 .views button[aria-pressed=true]{color:var(--primary,#165dff);border-bottom-color:currentColor;font-weight:600}
