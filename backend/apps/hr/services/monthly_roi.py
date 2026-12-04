@@ -13,6 +13,8 @@ from apps.pm.models import ConfirmationStatus, LiveParticipant, PerformanceAttri
 from apps.hr.performance_input_models import PerformanceInputSource
 from apps.pm.services.live_fact_versions import with_current_live_participants
 from apps.pm.services.metrics import with_current_performance_attribution
+from apps.pm.services import duty_gsv
+from apps.pm.models import DutyReview
 from kit.money import div
 
 
@@ -41,8 +43,9 @@ def changed_monthly_roi_sources(sources):
     )
     accounted = lines.filter(performance_input_id=OuterRef(OuterRef("pk")), attribution__live_participant_id=OuterRef("pk"))
     durations = accounted.values("performance_input_id").annotate(total=Sum("attribution__session_metric__duration_seconds"))
+    duty_used = lines.filter(performance_input_id=OuterRef(OuterRef("pk")), duty_decision__review__participant_id=OuterRef("pk"))
     missing_time = facts.annotate(accounted_seconds=Subquery(durations.values("total")[:1])).filter(
-        Q(accounted_seconds__isnull=True) | ~Q(accounted_seconds=F("duration_seconds"))
+        (~Exists(duty_used) & (Q(accounted_seconds__isnull=True) | ~Q(accounted_seconds=F("duration_seconds"))))
         | Exists(_other_employment(OuterRef(OuterRef("employment_id")))),
     )
     # 同时检测已占满时长后再补登的另一条归因。即使重叠，也必须由经办人复核。
@@ -53,12 +56,15 @@ def changed_monthly_roi_sources(sources):
         live_participant__session__business_date__lt=OuterRef("business_period_end"),
     )
     already_used = lines.filter(performance_input_id=OuterRef(OuterRef("pk")), attribution_id=OuterRef("pk"))
-    extra = with_current_performance_attribution(scoped).filter(~Exists(already_used))
+    duty_instead = lines.filter(performance_input_id=OuterRef(OuterRef("pk")),
+                                duty_decision__review__participant_id=OuterRef("live_participant_id"))
+    extra = with_current_performance_attribution(scoped).filter(~Exists(already_used), ~Exists(duty_instead))
     return (
         Q(status_code__in=("DRAFT", "CONFIRMED"), member_plan__scope_code="ROOM", business_period_start__day=1, business_period_end__day=1,
           business_period_end__lte=F("business_period_start") + timedelta(days=31))
         & (
             (Exists(sources.filter(metric_code="personal_gsv")) & Exists(sources.filter(metric_code="personal_ad_spend")))
+            | Exists(sources.filter(duty_decision_id__isnull=False))
             | (Q(plan_version__projectcommissionrule__isnull=False) &
                Exists(sources.filter(metric_code__in=("personal_gsv", "personal_ad_spend"))))
         )
@@ -79,7 +85,13 @@ def personal_gsv(row):
     return row.attributed_gsv
 
 
-def room_roi_coverage(employee_id, room_id, role_code, start, end, selected_ids, employment_id):
+def uses_duty_gsv(definitions):
+    """本人 GSV 可与实播时薪及项目指标合算。需要区间消耗的 ROI 仍逐区间核对。"""
+    return "personal_gsv" in definitions and not {"personal_ad_spend", "personal_month_roi", "personal_gmv",
+                                                   "session_interval_roi"}.intersection(definitions)
+
+
+def room_roi_coverage(employee_id, room_id, role_code, start, end, selected_ids, employment_id, *, use_duty=False):
     """以业务日锁定实播范围，分别核对物理版本、连续覆盖与归因读数。"""
     facts = with_current_live_participants(LiveParticipant.objects.filter(
         employee_id=employee_id, role_code=role_code, session__project_room_id=room_id,
@@ -88,6 +100,48 @@ def room_roi_coverage(employee_id, room_id, role_code, start, end, selected_ids,
         "session__business_date", "joined_at", "pk",
     )
     participants = list(facts)
+    # 对已采用右栏读数的实际参与段以部门经理核定额为唯一来源。
+    # 无交接记录的历史段继续使用已确认个人归因；不同人的同时段彼此独立。
+    duty_ids = set()
+    if use_duty:
+        duty_ids = set(DutyReview.objects.filter(participant_id__in=[p.pk for p in participants],
+                       start_version__metric=duty_gsv.METRIC, end_version__metric=duty_gsv.METRIC)
+                       .values_list("participant_id", flat=True))
+    if duty_ids:
+        adopted = {d.review.participant_id: d for d in duty_gsv.confirmed().filter(
+            review__participant_id__in=duty_ids).select_related("review").order_by("pk")}
+        original = [p for p in participants if p.pk not in duty_ids]
+        result = interval_coverage(original, selected_ids) if original else evaluate_participant_coverage([], {}, selected_ids)
+        if not original:
+            result["issues"] = [i for i in result["issues"] if i["code"] != "NO_PARTICIPANTS"]
+            result["personal_gsv"] = "0"
+        decisions = []
+        for p in participants:
+            if p.pk not in duty_ids:
+                continue
+            d = adopted.get(p.pk)
+            result["participants"].append({"participant_id": p.pk, "member_id": p.member_id, "session_id": p.session_id,
+                                           "attribution_ids": [], "duty_decision_id": d.pk if d else None})
+            if p.ambiguous_employment or not d:
+                result["issues"].append({"code": "DUTY_PENDING", "message": "个人 GSV 待部门经理确认或任用归属待核。",
+                                         "participant_id": p.pk, "attribution_id": None})
+                result["personal_gsv"] = None
+            else:
+                decisions.append({"id": d.pk, "participant_id": p.pk, "amount": format(d.amount, "f")})
+        result["duty_gsv"] = decisions
+        result["duty_participant_ids"] = sorted(duty_ids)
+        if result["personal_gsv"] is not None:
+            with localcontext() as ctx:
+                ctx.prec = 40
+                result["personal_gsv"] = format(sum((Decimal(d["amount"]) for d in decisions),
+                                                    Decimal(result["personal_gsv"])), "f")
+        result.update(status="INCOMPLETE" if result["issues"] else "COMPLETE", personal_ad_spend=None, roi=None)
+        return result
+    return interval_coverage(participants, selected_ids)
+
+
+def interval_coverage(participants, selected_ids):
+    """按既有经营区间来源核对未使用交接记录的参与段。"""
     rows = coverage_attributions(PerformanceAttribution.objects.filter(live_participant_id__in=[p.pk for p in participants]))
     by_participant = defaultdict(list)
     for row in rows:

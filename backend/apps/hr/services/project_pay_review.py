@@ -13,7 +13,7 @@ from apps.hr.performance_input_models import PerformanceInput
 from apps.hr.performance_result_models import PerformanceItem
 from apps.pm.models import MonthlyMetric, MonthlyTarget, Project
 
-from .monthly_roi import room_roi_coverage
+from .monthly_roi import room_roi_coverage, uses_duty_gsv
 from .monthly_roi_workbench import month_end
 from .performance import PERSONAL_MONTH_ROI, _definitions, trial_plan_version
 from .performance_hours import LIVE_SECONDS, hours_evidence
@@ -59,11 +59,14 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
     coverage = None
     if definitions.keys() & ATTRIBUTION_FIELDS.keys() or PERSONAL_MONTH_ROI in definitions:
         coverage = room_roi_coverage(
-            member.employee_id, member.project_room_id, member.role_code, month, end, None, job.pk
+            member.employee_id, member.project_room_id, member.role_code, month, end, None, job.pk,
+            use_duty=uses_duty_gsv(definitions),
         )
         ids = coverage["expected_attribution_ids"]
     origins = dict(attributions=ids, metric_id=metric.pk if metric else None,
                    target_id=target.pk if target else None, settlement_id=settlement_id)
+    if coverage and coverage.get("duty_gsv"):
+        origins["duty_decision_ids"] = [d["id"] for d in coverage["duty_gsv"]]
     hours = None
     if LIVE_SECONDS in definitions:
         hours = hours_evidence(member, job.pk, month, end)
@@ -108,14 +111,14 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
 
 @transaction.atomic
 def review_paid_month(
-    binding, member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None
+    binding, member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None, authorize_sources=None
 ):
     """先预览来源和金额，确认时重新取数；更正沿用已有输入及绩效结果链。"""
     Project.objects.select_for_update().get(pk=member.project_id)
     Employee.objects.select_for_update().get(pk=member.employee_id)
     end = month_end(month)
     binding = _binding(binding.pk, binding.plan_version_id, month, end)
-    job, total, evidence = month_evidence(binding, member, month, end, settlement_id, note)
+    job, total, evidence = month_evidence(binding, member, month, end, settlement_id, note, authorize_sources=authorize_sources)
     ids = evidence["attributions"]
     digest = sha256(json.dumps(evidence, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     scope = (

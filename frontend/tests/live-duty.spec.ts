@@ -3,7 +3,7 @@ import { expect, test, type Browser, type BrowserContext, type Locator, type Pag
 
 const day = process.env.MBOSS_DUTY_DAY!
 const prefix = process.env.MBOSS_DUTY_PREFIX!
-const accountKeys = ['host', 'first', 'next', 'review'] as const
+const accountKeys = ['host', 'first', 'next', 'review', 'manager'] as const
 type Account = typeof accountKeys[number]
 const duty = '/api/pm/self-gsv/duty/'
 
@@ -35,7 +35,7 @@ async function photo(page: Page, amount: string) {
     brush.fillStyle='#121212'
     brush.font='24px Microsoft YaHei'
     brush.fillText('模拟直播 · 交接验收',25,44)
-    brush.fillText('直播间用户支付金额',25,100)
+    brush.fillText('直播间用户支付金额（含异常交易）',25,100)
     brush.font='40px Arial'
     brush.fillText('¥'+value,25,167)
     return canvas.toDataURL('image/png').split(',')[1]
@@ -55,7 +55,7 @@ async function enterAmount(page: Page, trigger: Locator, amount: string, clock: 
     await select.selectOption((await match.getAttribute('value'))!)
   }
   await dialog.getByLabel('实际时间').fill(day + 'T' + clock)
-  await dialog.getByRole('radio',{name:'直播间用户支付金额',exact:true}).check()
+  await dialog.getByRole('radio',{name:'直播间用户支付金额（含异常交易）',exact:true}).check()
   await expect(dialog.getByRole('radio',{name:'直播间用户支付金额（含异常交易）',exact:true})).toBeVisible()
   await expect(dialog.getByRole('button', {name:'拍照',exact:true})).toBeVisible()
   await expect(dialog.locator('input[aria-label="拍照"]')).toHaveAttribute('capture','environment')
@@ -74,7 +74,7 @@ async function enterAmount(page: Page, trigger: Locator, amount: string, clock: 
   await expect(dialog).not.toBeVisible()
 }
 
-test('普通账号在当班首页登记和核对一张交接凭据，业务金额与工资保持独立',async({browser}, info)=>{
+test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查确认金额',async({browser}, info)=>{
   test.setTimeout(180000)
   const contexts:BrowserContext[]=[]
   const pages={} as Record<Account,Page>
@@ -84,6 +84,7 @@ test('普通账号在当班首页登记和核对一张交接凭据，业务金�
       contexts.push(context)
       pages[account]=page
       if(account==='review') await page.goto('/pm/self-gsv')
+      else if(account==='manager') await page.getByRole('link',{name:'确认个人 GSV',exact:true}).click()
       else {
         const shortcut=page.getByRole('link',{name:/直播业绩登记/}).first()
         await expect(shortcut).toBeVisible()
@@ -122,7 +123,7 @@ test('普通账号在当班首页登记和核对一张交接凭据，业务金�
     await openPendingFromHome()
     const disagree=next.getByRole('dialog',{name:'核对交接'})
     await disagree.getByRole('button',{name:'有差异'}).click()
-    await disagree.getByLabel('差异说明').fill('截图左栏为 1283 元')
+    await disagree.getByLabel('差异说明').fill('截图右栏为 1283 元')
     await disagree.getByRole('button',{name:'提交差异'}).click()
     await expect(disagree).not.toBeVisible()
     await first.reload()
@@ -172,7 +173,18 @@ test('普通账号在当班首页登记和核对一张交接凭据，业务金�
     await reviewDialog.getByRole('button',{name:'确认核准'}).click()
     await expect(operatorRow).toHaveCount(0)
     await first.reload()
-    await expect(first.getByRole('region',{name:'我的月度台账'})).toContainText('运营已核准')
+    await expect(first.getByRole('region',{name:'我的月度台账'})).toContainText('待部门经理确认')
+    await pages.manager.reload()
+    const managerQueue=pages.manager.getByRole('region',{name:'部门经理确认'}), managerRow=managerQueue.locator('.ledger-row').filter({hasText:'场控小李'})
+    await managerRow.getByRole('button',{name:'核对个人 GSV'}).click()
+    const confirmation=pages.manager.getByRole('dialog',{name:'确认个人 GSV'})
+    await expect(confirmation.getByAltText('接班凭据预览')).toBeVisible()
+    await expect(confirmation.getByAltText('交班凭据预览')).toBeVisible()
+    await confirmation.getByRole('button',{name:'确认个人 GSV',exact:true}).click()
+    await expect(managerRow).toHaveCount(0)
+    await first.reload()
+    await expect(first.getByRole('region',{name:'我的月度台账'})).toContainText('部门经理已确认')
+    expect(Number((await (await first.request.get(duty+'?month='+day.slice(0,7))).json()).confirmed_duty_gsv)).toBe(283)
   } finally {
     await Promise.all(contexts.map(context=>context.close()))
   }

@@ -4,14 +4,14 @@ import { computed, ref } from 'vue'
 import { ApiError, errorMessage, request } from '../api'
 import { formatDateTime } from '../../shared/dateTime'
 import { displayYuan, intervalLabel, roleNames } from './selfGsv'
-import { dutyBase, metricNames, readingStatus, type DutySide, type DutyTask } from './liveDuty'
+import { dutyBase, gsvStates, metricNames, readingStatus, type DutyMode, type DutySide, type DutyTask } from './liveDuty'
 import GsvScreenshot from './GsvScreenshot.vue'
-const props=defineProps<{task:DutyTask; mode:'detail'|'ack'|'review'; side?:DutySide}>()
+const props=defineProps<{task:DutyTask; mode:DutyMode; side?:DutySide}>()
 const emit=defineEmits<{close:[]; saved:[message:string]; stale:[message:string]; correct:[side:DutySide]}>()
 const sides:DutySide[]=['start','end']
 const shown=computed(()=>props.mode==='ack' && props.side?[props.side]:sides)
 const labels=computed(()=>props.task.role_code==='HOST'?{start:'上播',end:'下播'}:{start:'接班',end:'交班'})
-const title=computed(()=>props.mode==='review'?'核准实际参与段':props.mode==='ack'?'核对交接':'查看记录')
+const title=computed(()=>({review:'核准实际参与段',ack:'核对交接',manager:'确认个人 GSV',detail:'查看记录'})[props.mode])
 const note=ref(''), disagree=ref(false), busy=ref(false), error=ref('')
 const selected=ref<number|null>(props.task.participant_options.length===1?props.task.participant_options[0].id:null)
 const readable=ref({start:false,end:false})
@@ -19,13 +19,18 @@ const history=ref<{side:DutySide;revision:number}|null>(null)
 const historyVersion=computed(()=>history.value && props.task[history.value.side]?.history.find(v=>v.revision===history.value!.revision))
 const confirmable=computed(()=>{
   if(props.mode==='ack' && props.side) return !!props.task[props.side]?.can_ack && readable.value[props.side]
+  if(props.mode==='manager') return props.task.gsv?.status==='PENDING_MANAGER' && readable.value.start && readable.value.end
   return props.mode==='review' && !!selected.value && !!props.task.start && !!props.task.end && readable.value.start && readable.value.end
 })
 async function submit() {
   if(busy.value || !confirmable.value || (disagree.value && !note.value.trim())) return
   busy.value=true; error.value=''
   try {
-    if(props.mode==='review') {
+    if(props.mode==='manager' && props.task.gsv?.review_id) {
+      await request(dutyBase+'reviews/'+props.task.gsv.review_id+'/gsv/','POST',{
+        decision:disagree.value?'return':'confirm',reason:note.value.trim()})
+      emit('saved',disagree.value?'已退回补证，原因可在员工台账查看。':'部门经理已确认，本段已计入个人 GSV。')
+    } else if(props.mode==='review') {
       await request(dutyBase+'review/','POST',{task_key:props.task.key,participant_id:selected.value,
         start_revision:props.task.start!.revision,end_revision:props.task.end!.revision})
       emit('saved','已核准实际参与段，读数已关联个人台账。')
@@ -72,6 +77,7 @@ async function submit() {
       <div v-if="mode!=='ack'" class="difference">
         <strong>待核时段差额　{{displayYuan(task.delta)}}<template v-if="task.delta!=null"> 元</template></strong>
         <p v-if="task.issue">{{task.issue}}</p>
+        <p v-if="task.gsv">个人 GSV　{{displayYuan(task.gsv.amount)}} 元 · {{gsvStates[task.gsv.status]}}<template v-if="task.gsv.reason"> · {{task.gsv.reason}}</template></p>
         <p v-if="task.reviewed">实播场次 #{{task.verified_session_id}} · 本人参与段 #{{task.verified_participant_id}} · {{formatDateTime(task.reviewed_at)}} 核准</p>
       </div>
       <template v-if="mode==='review'">
@@ -79,14 +85,15 @@ async function submit() {
           <option v-for="part in task.participant_options" :key="part.id" :value="part.id">{{task.employee_name}} · {{intervalLabel(part.joined_at,part.left_at)}} · 场次 #{{part.session_id}} / 参与段 #{{part.id}}</option></select></label>
         <p v-else>请先核对已确认的实播场次、人员和实际起止时间。</p>
       </template>
-      <label v-if="disagree">差异说明<textarea v-model="note" rows="2" maxlength="240" :disabled="busy" /></label>
+      <label v-if="disagree">{{mode==='manager'?'退回原因':'差异说明'}}<textarea v-model="note" rows="2" maxlength="240" :disabled="busy" /></label>
       <p v-if="error" class="error" role="alert">{{error}}</p>
     </div>
     <template #footer>
       <a-button :disabled="busy" @click="emit('close')">关闭</a-button>
       <a-button v-if="mode==='ack'&&!disagree" :disabled="busy||!confirmable" @click="disagree=true">有差异</a-button>
+      <a-button v-if="mode==='manager'&&!disagree" :disabled="busy||!confirmable" @click="disagree=true">退回补证</a-button>
       <a-button v-if="mode!=='detail'" type="primary" :loading="busy" :disabled="!confirmable||(disagree&&!note.trim())" @click="submit">
-        {{mode==='review'?'确认核准':disagree?'提交差异':'确认'}}
+        {{mode==='manager'?(disagree?'确认退回':'确认个人 GSV'):mode==='review'?'确认核准':disagree?'提交差异':'确认'}}
       </a-button>
     </template>
   </a-modal>

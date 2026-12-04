@@ -206,6 +206,7 @@ class MonthReview(ProjectPlans):
                 )
                 if policy.read_fields("finance.income", "view", feedback)["settlement_amount"] != "PLAIN":
                     raise PolicyDenied("field")
+            from .custom_commission_month_api import require_duty_sources
             result = review_paid_month(
                 binding,
                 member,
@@ -215,6 +216,7 @@ class MonthReview(ProjectPlans):
                 version=data.get("version"),
                 reason=data.get("reason"),
                 actor=request.user.pk,
+                authorize_sources=lambda keys, evidence: require_duty_sources(policy, evidence),
             )
             if "version" not in data:
                 policy.project(RESOURCE, "view", binding, {"month_result": result["amount"]})

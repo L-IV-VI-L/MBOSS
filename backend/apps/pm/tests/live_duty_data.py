@@ -23,7 +23,7 @@ def seed_live_duty(admin, catalog, *, day=None, prefix="handover", first_at=None
     day = day or timezone.localdate()
     start = first_at or datetime.combine(day, time(9), tzinfo=timezone.get_current_timezone())
     handoff, end = start + timedelta(minutes=90), start + timedelta(hours=3)
-    first = day - timedelta(days=7)
+    first = min(day - timedelta(days=7), day.replace(day=1))
     department = Department.objects.create(code=prefix + "-ops", name=prefix + " 交接演练部")
     series = 100_000_000 + secrets.randbelow(1_000_000_000)
     keys = dict(code_month=day.replace(day=1), sequence_no=series, create_request_fingerprint="a" * 64)
@@ -63,6 +63,11 @@ def seed_live_duty(admin, catalog, *, day=None, prefix="handover", first_at=None
         department=department, department_ids=(department.pk,), menus=("pm.self_gsv",),
         rights={"pm.self_gsv": "view review", "pm.participant": "view"})
     env["MBOSS_DUTY_REVIEW_PASSWORD"] = password
+    password = secrets.token_urlsafe(24) + "Aa1!"
+    create_operator(admin=admin, catalog=catalog, username=prefix + "_manager", password=password,
+        department=department, department_ids=(department.pk,), menus=("pm.self_gsv",),
+        rights={"pm.self_gsv": "view confirm_duty_gsv", "pm.participant": "view"})
+    env["MBOSS_DUTY_MANAGER_PASSWORD"] = password
     shifts = []
     for code, control, begin, finish in (("A", "first", start, handoff), ("B", "next", handoff, end)):
         shifts.append(create_shift(project_room_id=room.pk, shift_key=prefix + "-" + code, shift_code=code,

@@ -7,6 +7,8 @@ from rest_framework.response import Response
 from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.models import LiveParticipant, MonthlyMetric, MonthlyTarget, PerformanceAttribution, ProjectMember, SettlementFeedback
+from apps.pm.services import duty_gsv
+from apps.pm.self_gsv_declaration import RESOURCE as GSV_RESOURCE
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import positive_id, related
 from apps.rbac.services.control import control_transaction
@@ -76,12 +78,20 @@ def _source_rights(policy, keys, evidence, member):
     for pk in evidence["attributions"]:
         row = related(policy, "pm.attribution", PerformanceAttribution.objects.all(), pk=pk)
         _plain(policy, "pm.attribution", row, personal_fields)
+    require_duty_sources(policy, evidence)
     if LIVE_SECONDS in keys:
         rows = LiveParticipant.objects.filter(pk__in=evidence["live_participant_ids"]).select_related(
             "session__project_version", "session__project_room__project",
         )
         for row in list(rows) or [Ownership(department_id=member.project.department_id)]:
             _plain(policy, "pm.participant", row, PARTICIPANT_FIELDS)
+
+
+def require_duty_sources(policy, evidence):
+    """旧项目工资规则和自定义方案均须具备所采用的个人登记读取权。"""
+    for decision in duty_gsv.confirmed().filter(pk__in=evidence.get("duty_decision_ids", ())).select_related("review"):
+        row = related(policy, GSV_RESOURCE, LiveParticipant.objects.all(), pk=decision.review.participant_id)
+        _plain(policy, GSV_RESOURCE, row, ("segment", "before", "after", "registration"))
 
 
 class CommissionMonth(ResourceAPIView):

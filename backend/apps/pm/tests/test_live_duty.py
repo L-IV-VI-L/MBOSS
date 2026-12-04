@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.exceptions import ValidationError
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
@@ -15,6 +16,10 @@ from apps.pm.models import DutyReading, MonthlyMetric, PerformanceAttribution, P
 from apps.pm.services.operations import confirm_live_participant, record_live_participant
 from apps.pm.tests.live_duty_data import seed_live_duty
 from apps.pm.tests.test_self_gsv import png
+from apps.hr.services.performance_inputs import assert_performance_input_sources_current
+from apps.hr.services.project_pay_review import review_paid_month
+from apps.hr.services.project_role_plans import publish
+from apps.pm.services.duty_gsv import confirmed
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
 
@@ -112,6 +117,51 @@ class LiveDutyTests(TestCase):
         self.assertFalse(PersonalGsvEntry.objects.exists())
         self.assertFalse(PerformanceAttribution.objects.exists())
         self.assertFalse(MonthlyMetric.objects.exists())
+
+    def test_manager_decision_reaches_pay_and_correction_invalidates_adoption(self):
+        """无经营区间时也可从右栏核定真实段；退回、更正、重复确认均不重复计薪。"""
+        shift = self.shifts[0]
+        right = "PAY_WITH_ANOMALIES"
+        self.saved(self.reading("first", "start", shift.planned_start_at, 1364, metric=right))
+        self.saved(self.reading("first", "end", shift.planned_end_at, 1664, metric=right))
+        data = self.ledger("first")
+        self.assertEqual(data["gsv"]["status"], "PENDING_SEGMENT")
+        self.saved(self.review("review", data["key"], self.actuals["first"], data))
+        candidate = self.dashboard("manager")["manager_queue"][0]["gsv"]
+        self.assertEqual(Decimal(candidate["amount"]), Decimal(300))
+        self.assertIsNone(candidate["confirmed_amount"])
+        path = f"{self.root}reviews/{candidate['review_id']}/gsv/"
+        self.assertEqual(submit(self.client_for("first"), path, {"decision": "confirm"}).status_code, 403)
+        self.assertEqual(submit(self.client_for("review"), path, {"decision": "confirm"}).status_code, 403)
+        admin = User.objects.get(username="handover_admin")
+        member, month = self.members["first"], self.day.replace(day=1)
+        binding = publish(member, "场控个人确认提成", month, None,
+                          {"method":"GSV", "rate":"0.1", "basis":"personal_gsv"}, {"personal_gsv":"300"}, "30", admin.pk)
+        with self.assertRaises(ValidationError):
+            review_paid_month(binding, member, month)
+        self.assertEqual(submit(self.client_for("manager"), path, {"decision":"return"}).status_code, 400)
+        self.saved(submit(self.client_for("manager"), path, {"decision":"return", "reason":"核对尾数"}))
+        self.assertEqual(self.ledger("first")["gsv"]["reason"], "核对尾数")
+        self.assertFalse(confirmed().exists())
+        self.saved(self.reading("first", "end", shift.planned_end_at, 1664, metric=right, revision=1, note="已核对尾数及原图"))
+        self.saved(self.review("review", data["key"], self.actuals["first"], self.ledger("first")))
+        latest = self.dashboard("manager")["manager_queue"][0]["gsv"]
+        next_path = f"{self.root}reviews/{latest['review_id']}/gsv/"
+        self.assertEqual(submit(self.client_for("manager"), path, {"decision":"confirm"}).status_code, 409)
+        self.saved(submit(self.client_for("manager"), next_path, {"decision":"confirm"}))
+        self.saved(submit(self.client_for("manager"), next_path, {"decision":"confirm"}))
+        self.assertEqual(confirmed().count(), 1)
+        self.assertEqual(Decimal(self.dashboard("first")["confirmed_duty_gsv"]), Decimal(300))
+        trial = review_paid_month(binding, member, month)
+        self.assertEqual(Decimal(trial["amount"]), Decimal(30))
+        result = review_paid_month(binding, member, month, version=trial["version"], actor=admin.pk)
+        self.assertEqual(result.performance_input.sources.get(metric_code="personal_gsv").duty_decision, confirmed().get())
+        assert_performance_input_sources_current(result.performance_input_id)
+        self.saved(self.reading("first", "end", shift.planned_end_at, 1665, metric=right, revision=2, note="原图金额更正"))
+        self.assertFalse(confirmed().exists())
+        with self.assertRaises(ValidationError):
+            assert_performance_input_sources_current(result.performance_input_id)
+        self.assertEqual(Decimal(self.dashboard("first")["confirmed_duty_gsv"]), Decimal(0))
 
     def test_correcting_reviewed_shared_reading_reopens_both_staff_reviews(self):
         early, late = self.shifts

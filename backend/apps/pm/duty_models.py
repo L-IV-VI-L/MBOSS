@@ -1,4 +1,4 @@
-"""直播岗位的待核支付读数。与正式 GSV、绩效、工资分别存储。"""
+"""直播岗位的交接读数、实际参与段和部门经理确认记录。"""
 
 from django.conf import settings
 from django.db import models
@@ -81,3 +81,21 @@ class DutyReview(models.Model):
         db_table = "pm_duty_review"
         constraints = [models.UniqueConstraint(fields=("task", "participant", "start_version", "end_version"),
                                                name="pm_duty_review_source")]
+
+
+class DutyGsvDecision(models.Model):
+    """部门经理对一对确定的交接读数办理一次。旧决定随来源更正保留作历史。"""
+
+    review = models.OneToOneField(DutyReview, on_delete=models.PROTECT, related_name="gsv_decision")
+    approved = models.BooleanField()
+    amount = models.DecimalField(max_digits=22, decimal_places=6)
+    reason = models.CharField(max_length=255, blank=True)
+    manager = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "pm_duty_gsv_decision"
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gte=0), name="pm_duty_gsv_nonnegative"),
+            models.CheckConstraint(condition=models.Q(approved=True) | ~models.Q(reason=""), name="pm_duty_return_reason"),
+        ]

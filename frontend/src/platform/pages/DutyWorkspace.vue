@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError, errorMessage } from '../api'
 import { displayYuan, intervalLabel, roleNames } from './selfGsv'
-import { defaultDutyTask, loadDuty, readingStatus, type DutySide, type DutyTask, type DutyWorkspace } from './liveDuty'
+import { defaultDutyTask, gsvStates, loadDuty, readingStatus, type DutyMode, type DutySide, type DutyTask, type DutyWorkspace } from './liveDuty'
 import DutyReadingForm from './DutyReadingForm.vue'
 import DutyRecord from './DutyRecord.vue'
 const props=defineProps<{month:string}>()
@@ -16,7 +16,7 @@ const shiftFilter=computed(()=>{
 })
 const active=computed(()=>data.value?.tasks.find(t=>t.key===picked.value))
 const form=ref<{task?:DutyTask;side:DutySide;shared?:boolean}|null>(null), formRef=ref<InstanceType<typeof DutyReadingForm>|null>(null)
-const record=ref<{task:DutyTask;mode:'detail'|'review'|'ack';side?:DutySide}|null>(null)
+const record=ref<{task:DutyTask;mode:DutyMode;side?:DutySide}|null>(null)
 let generation=0
 async function load(quiet=false) {
   if (quiet && (form.value || record.value || loading.value || document.hidden)) return
@@ -51,9 +51,10 @@ onBeforeUnmount(()=>{generation++; window.removeEventListener('focus',refreshVis
 defineExpose({canLeave:()=>formRef.value?.canLeave()??true,refresh:load})
 function updated(message:string) {notice.value=message; void load()}
 function begin(task:DutyTask,side:DutySide,shared=false) {record.value=null; form.value={task,side,shared}}
-function detail(task:DutyTask,mode:'detail'|'review'|'ack',side?:DutySide) {record.value={task,mode,side}}
+function detail(task:DutyTask,mode:DutyMode,side?:DutySide) {record.value={task,mode,side}}
 function correct(side:DutySide) {if(record.value) begin(record.value.task,side)}
 function taskStatus(task:DutyTask) {
+  if(task.gsv) return gsvStates[task.gsv.status]
   if(task.reviewed) return '运营已核准'
   if(task.start?.can_ack || task.end?.can_ack) return '待我核对'
   if(task.start?.status==='DISPUTED' || task.end?.status==='DISPUTED') return '交接有差异'
@@ -74,6 +75,7 @@ function actionLabel(task:DutyTask,side:DutySide) {
     <nav class="section-nav" aria-label="直播登记快捷定位">
       <a href="#duty-current">当前班次</a><a href="#duty-month">我的月度台账</a>
       <a v-if="data?.can_review" href="#duty-ops" @click="opsOpen=true">运营核准</a>
+      <a v-if="data?.can_confirm_gsv" href="#duty-manager">部门经理确认</a>
     </nav>
     <p v-if="notice" role="status" class="notice">{{notice}}</p>
     <section id="duty-current" class="current" aria-label="当前班次">
@@ -121,11 +123,20 @@ function actionLabel(task:DutyTask,side:DutySide) {
         </div><p v-if="!data.reviews.length" class="quiet">本月暂无待核准记录。</p>
       </template>
     </section>
+    <section v-if="data?.can_confirm_gsv" id="duty-manager" aria-label="部门经理确认" class="current">
+      <header class="section-head"><h2>部门经理确认</h2><span>{{data.manager_queue.length}} 段待办</span></header>
+      <div v-for="task in data.manager_queue" :key="task.key" class="ledger-row">
+        <div><strong>{{task.employee_name}} · {{roleNames[task.role_code]}}</strong><small>{{task.business_date}} · {{task.project_name}} · {{task.room_name}}</small></div>
+        <span class="money">{{displayYuan(task.gsv?.amount)}} 元</span>
+        <a-button @click="detail(task,'manager')">核对个人 GSV</a-button>
+      </div>
+      <p v-if="!data.manager_queue.length" class="quiet">本月没有待确认的右栏读数。</p>
+    </section>
     <section id="duty-month" aria-label="我的月度台账" class="month-ledger">
       <header class="section-head"><h2>我的月度台账</h2><slot name="month" /></header>
       <section v-if="data?.can_register || data?.ledger.length" class="pay-ledger" aria-label="支付读数台账">
         <h3>支付读数 · 待核时段差额</h3>
-        <p class="ledger-note">交接读数按罗盘原指标留存，金额口径待确认，暂不计入工资。</p>
+        <p class="ledger-note">右栏差额由部门经理确认后计入个人 GSV。本月交接已确认 <strong>{{displayYuan(data.confirmed_duty_gsv)}} 元</strong>。</p>
         <div v-for="task in data.ledger" :key="task.key" class="ledger-row">
           <div><strong>{{task.project_name}} · {{task.room_name}}</strong><small>{{task.business_date}} · {{roleNames[task.role_code]}} · {{taskStatus(task)}}</small>
             <small v-if="task.issue">{{task.issue}}</small></div>

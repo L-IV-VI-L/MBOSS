@@ -1,6 +1,7 @@
 """组装本人当班、共享交接与运营核准视图，金额投影沿用登记字段权限。"""
 
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db.models import Exists, OuterRef, Q
 from django.urls import reverse
@@ -10,6 +11,7 @@ from apps.pm.models import DutyReading
 from apps.pm.self_gsv_declaration import FIELDS, RESOURCE
 from apps.pm.services import duty_tasks as tasks
 from apps.pm.services import duty_readings as readings
+from apps.pm.services import duty_gsv
 from apps.rbac.services.policy import PolicyDenied
 
 
@@ -32,7 +34,8 @@ def endpoint(context, history, task, writable, reviewer):
     peer_name = ""
     if head.status != DutyReading.State.SINGLE:
         peer = readings.paired(task, head.point_id)
-        if peer and (not reviewer or tasks.can(context, peer, "review") or tasks.can(context, peer, "view")):
+        if peer and (not reviewer or tasks.can(context, peer, "review") or tasks.can(context, peer, duty_gsv.ACTION)
+                     or tasks.can(context, peer, "view")):
             peer_name = peer.member.employee.full_name
     return {**reading_view(head, task, writable, peer_name),
             "history": [reading_view(version, task, False, peer_name) for version in old
@@ -50,7 +53,7 @@ def task_view(context, task, *, reviewer=False, include_peers=False):
     if not issue:
         candidates = readings.matching(task, start, end)
         matches = list(readings.reviewable_participants(context, candidates) if reviewer else candidates)
-        adoption = task.reviews.select_related("participant").filter(
+        adoption = task.reviews.select_related("participant", "gsv_decision").filter(
             participant_id__in=[r.pk for r in matches], start_version=start, end_version=end).first()
         if not matches:
             issue = "待运营确认实播场次及本人实际起止时间"
@@ -63,6 +66,14 @@ def task_view(context, task, *, reviewer=False, include_peers=False):
                            for r in matches]
             else:
                 issue = "请由未参与本次交接的经办人核准"
+    gsv = None
+    if delta is not None and start.metric == duty_gsv.METRIC:
+        decision = getattr(adoption, "gsv_decision", None)
+        status = ("CONFIRMED" if decision.approved else "RETURNED") if decision else (
+            "PENDING_MANAGER" if adoption else "PENDING_SEGMENT")
+        gsv = dict(review_id=adoption.pk if adoption else None, status=status, amount=delta,
+                   confirmed_amount=delta if decision and decision.approved else None,
+                   decision_at=decision.created_at if decision else None, reason=decision.reason if decision else "")
     return dict(key=task.key, shift_id=task.shift_id, member_id=task.member_id,
                 employee_name=task.member.employee.full_name, project_name=task.project_version.project_name_snapshot,
                 room_name=task.member.project_room.room.name, role_code=task.member.role_code,
@@ -70,7 +81,7 @@ def task_view(context, task, *, reviewer=False, include_peers=False):
                 start=endpoint(context, start_hist, task, writable, reviewer),
                 end=endpoint(context, end_hist, task, writable, reviewer),
                 peers=tasks.peer_choices(task) if writable and include_peers else [],
-                delta=delta, issue=issue, reviewed=bool(adoption), participant_options=options, can_write=writable,
+                delta=delta, gsv=gsv, issue=issue, reviewed=bool(adoption), participant_options=options, can_write=writable,
                 verified_session_id=adoption.participant.session_id if adoption else None,
                 verified_participant_id=adoption.participant_id if adoption else None,
                 reviewed_at=adoption.created_at if adoption else None)
@@ -86,9 +97,10 @@ def shortcut(context, shift_id):
     waiting = DutyReading.objects.filter(status=DutyReading.State.PENDING).exclude(
         author_id=uid).filter(~Exists(later)).values("point_id")
     pending = saved.filter(Q(start_id__in=waiting) | Q(end_id__in=waiting))
-    if any(tasks.can(context, t, "create") for t in pending):
-        return {"can_register": True, "pending_ack": True}
-    if shift_id:
+    pending_ack = any(tasks.can(context, t, "create") for t in pending)
+    if pending_ack:
+        allowed = True
+    elif shift_id:
         assigned = tasks.roster().filter(shift_id=shift_id, employee__account_id=uid)
         allowed = (any(tasks.can(context, t, "create") for t in saved) or
                    any(tasks.can(context, tasks.planned(row), "create") for row in assigned))
@@ -98,7 +110,15 @@ def shortcut(context, shift_id):
         allowed = any(tasks.can(context, tasks.temporary(member, today), "create") for member in members)
         if not allowed:
             allowed = any(tasks.can(context, t, "create") for t in saved.filter(Q(start=None) | Q(end=None)))
-    return {"can_register": allowed, "pending_ack": False}
+    result = {"can_register": allowed, "pending_ack": pending_ack}
+    if not shift_id:
+        try:
+            context.require_action(RESOURCE, duty_gsv.ACTION)
+            context.require_action(readings.SOURCE, "view")
+            result["manager_entry"] = True
+        except PolicyDenied:
+            pass
+    return result
 
 
 def workspace(context, month, shift_id):
@@ -158,19 +178,34 @@ def workspace(context, month, shift_id):
         context.require_action(readings.SOURCE, "view")
     except PolicyDenied:
         reviewer = False
-    reviews = []
-    if reviewer:
+    try:
+        context.require_action(RESOURCE, duty_gsv.ACTION)
+        context.require_action(readings.SOURCE, "view")
+        manager = True
+    except PolicyDenied:
+        manager = False
+    reviews, manager_queue = [], []
+    if reviewer or manager:
+        permitted = Q()
+        for right, enabled in (("review", reviewer), (duty_gsv.ACTION, manager)):
+            if enabled:
+                permitted |= Q(project_version__department_id__in=context.departments_with_access(RESOURCE, right).values("pk"))
         authorized = tasks.query_tasks().filter(month_filter).exclude(member__employee__account_id=uid).filter(
-            project_version__department_id__in=context.departments_with_access(RESOURCE, "review").values("pk")
-        ).filter(project_version__department_id__in=context.departments_with_access(
+            permitted, project_version__department_id__in=context.departments_with_access(
             RESOURCE, "view", plain_fields=FIELDS).values("pk"))
         for task in authorized:
-            if tasks.can(context, task, "review"):
+            ops_ok = reviewer and tasks.can(context, task, "review")
+            manager_ok = manager and tasks.can(context, task, duty_gsv.ACTION)
+            if ops_ok or manager_ok:
                 row = task_view(context, task, reviewer=True)
-                if not row["reviewed"]:
+                if ops_ok and not row["reviewed"]:
                     reviews.append(row)
+                if manager_ok and row["gsv"] and row["gsv"]["status"] == "PENDING_MANAGER" and row["participant_options"]:
+                    manager_queue.append(row)
     ledger = [visible[k] for k in saved if k in visible and (visible[k]["shift_id"] or visible[k]["reviewed"])]
     ledger.sort(key=lambda row: (row["business_date"], (row["start"] or row["end"])["at"]), reverse=True)
     return dict(tasks=active, temporary=temp_options, ledger=ledger,
-                reviews=reviews, can_review=reviewer,
+                reviews=reviews, can_review=reviewer, manager_queue=manager_queue, can_confirm_gsv=manager,
+                confirmed_duty_gsv=format(sum((Decimal(row["gsv"]["confirmed_amount"]) for row in ledger
+                                               if row["gsv"] and row["gsv"]["confirmed_amount"] is not None), Decimal(0)), "f"),
                 can_register=bool(temp_options or any(row["can_write"] for row in visible.values())))

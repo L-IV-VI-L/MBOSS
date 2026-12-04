@@ -15,7 +15,7 @@ from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.models import DutyReading
 from apps.pm.self_gsv_api import EntryImageForm, checked_content, revision
 from apps.pm.self_gsv_declaration import RESOURCE
-from apps.pm.services import duty_readings, duty_tasks, duty_workspace
+from apps.pm.services import duty_gsv, duty_readings, duty_tasks, duty_workspace
 from apps.pm.services.gsv_ocr_engine import OcrImageError, OcrUnavailable
 from apps.pm.services.self_gsv import prepare_image
 from apps.rbac.api.base import ResourceAPIView
@@ -140,6 +140,24 @@ class ReviewDuty(ResourceAPIView):
         return Response(status=204)
 
 
+class DecideDutyGsv(ResourceAPIView):
+    """经理在本人有权管理的项目部门核定个人差额，金额从原始两端读数计算。"""
+    resource_code = RESOURCE
+    action_map = {"post": duty_gsv.ACTION}
+    parser_classes = (JSONParser,)
+
+    def post(self, request, pk):
+        validate_query(request)
+        data = form_fields(request, ("decision",), ("reason",))
+        if data["decision"] not in ("confirm", "return"):
+            raise ValidationError("请选择确认或退回。")
+        with control_transaction():
+            result = duty_gsv.decide(self.policy, pk, data["decision"] == "confirm", data.get("reason", ""))
+            record_change(actor=request.user, action="policy.write", target=result,
+                          resource=f"{RESOURCE}.action.{duty_gsv.ACTION}")
+        return Response(status=204)
+
+
 class DutyImage(ResourceAPIView):
     """按指定版本及目前有效的人员和字段权限读取交接原图。"""
     resource_code = RESOURCE
@@ -155,6 +173,7 @@ class DutyImage(ResourceAPIView):
         if row.status == DutyReading.State.SINGLE:
             attached = [task for task in attached if task.pk == row.author_task_id]
         if not any(duty_tasks.can(self.policy, task, "view") or duty_tasks.can(self.policy, task, "review")
+                   or duty_tasks.can(self.policy, task, duty_gsv.ACTION)
                    for task in attached):
             raise PolicyDenied()
         image = row.image
@@ -174,4 +193,5 @@ urlpatterns = [
     path("readings/<int:pk>/ack/", AcknowledgeDuty.as_view()),
     path("readings/<int:pk>/image/", DutyImage.as_view(), name="pm-duty-image"),
     path("review/", ReviewDuty.as_view()),
+    path("reviews/<int:pk>/gsv/", DecideDutyGsv.as_view()),
 ]

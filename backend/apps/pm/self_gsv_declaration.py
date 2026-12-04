@@ -16,7 +16,8 @@ FIELDS = {
 _base = form_resource(
     "self_gsv", "个人 GSV 登记", LiveParticipant, "/pm/self-gsv", FIELDS,
     department_path="session.project_version.department_id", writable=WRITE, masked=("before", "after"),
-    extra_actions=(ActionSpec("review", "复核本人登记并确认归因", state_rule="其他经办人核对当前已提交版本"),),
+    extra_actions=(ActionSpec("review", "复核本人登记并确认归因", state_rule="其他经办人核对当前已提交版本"),
+                   ActionSpec("confirm_duty_gsv", "部门经理确认直播交接 GSV", state_rule="核准实播段及两端含异常交易读数")),
 )
 SELF_GSV = replace(
     _base, ownership_key="pm.personal_gsv.participant_employee_and_frozen_department.v1",

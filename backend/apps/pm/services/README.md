@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[部门经理确认个人 GSV](duty_gsv.py)按右栏起止读数的最新有效版本计算差额，保留确认和退回记录。
+
 [duty_tasks.py](duty_tasks.py) 从已发布排班和当日有效的本人项目成员关系确定登记人员和归属。[duty_readings.py](duty_readings.py) 在项目锁内完成现场读数、交接双方核对及独立实播核准。[duty_workspace.py](duty_workspace.py) 提供当前任务、跨日未完交接及个人业务月明细。
 
 [本机 OCR](gsv_ocr_engine.py) 调用 Windows 简体中文识别器，按行返回内存中的文字及位置。[GSV 候选提取](gsv_ocr_amounts.py) 对照标题、词框和单位提取候选元数。多个可识别的读数分别供员工选择，截图、OCR 全文和临时结果均不在识别步骤入账。

@@ -35,6 +35,10 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('focus',refresh);wi
     <span class="shortcut-label"><strong>直播业绩登记</strong><small>{{data?.pending_ack?'有交接读数待你核对':'查看当前班次，办理接班、交班和临时顶班'}}</small></span>
     <UiIcon name="arrow" />
   </router-link>
+  <router-link v-if="data?.manager_entry && !shiftId" class="duty-shortcut" :to="{path:'/pm/self-gsv',hash:'#duty-manager'}" aria-label="确认个人 GSV">
+    <span class="quick-icon"><UiIcon name="check" /></span>
+    <span class="shortcut-label"><strong>确认个人 GSV</strong><small>按实际参与段核对交接原图和个人金额</small></span><UiIcon name="arrow" />
+  </router-link>
 </template>
 <style scoped>
 .duty-shortcut,.shift-link{display:flex;align-items:center;gap:12px;color:var(--primary);text-decoration:none}

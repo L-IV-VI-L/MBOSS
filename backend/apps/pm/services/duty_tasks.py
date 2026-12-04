@@ -104,10 +104,10 @@ def require_task(context, task, action):
     states = context.read_fields(RESOURCE, "view", ownership)
     if any(states.get(key) != "PLAIN" for key in FIELDS):
         raise PolicyDenied("field")
-    if action == "review":
+    if action in ("review", "confirm_duty_gsv"):
         if uid == owner:
             raise PolicyDenied()
-        context.require_object(RESOURCE, "review", ownership)
+        context.require_object(RESOURCE, action, ownership)
     elif uid != owner:
         raise PolicyDenied()
     elif action == "create":

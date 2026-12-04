@@ -24,7 +24,7 @@ const title=computed(()=>{
   return props.task.role_code==='HOST'?'下播登记':'交班登记'
 })
 const initialTime=formatDateTime(original?.at || new Date()).slice(0,16).replace(' ','T')
-const at=ref(initialTime), metric=ref<DutyMetric|''>(original?.metric || ''), amount=ref(original?.amount || '')
+const at=ref(initialTime), metric=ref<DutyMetric|''>(original?.metric || 'PAY_WITH_ANOMALIES'), amount=ref(original?.amount || '')
 const note=ref(''), file=shallowRef<File|null>(null), checking=ref(false), readable=ref(false)
 const peers=computed(()=>{
   if(!props.task && day.value!==beijingDay()) return []
@@ -131,6 +131,7 @@ async function save() {
           <input type="radio" name="duty-metric" :value="code" :checked="metric===code" :disabled="busy" @change="changeMetric(code)" />{{name}}
         </label>
       </fieldset>
+      <p>右栏含异常交易金额用于个人 GSV；请逐项核对截图。左栏可留作业务凭据。</p>
       <p v-if="metric && otherReading && metric!==otherReading.metric" class="warning" role="status">
         另一端登记的是「{{metricNames[otherReading.metric]}}」。请核对截图，起止指标一致时才会显示时段差额。
       </p>

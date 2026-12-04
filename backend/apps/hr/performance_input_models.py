@@ -97,6 +97,7 @@ class PerformanceInputSource(models.Model):
 
     class Kind(models.TextChoices):
         ATTRIBUTION = "ATTRIBUTION", "个人归因"
+        DUTY_GSV = "DUTY_GSV", "部门经理确认的个人交接 GSV"
         MANAGED_SCOPE = "MANAGED_SCOPE", "管理项目覆盖"
         PROJECT_METRIC = "PROJECT_METRIC", "月度经营"
         PROJECT_TARGET = "PROJECT_TARGET", "月度目标"
@@ -108,6 +109,7 @@ class PerformanceInputSource(models.Model):
     attribution = models.ForeignKey(
         "pm.PerformanceAttribution", on_delete=models.PROTECT, related_name="+", null=True, blank=True
     )
+    duty_decision = models.ForeignKey("pm.DutyGsvDecision", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     managed_project_member = models.ForeignKey(
         "pm.ProjectMember", on_delete=models.PROTECT, related_name="+", null=True, blank=True
     )
@@ -133,12 +135,12 @@ class PerformanceInputSource(models.Model):
             models.CheckConstraint(condition=Q(line_no__gt=0), name="hr_perf_input_src_positive"),
             models.CheckConstraint(
                 condition=Q(
-                    source_kind_code="ATTRIBUTION", attribution__isnull=False, managed_project_member__isnull=True,
+                    source_kind_code="ATTRIBUTION", attribution__isnull=False, managed_project_member__isnull=True, duty_decision__isnull=True,
                     covered_from__isnull=True, covered_to__isnull=True, monthly_metric__isnull=True, target__isnull=True,
                     settlement_feedback__isnull=True,
                     metric_code__isnull=False, unit_code__isnull=False, adopted_value__isnull=False,
                 ) | (
-                    Q(attribution__isnull=True, managed_project_member__isnull=False,
+                    Q(attribution__isnull=True, managed_project_member__isnull=False, duty_decision__isnull=True,
                       covered_from__isnull=False, covered_to__isnull=False, covered_to__gt=F("covered_from"),
                       settlement_feedback__isnull=True)
                     & (
@@ -151,11 +153,17 @@ class PerformanceInputSource(models.Model):
                         )
                     )
                 ) | Q(
-                    source_kind_code="PROJECT_SETTLEMENT", settlement_feedback__isnull=False,
+                    source_kind_code="PROJECT_SETTLEMENT", settlement_feedback__isnull=False, duty_decision__isnull=True,
                     attribution__isnull=True, managed_project_member__isnull=True, monthly_metric__isnull=True,
                     target__isnull=True, covered_from__isnull=False, covered_to__isnull=False,
                     covered_to__gt=F("covered_from"), metric_code__isnull=False, metric_code="project_settlement",
                     unit_code__isnull=False, unit_code="CNY", adopted_value__isnull=False,
+                ) | Q(
+                    source_kind_code="DUTY_GSV", duty_decision__isnull=False, attribution__isnull=True,
+                    managed_project_member__isnull=True, monthly_metric__isnull=True, target__isnull=True,
+                    settlement_feedback__isnull=True, covered_from__isnull=True, covered_to__isnull=True,
+                    metric_code__isnull=False, metric_code="personal_gsv", unit_code__isnull=False, unit_code="CNY",
+                    adopted_value__isnull=False,
                 ),
                 name="hr_perf_input_src_kind",
             ),

@@ -23,18 +23,22 @@ export function readingStatus(reading:DutyReading) {
 }
 export type DutyPeer = {key:string; employee_name:string; side:DutySide; planned_start_at:string|null; planned_end_at:string|null}
 export type DutyMember = {member_id:number; project_name:string; room_name:string; role_code:SelfGsvRow['role_code']; peers:DutyPeer[]}
+export const gsvStates = {PENDING_SEGMENT:'待核准实播段', PENDING_MANAGER:'待部门经理确认', CONFIRMED:'部门经理已确认', RETURNED:'已退回补证'}
+export type DutyGsv = {review_id:number|null; status:keyof typeof gsvStates; amount:string; confirmed_amount:string|null; reason:string; decision_at:string|null}
+export type DutyMode = 'detail'|'ack'|'review'|'manager'
 export type DutyTask = DutyMember & {
   key:string; shift_id:number|null; business_date:string; employee_name:string
   planned_start_at:string|null; planned_end_at:string|null; start:DutyReading|null; end:DutyReading|null
-  can_write:boolean; delta:string|null; issue:string; reviewed:boolean
+  can_write:boolean; delta:string|null; gsv:DutyGsv|null; issue:string; reviewed:boolean
   verified_session_id:number|null; verified_participant_id:number|null; reviewed_at:string|null
   participant_options:{id:number; session_id:number; joined_at:string; left_at:string}[]
 }
 export type DutyWorkspace = {
   can_register:boolean; can_review:boolean; tasks:DutyTask[]; ledger:DutyTask[]; reviews:DutyTask[]; temporary:DutyMember[]
+  manager_queue:DutyTask[]; can_confirm_gsv:boolean; confirmed_duty_gsv:string
 }
 export const dutyBase='/api/pm/self-gsv/duty/'
-export type DutyEntry = {can_register:boolean; pending_ack:boolean}
+export type DutyEntry = {can_register:boolean; pending_ack:boolean; manager_entry?:boolean}
 export function loadDutyEntry(shiftId?:number) {
   const query=new URLSearchParams({entry:'1'})
   if(shiftId) query.set('shift_id',String(shiftId))

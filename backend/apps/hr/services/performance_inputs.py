@@ -15,7 +15,9 @@ from django.utils import timezone
 from apps.hr.models import Employee, Employment, MemberPlan, RecordStatus
 from apps.hr.performance_input_models import PerformanceInput, PerformanceInputParticipant, PerformanceInputSource
 from apps.hr.services.performance_hours import LIVE_SECONDS, changed_hours_sources, hours_evidence
-from apps.hr.services.monthly_roi import changed_monthly_roi_sources, personal_gsv, room_roi_coverage
+from apps.hr.services.monthly_roi import changed_monthly_roi_sources, personal_gsv, room_roi_coverage, uses_duty_gsv
+from apps.pm.services import duty_gsv
+from apps.pm.models import DutyReview
 from apps.hr.services.performance import PERSONAL_MONTH_ROI, SCOPE_FIELDS, _definitions, plan_completion_codes
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import MonthlyMetric, MonthlyTarget, PerformanceAttribution, Project, ProjectMember
@@ -383,7 +385,15 @@ def _inputs_needing_source_review():
         SettlementFeedback.objects.filter(pk=OuterRef("settlement_feedback_id")),
     )
     stale_settlement = Q(settlement_feedback_id__isnull=False) & ~Exists(current_settlement)
-    stale_lines = sources.filter(stale_attribution | stale_settlement | _monthly_sources_need_review())
+    current_duty = duty_gsv.confirmed().filter(pk=OuterRef("duty_decision_id"))
+    stale_duty = Q(duty_decision_id__isnull=False) & ~Exists(current_duty)
+    # 人工归因已进入工资输入后再补录右栏，两份来源不得在同一参与段继续并用。
+    replacement = DutyReview.objects.filter(participant_id=OuterRef("attribution__live_participant_id"),
+                                            start_version__metric=duty_gsv.METRIC, end_version__metric=duty_gsv.METRIC)
+    replaced_manual = (Q(metric_code="personal_gsv", attribution_id__isnull=False) & Exists(replacement)
+                       & ~Exists(PerformanceInputSource.objects.filter(performance_input_id=OuterRef("performance_input_id"),
+                                                        metric_code__in=("personal_ad_spend", "session_interval_roi", "personal_gmv"))))
+    stale_lines = sources.filter(stale_attribution | stale_settlement | stale_duty | replaced_manual | _monthly_sources_need_review())
     new_binding = MemberPlan.objects.filter(supersedes_id=OuterRef("member_plan_id"), status_code=CONFIRMED)
     invalid_rollup = Q(monthly_metric__no_live_invalidated_at__isnull=False) | Q(
         monthly_metric__live_fact_invalidated_at__isnull=False,
@@ -602,10 +612,17 @@ def _take_metrics(definitions, attributions, metric, target, scopes, *, managed,
                 missing.append(code)
                 continue
             for row in attributions:
+                if code == "personal_gsv" and personal_coverage and row.live_participant_id in personal_coverage.get("duty_participant_ids", ()):
+                    continue
                 value = _attribution_value(row, code, field)
                 parts.append((value, row.pk, _source_line(
                     KIND.ATTRIBUTION, (row.live_participant_id, row.metric_key), code, unit, value, attribution_id=row.pk,
                 )))
+            if code == "personal_gsv" and personal_coverage:
+                for decision in personal_coverage.get("duty_gsv", ()):
+                    value = Decimal(decision["amount"])
+                    parts.append((value, decision["id"], _source_line(
+                        KIND.DUTY_GSV, ("duty", decision["participant_id"]), code, unit, value, duty_decision_id=decision["id"])))
         elif code in PROJECT_METRIC_FIELDS or code in PROJECT_TARGET_FIELDS:
             is_metric = code in PROJECT_METRIC_FIELDS
             source_kind = KIND.PROJECT_METRIC if is_metric else KIND.PROJECT_TARGET
@@ -650,6 +667,9 @@ def _take_metrics(definitions, attributions, metric, target, scopes, *, managed,
             "unit_code": unit, "source_system_code": "PM", "source_kind": source_kind,
             "source_version_ids": [source_id for _, source_id, _ in parts],
         }
+        if code == "personal_gsv" and personal_coverage and personal_coverage.get("duty_gsv"):
+            manifests[code]["duty_decision_ids"] = [d["id"] for d in personal_coverage["duty_gsv"]]
+            manifests[code]["source_version_ids"] = [p[1] for p in parts if p[2]["source_kind_code"] == KIND.ATTRIBUTION]
     if roi is not None:
         if not full_month or roi[1] != "RATIO" or not personal_coverage or personal_coverage["status"] != "COMPLETE":
             missing.append(PERSONAL_MONTH_ROI)
@@ -898,9 +918,14 @@ def record_performance_input(
                 from .project_role_plans import TEMPLATE as paid_template
                 role_month = full_month and (binding.trial_snapshot or {}).get("template") == paid_template
                 attributions = _attributions(attribution_ids, member, start, end, by_business_date=monthly_personal or role_month)
-                if monthly_personal:
+                # 旧方案仅采用手选归因时仍沿用原选项；右栏正式来源按整月实际段复算。
+                has_duty = uses_duty_gsv(definitions) and full_month and binding.project_room_id and DutyReview.objects.filter(
+                    participant__member_id=member.pk, participant__session__business_date__gte=start,
+                    participant__session__business_date__lt=end, start_version__metric=duty_gsv.METRIC,
+                    end_version__metric=duty_gsv.METRIC).exists()
+                if monthly_personal or has_duty:
                     coverage = room_roi_coverage(employee_id, binding.project_room_id, binding.role_code, start, end,
-                                                 attribution_ids, employment_id)
+                                                 attribution_ids, employment_id, use_duty=uses_duty_gsv(definitions))
                     issues = monthly_coverage_issues(coverage, definitions)
                     if issues:
                         missing.append("整月实播范围待核：" + issues[0]["message"])

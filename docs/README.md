@@ -4,6 +4,8 @@
 
 ## 开发前读什么
 
+12 月 4 日新增的经营、项目及工资口径和每批验收样例见[经营月结与工资实施计划](plans/monthly-business-rules.md)。
+
 1. **定位功能。** 首次接手先读[项目首页](../README.md)和[仓库开发约定](../AGENTS.md)。每次按原图编号找到对应系统条目，读功能要求和验收条件，再查最近一次开发及发布记录。[人力资源 HR-01～26](requirements-progress/人力资源/README.md) · [项目管理 PM-01～33](requirements-progress/项目管理/README.md) · [财务管理 FIN-01～21](requirements-progress/财务管理/README.md) · [开发进度](development-progress.md)
 2. **确认业务规则。** 在本机 `C:\Users\lenovo\Desktop\MBOSS原始资料` 按系统打开原图，核对参与人、操作顺序、输入与结果。用户后来明确修订的部分，以最新确认的口径为准。跨系统功能还要确认谁录入、谁引用、谁确认。[业务决策](system-planning/03-待确认事项与决策记录.md) · [数据归属](system-planning/01-系统边界与数据归属.md) · [跨系统业务联系](system-planning/02-跨系统业务联系.md)
 3. **核实现状。** 对照当前代码、正式接口和工作台页面。阶段计划、隔离预览和 5184 验收记录各有日期与环境。按功能核实最新证据，再决定本轮补哪一步。[原图逐项核对](plans/three-system-functional-gap-review.md) · [本地运行说明](local-development.md)
