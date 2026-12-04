@@ -99,7 +99,7 @@ export const labels: Record<string,string> = {
   personal_ad_spend:'个人投放消耗（元）',supersedes_id:'上一版本编号',
   settlement_no:'结算单号',settled_at:'结算时间（北京时间）',settlement_amount:'实际结款（元）',recognized_income_amount:'确认收入（元）',
   settlement_feedback_id:'关联结算版本',
-  project_name:'项目名称',month_income:'业务月收入（元）',month_invoiced:'本月净开票（元）',month_cash:'本月到账（元）',
+  project_name:'项目名称',month_income:'当月最终结款收入（元）',month_invoiced:'本月净开票（元）',month_cash:'本月到账（元）',
   month_applied:'本月净核销（元）',closing_balance:'月末应收余额（元）',
   left_on:'最后在职日',ends_on:'结束日期',approval_history:'签审记录',approval_round:'审批轮次',corrections:'金额更正记录',movements:'核销流水',
   replacement_room_id:'新直播间',action:'办理操作',actor_id:'经办账号编号',created_at:'办理时间',from_state:'办理前状态',to_state:'办理后状态',snapshot:'当时的报销单',correction_reason:'办理说明',

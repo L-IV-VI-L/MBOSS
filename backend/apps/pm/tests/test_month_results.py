@@ -74,11 +74,31 @@ class MonthResultTests(TestCase):
             "project_id": self.project.id, "feedback_key": "confirmed-income",
             "business_period_month": self.month, "settlement_period_month": self.next_month,
             "feedback_kind_code": "SETTLEMENT", "financial_record_key": "settlement-A",
-            "occurred_at": datetime(2026, 12, 3, tzinfo=ZoneInfo("Asia/Shanghai")),
+            "occurred_at": datetime(2026, 11, 30, 23, 59, tzinfo=ZoneInfo("Asia/Shanghai")),
             "source_record_key": "finance-settlement-A", "source_version_key": "1", "source_system_code": "FINANCE",
-            "recognized_income_amount": "0.00", **overrides,
+            "recognized_income_amount": "0.00",
+            "settlement_amount": overrides.get("recognized_income_amount", "0.00"), **overrides,
         })
         return confirm_settlement_feedback(source.pk) if confirm else source
+
+    def test_cross_month_uses_final_settlement_at_beijing_midnight(self):
+        """十一月的业务于十二月一日零点结款十万，仅十二月能采用，原业务依据仍可查。"""
+        income = self._settlement(occurred_at=datetime(2026, 12, 1, tzinfo=ZoneInfo("Asia/Shanghai")),
+                                  recognized_income_amount="99800", settlement_amount="100000")
+        with self.assertRaises(ValidationError):
+            self._result(settlement_feedback_ids=[income.pk])
+        december = self._result(period_month=self.next_month, settlement_feedback_ids=[income.pk])
+        self.assertEqual(december.selected_income_amount, Decimal("100000.00"))
+        self.assertEqual(december.sources.get().basis_snapshot["business_period_month"], "2026-11-01")
+
+    def test_legacy_snapshot_reports_mismatch_without_rewriting_income(self):
+        source = self._settlement(settlement_amount="900.00", recognized_income_amount="1100.00")
+        snapshot = self._result(settlement_feedback_ids=[source.pk])
+        MonthResult.objects.filter(pk=snapshot.pk).update(calculation_version="PM_MONTH_RESULT_V1", selected_income_amount="1100")
+        snapshot.sources.update(used_amount="1100")
+        self.assertIn("ACTUAL_SETTLEMENT_CHANGED", [r["code"] for r in month_result_source_reviews([snapshot.pk])[snapshot.pk]])
+        snapshot.refresh_from_db()
+        self.assertEqual(snapshot.selected_income_amount, Decimal("1100.00"))
 
     def _expense(self, **overrides):
         return confirm_expense_input(record_expense_input(**{

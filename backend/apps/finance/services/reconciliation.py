@@ -1,21 +1,21 @@
-"""按确认结算的业务月、实际票日、到账时刻及核销生效日分别归集。"""
+"""按实际结款日、实际票日、到账时刻及核销生效日分别归集。"""
 from calendar import monthrange
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, Sum, When
 from kit import money
 from apps.pm.finance_input_models import SettlementFeedback
-from apps.pm.services.finance_inputs import with_current_settlement_feedback
+from apps.pm.services.finance_inputs import operating_settlements, with_current_settlement_feedback
 from .receivables import _dated, receivable_payload
 
 
 def income_total(rows, month):
     """原单号冲突或已确认结算缺少收入额时保留待核，避免把缺项默认为零。"""
-    selected = with_current_settlement_feedback(rows).filter(feedback_kind_code="SETTLEMENT", business_period_month=month)
+    selected = operating_settlements(rows, month)
     grouped = selected.order_by().values("financial_record_key").annotate(count=Count("id"))
-    if grouped.filter(count__gt=1).exists() or selected.filter(recognized_income_amount=None).exists():
+    if grouped.filter(count__gt=1).exists() or selected.filter(settlement_amount=None).exists():
         return None
-    return money.fmt(selected.aggregate(value=Sum("recognized_income_amount", default=money.ZERO))["value"])
+    return money.fmt(selected.aggregate(value=Sum("settlement_amount", default=money.ZERO))["value"])
 
 
 def invoice_total(rows, start, end):

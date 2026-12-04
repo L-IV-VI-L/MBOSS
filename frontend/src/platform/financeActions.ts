@@ -19,7 +19,7 @@ const actions:ActionCatalog = {
   },
   'finance.income.menu.list': {
     start_invoice:{label:'按结算开票'},
-    confirm:{label:'确认结算收入',confirm:'确认后按结算单的业务归属月登记项目收入。'},
+    confirm:{label:'确认结算收入',confirm:'确认后按实际结款日期和最终结款金额统计经营收入。缺少最终金额时显示待核对。'},
     revise:{label:'更正结算收入',fields:['business_period_month','settlement_period_month','settled_at','settlement_amount','recognized_income_amount','source_reference','correction_reason'],
       optional:['settlement_amount'],clearable:['settlement_amount'],
       prefill:true,confirm:'更正草稿确认后替代原版，原结算记录可在台账查阅。'},

@@ -90,7 +90,7 @@ class MonthResultSeriesTests(TestCase):
             occurred_at=datetime(month.year, month.month, 2, tzinfo=ZoneInfo("Asia/Shanghai")),
             source_record_key="series-settlement", source_version_key=str(previous.revision_no + 1) if previous else "1",
             supersedes_id=previous.pk if previous else None, correction_reason="原财务来源已更正" if previous else None,
-            recognized_income_amount=amount,
+            recognized_income_amount=amount, settlement_amount=amount,
         )
         return confirm_settlement_feedback(feedback.pk) if confirm else feedback
 

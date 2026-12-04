@@ -16,7 +16,7 @@ from apps.pm.services.expense_allocation import (
     expense_origin, expense_origin_filter, expense_source_review_details, get_confirmed_project_expense_shares,
     lock_expense_roots, verify_current_expense_consumption,
 )
-from apps.pm.services.finance_inputs import _month, _optional_text
+from apps.pm.services.finance_inputs import _month, _optional_text, operating_settlements
 from apps.pm.services.operations import _get, _mark_confirmed, _project_lock
 from kit import money
 
@@ -24,7 +24,7 @@ from kit import money
 CONFIRMED = ConfirmationStatus.CONFIRMED
 KIND = MonthResultSource.Kind
 COMPONENT = MonthResultSource.Component
-VERSION = "PM_MONTH_CONFIRMED_V1"
+VERSION = "PM_MONTH_ACTUAL_SETTLEMENT_V2"
 EXPENSE_COMPONENTS = (COMPONENT.BUSINESS_COST, COMPONENT.MANAGEMENT_COST, COMPONENT.SALES_COST)
 BASE_SOURCE_ID_FIELDS = ("settlement_feedback_id", "monthly_finance_input_id", "expense_input_id", "labor_allocation_id")
 SOURCE_ID_FIELDS = (*BASE_SOURCE_ID_FIELDS, "expense_allocation_id")
@@ -221,18 +221,17 @@ def _labor_rows(batch_id, project_id, month):
 def _sources(project_id, month, inputs):
     rows = []
     feedbacks = _rows_by_ids(
-        _latest_confirmed(
-            SettlementFeedback, ("feedback_key",), project_id=project_id, business_period_month=month,
-            feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT, recognized_income_amount__isnull=False,
-        ), inputs["settlement_feedback_ids"], "settlement_feedback_ids",
+        operating_settlements(SettlementFeedback.objects.filter(project_id=project_id), month)
+        .filter(settlement_amount__isnull=False), inputs["settlement_feedback_ids"], "settlement_feedback_ids",
     )
     if len({row.financial_record_key.casefold() for row in feedbacks}) != len(feedbacks):
         raise ValidationError({"settlement_feedback_ids": "同一财务结算单不得重复作为收入。"})
     for record in feedbacks:
         rows.append(_line(
-            KIND.SETTLEMENT, COMPONENT.RECOGNIZED_INCOME, "settlement_feedback_id", record.id, record.recognized_income_amount,
+            KIND.SETTLEMENT, COMPONENT.RECOGNIZED_INCOME, "settlement_feedback_id", record.id, record.settlement_amount,
             {**_source_basis(record), "financial_record_key": record.financial_record_key,
-             "business_period_month": record.business_period_month.isoformat(),
+             "business_period_month": record.business_period_month.isoformat(), "settled_at": record.occurred_at.isoformat(),
+             "amount_field": "settlement_amount",
              "settlement_period_month": record.settlement_period_month.isoformat()},
         ))
 
@@ -474,6 +473,14 @@ def month_result_source_reviews(result_ids):
 
     def add(result_id, component, code, message):
         grouped.setdefault(result_id, {}).setdefault((code, message), set()).add(component)
+
+    # 旧版确认月结保持冻结。原单的最终结款金额或实际日期与旧口径不符时提示更正。
+    old_income = MonthResultSource.objects.filter(result_id__in=result_ids, settlement_feedback_id__isnull=False).exclude(
+        result__calculation_version=VERSION).values_list(
+        "result_id", "used_amount", "result__period_month", "settlement_feedback__settlement_amount", "settlement_feedback__occurred_at")
+    for result_id, used, month, final, when in old_income:
+        if used != final or timezone.localdate(when).replace(day=1) != month:
+            add(result_id, COMPONENT.RECOGNIZED_INCOME, "ACTUAL_SETTLEMENT_CHANGED", "旧版采用的收入与实际结款月或最终金额有差异。")
 
     # 全量核对版本还须识别月结后新增的收入、费用、分摊或尚未归集的实播人员。
     from .close_review import ClosingSources

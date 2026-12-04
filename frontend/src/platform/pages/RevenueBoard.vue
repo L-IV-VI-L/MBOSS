@@ -30,7 +30,7 @@ const loading = ref(false), error = ref('')
 const drawer = ref(false), detail = ref<Record<string, unknown>>(), detailError = ref('')
 let sequence = 0, detailSequence = 0
 
-const labels = { project_name: '项目', recognized_income: '确认收入（元）', period_month: '业务归属月',
+const labels = { project_name: '项目', recognized_income: '最终结款收入（元）', period_month: '实际结款月',
   department_name: '结算归属部门', project_status: '项目状态', settlement_no: '结算单号' }
 const sourceLabels = { settlement_no: '结算单号', business_period_month: '业务归属月', settlement_period_month: '结算办理月',
   recognized_income_amount: '确认收入（元）', settlement_amount: '实际结款（元）', settled_at: '结算时间',
@@ -97,8 +97,8 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence; window.removeEventListener
   <section aria-labelledby="board-title" class="board">
     <div class="page-heading"><h1 id="board-title">项目收入看板</h1></div>
     <form aria-label="项目收入筛选" @submit.prevent="submit">
-      <label>起始业务月<input v-model="draft.period_month" type="month" required /></label>
-      <label>结束业务月<input v-model="draft.end_month" type="month" :min="draft.period_month" :max="latestEnd" required /></label>
+      <label>起始结款月<input v-model="draft.period_month" type="month" required /></label>
+      <label>结束结款月<input v-model="draft.end_month" type="month" :min="draft.period_month" :max="latestEnd" required /></label>
       <label v-if="fields.includes('department_name')">结算归属部门<input v-model.trim="draft.department_name" maxlength="64" /></label>
       <label v-if="fields.includes('project_name')">项目名称<input v-model.trim="draft.project_name" maxlength="128" /></label>
       <label v-if="fields.includes('project_status')">项目状态<select v-model="draft.project_status">
@@ -114,8 +114,8 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence; window.removeEventListener
           <div><dt>总收入（元）</dt><dd>{{ money(report.summary.total) }}</dd></div>
           <div><dt>月均收入（元）</dt><dd>{{ money(report.summary.monthly_average) }}</dd></div>
         </dl>
-        <p class="basis">按结算的业务归属月统计，月均按所选 {{ report.summary.month_count }} 个自然月计算。</p>
-        <a-alert v-if="report.summary.issue_count" type="warning" show-icon :message="'有 ' + report.summary.issue_count + ' 条结算缺少确认金额或单号重复，请核对原单。'" />
+        <p class="basis">按实际结款日期汇总最终结款金额，月均按所选 {{ report.summary.month_count }} 个自然月计算。</p>
+        <a-alert v-if="report.summary.issue_count" type="warning" show-icon :message="'有 ' + report.summary.issue_count + ' 条结算缺少最终结款金额或单号重复，请核对原单。'" />
       </template>
       <p v-if="!report.count" role="status">所选期间和条件下没有可查看的已确认结算。</p>
       <template v-else>

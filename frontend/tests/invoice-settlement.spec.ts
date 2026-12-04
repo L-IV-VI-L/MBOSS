@@ -88,9 +88,9 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await page.goto('/finance/reconciliation')
   const period = page.getByLabel('所属月份')
   const project = page.getByRole('row').filter({hasText:'青禾品牌'})
-  for (const [date,income,invoiced] of [['2026-09','6800.00','0.00'],['2026-10','0.00','6900.25']]) {
+  for (const [date,income,invoiced] of [['2026-09','7100.00','0.00'],['2026-10','0.00','6900.25']]) {
     await period.fill(date)
-    for (const [label,amount] of [['业务月收入（元）',income],['本月净开票（元）',invoiced]]) {
+    for (const [label,amount] of [['当月最终结款收入（元）',income],['本月净开票（元）',invoiced]]) {
       const index = await page.getByRole('columnheader',{name:label,exact:true}).evaluate(cell=>(cell as HTMLTableCellElement).cellIndex)
       await expect(project.getByRole('cell').nth(index)).toHaveText(amount)
     }

@@ -46,8 +46,10 @@ class ProjectIncomeLedgerTests(TestCase):
         return response.json()
 
     def settlement(self, number="SET8", **fields):
+        month = fields.get("business_period_month", "2026-08-01")[:7]
         self.post(self.income, {"project_id": self.p.pk, "settlement_no": number, "business_period_month": "2026-08-01",
-            "settlement_period_month": "2026-09-01", "settled_at": "2026-09-02T10:00:00+08:00",
+            "settlement_period_month": "2026-09-01", "settled_at": month+"-02T10:00:00+08:00",
+            "settlement_amount": fields.get("recognized_income_amount", "1000.00"),
             "recognized_income_amount": "1000.00", "source_reference": "已签结算单", "request_key": "new"+number, **fields})
         row = SettlementFeedback.objects.get(financial_record_key=number)
         self.post(f"{self.income}{row.pk}/confirm/", {"request_key": "confirm"+number, "action_version": version(row)})
@@ -479,7 +481,7 @@ class ProjectIncomeLedgerTests(TestCase):
         listing = self.client.get(self.report, {"period_month": "2026-08", "page_size": 1}).json()
         self.assertEqual(listing["count"], 2)
         row, = listing["results"]
-        self.assertEqual((row["actual_settlement"], row["recognized_income"]), ("800.00", "1000.00"))
+        self.assertEqual((row["actual_settlement"], row["recognized_income"]), ("800.00", "800.00"))
         self.assertEqual((row["received_amount"], row["remaining_amount"], row["payment_status"]),
                          ("300.00", "700.00", "部分核销"))
         self.assertNotIn("sections", row)
@@ -533,18 +535,18 @@ class ProjectIncomeLedgerTests(TestCase):
         self.post(f"{self.income}{original.pk}/revise/", {
             "request_key": "move-to-september", "action_version": version(original),
             "business_period_month": "2026-09-01", "settlement_period_month": "2026-09-01",
-            "settled_at": "2026-09-08T11:00:00+08:00", "recognized_income_amount": "990.00",
+            "settled_at": "2026-09-08T11:00:00+08:00", "recognized_income_amount": "990.00", "settlement_amount": "985.00",
             "source_reference": "双方重签的结算依据", "correction_reason": "双方更正归属月",
         })
         revision = SettlementFeedback.objects.get(supersedes=original)
-        self.assertEqual(self.detail()["recognized_income"], "1000.00")
+        self.assertEqual(self.detail()["recognized_income"], "800.00")
         self.post(f"{self.income}{revision.pk}/confirm/", {
             "request_key": "confirm-new-month", "action_version": version(revision),
         })
         august = self.detail()
         september = self.detail("2026-09")
         self.assertEqual((august["recognized_income"], august["remaining_amount"]), (None, "1000.00"))
-        self.assertEqual((september["recognized_income"], september["remaining_amount"]), ("990.00", None))
+        self.assertEqual((september["recognized_income"], september["remaining_amount"]), ("985.00", None))
         line, = [row for section in august["sections"] for row in section["rows"]
                  if row.get("source_resource") == "finance.receivable"]
         self.assertEqual((line["source_id"], line["settlement_feedback_id"]), (debt.pk, original.pk))
@@ -558,10 +560,11 @@ class ProjectIncomeLedgerTests(TestCase):
         zero = self.detail()
         self.assertEqual((zero["actual_settlement"], zero["recognized_income"], zero["income_status"]),
                          ("0.00", "0.00", "已确认"))
-        self.settlement("SECOND")
+        self.settlement("SECOND", settlement_amount=None)
         partial = self.detail()
         self.assertIsNone(partial["actual_settlement"])
-        self.assertEqual(partial["recognized_income"], "1000.00")
+        self.assertIsNone(partial["recognized_income"])
+        self.assertEqual(partial["income_status"], "待核对")
 
     def test_scoped_fields_evidence_and_historical_project_department(self):
         self.settlement(settlement_amount="800")
@@ -570,12 +573,12 @@ class ProjectIncomeLedgerTests(TestCase):
         viewer = create_operator(admin=self.admin, catalog=get_catalog(), username="ledger_reader", password=PASSWORD,
             department=self.department, department_ids=(self.department.pk,),
             rights={"finance.project_income":"view", "finance.income":"view","pm.project":"view"}, menus={"finance.project_income"},
-            read_fields={"finance.project_income":{"period_month","recognized_income","income_status","actual_settlement","project_name","evidence"},
+            read_fields={"finance.project_income":{"period_month","recognized_income","income_status","project_name","evidence"},
                 "pm.project":{"name"},
-                "finance.income":{"recognized_income_amount","business_period_month","status_code"}})
+                "finance.income":{"settlement_amount","settled_at","status_code"}})
         sign_in(self.client, viewer.username)
         entry = self.detail()
-        self.assertEqual(entry["recognized_income"], "1000.00")
+        self.assertEqual(entry["recognized_income"], "800.00")
         self.assertNotIn("actual_settlement", entry)
         rows = {r["source_type"]: r for section in entry["sections"] for r in section["rows"]}
         self.assertEqual(rows.keys(), {"已确认结算","项目归属版本"})
@@ -588,11 +591,11 @@ class ProjectIncomeLedgerTests(TestCase):
         self.p.save(update_fields=["department"])
         self.add_version(self.p, self.other, 9, 2)
         historic = self.detail()
-        self.assertEqual(historic["recognized_income"], "1000.00")
+        self.assertEqual(historic["recognized_income"], "800.00")
         self.assertEqual([s["title"] for s in historic["sections"]], ["结算依据"])
         outside = record_settlement_feedback(project_id=self.p.pk, feedback_key="transfer-later", business_period_month=date(2026,8,1),
             settlement_period_month=date(2026,9,1), feedback_kind_code="SETTLEMENT", financial_record_key="新部门结算",
-            occurred_at=timezone.now(), source_record_key="transfer-later", source_version_key="1", recognized_income_amount="50")
+            occurred_at=timezone.make_aware(datetime(2026,8,16)), source_record_key="transfer-later", source_version_key="1", settlement_amount="50")
         confirm_settlement_feedback(outside.pk)
         combined = self.detail()
         self.assertNotIn("recognized_income", combined)

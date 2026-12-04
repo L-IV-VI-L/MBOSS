@@ -102,13 +102,14 @@ def _filter_projects(policy, allowed_versions, months, query):
 
 class IncomeRow:
     """来源权限与报表权限取交集。汇总、状态和原单行都沿用这次的判断。"""
-    def __init__(self, policy, source_states, version, month, as_of, project, settlements, debts, movements):
+    def __init__(self, policy, source_states, version, month, as_of, project, settlements, debts, movements, *, invoice_basis=False):
         self.policy = policy
         self.version = version
         self.month = month
         self.as_of = as_of
         self.project = project
         self.settlements = settlements
+        self.invoice_basis = invoice_basis
         self.debts = debts
         self.movements = movements
         self.output = policy.read_fields(RESOURCE, "view", version)
@@ -147,13 +148,15 @@ class IncomeRow:
         self.expose("actual_gsv", self.project["actual_gsv"], plain(self.metric, "period_month", "final_gsv"))
         self.expose("penalty_amount", self.project["penalty_amount"],
                     all(plain(scope, "penalty_month", "project_penalty") for scope in self.penalty_scopes))
-        financial = settlement_values(self.settlements)
-        settlement_visible = plain(self.income, "business_period_month", "status_code")
-        for field, source in (("actual_settlement", "settlement_amount"), ("recognized_income", "recognized_income_amount")):
+        financial = settlement_values(self.settlements, invoice_basis=self.invoice_basis)
+        date_field = "business_period_month" if self.invoice_basis else "settled_at"
+        income_field = "recognized_income_amount" if self.invoice_basis else "settlement_amount"
+        settlement_visible = plain(self.income, date_field, "status_code")
+        for field, source in (("actual_settlement", "settlement_amount"), ("recognized_income", income_field)):
             self.expose(field, financial[field], settlement_visible and plain(self.income, source))
         self.expose("income_status", financial["income_status"], self.visible("recognized_income"))
         received = receivable_values(self.debts, self.as_of)
-        linked = settlement_visible and plain(self.ar, "settlement_feedback_id", "status_code", "recognized_on")
+        linked = plain(self.income, "business_period_month", "status_code") and plain(self.ar, "settlement_feedback_id", "status_code", "recognized_on")
         payments = plain(self.ar, "movements", "kind", "amount", "effective_on")
         self.expose("received_amount", received["received_amount"], linked and payments)
         self.expose("remaining_amount", received["remaining_amount"], linked and plain(self.ar, "balance"))
@@ -214,7 +217,9 @@ class IncomeRow:
                                            ("source_reference", "source_reference", record.source_reference)):
                 if plain(self.income, source):
                     row[evidence] = value
-            for key, amount in (("recognized_income", record.recognized_income_amount),
+            if plain(self.income, "settled_at"):
+                row["settled_at"] = record.occurred_at
+            for key, amount in (("recognized_income", record.recognized_income_amount if self.invoice_basis else record.settlement_amount),
                                 ("actual_settlement", record.settlement_amount)):
                 if self.visible(key):
                     row[key] = money.fmt(amount) if amount is not None else None
@@ -279,6 +284,7 @@ class ProjectIncomeLedger(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
     include_receipt_movements = True
+    invoice_basis = False
 
     def get(self, request, pk=None):
         detail = pk is not None
@@ -333,13 +339,13 @@ class ProjectIncomeLedger(ResourceAPIView):
     def month_rows(self, versions, month, as_of, source_states, *, detail):
         """为一页中的一个业务月读取金额、来源及回款入口。"""
         projects = get_project_sources(versions, month, detail=detail)
-        settlements, debts, movements = finance_sources(list(projects), month, as_of,
+        settlements, debts, movements = finance_sources(list(projects), month, as_of, invoice_basis=self.invoice_basis,
                                                         detail=detail and self.include_receipt_movements)
         reports = []
         for version in versions:
             key = version.project_id
             row = IncomeRow(self.policy, source_states, version, month, as_of, projects[key],
-                            settlements[key], debts[key], movements)
+                            settlements[key], debts[key], movements, invoice_basis=self.invoice_basis)
             row.prepare()
             reports.append(row)
         return self.present_rows(reports, detail, source_states)
@@ -356,6 +362,7 @@ class InvoiceProjectBasis(ProjectIncomeLedger):
     """开票时读取当月最新确认依据，复用收入台账的月份、部门和原单权限。"""
     # 发票表单采用月末汇总，不加载每笔收付款和冲回流水。
     include_receipt_movements = False
+    invoice_basis = True
 
     @report_snapshot()
     def get(self, request, pk):

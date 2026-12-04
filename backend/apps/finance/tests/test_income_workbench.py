@@ -77,31 +77,32 @@ class IncomeWorkbenchTests(TestCase):
         self.post(url + "revise/", amendment)
         self.assertEqual(SettlementFeedback.objects.get(supersedes=row).settlement_amount, row.settlement_amount)
 
-    def test_income_revisions_move_business_month_only_after_confirmation(self):
-        original, values = self.source()
+    def test_income_correction_moves_settlement_month_only_after_confirmation(self):
+        original, values = self.source(settled_at="2026-08-31T23:59:59+08:00", settlement_amount="1250")
         self.assertEqual(self.summary("2026-08")["month_income"], "0.00")
         confirm = {"request_key": "confirm1", "action_version": version(original)}
         self.post(f"{self.income}{original.pk}/confirm/", confirm)
         self.post(f"{self.income}{original.pk}/confirm/", confirm)
-        self.assertEqual(self.summary("2026-08")["month_income"], "1000.00")
+        self.assertEqual(self.summary("2026-08")["month_income"], "1250.00")
         original.refresh_from_db()
         corrected = {k: v for k, v in values.items() if k not in ("project_id", "settlement_no")}
         corrected.update(business_period_month="2026-09-01", recognized_income_amount="990.00", request_key="income-amend",
-                         correction_reason="双方更正归属月", action_version=version(original))
+                         settled_at="2026-09-01T00:00:00+08:00", settlement_amount="1200",
+                         correction_reason="双方复核实际结款日期和最终金额", action_version=version(original))
         self.post(f"{self.income}{original.pk}/revise/", corrected)
         self.post(f"{self.income}{original.pk}/revise/", corrected)
         revision = SettlementFeedback.objects.get(supersedes=original)
-        self.assertEqual(self.summary("2026-08")["month_income"], "1000.00")
+        self.assertEqual(self.summary("2026-08")["month_income"], "1250.00")
         self.post(f"{self.income}{revision.pk}/confirm/", {"request_key":"confirm2", "action_version":version(revision)})
         self.assertEqual(self.summary("2026-08")["month_income"], "0.00")
-        self.assertEqual(self.summary("2026-09")["month_income"], "990.00")
+        self.assertEqual(self.summary("2026-09")["month_income"], "1200.00")
         old = self.client.get(self.income, {"period_month":"2026-08"}).json()["results"]
         self.assertEqual([r["recognized_income_amount"] for r in old], ["1000.00"])
         current = self.client.get(self.income, {"current":"1"}).json()["results"]
         self.assertEqual([r["id"] for r in current], [revision.pk])
 
     def test_invoice_cash_and_ar_movements_use_their_own_dates(self):
-        settlement, _ = self.source()
+        settlement, _ = self.source(settlement_amount="1250")
         self.post(f"{self.income}{settlement.pk}/confirm/", {"request_key":"sign", "action_version":version(settlement)})
         project = self.projects[0]
         ar_body = {**test_workbench.FinanceWorkbenchTests.ar_body(self, project), "settlement_feedback_id": settlement.pk}
@@ -131,8 +132,8 @@ class IncomeWorkbenchTests(TestCase):
                   "request_key":"reverse-one"})
         fields = ("month_income","month_invoiced","month_cash","month_applied","closing_balance")
         august, september = self.summary("2026-08"), self.summary("2026-09")
-        self.assertEqual([august[k] for k in fields], ["1000.00","0.00","300.00","300.00","700.00"])
-        self.assertEqual([september[k] for k in fields], ["0.00","1000.00","500.00","400.00","300.00"])
+        self.assertEqual([august[k] for k in fields], ["0.00","0.00","300.00","300.00","700.00"])
+        self.assertEqual([september[k] for k in fields], ["1250.00","1000.00","500.00","400.00","300.00"])
 
     def test_reconciliation_requires_both_source_amount_and_report_scope(self):
         catalog = get_catalog()

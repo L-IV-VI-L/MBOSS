@@ -5,7 +5,7 @@ from django.db.models.functions import Cast, Greatest
 from kit import money
 from apps.finance.models import Receivable, ReceivableAllocation, ReceivableCorrection
 from apps.pm.finance_input_models import SettlementFeedback
-from apps.pm.services.finance_inputs import with_current_settlement_feedback
+from apps.pm.services.finance_inputs import operating_settlements, with_current_settlement_feedback
 from .receivables import _dated, _posting_balances, _start, receivable_payload
 
 
@@ -34,12 +34,14 @@ def currently_allocatable(debts, today):
     return eligible
 
 
-def finance_sources(project_ids, month, as_of, *, detail):
-    """按页批取，确认收入与实际结款共用原单但分别取金额；应收始终按原单关联的业务月。"""
+def finance_sources(project_ids, month, as_of, *, detail, invoice_basis=False):
+    """经营收入按实际结款月；开票参考和应收继续按原单关联的业务月查回。"""
     settlements = defaultdict(list)
-    current = with_current_settlement_feedback(SettlementFeedback.objects.all()).filter(
-        project_id__in=project_ids, business_period_month=month, feedback_kind_code="SETTLEMENT",
-    )
+    sources = SettlementFeedback.objects.filter(project_id__in=project_ids)
+    if invoice_basis:
+        current = with_current_settlement_feedback(sources).filter(business_period_month=month, feedback_kind_code="SETTLEMENT")
+    else:
+        current = operating_settlements(sources, month)
     # 用原字段的数据库排序规则判重，与财务对账的 GROUP BY financial_record_key 保持一致。
     numbered = current.annotate(number_count=Window(Count("pk"), partition_by=["project_id", "financial_record_key"]))
     for row in numbered.order_by("project_id", "financial_record_key", "pk"):
@@ -60,7 +62,7 @@ def finance_sources(project_ids, month, as_of, *, detail):
     return settlements, receivables, movements
 
 
-def settlement_values(rows):
+def settlement_values(rows, *, invoice_basis=False):
     """重复业务原单和缺金额须待核，每组金额都须全部有据才能加总。"""
     conflict = any(row.number_count > 1 for row in rows)
     def total(attr):
@@ -68,9 +70,10 @@ def settlement_values(rows):
         if amounts and not conflict and None not in amounts:
             return money.fmt(money.sum_money(amounts))
         return None
-    income = total("recognized_income_amount")
+    actual = total("settlement_amount")
+    income = total("recognized_income_amount") if invoice_basis else actual
     status = "待确认" if not rows else "待核对" if income is None else "已确认"
-    return {"recognized_income": income, "actual_settlement": total("settlement_amount"), "income_status": status}
+    return {"recognized_income": income, "actual_settlement": actual, "income_status": status}
 
 
 def receivable_values(rows, as_of):

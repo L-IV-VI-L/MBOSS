@@ -33,7 +33,13 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement)\.spec\.ts'])
+
+    def test_settlement_income(self):
+        """财务和经理从项目收入、财务月台账和开票原单核对各自月份与金额。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
+            self.skipTest('此场景由隔离浏览器联验执行。')
+        self.run_workflows(['revenue-board.spec.ts', 'project-income.spec.ts', 'invoice-settlement.spec.ts'])
 
     def test_live_duty(self):
         """用两个普通场控账号和独立复核人验证完整交接，身份与数据库均真实隔离。"""

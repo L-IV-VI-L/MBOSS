@@ -1,4 +1,4 @@
-"""项目月结按确认结算的业务月份、项目人工和实际费用月份建立可复验的来源清单。"""
+"""项目月结按实际结款月份、项目人工和实际费用月份建立可复验的来源清单。"""
 from dataclasses import dataclass
 from datetime import datetime, time
 from hashlib import sha256
@@ -17,6 +17,7 @@ from apps.pm.models import LiveParticipant
 from .live_fact_versions import with_current_live_participants
 from .expense_allocation import get_confirmed_project_expense_shares
 from .month_results import _latest_confirmed, _month_end, confirm_month_result, record_month_result
+from .finance_inputs import operating_settlements
 
 
 COMPONENTS = {"business_expense_ids":"BUSINESS_COST", "management_expense_ids":"MANAGEMENT_COST",
@@ -47,8 +48,7 @@ class ClosingSources:
     def __init__(self, version, month):
         self.version, self.month = version, month
         project = version.project_id
-        self.income = list(_latest_confirmed(SettlementFeedback, ("feedback_key",), project_id=project,
-            business_period_month=month, feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT).order_by("pk"))
+        self.income = list(operating_settlements(SettlementFeedback.objects.filter(project_id=project), month).order_by("pk"))
         self.finance = _latest_confirmed(MonthlyFinanceInput, ("project_id","period_month"), project_id=project,
                                          period_month=month).first()
         all_batches = LaborAllocationBatch.objects.filter(period_month=month, status_code="CONFIRMED",
@@ -59,8 +59,8 @@ class ClosingSources:
         self.labor_issue = all_batches.count() != len(self.labor)
         if self.labor_issue:
             self.issues.append("人工分摊采用的工资、单位社保、实播或项目范围已变化")
-        if not self.income or any(row.recognized_income_amount is None for row in self.income):
-            self.issues.append("缺少完整的确认结算收入")
+        if not self.income or any(row.settlement_amount is None for row in self.income):
+            self.issues.append("缺少本月已确认的最终结款金额")
         if not self.labor:
             self.issues.append("缺少当月已确认的项目人工分摊")
         actual_hosts = with_current_live_participants(LiveParticipant.objects.filter(
@@ -118,7 +118,7 @@ class ClosingSources:
         return rows
 
     def summary(self):
-        income = [f"#{r.pk} v{r.revision_no} {r.financial_record_key} {r.recognized_income_amount}" for r in self.income]
+        income = [f"#{r.pk} v{r.revision_no} {r.financial_record_key} {r.settlement_amount}" for r in self.income]
         expense = [f"#{f.row.pk} v{f.row.revision_no} {f.row.source_record_key} 行 {f.row.source_line_key} "
                    f"{f.amount} {f.reference}" + (f" 分摊 #{f.share_id}" if f.share_id else "") for f in self.expenses]
         if self.finance:

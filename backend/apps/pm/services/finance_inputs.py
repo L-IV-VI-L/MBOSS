@@ -1,12 +1,14 @@
 """登记项目财务来源，确认事实及修订版本。"""
 
-from datetime import date, datetime
+from calendar import monthrange
+from datetime import date, datetime, time
 from decimal import Decimal
 
 from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
+from django.utils import timezone
 
 from apps.org.models import Department
 from apps.pm.finance_input_models import ExpenseInput, MonthlyFinanceInput, SettlementFeedback
@@ -29,6 +31,20 @@ def with_current_settlement_feedback(queryset):
         feedback_key=OuterRef("feedback_key"), revision_no__gt=OuterRef("revision_no"), status_code=CONFIRMED,
     )
     return queryset.filter(status_code=CONFIRMED).filter(~Exists(newer))
+
+
+def settlement_month_bounds(month):
+    """按北京时间的实际结款时刻划入自然月，保留原业务归属月供对账。"""
+    zone = timezone.get_default_timezone()
+    first = datetime.combine(month.replace(day=1), time.min, tzinfo=zone)
+    last = datetime.combine(month.replace(day=monthrange(month.year, month.month)[1]), time.max, tzinfo=zone)
+    return first, last
+
+
+def operating_settlements(queryset, month):
+    """项目月结、经营收入和公司报表采用同一份有效结款原单。明确零与缺少金额分开。"""
+    return with_current_settlement_feedback(queryset).filter(
+        feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT, occurred_at__range=settlement_month_bounds(month))
 
 
 def _month(value, field):

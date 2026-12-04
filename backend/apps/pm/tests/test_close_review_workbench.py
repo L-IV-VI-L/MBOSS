@@ -402,7 +402,7 @@ class CloseReviewWorkbenchTests(TestCase):
 
     def test_missing_facts_explain_block_and_declared_view_scope(self):
         preview = self.preview()
-        self.assertIn("缺少完整的确认结算收入",preview["source_issue"])
+        self.assertIn("缺少本月已确认的最终结款金额",preview["source_issue"])
         self.assertIn("人工分摊",preview["source_issue"])
         self.assertNotIn("close_month",preview["actions"])
         self.post(dict(period_month="2026-11-01",source_digest=preview["source_digest"],cost_scope="CHECKED",

@@ -1,6 +1,7 @@
-"""按获准的业务归属月、项目及原结算部门查询收入、月均和同一范围的结算明细。"""
+"""按实际结款月、项目及原结算部门查询经营收入和原单明细。"""
 from django.core.exceptions import ValidationError
 from django.urls import path
+from django.utils import timezone
 from rest_framework.response import Response
 
 from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
@@ -56,26 +57,26 @@ class RevenueBoard(ResourceAPIView):
     def get(self, request):
         validate_query(request, RevenuePagination.allowed_query_params)
         self.policy.require_query_fields(RESOURCE, "view", ("period_month", "project_id"))
-        self.policy.require_query_fields(SOURCE, "view", ("business_period_month", "project_id", "status_code"))
+        self.policy.require_query_fields(SOURCE, "view", ("settled_at", "project_id", "status_code"))
         fields = {name for name, source in PROJECT_FIELDS.items() if query_field(self.policy, RESOURCE, name)
                   and query_field(self.policy, "pm.project", source)}
         months = report_months(request)
         rows = revenue_facts(self.policy, months, fields, board_filters(request.query_params, fields))
         pager = RevenuePagination()
-        page = pager.paginate_queryset(rows.select_related("project").order_by("-business_period_month", "project_id", "pk"), request)
+        page = pager.paginate_queryset(rows.select_related("project").order_by("-occurred_at", "project_id", "pk"), request)
         result = []
         for item in page:
             source = self.policy.read_fields(SOURCE, "view", item)
-            values = {"id": item.pk, "period_month": item.business_period_month, "project_id": item.project_id}
+            values = {"id": item.pk, "period_month": timezone.localdate(item.occurred_at).replace(day=1), "project_id": item.project_id}
             values.update({key: getattr(item, key) for key in fields})
             if source["settlement_no"] == "PLAIN":
                 values["settlement_no"] = item.financial_record_key
-            if source["recognized_income_amount"] == "PLAIN":
-                values["recognized_income"] = None if item.duplicate else item.recognized_income_amount
+            if source["settlement_amount"] == "PLAIN":
+                values["recognized_income"] = None if item.duplicate else item.settlement_amount
             result.append(self.policy.project(RESOURCE, "view", item, values))
         response = pager.get_paginated_response(result)
         response.data["filter_fields"] = sorted(fields)
-        if query_field(self.policy, RESOURCE, "recognized_income") and query_field(self.policy, SOURCE, "recognized_income_amount"):
+        if query_field(self.policy, RESOURCE, "recognized_income") and query_field(self.policy, SOURCE, "settlement_amount"):
             response.data["summary"] = revenue_summary(rows, len(months))
         record_read(actor=request.user, resource=RESOURCE, action="revenue_board.view")
         response["Cache-Control"] = "private, no-store"

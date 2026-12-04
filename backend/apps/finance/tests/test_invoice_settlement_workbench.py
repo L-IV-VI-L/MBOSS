@@ -67,8 +67,8 @@ class InvoiceSettlementWorkbenchTests(TestCase):
         report = f"/api/finance/reconciliation/{self.projects[0].pk}/"
         august = self.client.get(report, {"period_month":"2026-08"}).json()
         september = self.client.get(report, {"period_month":"2026-09"}).json()
-        self.assertEqual((august["month_income"], august["month_invoiced"]), ("950.00","0.00"))
-        self.assertEqual((september["month_income"], september["month_invoiced"]), ("0.00","1000.00"))
+        self.assertEqual((august["month_income"], august["month_invoiced"]), ("0.00","0.00"))
+        self.assertEqual((september["month_income"], september["month_invoiced"]), ("1100.00","1000.00"))
         self.assertEqual(SettlementFeedback.objects.filter(feedback_kind_code="INVOICE").count(),1)
 
     def test_current_same_project_month_required_and_conflicting_sources_omitted(self):

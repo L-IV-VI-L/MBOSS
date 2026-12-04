@@ -28,9 +28,9 @@ class RevenueBoardTests(TestCase):
 
     def settle(self, number, month, amount, *, key=None, prior=None, confirm=True, project=None):
         row = record_settlement_feedback(project_id=(project or self.brand).pk, feedback_key=key or number,
-            business_period_month=date(2026,month,1), settlement_period_month=date(2026,11,1),
-            occurred_at=timezone.make_aware(datetime(2026,11,5)), feedback_kind_code="SETTLEMENT",
-            recognized_income_amount=amount, settlement_amount="77.00", financial_record_key=number,
+            business_period_month=date(2026,7,1), settlement_period_month=date(2026,11,1),
+            occurred_at=timezone.make_aware(datetime(2026,month,5)), feedback_kind_code="SETTLEMENT",
+            recognized_income_amount="77.00", settlement_amount=amount, financial_record_key=number,
             source_record_key=key or number, source_version_key="2" if prior else "1",
             supersedes_id=prior.pk if prior else None, correction_reason="回核" if prior else None)
         return confirm_settlement_feedback(row.pk) if confirm else row
@@ -101,7 +101,7 @@ class RevenueBoardTests(TestCase):
         self.assertEqual(data["summary"]["total"],"12.00")
         self.assertIsNone(data["results"][0]["project_name"])
         self.assertEqual(self.query(project_name="秋季")["count"],0)
-        self.viewer("no_amount",rights,{"finance.income":{"id","project_id","business_period_month","status_code"}})
+        self.viewer("no_amount",rights,{"finance.income":{"id","project_id","settled_at","recognized_income_amount","status_code"}})
         data = self.query()
         self.assertNotIn("summary",data)
         self.assertNotIn("recognized_income",data["results"][0])

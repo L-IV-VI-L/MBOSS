@@ -177,7 +177,7 @@ class ThreeSystemMonthCloseTests(TestCase):
     def income_and_receivables(self, project):
         income = FIN+"income/"
         self.post("finance", income, dict(project_id=project, settlement_no="SET-ROUND-11", business_period_month="2026-11-01",
-                  settlement_period_month="2026-12-01", settled_at="2026-12-01T10:00:00+08:00",
+                  settlement_period_month="2026-12-01", settled_at="2026-11-30T23:59:59+08:00",
                   settlement_amount="1250", recognized_income_amount="1000",
                   source_reference="项目A十一月确认结算单", request_key="round-income"))
         source, = self.get("finance",income,{"period_month":"2026-11"})["results"]
@@ -217,7 +217,7 @@ class ThreeSystemMonthCloseTests(TestCase):
         move = next(m["id"] for m in ar["movements"] if Decimal(m["amount"]) == 500)
         self.post("finance",path+"reverse/",dict(allocation_id=move,effective_on="2026-12-05",amount="100",request_key="reverse-100"))
         keys = ("month_income","month_invoiced","month_cash","month_applied","closing_balance")
-        for month, expected in (("2026-11",[1000,0,300,300,700]),("2026-12",[0,1060,500,400,300])):
+        for month, expected in (("2026-11",[1250,0,300,300,700]),("2026-12",[0,1060,500,400,300])):
             report = self.get("finance",f"{FIN}reconciliation/{project}/",{"period_month":month})
             self.assertEqual([Decimal(report[key]) for key in keys],expected)
         # 在次月收款和冲回均已发生后回看十一月，项目月台账仍按十一月底的应收计算。
@@ -225,7 +225,7 @@ class ThreeSystemMonthCloseTests(TestCase):
         self.assertEqual((ledger["project_name"], ledger["department_name"]), ("联调A", "样本项目部"))
         amounts = ("planned_gsv", "planned_settlement", "actual_settlement", "recognized_income",
                    "received_amount", "remaining_amount")
-        self.assertEqual([Decimal(ledger[field]) for field in amounts], [20000, 1000, 1250, 1000, 300, 700])
+        self.assertEqual([Decimal(ledger[field]) for field in amounts], [20000, 1000, 1250, 1250, 300, 700])
         self.assertIn("SET-ROUND-11", str(ledger["sections"]))
         return source["id"]
 
@@ -258,7 +258,7 @@ class ThreeSystemMonthCloseTests(TestCase):
             self.post("pm",command,body)
         closed, = [r for r in self.get("pm",PM+"month-results/")["results"] if r["project_id"] == project]
         self.assertEqual([Decimal(closed[k]) for k in ("selected_income_amount","labor_cost","management_cost","total_cost","profit_amount")],
-                         [1000,360,80,440,560])
+                         [1250,360,80,440,810])
         result = MonthResult.objects.get(pk=closed["id"])
         self.assertEqual(result.sources.get(source_kind_code="EXPENSE").expense_input_id,payment.expense_input_id)
         self.assertEqual(result.sources.get(source_kind_code="SETTLEMENT").settlement_feedback_id,settlement_id)
