@@ -100,6 +100,20 @@ class MonthResultTests(TestCase):
         snapshot.refresh_from_db()
         self.assertEqual(snapshot.selected_income_amount, Decimal("1100.00"))
 
+    def test_registering_cost_retains_original_sales_voucher_and_prevents_using_it_twice(self):
+        from apps.pm.services.business_costs import register_cost
+        sales = confirm_monthly_finance_input(record_monthly_finance_input(project_id=self.project.pk,
+            period_month=self.month, sales_expense="80", source_system_code="FINANCE", source_record_key="cash-17",
+            source_line_key="7", source_version_key="1").pk)
+        updated = register_cost(self.project, self.month, sales.revision_no, "3000", "0", "本月品牌固定采购额", None)
+        duplicate = self._expense(source_system_code="FINANCE", source_record_key="cash-17", source_line_key="7", amount="80")
+        with self.assertRaisesMessage(ValidationError, "同一原始费用行"):
+            self._result(finance_input_id=updated.pk, expense_sources=[{"expense_input_id":duplicate.pk, "component_code":"SALES_COST"}])
+        snapshot = self._result(finance_input_id=updated.pk)
+        line = snapshot.sources.get(component_code="SALES_COST")
+        self.assertEqual((line.used_amount, line.basis_snapshot["original_input_id"], line.basis_snapshot["source_record_key"]),
+                         (Decimal("80.00"), sales.pk, "cash-17"))
+
     def _expense(self, **overrides):
         return confirm_expense_input(record_expense_input(**{
             "expense_key": "expense-A", "project_id": self.project.id, "period_month": self.month,

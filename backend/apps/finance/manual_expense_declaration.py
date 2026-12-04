@@ -8,7 +8,7 @@ from .manual_expense_models import ManualExpense
 RESOURCE = "finance.manual_expense"
 ORIGIN = ("entity_name", "voucher_no", "voucher_line")
 FACTS = ("period_month", "expense_subject", "amount", "bearer_code", "source_reference")
-TARGETS = ("project_id", "department_id")
+TARGETS = ("project_id", "department_id", "project_detail")
 CREATE = (*ORIGIN, *FACTS)
 REVISE = (*FACTS, "correction_reason")
 FIELDS = {
@@ -17,6 +17,7 @@ FIELDS = {
     "project_id":"项目", "department_id":"部门", "source_reference":"费用说明及依据", "revision_no":"版本",
     "supersedes_id":"上一版编号", "correction_reason":"更正原因", "status_code":"确认状态",
     "department_name":"承担部门", "project_name":"承担项目",
+    "project_detail":"项目费用明细",
 }
 MANUAL_EXPENSE = with_list_menu(form_resource(
     "manual_expense", "经营费用补录", ManualExpense, "/finance/manual-expenses", FIELDS,

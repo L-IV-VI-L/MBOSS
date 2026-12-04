@@ -1,6 +1,39 @@
 /** 普通财务账号从项目月份查看目标、实绩、收入及截至月底的核销依据。 */
 import { expect, test } from '@playwright/test'
 
+test('普通财务从项目月结登记基础成本和比例，重开看金额与依据',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/login')
+  await page.getByLabel('登录名',{exact:true}).fill('browser_income_finance')
+  await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_INCOME_FINANCE_PASSWORD!)
+  await page.getByRole('button',{name:'登录',exact:true}).click()
+  await expect(page).not.toHaveURL(/\/login/)
+  await page.goto('/pm/close-reviews')
+  await page.getByLabel('所属月份').fill('2026-09')
+  const row=page.getByRole('row').filter({hasText:'青禾品牌'})
+  const open=async()=>{
+    const action=row.getByRole('button',{name:'登记主营成本',exact:true})
+    const more=row.getByRole('button',{name:/更多操作|^操作$/})
+    await expect(action.or(more).first()).toBeVisible()
+    if(await action.isVisible()) await action.click()
+    else {await more.click();await page.getByRole('menuitem',{name:'登记主营成本',exact:true}).click()}
+    return page.getByRole('dialog',{name:'登记主营成本'})
+  }
+  await expect(row).toBeVisible()
+  const dialog=await open()
+  await dialog.getByLabel('基础成本（元）').fill('3000')
+  await dialog.getByLabel('支出比例（%）').fill('2')
+  await dialog.getByLabel('登记依据').fill('核对项目九月成本表')
+  await expect(dialog.getByText('185.00 元',{exact:true})).toBeVisible()
+  await expect(dialog.getByText('3,185.00 元',{exact:true})).toBeVisible()
+  await dialog.getByRole('button',{name:'保存成本'}).click()
+  await expect(dialog).toBeHidden()
+  await open()
+  await expect(dialog.getByLabel('登记依据')).toHaveValue('核对项目九月成本表')
+  await expect(dialog.getByText('3,185.00 元',{exact:true})).toBeVisible()
+  await dialog.screenshot({path:info.outputPath('手机主营成本3185元.png'),animations:'disabled'})
+})
+
 test('财务按月份核对项目收入、扣罚和应收原单', async ({ page }) => {
   await page.goto('/login')
   await page.getByRole('textbox', { name:'登录名', exact:true }).fill('browser_income_finance')

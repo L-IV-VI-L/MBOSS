@@ -9,14 +9,21 @@ async function login(page:Page, account:string, password:string) {
   await page.getByRole('link',{name:'经营费用补录',exact:true}).click()
 }
 
+async function chooseExpenseField(page:Page, field:string, name:string) {
+  const form=page.getByRole('dialog')
+  const input=page.locator('#business-'+field)
+  await form.locator('.ant-select-selector').filter({has:input}).click()
+  if(field==='expense_subject') await input.fill(name)
+  await page.locator('.ant-select-item-option:visible').filter({hasText:name}).first().click()
+}
+
 test('财务按部门登记手续费，确认后跨月更正并回查旧凭据行',async({page,browser},info)=>{
   test.setTimeout(120000)
   await login(page,'manual_exp_entry',process.env.MBOSS_E2E_MANUAL_EXP_ENTRY!)
   await page.getByRole('button',{name:'登记费用原单'}).click()
   const form=page.getByRole('dialog')
   async function select(field:string, name:string) {
-    await form.locator('#business-'+field).click()
-    await page.locator('.ant-select-item-option:visible').filter({hasText:name}).first().click()
+    await chooseExpenseField(page,field,name)
   }
   async function save(target:Page) {
     const dialog=target.getByRole('dialog')
@@ -72,5 +79,59 @@ test('财务按部门登记手续费，确认后跨月更正并回查旧凭据�
     await expect(detail.getByText('承担项目',{exact:true})).toHaveCount(0)
     await expect(reviewer.locator('.ant-message-notice')).toHaveCount(0)
     await detail.screenshot({path:info.outputPath('费用原单手机.png'),animations:'disabled'})
+  } finally {await context.close()}
+})
+
+test('财务选项目登记千川支出，凭同一原单改归公司后查回两个版本', async ({page,browser})=>{
+  await login(page,'manual_exp_entry',process.env.MBOSS_E2E_MANUAL_EXP_ENTRY!)
+  await page.getByRole('button',{name:'登记费用原单'}).click()
+  const form=page.getByRole('dialog')
+  const voucher='TEST-12-DOUYIN'
+  async function choose(key:string,name:string) {
+    await chooseExpenseField(page,key,name)
+  }
+  const submit=async(target:Page)=>{
+    const dialog=target.getByRole('dialog')
+    await dialog.getByRole('button',{name:'提交',exact:true}).click()
+    await expect(dialog).toBeHidden()
+  }
+  const row=(target:Page)=>target.getByRole('row').filter({hasText:voucher})
+  await expect(form.getByText('未选项目，此笔归入公司直接支出。请注明支出原因。')).toBeVisible()
+  await form.getByLabel('凭据主体').fill('费用归属验收')
+  await form.getByLabel('凭据号',{exact:true}).fill(voucher)
+  await form.getByLabel('凭据行号').fill('1')
+  await form.getByLabel('费用所属月').fill('2026-11')
+  await choose('expense_subject','千川投流')
+  await form.getByLabel('金额（元）',{exact:true}).fill('600.50')
+  await choose('project_id','千川验收项目')
+  await expect(form.locator('.ant-select-selector').filter({hasText:'项目承担'})).toBeVisible()
+  await form.getByLabel('费用说明及依据').fill('千川十一月已消耗金额')
+  await submit(page)
+  const context=await browser.newContext({baseURL:process.env.MBOSS_FRONTEND_URL})
+  try {
+    const review=await context.newPage()
+    await login(review,'manual_exp_review',process.env.MBOSS_E2E_MANUAL_EXP_REVIEW!)
+    await row(review).getByRole('button',{name:'确认费用原单'}).click()
+    await expect(review.getByRole('dialog')).toContainText('千川验收项目')
+    await submit(review)
+    await page.reload()
+    await row(page).getByRole('button',{name:'更正费用原单'}).click()
+    await choose('bearer_code','公司承担')
+    await form.getByLabel('费用说明及依据').fill('')
+    await form.getByLabel('更正原因').fill('核对付款人后调整承担方')
+    await form.getByRole('button',{name:'提交',exact:true}).click()
+    await expect(form.getByRole('alert')).toContainText('请填写支出原因')
+    await form.getByLabel('费用说明及依据').fill('该场为公司统一推广')
+    await submit(page)
+    await review.reload()
+    const company=row(review).filter({hasText:'公司承担'})
+    await company.getByRole('button',{name:'确认费用原单'}).click()
+    await submit(review)
+    await review.setViewportSize({width:390,height:844})
+    await review.getByLabel('凭据号',{exact:true}).fill(voucher)
+    await review.getByLabel('凭据号',{exact:true}).press('Enter')
+    await expect(row(review)).toHaveCount(2)
+    await expect(company).toContainText('已确认')
+    await expect(row(review).filter({hasText:'项目承担'})).toContainText('已有后续版本')
   } finally {await context.close()}
 })

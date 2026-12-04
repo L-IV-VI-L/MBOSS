@@ -73,10 +73,11 @@ def seed_income_project(admin, catalog):
         "finance.project_income", "finance.income", "finance.receivable", "finance.receipt", "finance.reconciliation",
         "pm.project", "pm.month_metric", "pm.revenue_board")}
     rights["finance.invoice"] = "view create update confirm"
+    rights["pm.close_review"] = "view register_cost"
     create_operator(admin=admin, catalog=catalog, username="browser_income_finance", password=password,
                     department=dept, department_ids=(dept.pk,), rights=rights,
                     menus={"finance.project_income", "finance.income", "finance.invoice", "finance.reconciliation",
-                           "pm.project", "pm.month_metric", "pm.revenue_board"})
+                           "pm.project", "pm.month_metric", "pm.revenue_board", "pm.close_review"})
     manager_password = secrets.token_urlsafe(24) + "Aa1!"
     create_operator(admin=admin, catalog=catalog, username="browser_revenue_manager", password=manager_password,
                     department=dept, department_ids=(dept.pk,), menus={"pm.revenue_board"},

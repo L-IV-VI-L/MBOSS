@@ -3,6 +3,7 @@
 from django.db.models import BooleanField, Case, Value, When
 from apps.pm.models import ConfirmationStatus, MonthlyFinanceInput, MonthlyMetric, MonthlyTarget, ProjectPenaltyReport
 from apps.pm.services.project_overview import latest_project_rows
+from apps.pm.services.finance_inputs import original_month_inputs
 
 
 def _amount(record, field):
@@ -38,7 +39,8 @@ def get_project_sources(versions, month, *, detail=False):
     ).only(*identity, "target_gsv", "target_settlement"))
     metrics = latest_project_rows(MonthlyMetric.objects.filter(**filters).select_related("project_version").only(
         *identity, "project_version__department_id", "final_gsv", *external))
-    penalties = latest_project_rows(MonthlyFinanceInput.objects.filter(**filters).only(
+    # 成本、预计回款日的工作台只复制已有扣罚值。凭据与版本须回到实际登记扣罚的原单。
+    penalties = latest_project_rows(original_month_inputs(MonthlyFinanceInput.objects.filter(**filters), includes_cost_entry=False).only(
         *identity, "project_penalty", *external))
     reports = latest_project_rows(ProjectPenaltyReport.objects.filter(
         project_id__in=filters["project_id__in"], period_month=month).select_related("project_version").only(

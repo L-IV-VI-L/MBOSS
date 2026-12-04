@@ -38,6 +38,7 @@ function popupRoot(node:HTMLElement) { return node.closest<HTMLElement>('.ant-mo
 <template>
   <a-form-item :label="label ?? labels[field] ?? field" :html-for="inputId" :required="required">
     <a-select v-if="selectOptions.length" :id="inputId" v-model:value="value" :open="dropdownOpen" :allow-clear="!required"
+      :show-search="field==='expense_subject'" option-filter-prop="label" :virtual="field==='expense_subject' ? false : undefined"
       @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey" :options="selectOptions" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-select v-else-if="field in relations && choices" :id="inputId" v-model:value="value" :mode="multi ? 'multiple' : undefined"
       :open="dropdownOpen" @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey"

@@ -1,10 +1,12 @@
 """按凭据主体、凭据号与行号保留手录费用的原单和更正版本。"""
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from apps.org.models import Department
-from apps.pm.models import Project
+from apps.pm.models import ExpenseInput, Project
+from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
 from apps.pm.services.close_review import month_versions
 from apps.pm.services.operations import _decimal, _required_text
 from apps.pm.workbench_params import day
@@ -13,6 +15,19 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from kit import money
 from ..manual_expense_models import ManualExpense
+
+
+MANAGEMENT = {"EQUIPMENT", "TRAVEL", "ENTERTAINMENT", "RENT_UTILITIES_RENOVATION", "BENEFITS", "OFFICE",
+              "LIVE_PROPS_PURCHASE", "MANAGEMENT_OTHER"}
+
+
+def cost_component(subject):
+    """财务、税金和营业外等科目在经营报表按原分类列示。"""
+    if subject in MANAGEMENT:
+        return "MANAGEMENT_COST"
+    if subject in ("DOUYIN_ADS", "SALES_OTHER"):
+        return "SALES_COST"
+    return None
 
 
 def rows():
@@ -34,7 +49,7 @@ def origin(data):
             "voucher_line":positive_id(data["voucher_line"])}
 
 
-def values(policy, data):
+def values(policy, data, prior=None):
     """费用始终按原单录入。项目归属采用该费用月最后有效的项目版本。"""
     month = day(data["period_month"])
     if month.day != 1 or month.year < 1000 or (month.year, month.month) == (9999, 12):
@@ -42,6 +57,12 @@ def values(policy, data):
     subject, bearer = data["expense_subject"], data["bearer_code"]
     if subject not in ManualExpense.Subject.values or bearer not in ManualExpense.Bearer.values:
         raise ValidationError("请选择有效费用科目及归属。")
+    detail = data.get("project_detail", prior.project_detail if prior else "") or ""
+    if detail and detail not in ExpenseInput.Category.values:
+        raise ValidationError("请选择有效的项目费用明细。")
+    reference = data["source_reference"]
+    if not str(reference or "").strip() and (bearer == "COMPANY" or subject in {"OTHER","MANAGEMENT_OTHER","SALES_OTHER"} or detail == "OTHER"):
+        raise ValidationError("公司直接支出及其他费用须填写支出原因或备注。")
     amount = _decimal(data["amount"], "amount", 18, 2)
     if amount is None or not amount.is_finite():
         raise ValidationError("请填写原单金额。")
@@ -66,9 +87,9 @@ def values(policy, data):
         if policy.read_fields("hr.department","view",dept)["name"] != "PLAIN":
             raise PolicyDenied("field")
         department_name = dept.name
-    return {"period_month":month, "expense_subject":subject, "amount":money.round_money(amount),
+    return {"period_month":month, "expense_subject":subject, "project_detail":detail, "amount":money.round_money(amount),
             "bearer_code":bearer, "project_id":project, "department_id":department, "project_name":project_name,
-            "department_name":department_name, "source_reference":_required_text(data["source_reference"],"source_reference",255)}
+            "department_name":department_name, "source_reference":_required_text(reference,"source_reference",255)}
 
 
 def register(source, facts, actor, prior=None, reason=""):
@@ -82,6 +103,25 @@ def register(source, facts, actor, prior=None, reason=""):
         created_by=actor)
 
 
+@transaction.atomic
 def confirm(row, actor):
+    """已归项目的管理、销售类原单进入其月结；更正沿用同一项目费用链。"""
+    root = ManualExpense.objects.get(entity_name=row.entity_name, voucher_no=row.voucher_no,
+                                     voucher_line=row.voucher_line, revision_no=1)
+    key = f"FIN-MANUAL-{root.pk}"
+    previous = ExpenseInput.objects.filter(expense_key=key).order_by("-revision_no").first()
+    # 项目「其他费用」保留到月结由经办人选择用途。税金、营业外等科目按财务原类别归集。
+    project_cost = row.bearer_code == "PROJECT" and (cost_component(row.expense_subject) or row.expense_subject == "OTHER")
+    # 先前计入项目的原单改归公司时追加待归属版本，项目不再引用旧额。
+    if project_cost or previous:
+        detail = row.project_detail or (row.expense_subject if row.expense_subject in ExpenseInput.Category.values else "OTHER")
+        fact = record_expense_input(expense_key=key, period_month=row.period_month, expense_category_code=detail,
+            amount=row.amount, assignment_code="DIRECT" if project_cost else "UNASSIGNED",
+            project_id=row.project_id if project_cost else None, department_id=row.department_id,
+            source_system_code="FIN_MANUAL_EXPENSE", source_record_key=key, source_line_key=str(row.voucher_line),
+            source_version_key=str(row.revision_no), source_reference=f"{row.voucher_no} · {row.source_reference}"[:255],
+            supersedes_id=previous.pk if previous else None, correction_reason=row.correction_reason if previous else None,
+            actor_id=actor.pk)
+        row.project_expense = confirm_expense_input(fact.pk, actor_id=actor.pk)
     row.confirmed_at, row.confirmed_by = timezone.now(), actor
-    row.save(update_fields=["confirmed_at","confirmed_by"])
+    row.save(update_fields=["confirmed_at","confirmed_by","project_expense"])

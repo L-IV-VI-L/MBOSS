@@ -76,6 +76,7 @@ class ExpenseAllocationTests(TestCase):
             project_id=project.pk, feedback_key=f"income-{project.pk}", business_period_month=self.month,
             settlement_period_month=self.month, feedback_kind_code="SETTLEMENT", financial_record_key=f"sheet-{project.pk}",
             source_record_key=f"finance-{project.pk}", source_version_key="1", recognized_income_amount="2000.00",
+            settlement_amount="2000.00",
             occurred_at=datetime(2026, 11, 30, tzinfo=ZoneInfo("Asia/Shanghai")),
         ).pk)
 

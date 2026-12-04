@@ -2,16 +2,26 @@
 from django.conf import settings
 from django.db import models
 from django.db.models import Q
+from apps.pm.finance_input_models import ExpenseInput
 
 
 class ManualExpense(models.Model):
     class Subject(models.TextChoices):
+        EQUIPMENT = "EQUIPMENT", "设备采购"
+        TRAVEL = "TRAVEL", "差旅费用"
+        ENTERTAINMENT = "ENTERTAINMENT", "招待费用"
+        RENT_UTILITIES_RENOVATION = "RENT_UTILITIES_RENOVATION", "房租水电及装修"
+        BENEFITS = "BENEFITS", "福利及补贴"
+        OFFICE = "OFFICE", "办公费用"
+        LIVE_PROPS_PURCHASE = "LIVE_PROPS_PURCHASE", "直播及道具采购"
         MANAGEMENT_OTHER = "MANAGEMENT_OTHER", "其他管理费用"
+        DOUYIN_ADS = "DOUYIN_ADS", "千川投流"
         SALES_OTHER = "SALES_OTHER", "其他销售费用"
         HANDLING_FEE = "HANDLING_FEE", "手续费"
         FINANCIAL_INTEREST = "FINANCIAL_INTEREST", "财务利息"
         TAX_SURCHARGE = "TAX_SURCHARGE", "营业税金及附加"
         NON_OPERATING = "NON_OPERATING", "营业外支出"
+        OTHER = "OTHER", "其他费用"
 
     class Bearer(models.TextChoices):
         PROJECT = "PROJECT", "项目承担"
@@ -24,6 +34,9 @@ class ManualExpense(models.Model):
     voucher_line = models.PositiveIntegerField()
     period_month = models.DateField()
     expense_subject = models.CharField(max_length=32, choices=Subject.choices)
+    project_detail = models.CharField(max_length=32, choices=ExpenseInput.Category.choices, blank=True)
+    # 已确认的直接项目费用沿同一条凭据行入月结，换项目或转公司后旧版供追溯。
+    project_expense = models.OneToOneField("pm.ExpenseInput", null=True, on_delete=models.PROTECT, related_name="manual_voucher")
     amount = models.DecimalField(max_digits=18, decimal_places=2)
     bearer_code = models.CharField(max_length=16, choices=Bearer.choices)
     department = models.ForeignKey("org.Department", null=True, on_delete=models.PROTECT)

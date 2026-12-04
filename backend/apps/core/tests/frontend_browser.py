@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
 
     def test_settlement_income(self):
         """财务和经理从项目收入、财务月台账和开票原单核对各自月份与金额。"""
@@ -46,6 +46,12 @@ class FrontendBrowserTests(LiveServerTestCase):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
             self.skipTest('此场景由隔离浏览器联验执行。')
         self.run_workflows(['live-duty.spec.ts'])
+
+    def test_manual_expenses(self):
+        """普通财务人员按凭据找到项目支出并办理改归公司。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
+            self.skipTest('此场景由隔离浏览器联验执行。')
+        self.run_workflows(['manual-expenses.spec.ts'])
 
     def test_self_gsv(self):
         """主播、场控和独立复核人从正式页面登记、回查截图并确认个人差额。"""
@@ -229,9 +235,10 @@ class FrontendBrowserTests(LiveServerTestCase):
         if selectors[0] == '--grep-invert' or 'project-team.spec.ts' in selectors:
             from apps.hr.tests.achievement_report_data import seed_achievement_report
             environment.update(seed_achievement_report(roi_seed, admin, catalog))
-        if selectors[0] == '--grep-invert':
+        if 'manual-expenses.spec.ts' in selectors:
             from apps.finance.tests.manual_expense_data import seed_manual_expenses
             environment.update(seed_manual_expenses(admin,catalog))
+        if selectors[0] == '--grep-invert':
             from apps.hr.tests.self_payroll_browser_data import seed_self_payroll
             environment.update(seed_self_payroll(admin, catalog))
             from apps.hr.tests.roster_project_browser_data import seed_roster_projects

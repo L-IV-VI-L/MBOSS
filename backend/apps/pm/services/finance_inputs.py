@@ -7,7 +7,7 @@ from decimal import Decimal
 from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.org.models import Department
@@ -23,6 +23,24 @@ SETTLEMENT_FIELDS = {
     SettlementFeedback.Kind.COLLECTION: ("collection_amount",),
     SettlementFeedback.Kind.REFUND: ("collection_amount",),
 }
+
+
+def original_month_inputs(rows, *, includes_cost_entry):
+    """手工改回款日仅复制金额。登记主营成本时也复制了原有销售费用和扣罚。"""
+    inherited = Q(source_record_key__startswith="COLLECTION-DATE-")
+    if not includes_cost_entry:
+        inherited |= Q(source_line_key="BUSINESS_COST")
+    return rows.exclude(Q(source_system_code="WORKBENCH") & inherited)
+
+
+def original_month_input(record, *, includes_cost_entry):
+    if record is None or record.source_system_code != "WORKBENCH":
+        return record
+    if not record.source_record_key.startswith("COLLECTION-DATE-") and (includes_cost_entry or record.source_line_key != "BUSINESS_COST"):
+        return record
+    same_month = MonthlyFinanceInput.objects.filter(project_id=record.project_id, period_month=record.period_month,
+        status_code=CONFIRMED, revision_no__lte=record.revision_no)
+    return original_month_inputs(same_month, includes_cost_entry=includes_cost_entry).order_by("-revision_no").first()
 
 
 def with_current_settlement_feedback(queryset):

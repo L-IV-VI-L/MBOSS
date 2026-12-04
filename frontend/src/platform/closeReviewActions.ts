@@ -11,5 +11,6 @@ export const closeReviewLabels:Record<string,string> = {
 export const closeReviewActions:ActionCatalog = {
   'pm.close_review.menu.manage':{
     close_month:{label:'确认项目月结'},
+    register_cost:{label:'登记主营成本'},
   },
 }

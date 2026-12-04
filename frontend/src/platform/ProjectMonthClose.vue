@@ -14,6 +14,7 @@ type Amounts = Partial<Record<keyof typeof labels,string>>
 type Expense = {id:number; document:string; line:string; revision:number; category:string; assignment:string; amount:string; payment:string; fixed_field?:Use}
 type Review = {project_name?:string; period_month:string; income_basis?:string; labor_basis?:string; source_issue?:string;
   expense_lines?:Expense[]; monthly_costs?:{base_cost?:string;sales_expense?:string};
+  cost_entry?:{expense_percent:string|null; variable_cost?:string|null; total_cost?:string|null};
   source_digest?:string; base_result_id?:number|null; can_preview_amounts?:boolean; actions:string[]; action_fields?:{close_month?:string[]}}
 const review = ref<Review>(), selected = ref<Record<number,Use>>({})
 const treatment = ref(''), checked = ref(false), reason = ref('')
@@ -120,6 +121,9 @@ onUnmounted(()=>{++generation; ++previewGeneration})
         <template v-if="review.income_basis"><dt>确认结算</dt><dd>{{review.income_basis}}</dd></template>
         <template v-if="review.labor_basis"><dt>人工分摊批次</dt><dd>{{review.labor_basis}}</dd></template>
         <template v-if="review.monthly_costs?.base_cost != null"><dt>月度基础成本</dt><dd>{{review.monthly_costs.base_cost}} 元</dd></template>
+        <template v-if="review.cost_entry?.expense_percent != null"><dt>GSV 支出比例</dt><dd>{{review.cost_entry.expense_percent}}%</dd></template>
+        <template v-if="review.cost_entry?.variable_cost != null"><dt>按 GSV 计算的支出</dt><dd>{{review.cost_entry.variable_cost}} 元</dd></template>
+        <template v-if="review.cost_entry?.total_cost != null"><dt>基础成本与比例支出合计</dt><dd>{{review.cost_entry.total_cost}} 元</dd></template>
         <template v-if="review.monthly_costs?.sales_expense != null"><dt>月度销售费用</dt><dd>{{review.monthly_costs.sales_expense}} 元</dd></template>
       </dl>
       <template v-if="review.actions.includes('close_month')">

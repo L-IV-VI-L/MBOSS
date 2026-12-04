@@ -18,6 +18,7 @@ from .live_fact_versions import with_current_live_participants
 from .expense_allocation import get_confirmed_project_expense_shares
 from .month_results import _latest_confirmed, _month_end, confirm_month_result, record_month_result
 from .finance_inputs import operating_settlements
+from .business_costs import cost_parts, current_metric
 
 
 COMPONENTS = {"business_expense_ids":"BUSINESS_COST", "management_expense_ids":"MANAGEMENT_COST",
@@ -56,6 +57,14 @@ class ClosingSources:
         candidates = list(current_project_labor_batches(all_batches, project).order_by("pk"))
         self.labor = [batch.pk for batch in candidates if not labor_basis_changed(batch)]
         self.issues = []
+        self.cost_metric = current_metric(project, month) if self.finance and self.finance.expense_rate else None
+        if self.finance and self.finance.expense_rate is not None:
+            try:
+                _, total = cost_parts(self.finance, self.cost_metric)
+                if total is None:
+                    self.issues.append("主营成本待补基础成本或品牌确认的本月项目 GSV")
+            except ValidationError:
+                self.issues.append("项目月主营成本超出金额范围或比例无效，请财务核对")
         self.labor_issue = all_batches.count() != len(self.labor)
         if self.labor_issue:
             self.issues.append("人工分摊采用的工资、单位社保、实播或项目范围已变化")
@@ -76,11 +85,23 @@ class ClosingSources:
         shared = get_confirmed_project_expense_shares(project_id=project, period_month=month)
         self.expenses.extend(ExpenseFact(a.expense_input, a.pk, share["amount"]) for a,share in shared.values())
         self.expenses.sort(key=lambda f:f.row.pk)
+        self._manual_references()
         self._payment_references()
         manifest = [version.pk, month.isoformat(), [(r.pk,r.revision_no) for r in self.income], self.labor,
                     self.finance.pk if self.finance else None, [(f.row.pk,f.share_id,f.component) for f in self.expenses]]
+        if self.cost_metric:
+            manifest.append(self.cost_metric.pk)
         self.digest = sha256(json.dumps(manifest, separators=(",",":")).encode()).hexdigest()
         self.previous = MonthResult.objects.filter(project_id=project,period_month=month).order_by("-revision_no").first()
+
+    def _manual_references(self):
+        from apps.finance.models import ManualExpense
+        from apps.finance.services.manual_expenses import cost_component
+        manual = {f.row.pk:f for f in self.expenses if f.row.source_system_code == "FIN_MANUAL_EXPENSE"}
+        for original in ManualExpense.objects.filter(project_expense_id__in=manual, confirmed_at__isnull=False):
+            fact = manual[original.project_expense_id]
+            fact.component = cost_component(original.expense_subject)
+            fact.reference = "已确认的财务经营费用原单"
 
     def _payment_references(self):
         payment_ids = [f.row.pk for f in self.expenses if f.row.source_system_code == "MBOSS_REIMBURSEMENT"]

@@ -6,7 +6,8 @@ from apps.org.models import Department
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 
 
-def create_operator(*, admin, catalog, username, password, department, department_ids, rights, menus, read_fields=None):
+def create_operator(*, admin, catalog, username, password, department, department_ids, rights, menus,
+                    read_fields=None, company_resources=()):
     actor = User.objects.create_user(username, password, department=department, must_change_password=False)
     role = create_role(actor=admin, catalog=catalog, code=username, name="联调 " + username, protected=True)
     grants, menu_codes = [], []
@@ -15,7 +16,7 @@ def create_operator(*, admin, catalog, username, password, department, departmen
         if resource in menus:
             menu_codes.extend(f"{resource}.menu.{menu.key}" for menu in spec.menus)
         visible = (read_fields or {}).get(resource)
-        scope = "CUSTOM" if "CUSTOM" in spec.scopes else "ALL"
+        scope = "CUSTOM" if "CUSTOM" in spec.scopes and resource not in company_resources else "ALL"
         for key in actions.split():
             action = next(a for a in spec.actions if a.key == key)
             fields = []

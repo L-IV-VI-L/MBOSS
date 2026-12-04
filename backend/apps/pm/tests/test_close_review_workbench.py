@@ -84,6 +84,54 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertEqual(updated,{key:format(getattr(frozen,key),".2f") for key in updated})
         self.assertEqual(updated["profit_amount"],"580.00")
 
+    def test_finance_registers_base_and_rate_once_and_project_gsv_revision_reopens_cost(self):
+        from apps.pm.models import MonthlyFinanceInput
+        from apps.pm.services.operations import confirm_monthly_metric, record_monthly_metric
+        from apps.pm.services.month_results import month_result_source_reviews
+        self.labor("COST-ENTRY", "360")
+        self._settlement(settlement_amount="100000", recognized_income_amount="98000")
+        url = f"{self.url}{self.version.pk}/"
+        data = dict(period_month="2026-11", base_cost="3000", expense_percent="2",
+                    finance_version=0, cost_reference="十一月基础成本及品牌支出约定")
+        for attempt in range(2):
+            response = submit(self.client, url+"register_cost/", data)
+            self.assertEqual(response.status_code, 204, response.content)
+        self.assertEqual(MonthlyFinanceInput.objects.filter(project=self.project).count(), 1)
+        missing = self.client.get(url, {"period_month":"2026-11"}).json()
+        self.assertNotIn("close_month", missing["actions"])
+        self.assertIn("项目 GSV", missing["source_issue"])
+        def metric(amount, revision):
+            source = record_monthly_metric(project_id=self.project.pk, project_version_id=self.version.pk, period_month=self.month,
+                source_system_code="BRAND_STATEMENT", source_record_key="brand-cost-month", source_version_key=str(revision),
+                source_line_key="ROOT", live_duration_seconds=None, input_manifest={"basis":"品牌月账单"}, final_gsv=amount,
+                gsv_confirmation_note="品牌已确认")
+            return confirm_monthly_metric(source.pk)
+        original = metric("250000", 1)
+        detail = self.client.get(url, {"period_month":"2026-11"}).json()
+        self.assertEqual((detail["cost_entry"]["expense_percent"], detail["cost_entry"]["variable_cost"],
+                          detail["cost_entry"]["total_cost"]), ("2", "5000.00", "8000.00"))
+        self.post(dict(period_month="2026-11", source_digest=detail["source_digest"], sales_treatment="INCLUDE",
+                       cost_scope="CHECKED"), 204)
+        frozen = MonthResult.objects.get()
+        self.assertEqual(frozen.business_cost, Decimal("8000.00"))
+        line = frozen.sources.get(component_code="BUSINESS_COST")
+        self.assertEqual(line.basis_snapshot["cost_metric_id"], original.pk)
+        self.assertEqual(line.basis_snapshot["proportional_cost"], "5000.00")
+        metric("260000", 2)
+        self.assertIn("COST_GSV_REVISED", [r["code"] for r in month_result_source_reviews([frozen.pk])[frozen.pk]])
+        self.assertEqual(submit(self.client, url+"register_cost/", {**data, "expense_percent":"3"}).status_code, 400)
+
+    def test_cost_read_and_register_rights_are_separate(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        reader=create_operator(admin=self.user, catalog=get_catalog(), username="cost_input_reader", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,), rights={"pm.close_review":"view"}, menus=("pm.close_review",))
+        sign_in(self.client, reader.username)
+        row=self.preview()
+        self.assertNotIn("register_cost",row["actions"])
+        response=submit(self.client, f"{self.url}{self.version.pk}/register_cost/",dict(period_month="2026-11", base_cost="3000",
+                expense_percent="2",finance_version=0,cost_reference="只读账号"))
+        self.assertEqual(response.status_code,403)
+
     def test_finance_labor_report_reconciles_project_months_across_pages_and_revisions(self):
         from apps.core.tests.workbench_role_fixtures import create_operator
         from apps.org.models import Department
@@ -380,7 +428,7 @@ class CloseReviewWorkbenchTests(TestCase):
         self._settlement(recognized_income_amount="1000")
         row = self.preview()
         self.assertIn("尚缺有效人工分摊",row["source_issue"])
-        self.assertFalse(row["actions"])
+        self.assertNotIn("close_month",row["actions"])
         self.post(dict(period_month="2026-11-01",source_digest=row["source_digest"],cost_scope="CHECKED",sales_treatment="EXCLUDE"),400)
 
     def test_management_categories_use_frozen_values_for_all_map_categories_and_legacy_rows(self):

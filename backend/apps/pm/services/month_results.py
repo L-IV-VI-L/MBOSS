@@ -16,8 +16,9 @@ from apps.pm.services.expense_allocation import (
     expense_origin, expense_origin_filter, expense_source_review_details, get_confirmed_project_expense_shares,
     lock_expense_roots, verify_current_expense_consumption,
 )
-from apps.pm.services.finance_inputs import _month, _optional_text, operating_settlements
+from apps.pm.services.finance_inputs import _month, _optional_text, operating_settlements, original_month_input
 from apps.pm.services.operations import _get, _mark_confirmed, _project_lock
+from .business_costs import cost_parts, current_metric
 from kit import money
 
 
@@ -200,7 +201,14 @@ def _lock_month_expenses(inputs, replacing_result_id):
         previous = MonthResultSource.objects.filter(result_id=replacing_result_id)
         expense_rows |= ExpenseInput.objects.filter(pk__in=previous.values("expense_input_id"))
         finance_ids.update(previous.exclude(monthly_finance_input_id=None).values_list("monthly_finance_input_id", flat=True))
-    finance_rows = MonthlyFinanceInput.objects.filter(pk__in=finance_ids)
+    finance_rows = []
+    for snapshot in MonthlyFinanceInput.objects.filter(pk__in=finance_ids):
+        if snapshot.base_cost is not None or snapshot.expense_rate is not None:
+            finance_rows.append(original_month_input(snapshot, includes_cost_entry=True))
+        if snapshot.sales_expense is not None:
+            finance_rows.append(original_month_input(snapshot, includes_cost_entry=False))
+    if None in finance_rows:
+        raise ValidationError("请核对月度财务输入的成本及销售费用来源。")
     origins = {expense_origin(row): row for row in (*expense_rows, *finance_rows)}
     if not origins:
         return
@@ -242,15 +250,33 @@ def _sources(project_id, month, inputs):
             _latest_confirmed(MonthlyFinanceInput, ("project_id", "period_month")),
             "finance_input_id", pk=finance_input_id, project_id=project_id, period_month=month,
         )
-        if record.base_cost is not None or record.sales_expense is not None:
-            original_cost_rows.add(expense_origin(record))
-        for component, field in ((COMPONENT.BUSINESS_COST, "base_cost"), (COMPONENT.SALES_COST, "sales_expense")):
-            value = getattr(record, field)
-            if value is not None:
-                rows.append(_line(
-                    KIND.MONTHLY_FINANCE, component, "monthly_finance_input_id", record.id, value,
-                    {**_source_basis(record), "adopted_field": field},
-                ))
+        if record.base_cost is not None or record.expense_rate is not None:
+            origin = original_month_input(record, includes_cost_entry=True)
+            if origin is None:
+                raise ValidationError("缺少主营成本的登记来源。")
+            original_cost_rows.add(expense_origin(origin))
+            metric = current_metric(project_id, month) if record.expense_rate else None
+            variable, total = cost_parts(record, metric)
+            if total is None:
+                raise ValidationError("请补齐基础成本及已确认的项目月 GSV 后再核对主营成本。")
+            details = {**_source_basis(origin), "adopted_field": "base_cost"}
+            if origin.pk != record.pk:
+                details["original_input_id"] = origin.pk
+            if record.expense_rate is not None:
+                details.update(base_cost=format(record.base_cost, "f"), expense_rate=format(record.expense_rate, "f"),
+                               proportional_cost=format(variable, "f"), cost_metric_id=metric.pk if metric else None,
+                               cost_gsv=format(metric.final_gsv, "f") if metric else None)
+            rows.append(_line(KIND.MONTHLY_FINANCE, COMPONENT.BUSINESS_COST, "monthly_finance_input_id", record.id, total, details))
+        if record.sales_expense is not None:
+            origin = original_month_input(record, includes_cost_entry=False)
+            if origin is None:
+                raise ValidationError("缺少销售费用的登记来源。")
+            original_cost_rows.add(expense_origin(origin))
+            details = {**_source_basis(origin), "adopted_field": "sales_expense"}
+            if origin.pk != record.pk:
+                details["original_input_id"] = origin.pk
+            rows.append(_line(KIND.MONTHLY_FINANCE, COMPONENT.SALES_COST, "monthly_finance_input_id", record.id,
+                              record.sales_expense, details))
     selected_expenses = inputs["expense_sources"]
     for record, selection in zip(_expense_rows(project_id, month, selected_expenses), selected_expenses):
         component = selection["component_code"]
@@ -481,6 +507,16 @@ def month_result_source_reviews(result_ids):
     for result_id, used, month, final, when in old_income:
         if used != final or timezone.localdate(when).replace(day=1) != month:
             add(result_id, COMPONENT.RECOGNIZED_INCOME, "ACTUAL_SETTLEMENT_CHANGED", "旧版采用的收入与实际结款月或最终金额有差异。")
+
+    # 比例支出冻结项目月 GSV 版本，后续品牌对账更正需重算成本。
+    cost_lines = MonthResultSource.objects.filter(result_id__in=result_ids, monthly_finance_input_id__isnull=False,
+        component_code=COMPONENT.BUSINESS_COST, basis_snapshot__cost_metric_id__isnull=False)
+    frozen = [(pk, basis.get("cost_metric_id")) for pk, basis in cost_lines.values_list("result_id", "basis_snapshot")]
+    active = set(_latest_confirmed(MonthlyMetric, ("project_id", "period_month")).filter(
+        pk__in=[metric for _, metric in frozen if metric]).values_list("pk", flat=True))
+    for result_id, metric in frozen:
+        if metric and metric not in active:
+            add(result_id, COMPONENT.BUSINESS_COST, "COST_GSV_REVISED", "按比例计算支出所采用的项目月 GSV 已更正。")
 
     # 全量核对版本还须识别月结后新增的收入、费用、分摊或尚未归集的实播人员。
     from .close_review import ClosingSources

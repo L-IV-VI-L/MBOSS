@@ -46,6 +46,7 @@ import InvoiceSettlement from '../InvoiceSettlement.vue'
 import InvoiceProjectBasis from '../InvoiceProjectBasis.vue'
 import AllocationPreview from '../AllocationPreview.vue'
 import ProjectMonthClose from '../ProjectMonthClose.vue'
+import ProjectCostEntry from '../ProjectCostEntry.vue'
 import IncomeAllocationPicker from '../IncomeAllocationPicker.vue'
 import ReimbursementLines from '../ReimbursementLines.vue'
 import ReimbursementTotal from '../../business/ReimbursementTotal.vue'
@@ -123,10 +124,12 @@ const isReceivable = props.resource.menu === 'finance.receivable.menu.list'
 const isInvoice = props.resource.menu === 'finance.invoice.menu.list'
 const isManualExpense = props.resource.menu === 'finance.manual_expense.menu.list'
 const expenseMonthFilter = ref(false)
+const canFindVoucher = ref(false), voucherNumber = ref('')
 const expenseBearers = ref<string[]>([])
+const expenseTargets = computed<string[]>(() => action.value==='create' ? expenseBearers.value : current.value?.revise_bearers ?? [])
 const expenseLabels:Record<string,string> = {id:'补录编号',entity_name:'凭据主体',voucher_no:'凭据号',voucher_line:'凭据行号',
   period_month:'费用所属月',expense_subject:'费用科目',amount:'金额（元）',bearer_code:'费用归属',
-  project_id:'项目',department_id:'部门',project_name:'承担项目',department_name:'承担部门',source_reference:'费用说明及依据',
+  project_id:'项目',department_id:'部门',project_detail:'项目费用明细',project_name:'承担项目',department_name:'承担部门',source_reference:'费用说明及依据',
   correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
 const isReimbursement = props.resource.menu === reimbursementMenu
 const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')
@@ -309,6 +312,14 @@ watch(() => form.value.department_id, (next, before) => {
 const personalGradeEdited = ref(false)
 function updateField(field:string, value:unknown) {
   form.value[field] = value
+  if (isManualExpense && field==='project_id') {
+    if (value) form.value.bearer_code='PROJECT'
+    else if (expenseTargets.value.includes('COMPANY')) form.value.bearer_code='COMPANY'
+  }
+  if (isManualExpense && field==='bearer_code') {
+    if (value!=='PROJECT') delete form.value.project_id
+    if (value!=='DEPARTMENT') delete form.value.department_id
+  }
   if (field === 'position_grade_level') personalGradeEdited.value = true
 }
 watch(() => form.value.position_id, (positionId) => {
@@ -326,13 +337,14 @@ function fieldChoices(field:string) {
   // 候选加载时保留同一个下拉控件，避免录入过程中将数字框替换掉。
   if (choiceBusy.value && relations[field]) return []
   const items = choices.value[relations[field]]
+  if (isManualExpense && ['project_id','department_id'].includes(field)) return items ?? []
   if (isEmployee && field === 'position_id') return items?.filter(item => item.department == null || item.department === form.value.department_id)
   if (isEmployee && field === 'manager_employee_id') return items?.filter(item => item.value !== current.value?.employee_id)
   return items
 }
 function fieldOptions(field:string) {
   if (isManualExpense && field==='bearer_code') {
-    const codes:string[] = action.value==='create' ? expenseBearers.value : current.value?.revise_bearers ?? []
+    const codes = expenseTargets.value
     return Object.fromEntries(codes.map(value=>[value,String(display('bearer_code',value))]))
   }
   return isMember && field==='role_code' ? roomMemberRoles : activeSpec.value?.options?.[field]
@@ -340,7 +352,8 @@ function fieldOptions(field:string) {
 const openingProject = computed(() => isProject && action.value==='create')
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
   key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value :
-  isManualExpense ? fields.value.filter(key => (key !== 'project_id' || form.value.bearer_code === 'PROJECT')
+  isManualExpense ? fields.value.filter(key => (key !== 'project_id' || form.value.bearer_code === 'PROJECT'
+    || (form.value.bearer_code === 'COMPANY' && expenseTargets.value.includes('PROJECT')))
     && (key !== 'department_id' || form.value.bearer_code === 'DEPARTMENT')) :
   isRelease ? fields.value.filter(key=>!['date_to','shift_revisions'].includes(key)) :
   isShift && action.value==='create' ? fields.value.filter(key => {
@@ -482,6 +495,10 @@ async function selectAction(cmd:string,row:Row) {
     closingProject.value = {version:row.id, month:String(row.period_month).slice(0,7)}
     return
   }
+  if (props.resource.menu==='pm.close_review.menu.manage' && cmd==='register_cost') {
+    costProject.value = {version:row.id, month:String(row.period_month).slice(0,7)}
+    return
+  }
   if (cmd==='funnel') { funnelSession.value=row.id; return }
   if (cmd==='operating_day') { operatingShift.value=row.id; return }
   if (isEmployee && cmd==='withdraw_hire') {
@@ -540,6 +557,7 @@ async function load(target = page.value, background = false) {
     if (pendingOnly.value) query.set('pending_approval','1')
     if (budgetProject.value) query.set('project_id', String(budgetProject.value))
     if (props.resource.supportsPeriodFilter && periodMonth.value) query.set('period_month', periodMonth.value)
+    if (isManualExpense && canFindVoucher.value && voucherNumber.value.trim()) query.set('voucher_no',voucherNumber.value.trim())
     if ((isReceivable || isProjectIncome) && asOf.value) query.set('as_of', asOf.value)
     if (isProjectIncome) {
       if (endMonth.value) query.set('end_month',endMonth.value)
@@ -558,6 +576,7 @@ async function load(target = page.value, background = false) {
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
     if (isManualExpense) {
       expenseMonthFilter.value = result.filter_fields?.includes('period_month') === true
+      canFindVoucher.value = result.filter_fields?.includes('voucher_no') === true
       expenseBearers.value = result.capabilities?.expense_bearers ?? []
     }
     if (isAttendance) attendanceFields.value = result.filter_fields ?? []
@@ -626,7 +645,7 @@ async function load(target = page.value, background = false) {
     if (token === generation) {
       error.value = errorMessage(reason)
       if (isManualExpense && reason instanceof ApiError && [401,403].includes(reason.status)) {
-        expenseMonthFilter.value=false
+        expenseMonthFilter.value=false; canFindVoucher.value=false; voucherNumber.value=''
         expenseBearers.value=[]
         periodMonth.value=''
       }
@@ -692,7 +711,9 @@ async function loadChoices() {
   try {
     await Promise.all([...targets].map(async path=>{
       const resource = businessResources.find(r=>r.path === path)
-      if (!resource || !session.menus.some(m=>m.code === resource.menu)) return
+      const expenseChoice = isManualExpense && ((path===relations.project_id && expenseTargets.value.includes('PROJECT'))
+        || (path===relations.department_id && expenseTargets.value.includes('DEPARTMENT')))
+      if (!resource || (!expenseChoice && !session.menus.some(m=>m.code === resource.menu))) return
       try {
         // 已被更正的旧凭据也可能保留已确认状态，候选按服务端有效版本查询并沿其分页链接继续读取。
         const allocationReceipts = allocating.value && path===relations.receipt_id
@@ -727,6 +748,9 @@ async function open(kind:string, row?:Row) {
   cumulativeMode.value = isLiveInterval && kind === 'revise' && row?.reading_mode === 'CUMULATIVE'
   cumulative.value = emptyCumulative()
   current.value = row; action.value = kind; key = crypto.randomUUID(); form.value = {}; formError.value = ''; choices.value = {}; rosterOriginal.value = {}
+  if (isManualExpense && kind==='create' && fields.value.includes('bearer_code')) {
+    form.value.bearer_code=expenseTargets.value.includes('COMPANY') ? 'COMPANY' : expenseTargets.value[0]
+  }
   if (isBudget && kind === 'create') {
     const currentMonth = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit'}).format(new Date())
     const [year, month] = currentMonth.split('-').map(Number)
@@ -807,6 +831,8 @@ function payload(keys = fields.value) {
   if (isManualExpense && action.value!=='confirm') {
     if (form.value.bearer_code==='PROJECT' && !form.value.project_id) throw new Error('请选择承担费用的项目。')
     if (form.value.bearer_code==='DEPARTMENT' && !form.value.department_id) throw new Error('请选择承担费用的部门。')
+    if ((form.value.bearer_code==='COMPANY' || ['OTHER','SALES_OTHER','MANAGEMENT_OTHER'].includes(form.value.expense_subject)
+        || form.value.project_detail==='OTHER') && !String(form.value.source_reference ?? '').trim()) throw new Error('请填写支出原因或其他费用的备注。')
   }
   if (isDepartment && keys.includes('parent_id') && !departmentParentReady.value) throw new Error('请先选定上级部门。')
   if (isInvoice && action.value === 'create' && form.value.settlement_feedback_id && suggestedGross.value === undefined) {
@@ -943,6 +969,7 @@ async function submit() {
   } finally { saving.value=false }
 }
 const closingProject = ref<{version:number; month:string}>()
+const costProject = ref<{version:number; month:string}>()
 const sourceParent = ref<number>()
 // 正式原单只认工作台内的三种只读资源和正整数主键；应收保持报表的截止日。
 const financeOriginals = new Map(businessResources.filter(r=>[
@@ -1003,6 +1030,7 @@ const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
   const source = detail.value?.source_resource
+  if (source === 'finance.manual_expense' && expenseLabels[key]) return expenseLabels[key]
   const sourceLabels = source ? (catalog[source+'.menu.list'] ?? catalog[source+'.menu.manage'])?.detail?.labels : undefined
   return sourceLabels?.[key] ?? actions.detail?.labels?.[key] ?? fieldLabel(key)
 }
@@ -1162,6 +1190,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
       <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" @apply="applyAttendanceFilter" />
       <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter) && (!isManualExpense || expenseMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <label v-if="isManualExpense && canFindVoucher">凭据号 <input v-model="voucherNumber" type="search" maxlength="128" @change="load(1)" @keydown.enter.prevent="load(1)"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
@@ -1231,6 +1260,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </section>
   <ProjectMonthClose v-if="closingProject" v-bind="closingProject" @close="closingProject=undefined"
     @saved="closingProject=undefined; refreshList()" />
+  <ProjectCostEntry v-if="costProject" v-bind="costProject" @close="costProject=undefined" @saved="costProject=undefined; refreshList()" />
   <RosterAccountBinding v-if="isEmployee && accountBinding" v-bind="accountBinding" @close="accountBinding=undefined" @saved="bindingSaved" />
   <RosterWithdrawHire v-if="isEmployee && withdrawal" v-bind="withdrawal" @close="withdrawal=undefined" @saved="withdrawalSaved" />
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
@@ -1240,7 +1270,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
     <dl v-if="isManualExpense && current && action==='confirm'" class="record-fields" aria-label="待确认费用">
-      <template v-for="field in ['entity_name','voucher_line','period_month','expense_subject','amount','bearer_code','project_name','department_name','source_reference']" :key="field">
+      <template v-for="field in ['entity_name','voucher_line','period_month','expense_subject','project_detail','amount','bearer_code','project_name','department_name','source_reference']" :key="field">
         <template v-if="current[field] != null && current[field]!==''"><dt>{{fieldLabel(field)}}</dt><dd>{{displayedValue(field,current[field])}}</dd></template>
       </template>
     </dl>
@@ -1325,7 +1355,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || field==='project_id'))" />
+        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
+        <small v-if="isManualExpense && field==='source_reference' && form.bearer_code==='COMPANY'">未选项目，此笔归入公司直接支出。请注明支出原因。</small>
         <InvoiceProjectBasis v-if="isInvoice && action==='create' && field==='business_period_month' && invoiceBasisAllowed && form.project_id && form.business_period_month"
           :project-id="form.project_id" :month="form.business_period_month" />
       </template></div>

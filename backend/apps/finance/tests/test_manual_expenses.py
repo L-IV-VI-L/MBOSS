@@ -1,4 +1,5 @@
-"""费用原单经正式会话办理，核验六类科目、申请重送、更正及跨部门字段权限。"""
+"""按原单检验财务科目、费用归属、更正、申请重送与跨部门字段权限。"""
+from datetime import date
 from django.test import TestCase, override_settings
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.core.tests.workbench_role_fixtures import create_operator
@@ -29,23 +30,68 @@ class ManualExpenseTests(TestCase):
         self.assertEqual(response.status_code,200,response.content)
         return response.json()
 
-    def test_all_six_subjects_and_origin_lines(self):
+    def test_all_subjects_and_origin_lines(self):
         for n, subject in enumerate(ManualExpense.Subject.values,1):
             body = self.body(voucher_line=n, expense_subject=subject, request_key=str(n))
             self.post("",body)
             self.post("",body)
         self.post("",self.body(request_key="duplicate"),400)
         self.post("",self.body(amount="15",request_key="1"),400)
-        self.assertEqual(ManualExpense.objects.count(),6)
-        self.assertEqual(FinancialAction.objects.filter(resource=RESOURCE).count(),6)
+        count = len(ManualExpense.Subject.values)
+        self.assertEqual(ManualExpense.objects.count(),count)
+        self.assertEqual(FinancialAction.objects.filter(resource=RESOURCE).count(),count)
         items = self.client.get(self.url_base, {"period_month":"2026-11","page_size":2,"page":2}).json()
-        self.assertEqual((items["count"],len(items["results"])),(6,2))
+        self.assertEqual((items["count"],len(items["results"])),(count,2))
         self.assertCountEqual(items["capabilities"]["expense_bearers"], ManualExpense.Bearer.values)
         self.assertEqual(self.client.get(self.url_base,{"period_month":"2026-12"}).json()["count"],0)
-        for change in ({"amount":"0.123"}, {"expense_subject":"OTHER"}, {"bearer_code":"PROJECT"},
+        for change in ({"amount":"0.123"}, {"expense_subject":"MISSING"}, {"bearer_code":"PROJECT"},
                        {"bearer_code":"DEPARTMENT"}, {"bearer_code":"COMPANY","department_id":self.department.pk},
                        {"period_month":"2026-11-15"}, {"voucher_line":0}):
             self.post("",self.body(**change),400)
+
+    def test_project_ad_cost_transfers_to_company_only_after_confirmation(self):
+        from apps.pm.services.close_review import ClosingSources
+        project = self.projects[0]
+        version = self.add_version(project, self.department, 8, 1)
+        month = date(2026, 11, 1)
+        facts = self.body(project_id=project.pk, expense_subject="DOUYIN_ADS", source_reference="千川十一月消耗单")
+        del facts["bearer_code"]
+        self.post("", facts)
+        row = ManualExpense.objects.get()
+        def confirm(record, key):
+            payload = {"request_key":key, "action_version":self.detail(record.pk)["action_version"]}
+            self.post(f"{record.pk}/confirm/", payload)
+            self.post(f"{record.pk}/confirm/", payload)
+        confirm(row, "project-confirm")
+        source, = ClosingSources(version, month).expenses
+        self.assertEqual((source.row.assignment_code, source.component, str(source.amount)), ("DIRECT","SALES_COST","120.35"))
+        self.assertEqual(ExpenseInput.objects.count(), 1)
+        corrected = {key:facts[key] for key in ("period_month","expense_subject","amount","source_reference")}
+        corrected.update(bearer_code="COMPANY", correction_reason="该次投放由公司承担",
+                         request_key="to-company", action_version=self.detail(row.pk)["action_version"])
+        self.post(f"{row.pk}/revise/", corrected)
+        self.assertEqual(len(ClosingSources(version, month).expenses),1)
+        new = ManualExpense.objects.get(supersedes=row)
+        confirm(new, "company-confirm")
+        self.assertFalse(ClosingSources(version, month).expenses)
+        self.assertEqual(self.detail(row.pk)["status_code"], "SUPERSEDED")
+        self.assertEqual(self.detail(new.pk)["bearer_code"], "COMPANY")
+        from apps.pm.close_source_detail import source_target
+        from apps.pm.models import MonthResultSource
+        from apps.rbac.services.policy import for_user
+        line = MonthResultSource(source_kind_code="EXPENSE", expense_input_id=source.row.pk,
+                                 basis_snapshot={"source_system_code":"FIN_MANUAL_EXPENSE"})
+        view, original, title = source_target(for_user(self.admin), line)
+        self.assertEqual((title, original.pk, view.present(original)["status_code"]), ("所用经营费用原单", row.pk, "SUPERSEDED"))
+        self.assertEqual(self.client.get(self.url_base, {"voucher_no":row.voucher_no}).json()["count"], 2)
+        self.assertEqual(self.client.get(self.url_base, {"voucher_no":"无此回单"}).json()["count"],0)
+        blank = self.body(voucher_line=2, request_key="no-reason", source_reference=" ")
+        del blank["bearer_code"]
+        self.post("", blank, 400)
+        self.post("", {**blank, "source_reference":"公司购置", "request_key":"auto-company"})
+        self.assertEqual(ManualExpense.objects.get(voucher_line=2).bearer_code, "COMPANY")
+        self.post("", self.body(voucher_line=3,request_key="no-note",project_id=project.pk,bearer_code="PROJECT",
+                               expense_subject="OTHER",project_detail="OTHER",source_reference=" "),400)
 
     def test_revision_confirmation_and_replay(self):
         data = self.body()

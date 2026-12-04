@@ -24,13 +24,14 @@ COMMANDS = {"confirm":((), ()), "revise":(REVISE, TARGETS)}
 
 
 class ExpensePage(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "period_month")
+    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "voucher_no")
 
 
 def reviewable(policy, row):
     fields = policy.read_fields(RESOURCE, "view", row)
     target = {"PROJECT":("project_id",), "DEPARTMENT":("department_id",)}.get(row.bearer_code, ())
-    return all(fields[key] == "PLAIN" for key in (*CREATE, *target, "status_code", "revision_no"))
+    required = (*CREATE, *target, "status_code", "revision_no")
+    return all(fields[key] == "PLAIN" for key in required) and (not row.project_detail or fields.get("project_detail") == "PLAIN")
 
 
 def version(row):
@@ -78,6 +79,9 @@ class ManualExpenses(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get":"view", "post":"create"}
 
+    def present(self, row):
+        return present(self.policy, row)
+
     def get(self, request, pk=None):
         rows = self.policy.scope(RESOURCE,"view").filter(service.rows())
         if pk is not None:
@@ -89,6 +93,10 @@ class ManualExpenses(ResourceAPIView):
         if "period_month" in request.query_params:
             self.policy.require_query_fields(RESOURCE,"view",("period_month",))
             rows = rows.filter(period_month=report_month(request))
+        if "voucher_no" in request.query_params:
+            self.policy.require_query_fields(RESOURCE,"view",("voucher_no",))
+            voucher = _required_text(request.query_params["voucher_no"], "voucher_no", 128)
+            rows = rows.filter(voucher_no=voucher)
         pager = ExpensePage()
         page = pager.paginate_queryset(rows.order_by("-pk"),request)
         response = pager.get_paginated_response([present(self.policy,row) for row in page])
@@ -96,18 +104,25 @@ class ManualExpenses(ResourceAPIView):
         caps["expense_bearers"] = bearer_choices(self.policy,"create",caps["create_fields"]) if caps["can_create"] else []
         caps["can_create"] = caps["can_create"] and bool(caps["expense_bearers"])
         response.data["capabilities"] = caps
-        try:
-            self.policy.require_query_fields(RESOURCE,"view",("period_month",))
-            response.data["filter_fields"] = ["period_month"]
-        except PolicyDenied:
-            response.data["filter_fields"] = []
+        filters = []
+        for key in ("period_month", "voucher_no"):
+            try:
+                self.policy.require_query_fields(RESOURCE,"view",(key,))
+            except PolicyDenied:
+                continue
+            filters.append(key)
+        response.data["filter_fields"] = filters
         return response
 
     def post(self, request, pk=None):
         validate_query(request)
         action = self.action
         required, optional = (CREATE,TARGETS) if action == "create" else COMMANDS[action]
+        if action == "create" and isinstance(request.data, dict) and "bearer_code" not in request.data:
+            required = tuple(key for key in required if key != "bearer_code")
         data = _data(request, (*required,"request_key", *(("action_version",) if pk else ())), optional)
+        if action == "create" and "bearer_code" not in data:
+            data["bearer_code"] = "PROJECT" if data.get("project_id") is not None else "COMPANY"
         key = _required_text(data.pop("request_key"), "request_key", 64)
         expected = data.pop("action_version",None)
         fingerprint = _digest([RESOURCE,action,request.user.pk,pk,expected,data])
@@ -122,7 +137,7 @@ class ManualExpenses(ResourceAPIView):
                 if data:
                     policy.require_write_fields(RESOURCE,action,row,data.keys())
             if action != "confirm":
-                facts = service.values(policy, data)
+                facts = service.values(policy, data, prior=row)
                 if action == "create":
                     check_target(policy, RESOURCE, facts["department_id"], data)
                 else:

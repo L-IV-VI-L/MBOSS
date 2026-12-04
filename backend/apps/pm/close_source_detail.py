@@ -5,6 +5,8 @@ from django.urls import path
 from kit.money import add
 from rest_framework.response import Response
 from apps.finance.income_workbench import IncomeLedger
+from apps.finance.manual_expenses import ManualExpenses
+from apps.finance.services.manual_expenses import rows as manual_expense_rows
 from apps.finance.models import ReimbursementPaymentLine
 from apps.finance.workbench import Reimbursements
 from apps.infra.api.pagination import validate_query
@@ -44,6 +46,11 @@ def source_target(context, line):
         record = view.queryset().filter(pk=payment["approval__object_id"]).first()
         if record is None:
             return None
+    elif line.expense_input_id and line.basis_snapshot.get("source_system_code") == "FIN_MANUAL_EXPENSE":
+        record = manual_expense_rows().filter(project_expense_id=line.expense_input_id, confirmed_at__isnull=False).first()
+        if record is None:
+            return None
+        view, title = ManualExpenses(), "所用经营费用原单"
     else:
         return None
     context.require_object(view.resource_code, "view", record)
@@ -154,7 +161,7 @@ class AdoptedSourceDetail(ResourceAPIView):
             payload = view.present(record)
         else:
             payload = view.present(record)
-        for key in ("actions","action_fields","action_version"):
+        for key in ("actions","action_fields","action_version","revise_bearers"):
             payload.pop(key,None)
         return Response({**payload, "source_title":title, "source_resource":view.resource_code})
 

@@ -11,16 +11,19 @@ from apps.rbac.api.business import BusinessListView, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from apps.rbac.services.declarations import Ownership
-from .close_declaration import CLOSE_OPTIONAL, CLOSE_REQUIRED
+from .close_declaration import CLOSE_OPTIONAL, CLOSE_REQUIRED, COST_ENTRY
 from .declaration import RESULT_MONEY
 from .models import ProjectVersion
 from .close_source_detail import urlpatterns as source_detail_urls
 from .services.close_review import COMPONENTS, ClosingSources, month_versions
+from .services.business_costs import cost_parts, current_metric, register_cost
+from .services.income_plan import month_inputs
+from .services.finance_inputs import original_month_input
 from .services.month_results import preview_month_result
 from .services.operations import _project_lock
 
 
-SPECS = {"close_month":(CLOSE_REQUIRED, CLOSE_OPTIONAL)}
+SPECS = {"close_month":(CLOSE_REQUIRED, CLOSE_OPTIONAL), "register_cost":(COST_ENTRY, ())}
 EVIDENCE = ("period_month", "income_basis", "labor_basis", "expense_basis", "source_digest", "source_issue")
 
 
@@ -64,8 +67,32 @@ class CloseReviews(BusinessListView):
         sources = ClosingSources(row, self.month)
         result = self.policy.project(self.resource_code, "view", row, sources.summary())
         states = self.policy.read_fields(self.resource_code, "view", row)
-        commands = command_projection(self.policy, self.resource_code, row, SPECS,
-            available=lambda _: not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
+        read_costs = all(states.get(k) == "PLAIN" for k in COST_ENTRY)
+        commands = command_projection(self.policy, self.resource_code, row, SPECS, available=lambda action:
+            read_costs if action == "register_cost" else not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
+        if detail and read_costs:
+            latest, current = month_inputs(row.project, self.month)
+            cost_source = original_month_input(current, includes_cost_entry=True)
+            result["cost_entry"] = dict(finance_version=latest.revision_no if latest else 0,
+                base_cost=str(current.base_cost) if current and current.base_cost is not None else None,
+                expense_percent=format((current.expense_rate * 100).normalize(), "f") if current and current.expense_rate is not None else None,
+                cost_reference=(cost_source.source_reference or "") if cost_source and cost_source.base_cost is not None else "")
+            metric = sources.cost_metric or current_metric(row.project_id, self.month)
+            if metric:
+                try:
+                    self.policy.require_object("pm.month_metric", "view", metric)
+                    metric_fields = self.policy.read_fields("pm.month_metric", "view", metric)
+                    if all(metric_fields.get(k) == "PLAIN" for k in ("final_gsv", "period_month")):
+                        result["cost_entry"]["project_gsv"] = str(metric.final_gsv) if metric.final_gsv is not None else None
+                except PolicyDenied:
+                    pass
+            if current and ("project_gsv" in result["cost_entry"] or not current.expense_rate):
+                try:
+                    variable, total = cost_parts(current, metric)
+                except ValidationError:
+                    variable = total = None
+                result["cost_entry"].update(variable_cost=str(variable) if variable is not None else None,
+                                            total_cost=str(total) if total is not None else None)
         if detail and "close_month" in commands["actions"]:
             result["can_preview_amounts"] = bool(preview_fields(self.policy, row))
         if detail and states.get("expense_basis") == "PLAIN":
@@ -126,16 +153,21 @@ class CloseCommand(RowCommand):
 
     def apply(self, context, row, data):
         states = context.read_fields(self.resource_code, "view", row)
-        if any(states[k] != "PLAIN" for k in EVIDENCE):
+        fields = COST_ENTRY if self.action == "register_cost" else EVIDENCE
+        if any(states[k] != "PLAIN" for k in fields):
             raise PolicyDenied("field")
         _project_lock(row.project_id)
         month = period(data["period_month"])
         if not month_versions(month).filter(pk=row.pk).exists():
             raise ValidationError("该月最新项目版本已变化，请刷新后重新核对。")
+        if self.action == "register_cost":
+            return register_cost(row.project, month, data["finance_version"], data["base_cost"], data["expense_percent"],
+                                 data["cost_reference"], context.current_user().pk)
         return ClosingSources(row, month).close(data,context.current_user().pk)
 
 
 urlpatterns = [path("close-reviews/", CloseReviews.as_view()),
                path("close-reviews/<int:pk>/", CloseReviewDetail.as_view()),
                path("close-reviews/<int:pk>/preview/", ClosePreview.as_view()),
-               path("close-reviews/<int:pk>/close_month/", CloseCommand.as_view(action_map={"post":"close_month"}))] + source_detail_urls
+               path("close-reviews/<int:pk>/close_month/", CloseCommand.as_view(action_map={"post":"close_month"})),
+               path("close-reviews/<int:pk>/register_cost/", CloseCommand.as_view(action_map={"post":"register_cost"}))] + source_detail_urls
