@@ -1,5 +1,20 @@
 # 后端 API 规范
 
+## 直播业绩当班登记与交接
+
+以下路径均以 `/api/pm/self-gsv/duty/` 开头，沿用已登录会话、CSRF 和个人登记的字段权限。
+
+| 方法与相对路径 | 调用约定 |
+| --- | --- |
+| `GET ./` | 按 `month=YYYY-MM` 返回当前当班任务、临时顶班选项、本人月台账和运营待办。传入 `shift_id` 可定位该排班。`entry=1` 供工作台和排班快捷入口轻量查询。任务标识、可核对版本和候选交接对象取自服务端。 |
+| `POST recognize/` | 上传当前任务的截图，候选按罗盘原指标分别返回。数字不可靠时对应候选为空，客户端允许手填。 |
+| `POST readings/` | 表单含 `task_key`、`side`、带时区的 `at`、`metric`、十进制 `amount`、`expected_revision`。首次登记附图；交接附 `peer_key`。更正提交说明与当前版号。 |
+| `POST readings/{id}/ack/` | 另一名员工提交 `expected_revision` 和 `decision`，值为 `confirm` 或 `dispute`。差异必须有说明。 |
+| `POST review/` | 运营提交 `task_key`、同场已确认的 `participant_id` 和起止两个版号。被更正的凭据须重新核对、核准。 |
+| `GET readings/{id}/image/` | 每次请求校验与该版本的关联和查看权限，返回受保护的图片。 |
+
+累计支付金额保留原指标标签，单位为元。数值相同而指标不同仍无法配对。台账按当前有效的起止读数计算待核差额；正式工资继续从原有 GSV 及实播时薪流程取数。
+
 ## 个人 GSV 登记和复核
 
 以下接口位于 `/api/pm/self-gsv/`。金额以元表示，最多六位小数。业务月使用实播场次的业务日。
