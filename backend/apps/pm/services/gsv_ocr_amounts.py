@@ -91,17 +91,10 @@ def _distance(label, value):
     return None
 
 
-def candidate_amounts(lines):
-    """返回按截图顺序去重的候选元数。单位、金额或空间归属含混时保留人工录入。"""
-    blocks = sorted(_blocks(lines), key=lambda b: (b.top, b.left))
-    if len(blocks) > 512:
-        return []
-    matches = []
+def associated_numbers(blocks):
+    """按文字块之间的距离归属金额；同屏的其他标题也参与匹配，避免串栏。"""
     numbers, labels = [], []
     for block in blocks:
-        inline = INLINE.fullmatch(block.text)
-        if inline:
-            matches.append((block, _amount(inline, inline["label_unit"])))
         number = VALUE.fullmatch(block.text)
         if number:
             numbers.append((block, number))
@@ -114,7 +107,20 @@ def candidate_amounts(lines):
                          if (d := _distance(label, value)) is not None))
         if nearby and (len(nearby) == 1 or nearby[1][0] - nearby[0][0] > 0.75):
             linked[labels[nearby[0][1]]].append(match)
-    for label, values in linked.items():
+    return linked
+
+
+def candidate_amounts(lines):
+    """返回按截图顺序去重的候选元数。单位、金额或空间归属含混时保留人工录入。"""
+    blocks = sorted(_blocks(lines), key=lambda b: (b.top, b.left))
+    if len(blocks) > 512:
+        return []
+    matches = []
+    for block in blocks:
+        inline = INLINE.fullmatch(block.text)
+        if inline:
+            matches.append((block, _amount(inline, inline["label_unit"])))
+    for label, values in associated_numbers(blocks).items():
         heading = HEADING.fullmatch(label.text)
         if heading and len(values) == 1:
             matches.append((label, _amount(values[0], heading["label_unit"])))

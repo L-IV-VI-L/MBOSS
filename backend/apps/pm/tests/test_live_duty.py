@@ -1,0 +1,267 @@
+"""用普通员工的真实 HTTP 会话核对交接读数、复核边界和历史工资来源隔离。"""
+
+from datetime import datetime, time, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, TestCase, override_settings
+from django.utils import timezone
+
+from apps.core.models import User
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
+from apps.core.tests.workbench_role_fixtures import create_operator
+from apps.pm.models import DutyReading, MonthlyMetric, PerformanceAttribution, PersonalGsvEntry, PersonalGsvImage
+from apps.pm.services.operations import confirm_live_participant, record_live_participant
+from apps.pm.tests.live_duty_data import seed_live_duty
+from apps.pm.tests.test_self_gsv import png
+from apps.rbac.services.catalog import synchronize_catalog
+from apps.rbac.services.registry import get_catalog
+
+
+@override_settings(PASSWORD_HASHERS=FAST_HASHERS)
+class LiveDutyTests(TestCase):
+    """对相邻的已发布场控班次，按本人起止读数核算，不直接产生 GSV 或工资。"""
+
+    root = "/api/pm/self-gsv/duty/"
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.day = timezone.localdate()
+        admin = User.objects.create_superuser("handover_admin", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        cls.env, cls.members, cls.shifts, cls.actuals = seed_live_duty(admin, catalog, day=cls.day)
+
+    def setUp(self):
+        self.sessions = {}
+
+    def client_for(self, who):
+        if who not in self.sessions:
+            browser = Client(enforce_csrf_checks=True)
+            reply = sign_in(browser, self.env["MBOSS_DUTY_PREFIX"] + "_" + who,
+                            self.env["MBOSS_DUTY_" + who.upper() + "_PASSWORD"])
+            self.assertEqual(reply.status_code, 200)
+            self.sessions[who] = browser
+        return self.sessions[who]
+
+    def dashboard(self, who, **query):
+        response = self.client_for(who).get(self.root, {"month": self.day.strftime("%Y-%m"), **query})
+        self.assertEqual(response.status_code, 200, response.content[:350])
+        return response.json()
+
+    def key(self, who):
+        shift = self.shifts[1 if who == "next" else 0]
+        return f"s:{shift.pk}:{self.members[who].pk}"
+
+    def reading(self, who, side, at, amount, *, task_key=None, revision=0, metric="PAY", peer=None, note=None, image=None):
+        data = {"task_key": task_key or self.key(who), "side": side, "expected_revision": str(revision),
+                "metric": metric, "at": at.isoformat(), "amount": str(amount),
+                "screenshot": SimpleUploadedFile("交班模拟.png", image or png(), content_type="image/png")}
+        if peer:
+            data["peer_key"] = peer
+        if note:
+            data["note"] = note
+        client = self.client_for(who)
+        token = client.get("/api/core/auth/csrf/").json()["csrf_token"]
+        return client.post(self.root + "readings/", data, HTTP_X_CSRFTOKEN=token)
+
+    def saved(self, reply):
+        self.assertEqual(reply.status_code, 204, reply.content[:450])
+
+    def ledger(self, who, key=None):
+        return next(row for row in self.dashboard(who)["ledger"] if row["key"] == (key or self.key(who)))
+
+    def ack(self, who, event, decision="confirm", note=""):
+        return submit(self.client_for(who), f"{self.root}readings/{event['id']}/ack/",
+                      {"expected_revision": event["revision"], "decision": decision, **({"note": note} if note else {})})
+
+    def review(self, who, key, participant, row):
+        return submit(self.client_for(who), self.root + "review/",
+                      {"task_key": key, "participant_id": participant.pk, "start_revision": row["start"]["revision"],
+                       "end_revision": row["end"]["revision"]})
+
+    def test_published_schedule_uses_one_physical_session_without_recording_pay(self):
+        today = self.dashboard("first")
+        task, = today["tasks"]
+        self.assertEqual(task["key"], self.key("first"))
+        self.assertIn(self.key("next"), [peer["key"] for peer in task["peers"]])
+        a, b = self.shifts
+        for who, start, finish, after in (("host", a.planned_start_at, b.planned_end_at, 1600),
+                                         ("first", a.planned_start_at, a.planned_end_at, 1283)):
+            self.saved(self.reading(who, "start", start, 1000))
+            self.saved(self.reading(who, "end", finish, after, peer=self.key("next") if who == "first" else None))
+        original = self.ledger("first")["end"]
+        receiving = self.ledger("next")["start"]
+        self.assertEqual(receiving["id"], original["id"])
+        self.assertEqual((original["peer_name"], original["author_name"]), ("场控小王", "场控小李"))
+        self.assertEqual((receiving["peer_name"], receiving["author_name"]), ("场控小李", "场控小李"))
+        originals = PersonalGsvImage.objects.count()
+        repeat = self.reading("first", "end", a.planned_end_at, 1283, peer=self.key("next"))
+        self.saved(repeat)
+        self.assertEqual(PersonalGsvImage.objects.count(), originals)
+        self.assertEqual(self.ledger("first")["end"]["revision"], original["revision"])
+        self.assertIn(self.ack("first", original).status_code, (403, 409))
+        self.saved(self.ack("next", original))
+        self.saved(self.reading("next", "end", b.planned_end_at, 1600))
+        for who, expected in (("host", 600), ("first", 283), ("next", 317)):
+            row = self.ledger(who)
+            self.assertEqual(Decimal(row["delta"]), Decimal(expected))
+            self.saved(self.review("review", row["key"], self.actuals[who], row))
+            self.assertTrue(self.ledger(who)["reviewed"])
+        self.assertFalse(PersonalGsvEntry.objects.exists())
+        self.assertFalse(PerformanceAttribution.objects.exists())
+        self.assertFalse(MonthlyMetric.objects.exists())
+
+    def test_correcting_reviewed_shared_reading_reopens_both_staff_reviews(self):
+        early, late = self.shifts
+        self.saved(self.reading("first", "start", early.planned_start_at, 1000))
+        self.saved(self.reading("next", "start", early.planned_end_at, 1283, peer=self.key("first")))
+        self.saved(self.reading("next", "end", late.planned_end_at, 1600))
+        self.saved(self.ack("first", self.ledger("first")["end"]))
+        for person in ("first", "next"):
+            row = self.ledger(person)
+            self.saved(self.review("review", row["key"], self.actuals[person], row))
+            self.assertTrue(self.ledger(person)["reviewed"])
+        self.saved(self.reading("next", "start", early.planned_end_at, 1290, peer=self.key("first"),
+                                revision=1, note="依据原图更正"))
+        for person in ("first", "next"):
+            row = self.ledger(person)
+            self.assertFalse(row["reviewed"])
+            self.assertIsNone(row["delta"])
+        self.saved(self.ack("first", self.ledger("first")["end"]))
+        for person, expected in (("first", 290), ("next", 310)):
+            row = self.ledger(person)
+            self.assertEqual(Decimal(row["delta"]), expected)
+            self.assertFalse(row["reviewed"])
+            self.saved(self.review("review", row["key"], self.actuals[person], row))
+        self.assertEqual(DutyReading.objects.filter(point__ending_task__key=self.key("first")).count(), 2)
+
+    def test_peer_dispute_correction_old_revision_and_private_image(self):
+        at = self.shifts[0].planned_end_at
+        self.saved(self.reading("first", "end", at, 1282, peer=self.key("next")))
+        point = self.ledger("next")["start"]
+        self.assertTrue(point["can_ack"])
+        self.assertIn(self.client_for("sub").get(point["image_url"]).status_code, (403, 404))
+        self.assertIn(self.ack("sub", point).status_code, (403, 404))
+        self.saved(self.ack("next", point, "dispute", "凭据显示 1283 元"))
+        self.assertEqual(self.ledger("first")["end"]["status"], "DISPUTED")
+        self.saved(self.reading("first", "end", at, 1283, peer=self.key("next"), revision=1, note="校正末位"))
+        revised = self.ledger("next")["start"]
+        self.assertEqual((revised["revision"], revised["status"]), (2, "PENDING"))
+        self.assertEqual(self.ack("next", point).status_code, 409)
+        self.saved(self.ack("next", revised))
+        self.assertEqual(self.ledger("first")["end"]["status"], "CONFIRMED")
+        self.assertTrue(self.ledger("first")["end"]["history"])
+        self.assertEqual(self.client_for("next").get(revised["image_url"]).status_code, 200)
+
+    def test_initial_submissions_from_both_sides_preserve_different_reported_amounts(self):
+        # 两人都打开尚未登记的表单；后到的真实报数必须可追溯。
+        at = self.shifts[0].planned_end_at
+        self.saved(self.reading("first", "end", at, 1283, peer=self.key("next")))
+        self.saved(self.reading("next", "start", at, 1364, peer=self.key("first"), image=png(128)))
+        other = self.ledger("first")["end"]
+        self.assertEqual((other["revision"], other["status"]), (2, "DISPUTED"))
+        self.assertEqual(Decimal(other["amount"]), 1364)
+        older, = other["history"]
+        self.assertEqual(Decimal(older["amount"]), 1283)
+        for version, expected_image in ((older, png()), (other, png(128))):
+            original = self.client_for("next").get(version["image_url"])
+            self.assertEqual(original.status_code, 200)
+            self.assertEqual(original.content, expected_image)
+        self.saved(self.reading("next", "start", at, 1283, revision=2, note="双方核对同栏后更正"))
+        self.saved(self.ack("first", self.ledger("first")["end"]))
+        self.assertEqual(self.ledger("next")["start"]["status"], "CONFIRMED")
+
+    def test_substitution_evidence_requires_matching_participant_and_independent_review(self):
+        data = self.dashboard("sub")
+        self.assertEqual(data["tasks"], [])
+        self.assertIn(self.members["sub"].pk, [m["member_id"] for m in data["temporary"]])
+        temp = f"t:{self.members['sub'].pk}:{self.day.isoformat()}:{uuid4()}"
+        start, end = self.shifts[0].planned_start_at, self.shifts[0].planned_end_at
+        self.assertIn(self.reading("first", "start", start, 1000, task_key=temp).status_code, (403, 404))
+        self.saved(self.reading("sub", "start", start, 1000, task_key=temp))
+        # 临时记录不能牵连同房但已过班的同事；未核准前仍需有效的现场时段。
+        outside = self.shifts[1].planned_end_at + timedelta(minutes=30)
+        self.assertEqual(self.reading("sub", "end", outside, 1400, task_key=temp,
+                                      peer=self.key("next")).status_code, 400)
+        self.saved(self.reading("sub", "end", end, 1283, task_key=temp))
+        current = self.dashboard("sub")
+        self.assertEqual(current["ledger"], [])
+        row, = [task for task in current["tasks"] if task["key"] == temp]
+        self.assertIn(self.review("review", temp, self.actuals["first"], row).status_code, (400, 403, 409))
+        employee = self.members["sub"]
+        actual = confirm_live_participant(record_live_participant(session_id=self.actuals["host"].session_id,
+            employee_id=employee.employee_id, role_code="CONTROL", member_id=employee.pk,
+            joined_at=start, left_at=end).pk)
+        self.assertIn(self.review("sub", temp, actual, row).status_code, (403, 404))
+        self.saved(self.review("review", temp, actual, row))
+        self.assertTrue(self.ledger("sub", temp)["reviewed"])
+        self.assertFalse(PersonalGsvEntry.objects.exists())
+
+    def test_mixed_metrics_and_missing_handoff_leave_differences_unresolved(self):
+        a = self.shifts[0]
+        self.saved(self.reading("first", "start", a.planned_start_at, 1000))
+        self.assertIsNone(self.ledger("first")["delta"])
+        self.saved(self.reading("first", "end", a.planned_end_at, 1364, metric="PAY_WITH_ANOMALIES"))
+        row = self.ledger("first")
+        self.assertIsNone(row["delta"])
+        self.assertTrue(row["issue"])
+        self.assertIn(self.review("review", row["key"], self.actuals["first"], row).status_code, (400, 409))
+
+    def test_reviewer_requires_permission_to_view_the_actual_participant_source(self):
+        admin = User.objects.get(username="handover_admin")
+        department = self.members["first"].project.department
+        create_operator(admin=admin, catalog=get_catalog(), username="handover_limited", password=PASSWORD,
+                        department=department, department_ids=(department.pk,), menus=("pm.self_gsv",),
+                        rights={"pm.self_gsv": "view review"})
+        self.env["MBOSS_DUTY_LIMITED_PASSWORD"] = PASSWORD
+        shift = self.shifts[0]
+        self.saved(self.reading("first", "start", shift.planned_start_at, 1000))
+        self.saved(self.reading("first", "end", shift.planned_end_at, 1283))
+        limited = self.dashboard("limited")
+        self.assertFalse(any(task["participant_options"] for task in limited["reviews"]))
+        row = self.ledger("first")
+        reply = self.review("limited", row["key"], self.actuals["first"], row)
+        self.assertIn(reply.status_code, (403, 409))
+        self.assertFalse(self.ledger("first")["reviewed"])
+
+    def test_unfinished_night_shift_is_in_today_tasks(self):
+        # 只发布昨天起跨到今天的本人班次；时间按业务日定位，不能挪到今天的同名班上。
+        from apps.pm.services.scheduling import create_shift, release_schedule
+
+        yesterday = self.day - timedelta(days=1)
+        start = datetime.combine(yesterday, time(23), tzinfo=timezone.get_current_timezone())
+        night = create_shift(project_room_id=self.shifts[0].project_room_id, shift_key="handover-night", shift_code="E",
+            business_date=yesterday, planned_start_at=start, planned_end_at=start + timedelta(hours=2),
+            participants=[{"employee_id": self.members["first"].employee_id, "role_code": "CONTROL"}])
+        release_schedule(project_id=night.project_room.project_id, release_code="handover-overnight",
+                         date_from=yesterday, date_to=yesterday, shift_revisions={night.pk: night.current_revision_no},
+                         base_revision_no=0)
+        key = f"s:{night.pk}:{self.members['first'].pk}"
+        self.saved(self.reading("first", "start", start, 50, task_key=key))
+        row = next(r for r in self.dashboard("first")["tasks"] if r["key"] == key)
+        self.assertEqual(row["business_date"], yesterday.isoformat())
+        self.assertIsNone(row["end"])
+
+    def test_second_shift_after_midnight_is_archived_in_live_sessions_business_month(self):
+        # B 班计划归在次月 1 日，但 A、B 所在实播场次的业务日是上月末。
+        next_month = self.day.replace(day=1)
+        self.day = next_month - timedelta(days=1)
+        first_at = datetime.combine(self.day, time(22, 30), tzinfo=timezone.get_current_timezone())
+        self.env, self.members, self.shifts, self.actuals = seed_live_duty(
+            User.objects.get(username="handover_admin"), get_catalog(), day=self.day, prefix="monthend", first_at=first_at)
+        a, b = self.shifts
+        self.saved(self.reading("first", "end", a.planned_end_at, 1283, peer=self.key("next")))
+        next_ledger = self.dashboard("next", month=next_month.strftime("%Y-%m"))["ledger"]
+        second, = next_ledger
+        self.saved(self.ack("next", second["start"]))
+        self.saved(self.reading("next", "end", b.planned_end_at, 1600))
+        second, = self.dashboard("next", month=next_month.strftime("%Y-%m"))["ledger"]
+        self.saved(self.review("review", second["key"], self.actuals["next"], second))
+        archived = self.ledger("next")
+        self.assertTrue(archived["reviewed"])
+        self.assertEqual((archived["business_date"], Decimal(archived["delta"])), (self.day.isoformat(), 317))
+        self.assertEqual(archived["verified_session_id"], self.actuals["next"].session_id)
+        self.assertEqual(archived["verified_participant_id"], self.actuals["next"].pk)
+        self.assertEqual(self.dashboard("next", month=next_month.strftime("%Y-%m"))["ledger"], [])

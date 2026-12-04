@@ -8,7 +8,7 @@ import re
 from django.core.exceptions import ValidationError
 from django.core.files.uploadhandler import FileUploadHandler
 from django.http import HttpResponse
-from django.urls import path, reverse
+from django.urls import include, path, reverse
 from django.utils.http import content_disposition_header
 from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -287,6 +287,7 @@ class EntryImage(ResourceAPIView):
 
 urlpatterns = [
     path("", PersonalEntries.as_view()),
+    path("duty/", include("apps.pm.duty_api")),
     path("<int:pk>/", SaveEntry.as_view()),
     path("<int:pk>/recognize/", RecognizeScreenshot.as_view()),
     path("<int:pk>/review/", ReviewEntry.as_view()),

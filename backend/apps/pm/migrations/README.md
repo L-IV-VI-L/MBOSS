@@ -1,5 +1,7 @@
 # 项目管理数据库迁移
 
+[0021_live_duty_handover.py](0021_live_duty_handover.py) 为现场个人任务、交接端点、读数版本及运营与实播参与段的核准关系建表。原个人 GSV 登记和旧工资不需要补写。
+
 [0020_personal_gsv.py](0020_personal_gsv.py) 新增个人登记版本、截图原件和归因版本关联。既有归因与工资数据不需要回填。
 
 [0019_monthly_metric_optional_duration.py](0019_monthly_metric_optional_duration.py) 允许只收到品牌账单时将实播时长留空。
