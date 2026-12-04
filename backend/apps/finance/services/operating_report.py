@@ -18,6 +18,10 @@ class Evidence:
     status: str
     item_code: str | None = None
     representation: str = "original"
+    source_kind: str | None = None
+    source_id: int | None = None
+    revision_no: int | None = None
+    issues: tuple[str, ...] = ()
 
 
 def build_operating_preview(evidence, *, scope_complete=False):
@@ -68,6 +72,10 @@ def build_operating_preview(evidence, *, scope_complete=False):
             "status": status,
             "used_amount": amount if status == "confirmed" else None,
             "reason": reason,
+            "source_kind": getattr(row, "source_kind", None),
+            "source_id": getattr(row, "source_id", None),
+            "revision_no": getattr(row, "revision_no", None),
+            "issues": getattr(row, "issues", ()),
         })
         if status == "confirmed":
             prior = group["known_subtotal"]
