@@ -17,7 +17,8 @@ from apps.pm.services.allocations import confirm_labor_allocation_batch, record_
 from apps.pm.tests.test_month_results import MonthResultTests
 
 
-def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, department=None, client=None, with_payment=False):
+def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, department=None, client=None,
+                     with_payment=False, with_shared=False):
     month = date(2026, 11, 1)
     start = timezone.make_aware(datetime(2026, 11, 1))
     with transaction.atomic():
@@ -89,12 +90,16 @@ def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, depar
                 if line > 1:
                     part = ReimbursementPaymentLine.objects.get(approval__object_id=claim.pk,line_no=line)
                     apply("company_payment",suffix+"-C",{"payment_line_id":part.pk,"correction_reason":"公司承担"})
+            if with_shared:
+                from apps.finance.tests.shared_match_data import seed_shared_payment
+                credentials.update(seed_shared_payment(admin,project,job.employee_id))
         credentials["MBOSS_E2E_MATCH_CLAIM"] = str(claim.pk)
     for role, grants in rights.items():
         username = code.lower().replace("-","_")+"_"+role.lower()
         password = secrets.token_urlsafe(24)+"Aa1!"
         actor = create_operator(admin=admin, catalog=catalog, username=username, password=password,
-            department=department, department_ids=(department.pk,), rights=grants, menus=set(grants))
+            department=department, department_ids=(department.pk,), rights=grants, menus=set(grants),
+            company_resources=("finance.manual_expense",) if with_shared and role=="FINANCE" else ())
         if role == "MANAGER":
             Employee.objects.filter(pk=job.employee_id).update(account=actor)
         credentials["MBOSS_E2E_SALES_"+role] = username

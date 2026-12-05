@@ -25,19 +25,21 @@ async function action(page:Page,row:Locator,label:string) {
   }
 }
 
+async function filterVoucher(page:Page, voucher:string) {
+  const filtered=page.waitForResponse(r=>new URL(r.url()).searchParams.get('voucher_no')===voucher && r.ok())
+  const input=page.getByLabel('凭据号',{exact:true})
+  await input.fill(voucher)
+  await input.press('Enter')
+  await filtered
+}
+
 test('财务选择同一笔实付，手机确认后回查项目月结',async({page,browser,baseURL})=>{
   test.setTimeout(110000)
   const code=process.env.MBOSS_E2E_SALES_CODE!
   const bill=code+'-AD', bank=code+'-BANK', reason='按银行回单核实为同一笔推广付款'
   await login(page)
   await navigate(page,'财务管理','经营费用补录')
-  const filter=async (p:Page)=>{
-    const filtered=p.waitForResponse(response => new URL(response.url()).searchParams.get('voucher_no')===bill && response.ok())
-    await p.getByLabel('凭据号',{exact:true}).fill(bill)
-    await p.getByLabel('凭据号',{exact:true}).press('Enter')
-    await filtered
-  }
-  await filter(page)
+  await filterVoucher(page,bill)
   const original=page.getByRole('row').filter({hasText:bill})
   await action(page,original,'关联报销实付')
   const form=page.getByRole('dialog',{name:'关联报销实付'})
@@ -56,7 +58,7 @@ test('财务选择同一笔实付，手机确认后回查项目月结',async({pa
     const screen=await phone.newPage()
     await login(screen)
     await navigate(screen,'财务管理','经营费用补录',true)
-    await filter(screen)
+    await filterVoucher(screen,bill)
     const draft=screen.getByRole('row').filter({hasText:bill}).filter({hasText:'草稿'})
     await action(screen,draft,'确认费用原单')
     const confirm=screen.getByRole('dialog')
@@ -124,10 +126,7 @@ test('财务按主体和生效月配置报表项目，再从手录和报销原�
   await expect(await look(page,'2026-12','manual:SALES_OTHER')).toContainText('销售费用 · 千川投流')
   await navigate(page,'财务管理','经营费用补录')
   const voucher=entity+'-PROMO'
-  const response=page.waitForResponse(r=>new URL(r.url()).searchParams.get('voucher_no')===voucher && r.ok())
-  await page.getByLabel('凭据号',{exact:true}).fill(voucher)
-  await page.getByLabel('凭据号',{exact:true}).press('Enter')
-  await response
+  await filterVoucher(page,voucher)
   await action(page,page.getByRole('row').filter({hasText:voucher}),'查看详情')
   await expect(page.locator('.ant-drawer-content:visible')).toContainText('销售费用 · 千川投流（配置 #')
 
@@ -149,4 +148,65 @@ test('财务按主体和生效月配置报表项目，再从手录和报销原�
     await expect(detail).toContainText('管理费用 · 差旅费用（报表模板）')
     await expect(detail).toContainText('财务费用 · 手续费（报表模板）')
   } finally {await phone.close()}
+})
+
+test('财务逐项目核对共享付款，回查两个项目月结和公司承担凭据',async({page,browser,baseURL})=>{
+  test.skip(process.env.MBOSS_E2E_SHARED_MATCH!=='1','本次数据仅包含直接项目实付')
+  test.setTimeout(120000)
+  const code=process.env.MBOSS_E2E_SALES_CODE!
+  async function relate(p:Page, part:string, caption:string) {
+    const voucher=code+'-SH-'+part
+    await filterVoucher(p,voucher)
+    const rows=p.getByRole('row').filter({hasText:voucher})
+    await action(p,rows,'关联报销实付')
+    const form=p.getByRole('dialog',{name:'关联报销实付'})
+    const selection=form.getByLabel('对应报销实付')
+    const bank=code+'-BANK-'+(part==='C'?'C':'S')
+    const option=selection.getByRole('option').filter({hasText:bank})
+    await expect(option).toContainText(caption)
+    await selection.selectOption((await option.getAttribute('value'))!)
+    await form.getByLabel('核对说明').fill('按差旅银行实付和承担方核对')
+    await form.getByRole('button',{name:'提交',exact:true}).click()
+    await expect(form).toBeHidden()
+    const draft=rows.filter({hasText:'草稿'})
+    await action(p,draft,'确认费用原单')
+    const confirm=p.getByRole('dialog',{name:'确认费用原单'})
+    await expect(confirm.getByLabel('待确认费用')).toContainText(caption)
+    await confirm.getByRole('button',{name:'提交',exact:true}).click()
+    await expect(confirm).toBeHidden()
+    await expect(draft).toHaveCount(0)
+    await action(p,rows.filter({hasText:'已确认'}),'查看详情')
+    const detail=p.locator('.ant-drawer-content:visible')
+    await expect(detail).toContainText(caption)
+    await detail.getByRole('button',{name:/close|关.*闭/i}).first().click()
+    await expect(detail).toBeHidden()
+  }
+  await login(page)
+  await navigate(page,'财务管理','经营费用补录')
+  await relate(page,'A','本项目份额 20.00 元')
+  const device=await browser.newContext({baseURL,isMobile:true,hasTouch:true,viewport:{width:390,height:844}})
+  try {
+    const phone=await device.newPage()
+    await login(phone)
+    await navigate(phone,'财务管理','经营费用补录',true)
+    await relate(phone,'B','本项目份额 30.00 元')
+    await relate(phone,'C','公司承担')
+    await navigate(phone,'项目管理','项目月结核对',true)
+    await phone.locator('input[type=month]').fill('2026-12')
+    for (const [project,amount,profit] of [['销售费用核对·','20.00','1880.00'],['共享份额乙·','30.00','1870.00']]) {
+      const projectRow=phone.getByRole('row').filter({hasText:project+code})
+      await action(phone,projectRow,'确认项目月结')
+      const close=phone.getByRole('dialog',{name:'确认项目月结'})
+      await expect(close).toContainText(code+'-BANK-S')
+      await close.getByLabel('销售费用处理').selectOption('INCLUDE')
+      await close.getByRole('button',{name:'试算成本和利润'}).click()
+      const preview=close.getByRole('region',{name:'月结试算'})
+      for(const [field,value] of [['管理费用',amount],['项目利润',profit]]) {
+        await expect(preview.getByText(field,{exact:true}).locator('..').locator('dd')).toHaveText(value+' 元')
+      }
+      await close.getByRole('checkbox').check()
+      await close.getByRole('button',{name:'确认月结',exact:true}).click()
+      await expect(close).toBeHidden()
+    }
+  } finally {await device.close()}
 })

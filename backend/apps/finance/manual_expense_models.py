@@ -40,6 +40,9 @@ class ManualExpense(models.Model):
     project_expense = models.OneToOneField("pm.ExpenseInput", null=True, on_delete=models.PROTECT, related_name="manual_voucher")
     reimbursement_payment = models.ForeignKey("fin.ReimbursementPaymentLine", null=True, blank=True,
                                               on_delete=models.PROTECT, related_name="manual_versions")
+    # 原单保存财务核对时采用的共享分摊，后续调整项目份额时能回查原数。
+    matched_allocation = models.ForeignKey("pm.ExpenseAllocation", null=True, blank=True,
+                                          on_delete=models.PROTECT, related_name="+")
     # 每个原单版本保留月内房号、承担项目版本及落分金额。空置和待定房号也进入房间总数。
     rent_rooms = models.JSONField(default=list, blank=True)
     rent_allocation = models.OneToOneField("pm.ExpenseAllocation", null=True, on_delete=models.PROTECT, related_name="rent_voucher")

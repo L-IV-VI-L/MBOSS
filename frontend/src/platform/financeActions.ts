@@ -16,7 +16,7 @@ const actions:ActionCatalog = {
   'finance.manual_expense.menu.list': {
     match_payment:{label:'关联报销实付',fields:['reimbursement_payment_id','correction_reason'],
       labels:{reimbursement_payment_id:'对应报销实付',correction_reason:'核对说明'},
-      confirm:'保存后生成费用更正草稿。确认该版后，同一笔项目费用只采用报销实付。'},
+      confirm:'核对付款日期、总额和承担方。共享付款需核对本项目份额。保存后由财务确认费用更正版，同笔支出采用一次。'},
     confirm:{label:'确认费用原单',confirm:'请核对费用所属月、科目、金额及承担方。确认后，此版作为费用原单。'},
     revise:{label:'更正费用原单',fields:['period_month','expense_subject','amount','bearer_code','department_id','project_id','project_detail','rent_rooms','source_reference','correction_reason'],
       optional:['department_id','project_id','project_detail','rent_rooms'],clearable:['project_detail'],prefill:true},

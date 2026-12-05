@@ -35,7 +35,7 @@ watch(() => [props.recordId, props.version], load, {immediate:true})
     </select>
     <p v-if="loading" role="status">正在读取已付款的报销行…</p>
     <p v-else-if="error" role="alert">{{error}} <button type="button" @click="load">重试</button></p>
-    <p v-else-if="!choices.length">当前可查看的报销中，没有主体、项目、费用月、分类和金额相符的实付。</p>
+    <p v-else-if="!choices.length">暂无与本单主体、月份、科目及承担金额相符的可选实付。共享付款按本项目份额核对。</p>
     <p v-if="selected && selected!=='0'">{{choices.find(item => item.id===Number(selected))?.label}}</p>
   </div>
 </template>

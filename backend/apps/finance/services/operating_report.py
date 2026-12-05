@@ -79,6 +79,8 @@ def build_operating_preview(evidence, *, scope_complete=False):
         })
         if getattr(row, "linked_manual_ids", ()):
             group["sources"][-1]["linked_manual_ids"] = row.linked_manual_ids
+        if getattr(row, "linked_allocation_ids", ()):
+            group["sources"][-1]["linked_allocation_ids"] = row.linked_allocation_ids
         if getattr(row, "mapping_id", None):
             group["sources"][-1]["mapping_id"] = row.mapping_id
         if status == "confirmed":

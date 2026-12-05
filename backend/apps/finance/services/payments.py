@@ -38,6 +38,21 @@ def target_projects(payment):
     return projects
 
 
+def project_share_amount(allocation, project_id):
+    """读取指定确认版中该项目采用的份额，重复或不完整的来源须交财务核对。"""
+    if not allocation or allocation.status_code != "CONFIRMED" or not isinstance(allocation.shares_snapshot, list):
+        return None
+    amounts = [part.get("amount") for part in allocation.shares_snapshot
+               if isinstance(part, dict) and part.get("project_id") == project_id]
+    if len(amounts) != 1 or not isinstance(amounts[0], str):
+        return None
+    try:
+        amount = Decimal(amounts[0])
+    except ArithmeticError:
+        return None
+    return amount if amount.is_finite() else None
+
+
 def _post_expense(payment, actor, *, project_id=None, basis=None):
     key = f"REIM-PAY-{payment.pk}"
     source = record_expense_input(

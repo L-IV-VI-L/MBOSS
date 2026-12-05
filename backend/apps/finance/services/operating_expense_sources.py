@@ -36,6 +36,7 @@ class ExpenseEvidence:
     project_expense_input_id: int | None = None
     project_allocation_id: int | None = None
     linked_manual_ids: tuple[int, ...] = ()
+    linked_allocation_ids: tuple[int, ...] = ()
     mapping_id: int | None = None
     status: str = "confirmed"
     issues: tuple[str, ...] = ()
@@ -98,6 +99,25 @@ def _manual(row, map_item):
     )
 
 
+def _same_payment_portion(manual, receipt, payment):
+    """公司取整笔，项目取直接实付或该项目已确认份额。按原单核验当时及当前分摊。"""
+    if (receipt.status != "confirmed" or receipt.period_month != manual.period_month
+            or normalized_voucher(receipt.entity) != normalized_voucher(manual.entity_name)):
+        return False
+    if receipt.bearer_code == "SHARED":
+        from .payments import project_share_amount
+        frozen = manual.matched_allocation
+        return (manual.bearer_code == "PROJECT" and receipt.project_id is None and frozen is not None
+                and frozen.expense_input_id == payment.expense_input_id
+                and payment.allocation is not None and payment.allocation.expense_input_id == payment.expense_input_id
+                and project_share_amount(frozen, manual.project_id) == manual.amount
+                and project_share_amount(payment.allocation, manual.project_id) == manual.amount)
+    if receipt.bearer_code == "COMPANY":
+        return manual.bearer_code == "COMPANY" and receipt.project_id is None and receipt.original_amount == manual.amount
+    return (receipt.bearer_code == "DIRECT" and manual.bearer_code == "PROJECT"
+            and receipt.project_id == manual.project_id and receipt.original_amount == manual.amount)
+
+
 def collect_expense_evidence(*, period_month, reimbursements, manual_versions, map_item):
     """Produce normalized rows for one month, with no implicit mapping or precedence.
 
@@ -110,7 +130,9 @@ def collect_expense_evidence(*, period_month, reimbursements, manual_versions, m
     """
     if type(period_month) is not date or period_month.day != 1:
         raise ValueError("period_month must be the first day of the business month")
-    cash = {row.pk:_reimbursement(row,map_item) for row in reimbursements}
+    payments = {payment.pk:payment for payment in reimbursements}
+    receipts = {key:_reimbursement(payment,map_item) for key,payment in payments.items()}
+    cash = dict(receipts)
     originals = []
     for manual in manual_versions:
         if not manual.confirmed_at or manual.newer_confirmed:
@@ -119,16 +141,18 @@ def collect_expense_evidence(*, period_month, reimbursements, manual_versions, m
         if not payment_id:
             originals.append(_manual(manual,map_item))
             continue
-        payment = cash.get(payment_id)
-        if (payment and payment.status == "confirmed" and payment.project_id == manual.project_id
-                and payment.period_month == manual.period_month and payment.original_amount == manual.amount
-                and normalized_voucher(payment.entity) == normalized_voucher(manual.entity_name)):
-            cash[payment_id] = replace(payment, linked_manual_ids=(*payment.linked_manual_ids, manual.pk))
+        receipt = cash.get(payment_id)
+        if receipt and _same_payment_portion(manual, receipts[payment_id], payments[payment_id]):
+            versions = receipt.linked_allocation_ids
+            if receipt.bearer_code == "SHARED" and manual.matched_allocation_id not in versions:
+                versions = (*versions, manual.matched_allocation_id)
+            cash[payment_id] = replace(receipt, linked_manual_ids=(*receipt.linked_manual_ids, manual.pk),
+                                       linked_allocation_ids=versions)
         else:
             # 上游未提供可读的实付，保留待核凭据，不能把补录再作为独立金额采用。
             originals.append(_pending(_manual(manual,map_item), "linked_payment_needs_review"))
-            if payment:
-                cash[payment_id] = _pending(payment, "linked_payment_needs_review")
+            if receipt and "linked_payment_needs_review" not in receipt.issues:
+                cash[payment_id] = _pending(receipt, "linked_payment_needs_review")
     evidence = [*cash.values(), *originals]
     groups = defaultdict(lambda: defaultdict(set))
     def candidate(row):

@@ -114,7 +114,8 @@ def register(source, facts, actor, prior=None, reason=""):
         from .manual_payment_matches import matches
         if not matches(ManualExpense(**source, **facts), prior.reimbursement_payment):
             raise ValidationError("更正内容与已关联的实付不符，请先核对或解除报销实付关联。")
-        facts = {**facts, "reimbursement_payment_id":prior.reimbursement_payment_id}
+        facts = {**facts, "reimbursement_payment_id":prior.reimbursement_payment_id,
+                 "matched_allocation_id":prior.matched_allocation_id}
     return ManualExpense.objects.create(**source, **facts, revision_no=prior.revision_no + 1 if prior else 1,
         supersedes=prior, correction_reason=_required_text(reason,"correction_reason",255) if prior else "",
         created_by=actor)
@@ -133,6 +134,11 @@ def confirm(row, actor):
         from .manual_payment_matches import attached_elsewhere, matches
         if not matches(row, row.reimbursement_payment) or attached_elsewhere(row, row.reimbursement_payment):
             raise ValidationError("对应实付的归属或采用情况已变化，请先核对原单。")
+        if row.reimbursement_payment.assignment == "SHARED":
+            from .payments import project_share_amount
+            if (row.matched_allocation is None or row.matched_allocation.expense_input_id != row.reimbursement_payment.expense_input_id
+                    or project_share_amount(row.matched_allocation,row.project_id) != row.amount):
+                raise ValidationError("请重新核对原单采用的项目分摊版本。")
         # 实付已经生成项目成本。此前单独入账的手录来源沿原链追加待归属版本。
         project_cost = False
     room_rent = row.bearer_code == 'ROOMS'

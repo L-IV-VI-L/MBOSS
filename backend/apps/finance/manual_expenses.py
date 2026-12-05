@@ -87,7 +87,7 @@ def present(policy, row, *, detail=False):
     may_review = reviewable(policy,row)
     if row.reimbursement_payment_id and may_review:
         result[payments.FIELD] = row.reimbursement_payment_id
-        result["payment_reference_label"] = payments.label(row.reimbursement_payment)
+        result["payment_reference_label"] = payments.label(row.reimbursement_payment,row)
     if show_rooms:
         result['rent_rooms'] = [{key:value for key,value in room.items() if key in ('number','use','project_id','project_name','amount')}
                                 for room in row.rent_rooms]
@@ -188,6 +188,7 @@ class ManualExpenses(ResourceAPIView):
                 payment = None if identifier is None else payments.selection(policy,row,positive_id(identifier))
                 facts = {field:getattr(row,field) for field in (*FACTS,*TARGETS,"project_name","department_name")}
                 facts[payments.FIELD] = payment.pk if payment else None
+                facts["matched_allocation_id"] = payment.allocation_id if payment and payment.assignment == "SHARED" else None
             elif action != "confirm":
                 if data.get('bearer_code')=='ROOMS':
                     policy.require_write_fields(RESOURCE,action,Ownership(),('rent_rooms','project_detail'))

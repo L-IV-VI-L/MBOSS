@@ -43,6 +43,85 @@ class ManualPaymentMatchTests(TestCase):
         version = month_versions(self.month).get(project=self.projects[0])
         return [f.amount for f in ClosingSources(version,self.month).expenses]
 
+    def manual_portion(self, voucher, amount, project=None):
+        """模拟财务先按项目份额或公司总额补录，再拿到实际付款凭据。"""
+        data = dict(entity_name="合成公司", voucher_no=voucher, voucher_line=1, period_month="2026-09-01",
+                    expense_subject="TRAVEL", amount=amount, source_reference="原始差旅支出",
+                    bearer_code="PROJECT" if project else "COMPANY", request_key=voucher)
+        if project:
+            data.update(project_id=project.pk,project_detail="TRAVEL")
+        self.post("",data)
+        origin = ManualExpense.objects.get(voucher_no=voucher)
+        self.command(origin,"confirm",voucher+"-confirmed")
+        return origin
+
+    def match_and_confirm(self, origin, cash):
+        options = self.client.get(self.url_base+f"{origin.pk}/match_payment/").json()["options"]
+        self.assertIn(cash.pk,[option["id"] for option in options])
+        self.command(origin,"match_payment",origin.voucher_no+"-link",reimbursement_payment_id=cash.pk,
+                     correction_reason="核对原始付款及本笔承担金额")
+        linked = ManualExpense.objects.get(supersedes=origin)
+        self.command(linked,"confirm",origin.voucher_no+"-accept")
+        return linked
+
+    def test_shared_payment_two_manual_portions_and_changed_allocation(self):
+        path = self.prepare()
+        self.do(path,"pay_line","shared",test_reimbursement_payments.ReimbursementPaymentTests.pay(2,"50.00","BANK-S","2026-09-06"))
+        cash = ReimbursementPaymentLine.objects.get()
+        for project, amount in zip(self.projects,("20","30")):
+            self.do(path,"share_payment","part-"+amount,{"payment_line_id":cash.pk,"project_id":project.pk,
+                    "share_amount":amount,"correction_reason":"两个项目按确认金额分摊"})
+        cash.refresh_from_db()
+        first, second = self.projects
+        a = self.manual_portion("SHARE-A","20.00",first)
+        b = self.manual_portion("SHARE-B","30.00",second)
+        # 只能看 A 项目的账号不能通过付款编号匹配涉及 B 的凭据。
+        actor = create_operator(admin=self.admin,catalog=get_catalog(),username="part_reader",password=PASSWORD,
+            department=self.department,department_ids=(self.department.pk,),menus=(RESOURCE,),
+            rights={RESOURCE:"view revise confirm","finance.reimbursement":"view","pm.project":"view"})
+        sign_in(self.client,actor.username,PASSWORD)
+        url = f"{a.pk}/match_payment/"
+        self.assertEqual(self.client.get(self.url_base+url).json()["options"],[])
+        self.post(url,{"action_version":self.detail(a.pk)["action_version"],"request_key":"restricted-share",
+                       "reimbursement_payment_id":cash.pk,"correction_reason":"尝试核对"},403)
+        sign_in(self.client,self.admin.username,PASSWORD)
+        linked_a = self.match_and_confirm(a,cash)
+        linked_b = self.match_and_confirm(b,cash)
+        for project, expected in ((first,"20"),(second,"30")):
+            facts = ClosingSources(month_versions(self.month).get(project=project),self.month).expenses
+            self.assertEqual([Decimal(item.amount) for item in facts],[Decimal(expected)])
+        another = self.manual_portion("SHARE-A-2","20.00",first)
+        self.assertEqual(self.client.get(self.url_base+f"{another.pk}/match_payment/").json()["options"],[])
+        reports = lambda: collect_expense_evidence(period_month=self.month,reimbursements=[cash],
+            manual_versions=manual_expenses.rows().exclude(pk=another.pk),map_item=lambda *args:"TRAVEL")
+        receipt, = reports()
+        self.assertEqual((receipt.amount,set(receipt.linked_manual_ids),receipt.linked_allocation_ids),
+                         (Decimal("50"),{linked_a.pk,linked_b.pk},(cash.allocation_id,)))
+        old_allocation = cash.allocation_id
+        self.do(path,"share_payment","revised-A",{"payment_line_id":cash.pk,"project_id":first.pk,
+                    "share_amount":"19","correction_reason":"更正所采用的项目份额"})
+        cash.refresh_from_db()
+        self.assertNotEqual(old_allocation,cash.allocation_id)
+        label = self.detail(linked_a.pk)["payment_reference_label"]
+        self.assertIn(f"20.00 元（分摊 #{old_allocation}）",label)
+        self.assertIn("当前份额 19.00 元，待财务复核",label)
+        self.assertTrue(all(r.status=="pending" and r.amount is None for r in reports()))
+
+    def test_company_receipt_counts_once_without_a_project_cost(self):
+        path = self.prepare()
+        self.do(path,"pay_line","company",test_reimbursement_payments.ReimbursementPaymentTests.pay(3,"10","BANK-C","2026-09-06"))
+        cash = ReimbursementPaymentLine.objects.get()
+        origin = self.manual_portion("COMPANY-A","10.00")
+        picker = self.url_base+f"{origin.pk}/match_payment/"
+        self.assertEqual(self.client.get(picker).json()["options"],[])
+        self.do(path,"company_payment","company-bearer",{"payment_line_id":cash.pk,"correction_reason":"公司差旅"})
+        cash.refresh_from_db()
+        linked = self.match_and_confirm(origin,cash)
+        receipt, = collect_expense_evidence(period_month=self.month,reimbursements=[cash],
+            manual_versions=manual_expenses.rows(),map_item=lambda *args:"TRAVEL")
+        self.assertEqual((receipt.amount,receipt.bearer_code,receipt.linked_manual_ids),(Decimal("10"),"COMPANY",(linked.pk,)))
+        self.assertEqual(self.project_costs(),[])
+
     def test_link_and_unlink_take_effect_on_confirmation_and_preserve_history(self):
         self.originals()
         self.assertEqual(self.project_costs(), [Decimal("100.00")]*2)

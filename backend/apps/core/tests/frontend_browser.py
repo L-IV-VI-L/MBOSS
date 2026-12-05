@@ -333,7 +333,7 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(seed_sales_close(admin,catalog)[0])
         if "manual-payment-match.spec.ts" in selectors:
             from apps.pm.tests.sales_close_data import seed_sales_close
-            environment.update(seed_sales_close(admin,catalog,with_payment=True)[0])
+            environment.update(seed_sales_close(admin,catalog,with_payment=True,with_shared=True)[0])
         if "feishu-attendance.spec.ts" in selectors:
             from apps.hr.tests.feishu_attendance_data import seed_feishu_attendance
             environment.update(seed_feishu_attendance(admin,catalog))
