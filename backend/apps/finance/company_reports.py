@@ -61,8 +61,12 @@ class CompanyReports(ResourceAPIView):
         else:
             row = rows.first()
         caps = self.policy.create_capabilities(RESOURCE,WRITE)
+        report = None
+        if row:
+            summary = row.snapshot["summary"]
+            report = {**row.snapshot, "summary": {**summary, "final_profit": summary["profit_after_non_operating"]}}
         response = Response({"period_month":period.isoformat()[:7],"history":history,
-            "revision":row.revision_no if row else None,"report":row.snapshot if row else None,
+            "revision":row.revision_no if row else None,"report":report,
             "can_generate":caps["can_create"] and set(WRITE)<=set(caps["create_fields"])})
         record_read(actor=request.user,resource=RESOURCE,action="company_report")
         response["Cache-Control"] = "private, no-store"

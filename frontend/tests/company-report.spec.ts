@@ -22,6 +22,7 @@ test('财务从首页生成全项目月报，手机从利润核对月结、结�
   await page.getByLabel('出表依据').fill('核对两份项目月结与公司费用')
   await page.getByRole('button',{name:'确认出表'}).click()
   const section=page.getByRole('region',{name:'公司经营月报'})
+  await expect(section.locator('.profits > div').first()).toHaveText('最终利润（已扣营业外支出）111,730.00 元')
   for(const total of ['170,000.00','56,920.00','1,350.00','58,270.00','111,880.00','111,730.00','12.88%'])
     await expect(section).toContainText(total)
   await page.screenshot({path:info.outputPath('company-report-desktop.png')})

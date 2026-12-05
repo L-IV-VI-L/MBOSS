@@ -48,7 +48,7 @@ class CompanyReportTests(TestCase):
         self.assertEqual(original["status"],"READY",original)
         self.assertEqual(original["summary"],{"income":"170000.00","project_cost":"56920.00","company_expense":"1350.00",
             "company_labor":"0.00","known_cost":"58270.00","non_operating":"150.00","profit_before_non_operating":"111880.00",
-            "profit_after_non_operating":"111730.00","labor_percent":"12.88"})
+            "profit_after_non_operating":"111730.00","final_profit":"111730.00","labor_percent":"12.88"})
         self.assertEqual([p["income"] for p in original["projects"]],["100000.00","70000.00"])
         rent, = [r for r in original["expenses"] if r["item"]=="RENT_UTILITIES_RENOVATION"]
         self.assertEqual([(p["amount"],p["adopted_in_close"]) for p in rent["shares"]],[("8000.00",True),("4000.00",True)])

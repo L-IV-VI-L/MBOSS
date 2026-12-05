@@ -91,8 +91,8 @@ onBeforeUnmount(()=>{++sequence})
         <p v-if="!report">该月尚无出表记录。</p>
         <template v-if="report">
           <dl class="amounts"><div v-for="[key,label] in fieldRows" :key="key"><dt>{{label}}</dt><dd>{{amount(report.summary[key])}}</dd></div></dl>
-          <dl class="profits"><div><dt>扣营业外支出前利润</dt><dd>{{amount(report.summary.profit_before_non_operating)}}</dd></div>
-            <div><dt>扣营业外支出后利润</dt><dd>{{amount(report.summary.profit_after_non_operating)}}</dd></div>
+          <dl class="profits"><div><dt>最终利润（已扣营业外支出）</dt><dd><strong>{{amount(report.summary.final_profit)}}</strong></dd></div>
+            <div><dt>扣营业外支出前利润</dt><dd>{{amount(report.summary.profit_before_non_operating)}}</dd></div>
             <div><dt>人工成本占收入</dt><dd>{{report.summary.labor_percent==null?'—':report.summary.labor_percent+'%'}}</dd></div></dl>
           <p v-for="issue in report.issues" :key="issue" class="issue">{{issue}}</p>
           <p v-if="report.status==='PENDING'" class="issue">请核对下方项目或费用原单，补齐后可重新出表。</p>
