@@ -28,6 +28,7 @@ export const wageEntryLabels:Record<string,string> = {id:'奖扣编号',period_m
 export const businessResources: Resource[] = [
   entry('finance','settings','settings','财务配置','project_name performance_month confirmation_month payment_month cost_month',''),
   entry('finance','expense_mapping','expense-mappings','经营报表科目','entity_name source_key effective_month item_code revision_no',''),
+  entry('finance','company_report','company-reports','公司经营月报','period_month revision_no summary sources reason',''),
   entry('finance','operating_expenses','operating-expenses','经营费用月报','period_month entity summary sources',''),
   { ...entry('finance','manual_expense','manual-expenses','经营费用补录',
     'entity_name voucher_no voucher_line period_month expense_subject project_detail amount bearer_code project_name department_name revision_no status_code source_reference',

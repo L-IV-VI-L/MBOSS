@@ -239,6 +239,23 @@ class OperatingExpenseMapping(ProjectRecord):
         indexes = [models.Index(fields=("entity_key","source_key","effective_month","revision_no"), name="fin_map_effective")]
 
 
+class CompanyOperatingReport(ProjectRecord):
+    """全项目经营月报。每次出表保留时点、汇总和当时采用的原单版本。"""
+
+    period_month = models.DateField()
+    revision_no = models.PositiveIntegerField()
+    source_digest = models.CharField(max_length=64)
+    snapshot = models.JSONField()
+    reason = models.CharField(max_length=255)
+
+    class Meta:
+        db_table = "fin_company_operating_report"
+        constraints = [
+            models.UniqueConstraint(fields=("period_month","revision_no"), name="fin_company_monthrev"),
+            models.CheckConstraint(condition=Q(period_month__day=1,revision_no__gt=0), name="fin_company_period"),
+        ]
+
+
 class CommissionCostAssignment(ProjectRecord):
     """财务逐笔选定的利润提成人工成本月。每次更正追加原单版本。"""
 

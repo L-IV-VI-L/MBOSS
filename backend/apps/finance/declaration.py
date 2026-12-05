@@ -1,7 +1,7 @@
 """统一工作台财务资源，按应收或到账的项目部门、报销单据部门授权。"""
 
 from django.db.models import Q
-from apps.finance.models import Receivable, Reimbursement
+from apps.finance.models import CompanyOperatingReport, Receivable, Reimbursement
 from apps.finance.commands import RULES
 from .manual_expense_declaration import MANUAL_EXPENSE
 from .expense_mapping_declaration import EXPENSE_MAPPING
@@ -82,6 +82,9 @@ def _resource(key, name, model, writable, readonly, actions, path):
 CONFIRM = ActionSpec("confirm", "确认", state_rule="按原单状态与当前有效版本确认")
 MODULE = ModuleSpec("finance", "财务管理", (
     MANUAL_EXPENSE, SETTINGS, EXPENSE_MAPPING,
+    with_list_menu(form_resource("company_report","公司经营月报",CompanyOperatingReport,"/finance/company-reports",
+        {"id":"月报编号","period_month":"经营月份","revision_no":"出表版本","summary":"全公司经营额",
+         "sources":"全项目原单","reason":"出表依据"},writable=("period_month","reason"))),
     with_list_menu(form_resource("operating_expenses", "经营费用月报", Reimbursement, "/finance/operating-expenses",
         {"id":"原单编号","period_month":"费用月份","entity":"凭据主体","summary":"可见凭据汇总","sources":"费用来源明细"})),
     _resource("receivable", "正式应收", Receivable, (*AR_CREATE, "settlement_feedback_id", "receipt_id", "effective_on", "allocation_id", "refund_id","correction_reason","corrected_amount"),

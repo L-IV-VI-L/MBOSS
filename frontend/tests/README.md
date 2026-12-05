@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[公司经营月报](company-report.spec.ts) 由普通财务从首页选月出表。桌面核对结款原单，模拟手机核对房租的两笔份额、公司承担的营业外支出及项目月结。
+
 [个人 GSV 登记用例](self-gsv.spec.ts) 使用主播、场控和复核人三个独立会话。覆盖 390px 窄屏、上传失败重试、已保存截图、历史版本、本人月累计，以及跨两个经营区间的差额分摊。隔离浏览器夹具为 `FrontendBrowserTests.test_self_gsv`。
 
 [本机 OCR 联验](self-gsv-ocr-live.spec.ts) 在隔离库中用主播账号上传六张自动绘制的模拟截图，核对真实的引擎结果、员工采纳和提交后的差额。提供简体中文 OCR 的 Windows 宿主可运行 `FrontendBrowserTests.test_self_gsv_ocr_live`。

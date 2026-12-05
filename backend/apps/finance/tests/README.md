@@ -4,6 +4,8 @@
 
 [经营费用月报测试](test_monthly_expense_report.py) 验证页数独立的小计、跨月疑似同号、缺科目和零金额，同时检查原单金额或报表权限受限时的输出。
 
+[公司月报测试](test_company_reports.py) 使用[两个项目及公司原单](company_month_data.py) 核对收入 170,000 元的样例、房号均摊、跨月结款、全公司授权、版本追溯和月初补报。
+
 [实付关联测试](test_manual_payment_matches.py) 核对直接项目、共享项目份额及公司承担，覆盖重复关联、分摊变动与跨部门可见性。[共享付款实操数据](shared_match_data.py) 提供两个项目、一笔共享差旅和一笔公司差旅，用于普通财务的浏览器验收。
 
 [经营费用补录测试](test_manual_expenses.py) 覆盖凭据多行、六类手录科目、重送、换版、按月读取和历史归属授权。[浏览器测试数据](manual_expense_data.py) 为普通登记人与确认人生成独立会话。
