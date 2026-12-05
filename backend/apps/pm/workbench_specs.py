@@ -53,6 +53,7 @@ CATALOG = {
     },
     "shift": {
         "edit": command("调整排班", "base_revision_no planned_start_at planned_end_at change_reason"),
+        "replace_person": command("更换已发布班次人员", "base_revision_no previous_employee_id change_reason", "host_id second_host_id control_id"),
         "cancel": command("取消排班", "base_revision_no change_reason"),
         "approve": command("通过改班申请", "pending_change_id review_note"),
         "reject": command("驳回改班申请", "pending_change_id review_note"),
@@ -85,7 +86,7 @@ LABELS = {
     "effective_at":"生效时间", "effective_on":"生效日期", "ends_on":"项目结束日期",
     "change_reason":"变更依据", "correction_reason":"更正原因", "gsv_source_id":"采用的确认 GSV 版本编号",
     "source_summary":"采用来源", "source_version":"依据版本", "revision_no":"记录版本",
-    "review_summary":"来源复核结果", "replacement_room_id":"新直播间",
+    "review_summary":"来源复核结果", "replacement_room_id":"新直播间", "previous_employee_id":"原排班人员",
 }
 DISPLAY = {
     "client":("status_code",), "room":("is_active",), "member":("status_code",), "project_room":("status_code",),

@@ -67,6 +67,7 @@ const actions: ActionCatalog = {
     operating_day: { label: '班次经营日报' },
     detail: { label: '查看班次详情', detail: true, labels },
     edit: { label: '调整时间', fields: ['base_revision_no', 'planned_start_at', 'planned_end_at', 'change_reason'], labels, prefill: true },
+    replace_person: {label:'更换班次人员'},
     cancel: { label: '取消排班', fields: ['base_revision_no', 'change_reason'], labels, prefill: true, danger: true,
       confirm: '取消申请将按该班次的审核规则处理。' },
     approve: { label: '通过改班申请' },

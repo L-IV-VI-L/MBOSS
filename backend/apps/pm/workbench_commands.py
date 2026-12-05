@@ -1,10 +1,11 @@
 """工作台项目行命令。路由只绑定服务器声明的资源与动作。"""
+from functools import cache
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
 from django.urls import path
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.infra.api.protocol import error_payload
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, positive_id, related
@@ -16,7 +17,8 @@ from .services.metrics import revise_metric_capture
 from .services.operations import _project_lock, _required_text
 from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
 from .services.scheduling import review_shift_change, revise_shift
-from .shift_candidates import PERSON_FIELDS, shift_crew_detail
+from .shift_candidates import PERSON_FIELDS, covered_assignments, crew_name, shift_crew_detail
+from . import shift_replacement
 from .shift_review import review_preview
 from .services.workbench_changes import catalog_change, member_change, room_change
 from .close_source_detail import adopted_project_sources, evidence_lines, management_summary
@@ -50,6 +52,8 @@ def available(row, kind, action):
     if kind in ("member", "project_room"):
         return row.status_code == ConfirmationStatus.CONFIRMED and row.project.status_code == Project.Status.ONGOING
     if kind == "shift":
+        if action == shift_replacement.ACTION:
+            return shift_replacement.can_request(row)
         if action in ("approve", "reject"):
             return row.pending_change_id is not None
         return row.pending_change_id is None and row.status_code != Shift.Status.CANCELLED
@@ -73,7 +77,18 @@ def visible_predicate(context, resource, row, kind, states):
         if project_states["status_code"] != GrantField.ReadState.PLAIN:
             return lambda action: False
 
+    @cache
+    def may_review_change():
+        change=row.changes.get(pk=row.pending_change_id)
+        return (not change.after_snapshot.get("person_replacement")
+                or shift_replacement.independent_review(context,change,review_preview(context,row,change)))
+
     def permitted(action):
+        if kind == "shift" and action == shift_replacement.ACTION:
+            try:
+                return available(row,kind,action) and bool(shift_replacement.fields_for(context,row))
+            except PolicyDenied:
+                return False
         if kind in ("client", "room") and action in ("enable", "disable"):
             if ("status_code" if kind == "client" else "is_active") not in plain:
                 return False
@@ -83,6 +98,8 @@ def visible_predicate(context, resource, row, kind, states):
             action in ("edit", "cancel") and "status_code" not in plain
         )):
             return False
+        if kind=="shift" and action in ("approve","reject") and row.pending_change_id:
+            return may_review_change()
         if kind == "reading" and not {"status_code", "revision_no"}.issubset(plain):
             return False
         return available(row, kind, action)
@@ -152,12 +169,15 @@ def change_project(row, action, data, context, actor):
                                 commission_rate=data["commission_rate"], base_service_fee=data["base_service_fee"])
 
 
-def change_shift(row, action, data, actor):
+def change_shift(row, action, data, actor, context):
     from .urls import instant
     if action in ("approve", "reject"):
         identifier = number(data["pending_change_id"])
         if identifier != row.pending_change_id:
             raise ValidationError("待审版本已经变化。")
+        change = row.changes.get(pk=identifier)
+        if change.after_snapshot.get("person_replacement") and not shift_replacement.independent_review(context,change,review_preview(context,row,change)):
+            raise PolicyDenied("field")
         return review_shift_change(change_id=identifier, approve=action == "approve",
                                    review_note=_required_text(data["review_note"], "review_note", 4000), actor_id=actor)
     times = {key:instant(data[key]) for key in ("planned_start_at","planned_end_at") if key in data}
@@ -220,7 +240,7 @@ class PMCommand(RowCommand):
             replacement = employee(context,data["employee_id"]) if self.action == "replace" else None
             return member_change(row,when,reason,replacement,data.get("role_code"),actor)
         if kind == "shift":
-            return change_shift(row,self.action,data,actor)
+            return change_shift(row,self.action,data,actor,context)
         key = request_key(self.request, f"{self.resource_code}.{self.action}.{row.pk}")
         if kind == "reading":
             return change_reading(row,self.action,data,key,actor)
@@ -247,7 +267,52 @@ class ShiftReviewCommand(PMCommand):
         if identifier != row.pending_change_id:
             return Response(error_payload(409), status=409, headers={"Cache-Control":"private, no-store"})
         change = row.changes.get(pk=identifier)
-        return Response(review_preview(self.policy, row, change), headers={"Cache-Control":"private, no-store"})
+        preview=review_preview(self.policy,row,change)
+        if not shift_replacement.independent_review(self.policy,change,preview):
+            raise PolicyDenied("field")
+        return Response(preview, headers={"Cache-Control":"private, no-store"})
+
+
+class ShiftReplacementCommand(PMCommand):
+    lock_row_first = False
+
+    def apply(self,context,row,data):
+        return shift_replacement.submit_replacement(context,row,data,context.current_user().pk)
+
+    @report_snapshot()
+    def get(self,request,pk):
+        pager=APIPagination()
+        pager.allowed_query_params=(*pager.allowed_query_params,"field","previous_employee_id")
+        validate_query(request,pager.allowed_query_params)
+        row=related(self.policy,"pm.shift",self.get_queryset(),pk=pk)
+        self.policy.require_object("pm.shift",self.action,row)
+        crew=shift_replacement.original_crew(self.policy,row)
+        field=request.query_params.get("field")
+        raw=request.query_params.get("previous_employee_id")
+        if field is None and raw is None:
+            return Response({"base_revision_no":row.current_revision_no,"crew":crew},headers={"Cache-Control":"private, no-store"})
+        if field not in PERSON_FIELDS or not raw or len(raw)>19 or not raw.isascii() or not raw.isdecimal():
+            raise ValidationError("请选择原排班人员及岗位。")
+        old_id=positive_id(int(raw))
+        if not any(p["field"]==field and p["employee_id"]==old_id for p in crew):
+            raise PolicyDenied()
+        role=PERSON_FIELDS[field]
+        assigned=set(row.participants.filter(role_code=role).values_list("employee_id",flat=True))
+        candidates=covered_assignments(self.policy,row.project_room,row.planned_start_at,row.planned_end_at,role=role)
+        page=pager.paginate_queryset(sorted(set(candidates)-assigned),request)
+        options=[]
+        for employee_id in page:
+            jobs=candidates[employee_id]
+            person=jobs[0].employment
+            name=crew_name(self.policy,jobs,person.employee.full_name)
+            if name is not None:
+                option={"employee_id":employee_id,**name}
+                if all(self.policy.read_fields("hr.employee","view",job).get("employee_no")=="PLAIN" for job in jobs):
+                    option["employee_no"]=person.employee_no
+                options.append(option)
+        result=pager.get_paginated_response(options)
+        result["Cache-Control"]="private, no-store"
+        return result
 
 
 class PMDetail(ResourceAPIView):
@@ -341,7 +406,9 @@ def command_routes(routes):
         for action in commands:
             review = kind == "shift" and action in ("approve", "reject")
             command = ShiftReviewCommand if review else PMCommand
+            if kind=="shift" and action==shift_replacement.ACTION:
+                command=ShiftReplacementCommand
             result.append(path(f"{slug}/<int:pk>/{action}/", command.as_view(
-                resource_code=view.resource_code,action_map={"get":action,"post":action} if review else {"post":action},
+                resource_code=view.resource_code,action_map={"get":action,"post":action} if command!=PMCommand else {"post":action},
                 list_view=view,specs=commands)))
     return result

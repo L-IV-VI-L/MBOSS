@@ -456,7 +456,7 @@ def _apply_shift(shift, snapshot, rows, actor_id, now):
 @transaction.atomic
 def revise_shift(
     *, shift_id, base_revision_no, participants=None, planned_start_at=None, planned_end_at=None,
-    cancel=False, reason=None, staffing_fingerprint=None, staffing_reason=None, actor_id=None,
+    cancel=False, reason=None, staffing_fingerprint=None, staffing_reason=None, actor_id=None, person_replacement=None,
 ):
     """在指定基线版本申请改班或取消。待审核申请只登记拟改内容。"""
     shift = _lock_shift(shift_id)
@@ -472,6 +472,10 @@ def revise_shift(
     if cancel and (not reason or any(value is not None for value in (participants, planned_start_at, planned_end_at))):
         raise ValidationError({"reason": "取消班次须填写原因，取消时不同时修改时间或人员。"})
     pending = _review_required(shift, reason)
+    if person_replacement is not None:
+        if not reason or cancel or participants is None or shift.status_code != Shift.Status.PUBLISHED:
+            raise ValidationError("已发布班次换人须填写依据并提交人员调整。")
+        pending = True
     rows = _current_rows(shift)
     baseline = _current_staffing_baselines([shift]).get(shift.pk)
     before = _snapshot(shift, rows, staffing_review=baseline)
@@ -510,6 +514,8 @@ def revise_shift(
         if start != shift.planned_start_at:
             after["project_version_id"] = _project_version(shift.project_room, start)
     after["revision_no"] = latest_revision + 1
+    if person_replacement is not None:
+        after["person_replacement"] = person_replacement
     if not pending:
         _apply_shift(shift, after, rows, actor_id, now)
     return ShiftChange.objects.create(
@@ -530,6 +536,8 @@ def review_shift_change(*, change_id, approve, review_note=None, actor_id=None):
     shift = _lock_shift(change.shift_id)
     change.refresh_from_db()
     result = ShiftChange.Review.APPROVED if approve else ShiftChange.Review.REJECTED
+    if change.after_snapshot.get("person_replacement") and actor_id == change.created_by_id:
+        raise ValidationError("请由另一名获授权人员复核本次换班。")
     if change.review_status_code != ShiftChange.Review.PENDING:
         if change.review_status_code == result and change.review_note == note:
             return change

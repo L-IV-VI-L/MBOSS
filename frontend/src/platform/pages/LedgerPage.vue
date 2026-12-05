@@ -56,6 +56,7 @@ import PositionGroups from './PositionGroups.vue'
 import LedgerRowActions from '../LedgerRowActions.vue'
 import ShiftOperatingDay from '../ShiftOperatingDay.vue'
 import ShiftReviewDialog from '../ShiftReviewDialog.vue'
+import ShiftReplacement from '../ShiftReplacement.vue'
 import FunnelSourcesPanel from '../../business/FunnelSourcesPanel.vue'
 import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
@@ -490,6 +491,7 @@ function ledgerRowKey(row:Row) {
 const accountBinding = ref<{assignment:number; employee:string; mode:'bind_account'|'unbind_account'}>()
 const withdrawal = ref<{assignment:number; employee:string; number:string}>()
 const shiftReview = ref<{shift:number; pending:number; decision:'approve'|'reject'}>()
+const shiftReplacement = ref<{shift:number;label:string}>()
 function withdrawalSaved() {
   withdrawal.value=undefined
   message.success('误建入职已撤销，原工号已保留')
@@ -501,6 +503,10 @@ function bindingSaved() {
   refreshList()
 }
 async function selectAction(cmd:string,row:Row) {
+  if (isShift && cmd==='replace_person') {
+    shiftReplacement.value={shift:row.id,label:[row.project_name,row.business_date,row.shift_code].filter(Boolean).join(' · ')}
+    return
+  }
   if (isShift && (cmd==='approve' || cmd==='reject')) {
     shiftReview.value = {shift:row.id, pending:row.pending_change_id, decision:cmd}
     return
@@ -1407,6 +1413,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     </a-form>
   </a-modal>
   <ShiftOperatingDay v-if="operatingShift" :shift-id="operatingShift" @close="operatingShift=undefined" />
+  <ShiftReplacement v-if="shiftReplacement" v-bind="shiftReplacement" @close="shiftReplacement=undefined" @saved="shiftReplacement=undefined;refreshList()" />
   <ShiftReviewDialog v-if="shiftReview" :key="shiftReview.pending+'-'+shiftReview.decision" v-bind="shiftReview"
     @close="shiftReview=undefined" @refresh="refreshList" />
   <a-drawer v-if="funnelSession" open :title="'场次 #'+funnelSession+' · 高阶指标'" :width="'min(820px,100vw)'"
