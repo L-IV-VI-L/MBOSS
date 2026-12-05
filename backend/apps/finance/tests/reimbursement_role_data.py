@@ -17,6 +17,7 @@ ROLES = ("项目经理", "运营", "部门经理", "人力资源经理", "行政
 def seed_reimbursement_roles(admin, catalog, *, dept=None, prefix="QA-RB-EDGE"):
     if dept is None:
         dept = Department.objects.create(code=prefix, name="报销授权验收部")
+    outside = Department.objects.create(code=prefix+"-OUT", name="报销验收范围外·"+prefix)
     access = {}
     for index, title in enumerate(ROLES, start=1):
         username = f"{prefix.lower().replace('-', '_')}_{index}"
@@ -32,4 +33,5 @@ def seed_reimbursement_roles(admin, catalog, *, dept=None, prefix="QA-RB-EDGE"):
                                 assignment=AssignmentDetails(dept.pk, title, "REGULAR"), actor_id=admin.pk)
             bind_employee_account(for_user(admin), job, {"account_id":user.pk, "expected_account_id":None})
         access[title] = {"username":username, "password":password, "number":number}
-    return {"MBOSS_E2E_REIM_ROLES":json.dumps(access, ensure_ascii=False), "MBOSS_E2E_REIM_DEPT":dept.name}
+    return {"MBOSS_E2E_REIM_ROLES": json.dumps(access, ensure_ascii=False),
+            "MBOSS_E2E_REIM_DEPT": dept.name, "MBOSS_E2E_REIM_OUTSIDE": str(outside.pk)}

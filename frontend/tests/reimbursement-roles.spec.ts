@@ -3,6 +3,7 @@ import { expect, test, type Locator } from '@playwright/test'
 
 type Account = {username:string; password:string; number:string}
 const roles = ['项目经理','运营','部门经理','人力资源经理','行政','副总经理','总经理','只读'] as const
+const scenarios = roles.flatMap(title => (title === '只读' ? [false] : [false,true]).map(proxy=>({title,proxy})))
 
 async function choose(form:Locator, selector:string, label:string) {
   const input = form.locator(selector)
@@ -11,12 +12,13 @@ async function choose(form:Locator, selector:string, label:string) {
   await form.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).first().click()
 }
 
-for (const title of roles) {
-  test(title+'按获准范围从首页申请报销', async ({browser},info) => {
+for (const {title,proxy} of scenarios) {
+  const task = title === '只读' ? '无报销申请权限' : proxy ? '代本部门员工申请报销' : '申请本人的报销'
+  test(title+'从首页核对'+task, async ({browser},info) => {
     test.setTimeout(55000)
     const accounts:Record<string,Account> = JSON.parse(process.env.MBOSS_E2E_REIM_ROLES!)
     const account = accounts[title]
-    const phone = title === '部门经理'
+    const phone = title === '部门经理' && proxy
     const context = await browser.newContext({baseURL:info.project.use.baseURL, isMobile:phone, hasTouch:phone,
       viewport:phone ? {width:390,height:844} : {width:1440,height:960}})
     try {
@@ -31,6 +33,10 @@ for (const title of roles) {
       if (await finance.getAttribute('aria-expanded') === 'false') await finance.click()
       await nav.getByRole('link',{name:'费用报销',exact:true}).click()
       const entry = page.getByRole('button',{name:'填写报销单',exact:true})
+      const outside = process.env.MBOSS_E2E_REIM_OUTSIDE!
+      const outsideOptions = await page.request.get('/api/finance/reimbursements/applicants/', {
+        params:{department_id:outside,reimbursement_date:'2026-11-20'}})
+      expect(outsideOptions.status()).toBe(403)
       if (title === '只读') {
         await expect(page.getByRole('heading',{name:'费用报销',exact:true}).first()).toBeVisible()
         await expect(entry).toHaveCount(0)
@@ -39,8 +45,10 @@ for (const title of roles) {
       }
       await entry.click()
       const form = page.getByRole('dialog')
-      const applicant = phone ? accounts['运营'] : account
-      const voucher = account.number+'-BX', reason = title+'登记样品退运费用'
+      const colleague = title === '运营' ? accounts['行政'] : accounts['运营']
+      const applicant = proxy ? colleague : account
+      const voucher = account.number+(proxy ? '-DEPT' : '-SELF')
+      const reason = title+(proxy ? '代填' : '本人')+'样品退运费用'
       await form.locator('#business-reimbursement_date').fill('2026-11-20')
       await choose(form,'#business-department_id',process.env.MBOSS_E2E_REIM_DEPT!)
       await choose(form,'#business-applicant_id',applicant.number)
