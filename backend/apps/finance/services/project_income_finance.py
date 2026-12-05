@@ -34,8 +34,8 @@ def currently_allocatable(debts, today):
     return eligible
 
 
-def finance_sources(project_ids, month, as_of, *, detail, invoice_basis=False):
-    """经营收入按实际结款月；开票参考和应收继续按原单关联的业务月查回。"""
+def settlement_sources(project_ids, month, *, invoice_basis=False):
+    """按实际结款月或原业务月读取当前结算，保持相同的原单判重规则。"""
     settlements = defaultdict(list)
     sources = SettlementFeedback.objects.filter(project_id__in=project_ids)
     if invoice_basis:
@@ -46,6 +46,12 @@ def finance_sources(project_ids, month, as_of, *, detail, invoice_basis=False):
     numbered = current.annotate(number_count=Window(Count("pk"), partition_by=["project_id", "financial_record_key"]))
     for row in numbered.order_by("project_id", "financial_record_key", "pk"):
         settlements[row.project_id].append(row)
+    return settlements
+
+
+def finance_sources(project_ids, month, as_of, *, detail, invoice_basis=False):
+    """经营收入按实际结款月；开票参考和应收继续按原单关联的业务月查回。"""
+    settlements = settlement_sources(project_ids, month, invoice_basis=invoice_basis)
     debts = Receivable.objects.filter(
         project_id__in=project_ids, status_code="CONFIRMED", settlement_feedback__business_period_month=month,
         settlement_feedback__feedback_kind_code="SETTLEMENT", settlement_feedback__status_code="CONFIRMED",

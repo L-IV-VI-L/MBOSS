@@ -2,7 +2,7 @@
 from functools import lru_cache
 from datetime import date, timedelta
 from decimal import Decimal
-from itertools import groupby
+from itertools import groupby, islice
 import re
 from django.core.exceptions import ValidationError
 from django.db.models import F, Value, Window
@@ -21,7 +21,9 @@ from apps.rbac.services.policy import PolicyDenied
 from kit import money
 from .project_income_declaration import RESOURCE
 from .services.maintenance import date_value
-from .services.project_income_finance import currently_allocatable, finance_sources, receivable_values, settlement_values
+from .services.invoice_progress import INVOICE_FIELDS, SETTLEMENT_FIELDS, invoice_progress
+from .services import manual_expenses
+from .services.project_income_finance import currently_allocatable, finance_sources, receivable_values, settlement_sources, settlement_values
 from .services.receivables import receivable_payload
 from .services.project_income_sources import get_project_sources
 from .services.reconciliation import last_day
@@ -29,6 +31,42 @@ from .services.reconciliation import last_day
 
 def plain(states, *fields):
     return all(states.get(field) == "PLAIN" for field in fields)
+
+
+STATUS_CHOICES = {
+    "income_status": {"pending": "待确认", "review": "待核对", "confirmed": "已确认"},
+    "payment_status": {"none": "无已确认关联应收", "unpaid": "未核销", "partial": "部分核销", "paid": "已结清"},
+    "invoice_status": {"none": "无已确认结算", "independent": "仅独立开票", "zero": "无需开票", "pending": "待开票",
+                       "partial": "部分开票", "credited": "全冲待重开", "complete": "已开齐", "reissued": "补开完成", "review": "待核对"},
+}
+STATUS_FIELDS = {
+    "income_status": {RESOURCE: ("income_status", "recognized_income"),
+                      "finance.income": ("settled_at", "status_code", "settlement_amount")},
+    "payment_status": {RESOURCE: ("payment_status", "received_amount", "remaining_amount"),
+                       "finance.income": ("business_period_month", "status_code"),
+                       "finance.receivable": ("settlement_feedback_id", "status_code", "recognized_on",
+                                              "movements", "kind", "amount", "effective_on", "balance")},
+    "invoice_status": {RESOURCE: ("invoice_status", "effective_invoice_amount", "remaining_invoice_amount"),
+                       "finance.income": SETTLEMENT_FIELDS, "finance.invoice": INVOICE_FIELDS},
+}
+
+
+def status_filters(policy, query):
+    options, selected = {}, {}
+    for field, choices in STATUS_CHOICES.items():
+        try:
+            for resource, keys in STATUS_FIELDS[field].items():
+                policy.require_query_fields(resource, "view", keys)
+        except PolicyDenied as error:
+            if field in query or error.reason not in {"action", "field", "module"}:
+                raise
+            continue
+        options[field] = choices
+        if field in query:
+            if query[field] not in choices:
+                raise ValidationError("请选择有效的财务状态。")
+            selected[field] = choices[query[field]]
+    return options, selected
 
 
 def _can_filter(policy, report_field, source_field):
@@ -102,7 +140,7 @@ def _filter_projects(policy, allowed_versions, months, query):
 
 class IncomeRow:
     """来源权限与报表权限取交集。汇总、状态和原单行都沿用这次的判断。"""
-    def __init__(self, policy, source_states, version, month, as_of, project, settlements, debts, movements, *, invoice_basis=False):
+    def __init__(self, policy, source_states, version, month, as_of, project, settlements, debts, movements, invoices, *, invoice_basis=False):
         self.policy = policy
         self.version = version
         self.month = month
@@ -112,6 +150,7 @@ class IncomeRow:
         self.invoice_basis = invoice_basis
         self.debts = debts
         self.movements = movements
+        self.invoices = invoices
         self.output = policy.read_fields(RESOURCE, "view", version)
         current_dept = version.project.department_id
         self.pm = source_states("pm.project", current_dept)
@@ -129,6 +168,10 @@ class IncomeRow:
         self.income = {key: "PLAIN" for key in per_department[0] if all(plain(states, key) for states in per_department)}
         self.ar = source_states("finance.receivable", current_dept)
         self.receipt = source_states("finance.receipt", current_dept)
+        self.invoice_fields = source_states("finance.invoice", current_dept)
+        self.can_read_invoice = plain(self.invoice_fields, *INVOICE_FIELDS) and all(
+            plain(source_states("finance.income", pk or current_dept), *SETTLEMENT_FIELDS)
+            for pk in invoices.source_departments | {current_dept})
         self.values = {"id": version.project_id, "period_month": month}
 
     def expose(self, field, value, permitted=True):
@@ -161,6 +204,35 @@ class IncomeRow:
         self.expose("received_amount", received["received_amount"], linked and payments)
         self.expose("remaining_amount", received["remaining_amount"], linked and plain(self.ar, "balance"))
         self.expose("payment_status", received["payment_status"], self.visible("received_amount", "remaining_amount"))
+        if self.can_read_invoice:
+            invoice = self.invoices.values()
+            for field in ("effective_invoice_amount", "remaining_invoice_amount", "independent_invoice_amount"):
+                self.expose(field, invoice[field])
+            self.expose("invoice_status", invoice["invoice_status"],
+                        self.visible("effective_invoice_amount", "remaining_invoice_amount"))
+
+    def invoice_evidence(self):
+        if not self.can_read_invoice:
+            return []
+        result = []
+        def add(entries, field, source_no=None):
+            if not self.visible(field):
+                return
+            for doc, amount in entries:
+                item = {"source_type": "关联结算开票" if source_no else "独立开票", field: money.fmt(amount)}
+                for key, permission, value in (("source_id", "id", doc.pk), ("document_no", "invoice_no", doc.invoice_no),
+                                              ("revision_no", "revision_no", doc.revision_no), ("issued_on", "issued_on", doc.issued_on)):
+                    if plain(self.invoice_fields, permission):
+                        item[key] = value
+                if "source_id" in item:
+                    item["source_resource"] = "finance.invoice"
+                if source_no:
+                    item["settlement_no"] = source_no
+                result.append(item)
+        for line in self.invoices.settlements.values():
+            add(line.entries, "effective_invoice_amount", line.settlement.financial_record_key)
+        add(self.invoices.independent, "independent_invoice_amount")
+        return result
 
     def can_confirm_payment(self):
         """同项目各应收共用当前部门的核销授权，动作提示同样受余额与依据读取权限限制。"""
@@ -276,6 +348,7 @@ class IncomeRow:
                           else f"截至 {self.as_of.isoformat()} 的应收与核销依据")
             result["sections"] = [{"title": title, "rows": rows} for title, rows in (
                 ("项目与经营依据", self.project_evidence()), ("结算依据", self.settlement_evidence()),
+                ("结算业务月开票原单", self.invoice_evidence()),
                 (debt_title, self.receivable_evidence(allocatable_ids))) if rows]
         return result
 
@@ -286,11 +359,15 @@ class ProjectIncomeLedger(ResourceAPIView):
     include_receipt_movements = True
     invoice_basis = False
 
+    @report_snapshot()
     def get(self, request, pk=None):
+        return self.read_report(request, pk)
+
+    def read_report(self, request, pk):
         detail = pk is not None
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params, "period_month", "end_month", "as_of",
-                                      "project_name", "department_id")
+                                      "project_name", "department_id", *STATUS_CHOICES)
         validate_query(request, ("period_month", "as_of") if detail else pager.allowed_query_params)
         try:
             self.policy.require_query_fields(RESOURCE, "view", ("period_month",))
@@ -323,6 +400,19 @@ class ProjectIncomeLedger(ResourceAPIView):
 
         allowed = scope.filter(ProjectVersion.objects.all())
         keys, options = _filter_projects(self.policy, allowed, months, request.query_params)
+        status_options, selected = status_filters(self.policy, request.query_params)
+        if selected:
+            # 各筛选值采用同一月台账的计算和投影，再对匹配的项目月份计数、分页。
+            matched = []
+            for index, items in groupby(keys.iterator(chunk_size=100), key=lambda item: item[0]):
+                month = months[index]
+                while batch := list(islice(items, 100)):
+                    versions = allowed.select_related("project").in_bulk([pk for _, _, pk in batch])
+                    reports = self.build_rows([versions[pk] for _, _, pk in batch], month, as_of or last_day(month),
+                                              source_states, detail=False)
+                    matched.extend(key for key, row in zip(batch, reports) if
+                                   all(row.visible(field) and row.values[field] == value for field, value in selected.items()))
+            keys = matched
         page = pager.paginate_queryset(keys, request)
         versions = allowed.select_related("project").in_bulk({pk for _, _, pk in page})
         result = []
@@ -333,22 +423,28 @@ class ProjectIncomeLedger(ResourceAPIView):
             result.extend(self.month_rows(rows, month, as_of or last_day(month), source_states, detail=False))
         response = pager.get_paginated_response(result)
         response.data["filter_options"] = options
+        response.data["status_filters"] = status_options
         response.data["max_range_months"] = MAX_RANGE_MONTHS if can_query_month else 0
         return response
 
     def month_rows(self, versions, month, as_of, source_states, *, detail):
+        reports = self.build_rows(versions, month, as_of, source_states, detail=detail)
+        return self.present_rows(reports, detail, source_states)
+
+    def build_rows(self, versions, month, as_of, source_states, *, detail):
         """为一页中的一个业务月读取金额、来源及回款入口。"""
         projects = get_project_sources(versions, month, detail=detail)
         settlements, debts, movements = finance_sources(list(projects), month, as_of, invoice_basis=self.invoice_basis,
                                                         detail=detail and self.include_receipt_movements)
+        invoices = invoice_progress(list(projects), month)
         reports = []
         for version in versions:
             key = version.project_id
             row = IncomeRow(self.policy, source_states, version, month, as_of, projects[key],
-                            settlements[key], debts[key], movements, invoice_basis=self.invoice_basis)
+                            settlements[key], debts[key], movements, invoices[key], invoice_basis=self.invoice_basis)
             row.prepare()
             reports.append(row)
-        return self.present_rows(reports, detail, source_states)
+        return reports
 
     def present_rows(self, reports, detail, source_states):
         candidates = [debt for row in reports if row.can_confirm_payment() for debt in row.debts
@@ -369,20 +465,45 @@ class InvoiceProjectBasis(ProjectIncomeLedger):
         validate_query(request, ("period_month",))
         if "period_month" not in request.query_params:
             raise ValidationError("请指定开票业务月。")
-        response = super().get(request, pk)
+        response = self.read_report(request, pk)
         record_read(actor=request.user, resource=RESOURCE, action="invoice_basis", target=pk)
         response["Cache-Control"] = "private, no-store"
         return response
 
     def present_rows(self, reports, detail, source_states):
         row, = reports
+        ads = list(manual_expenses.rows().filter(project_id=row.version.project_id, period_month=row.month,
+            bearer_code="PROJECT", expense_subject="DOUYIN_ADS", confirmed_at__isnull=False,
+            newer_confirmed=False).order_by("pk"))
+        required = ("id", "project_id", "period_month", "bearer_code", "expense_subject", "amount", "status_code")
+        dept = row.version.project.department_id
+        scopes = {pk: source_states("finance.manual_expense", pk) for pk in {r.department_id for r in ads} | {dept}}
+        row.expose("ad_spend_amount", money.fmt(money.sum_money(r.amount for r in ads)),
+                   all(plain(s, *required) for s in scopes.values()))
+        cash = settlement_sources([row.version.project_id], row.month)[row.version.project_id]
+        row.expose("operating_income_amount", settlement_values(cash)["actual_settlement"],
+                   all(plain(source_states("finance.income", pk), "settled_at", "status_code", "settlement_amount")
+                       for pk in {r.confirmed_department_id or dept for r in cash} | {dept}))
         fields = ("project_code", "actual_gsv", "penalty_amount", "recognized_income", "income_status",
-                  "received_amount", "remaining_amount", "payment_status")
+                  "received_amount", "remaining_amount", "payment_status", "effective_invoice_amount",
+                  "remaining_invoice_amount", "independent_invoice_amount", "invoice_status", "ad_spend_amount",
+                  "operating_income_amount")
         values = {key: row.values[key] for key in fields if key in row.values}
         result = {"amounts_and_status": self.policy.project(RESOURCE, "view", row.version, values),
                   "period_month": row.month, "payment_as_of": row.as_of}
         if plain(row.output, "evidence"):
             sources = [source for source in row.project_evidence() if "actual_gsv" in source or "penalty_amount" in source]
+            sources.extend(row.settlement_evidence())
+            sources.extend(row.invoice_evidence())
+            if row.visible("ad_spend_amount"):
+                for doc in ads:
+                    source = {"source_type": "千川费用原单", "source_resource": "finance.manual_expense",
+                              "source_id": doc.pk, "ad_spend_amount": money.fmt(doc.amount)}
+                    for key, attr in (("document_no", "voucher_no"), ("source_line", "voucher_line"),
+                                      ("revision_no", "revision_no"), ("source_reference", "source_reference")):
+                        if plain(scopes[doc.department_id], attr):
+                            source[key] = getattr(doc, attr)
+                    sources.append(source)
             result["sources"] = sources
             # 起止日影响合同分段。月末归属、项目当前归属均有明文权后才显示相应字段。
             historic = source_states("pm.project", row.version.department_id)

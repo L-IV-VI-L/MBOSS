@@ -7,10 +7,11 @@ import LedgerField from './LedgerField.vue'
 
 interface Source {
   id:number; settlement_no:string; revision_no?:number; settlement_period_month?:string; suggested_gross_amount:string
+  remaining_invoice_amount?:string
 }
 const props = defineProps<{ projectId?:number; month?:string; modelValue?:number; disabled?:boolean }>()
 const emit = defineEmits<{
-  select:[id:number | undefined, amount?:string, settlementMonth?:string]
+  select:[id:number | undefined, amount?:string, settlementMonth?:string, remaining?:string]
 }>()
 const sources = ref<Source[]>([]), busy = ref(false), failure = ref('')
 let generation = 0
@@ -20,7 +21,7 @@ const choices = computed(() => sources.value.map(row => ({
 const selected = computed(() => sources.value.find(row => row.id === props.modelValue))
 function select(id?:number) {
   const row = sources.value.find(item => item.id === id)
-  emit('select', row?.id, row?.suggested_gross_amount, row?.settlement_period_month)
+  emit('select', row?.id, row?.suggested_gross_amount, row?.settlement_period_month, row?.remaining_invoice_amount)
 }
 async function load() {
   const token = ++generation
@@ -58,7 +59,8 @@ onUnmounted(() => { ++generation })
     <p v-else-if="failure" role="alert">{{ failure }} <a-button size="small" @click="load">重试</a-button></p>
     <div v-else-if="selected" class="amount" role="status">
       <span>建议开票金额（元）</span> <strong>{{ selected.suggested_gross_amount }}</strong>
-      <p>取结算原单实际结款全额。分次开票请核对本次票面金额。</p>
+      <p v-if="selected.remaining_invoice_amount !== undefined">该结算剩余应开 <strong>{{selected.remaining_invoice_amount}}</strong> 元，本次票面按剩余金额预填。</p>
+      <p v-else>取结算原单实际结款全额。分次开票请核对本次票面金额。</p>
     </div>
     <p v-else-if="modelValue" role="alert">所选结算版本已无法采用，请重新选择。</p>
     <p v-else-if="!sources.length" class="hint">该项目当月没有可用的已确认结算金额。</p>

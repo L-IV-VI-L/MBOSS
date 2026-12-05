@@ -6,17 +6,44 @@ import { ApiError, errorMessage, request } from './api'
 const props = defineProps<{projectId:number; month:string}>()
 const fields = {project_code:'项目编号',actual_gsv:'实际 GSV（元）',penalty_amount:'项目扣罚（元）',
   recognized_income:'确认收入（元）',income_status:'结算收入状态',received_amount:'已回款（元）',
-  remaining_amount:'剩余应收（元）',payment_status:'回款状态'} as const
+  remaining_amount:'剩余应收（元）',payment_status:'回款状态',invoice_status:'开票状态',
+  effective_invoice_amount:'关联结算有效开票净额（元）',remaining_invoice_amount:'剩余应开（元）',
+  independent_invoice_amount:'独立开票净额（元）',ad_spend_amount:'已确认千川费用（元）',
+  operating_income_amount:'本月最终结款收入（元）'} as const
 type Segment = {starts_on:string; ends_on:string; revision_no?:number; base_service_fee?:string|null;
   commission_percent?:string|null; coverage_issue:'MISSING_TERMS'|'OVERLAPPING_TERMS'|null}
-type Source = {source_type:string; source_id:number; revision_no?:number; document_no?:string; source_reference?:string}
+type Source = {source_type:string; source_id?:number; source_resource?:string; revision_no?:number; document_no?:string;
+  source_reference?:string; settlement_no?:string; issued_on?:string; ad_spend_amount?:string}
 type Basis = {period_month:string; payment_as_of:string; amounts_and_status:Partial<Record<keyof typeof fields,string|null>>;
   contract_segments?:Segment[]; sources?:Source[]}
 const expanded=ref(false), busy=ref(false), failure=ref(''), basis=ref<Basis>()
+const originalPaths:Record<string,string> = {'finance.invoice':'invoices','finance.income':'income','finance.manual_expense':'manual-expenses'}
+const originalLabels:Record<string,string> = {settlement_no:'结算单号',settled_at:'实际结款时间',settlement_amount:'实际结款（元）',
+  invoice_no:'发票号码',issued_on:'实际开票日',gross_amount:'票面金额（元）',voucher_no:'凭据号',voucher_line:'凭据行号',
+  amount:'费用金额（元）',source_reference:'原单依据',revision_no:'版本'}
+const activeSource=ref<Source>(), original=ref<Record<string,unknown>>(), sourceError=ref(''), sourceBusy=ref(false)
+let originalGeneration=0
 let generation=0
 function reset(){
   ++generation
+  closeSource()
   expanded.value=false; busy.value=false; failure.value=''; basis.value=undefined
+}
+function closeSource(){
+  ++originalGeneration
+  activeSource.value=undefined; original.value=undefined; sourceError.value=''; sourceBusy.value=false
+}
+async function openSource(row:Source){
+  closeSource()
+  const path=originalPaths[row.source_resource ?? '']
+  if (!path || !row.source_id) return
+  const token=originalGeneration
+  activeSource.value=row; sourceBusy.value=true
+  try{
+    const data=await request<Record<string,unknown>>('/api/finance/'+path+'/'+row.source_id+'/')
+    if(token===originalGeneration) original.value=data
+  }catch(cause){ if(token===originalGeneration) sourceError.value=errorMessage(cause) }
+  finally{ if(token===originalGeneration) sourceBusy.value=false }
 }
 async function read(){
   const token=++generation
@@ -40,7 +67,7 @@ onUnmounted(reset)
     <p v-else-if="failure" role="alert">{{failure}} <a-button size="small" @click="read">重新读取</a-button></p>
     <div v-else-if="basis" class="basis-content">
       <h4>{{basis.period_month.slice(0,7)}} · 当前项目依据</h4>
-      <p class="hint">回款截至 {{basis.payment_as_of}}，已回款按净核销金额计算。</p>
+      <p class="hint">回款截至 {{basis.payment_as_of}}。确认收入取结算业务月，本月最终结款收入取实际结款日。开票进度包含原单后来确认的冲红和重开。</p>
       <dl class="facts">
         <template v-for="(label,key) in fields" :key="key"><div v-if="Object.hasOwn(basis.amounts_and_status,key)">
           <dt>{{label}}</dt><dd>{{basis.amounts_and_status[key] ?? '暂无确认值'}}</dd></div></template>
@@ -57,7 +84,17 @@ onUnmounted(reset)
         </article>
       </template>
       <template v-if="basis.sources?.length"><h4>经营原单</h4><ul>
-        <li v-for="row in basis.sources" :key="row.source_type+row.source_id">{{row.source_type}} · {{row.document_no || row.source_reference || '#'+row.source_id}}<span v-if="row.revision_no"> · 第 {{row.revision_no}} 版</span></li>
+        <li v-for="(row,index) in basis.sources" :key="index">{{row.source_type}} · {{row.document_no || row.source_reference || (row.source_id ? '#'+row.source_id : '')}}<span v-if="row.revision_no"> · 第 {{row.revision_no}} 版</span>
+          <span v-if="row.settlement_no"> · 结算 {{row.settlement_no}}</span><span v-if="row.issued_on"> · {{row.issued_on}}</span>
+          <span v-if="row.ad_spend_amount"> · {{row.ad_spend_amount}} 元</span>
+          <a-button v-if="row.source_id && originalPaths[row.source_resource ?? '']" size="small" type="link"
+            :aria-expanded="activeSource===row" @click="activeSource===row ? closeSource() : openSource(row)">{{activeSource===row ? '收起原单' : '查看原单'}}</a-button>
+          <template v-if="activeSource===row"><p v-if="sourceBusy" role="status">正在读取原单…</p>
+            <p v-else-if="sourceError" role="alert">{{sourceError}} <a-button size="small" @click="openSource(row)">重试</a-button></p>
+            <dl v-else-if="original" class="facts"><template v-for="(label,key) in originalLabels" :key="key"><div v-if="Object.hasOwn(original,key)">
+              <dt>{{label}}</dt><dd>{{original[key] ?? '未登记'}}</dd></div></template></dl>
+          </template>
+        </li>
       </ul></template>
     </div>
   </section>

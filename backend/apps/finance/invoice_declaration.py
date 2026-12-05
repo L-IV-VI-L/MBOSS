@@ -21,6 +21,7 @@ TITLES.update(exception_origin_id="关联原票版本编号", exception_kind="�
               correction_deadline="登记更正截止日（北京时间）")
 TITLES.update(settlement_feedback_id="采用的结算版本编号", settlement_no="关联结算单号",
               settlement_revision_no="采用的结算版次", suggested_gross_amount="结算原单参考金额",
+              remaining_invoice_amount="该结算剩余应开金额",
               initial_adjustment_reason="首次开票调额理由")
 WRITABLE = {*HEAD,"correction_reason","original_file","exception_voucher","cancellation_on"}
 INVOICE = ResourceSpec(

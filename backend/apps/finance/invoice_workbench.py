@@ -7,7 +7,7 @@ from django.db.models import Exists, OuterRef, Subquery
 from django.http import HttpResponse
 from django.utils.http import content_disposition_header
 from rest_framework.response import Response
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.infra.api.files import FileSessionAuthentication
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.infra.services.private_files import filename, validate_content
@@ -23,6 +23,7 @@ from .invoice_declaration import HEAD, EDIT, AMEND, TITLES, EXCEPTION_REQUIRED, 
 from .invoice_models import Invoice, InvoiceOriginal
 from . import invoice_source_access as sources
 from .services import invoices
+from .services.invoice_progress import INVOICE_FIELDS, invoice_progress
 
 RESOURCE = "finance.invoice"
 SPECS = {"update":((),EDIT),"confirm":((),()),"void":((),()),"revise":(("correction_reason",),tuple(k for k in AMEND if k!="correction_reason"))}
@@ -40,7 +41,8 @@ def scoped(context):
 
 def row_output(context,row):
     deadline = invoices.correction_deadline(row)
-    derived = {"original_file", "correction_deadline", *sources.LINK_FIELDS, "settlement_revision_no", "initial_adjustment_reason"}
+    derived = {"original_file", "correction_deadline", *sources.LINK_FIELDS, "settlement_revision_no",
+               "initial_adjustment_reason", "remaining_invoice_amount"}
     values={k:getattr(row,k) for k in TITLES if k not in derived}
     values.update(sources.source_evidence(context,row))
     values.update(correction_deadline=deadline, exception_kind=row.get_exception_kind_display() or "普通开票")
@@ -156,6 +158,7 @@ class InvoiceSettlementOptions(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "create"}
 
+    @report_snapshot()
     def get(self, request):
         from .income_workbench import report_month
         params = request.query_params
@@ -174,18 +177,24 @@ class InvoiceSettlementOptions(ResourceAPIView):
             rows = rows.filter(pk=positive_id(int(params["settlement_feedback_id"])))
         # 一个项目同月可以有两个原单归属。先按每个原单部门核对权限，再计算分页总数。
         fields_by_dept = {None:current_fields, project.department_id:current_fields}
-        for department_id in rows.order_by().values_list("confirmed_department_id",flat=True).distinct():
+        def permitted(department_id):
             if department_id not in fields_by_dept:
                 try:
-                    _, fields = sources.require_source_fields(self.policy,Ownership(department_id=project.department_id),
-                                                             Ownership(department_id=department_id))
-                    fields_by_dept[department_id] = fields
+                    _, fields_by_dept[department_id] = sources.require_source_fields(
+                        self.policy, Ownership(department_id=project.department_id), Ownership(department_id=department_id))
                 except PolicyDenied:
-                    rows = rows.exclude(confirmed_department_id=department_id)
+                    fields_by_dept[department_id] = {}
+            return bool(fields_by_dept[department_id])
+        for department_id in rows.order_by().values_list("confirmed_department_id",flat=True).distinct():
+            if not permitted(department_id):
+                rows = rows.exclude(confirmed_department_id=department_id)
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params,"project_id","period_month","settlement_feedback_id")
         page = pager.paginate_queryset(rows.order_by("financial_record_key","pk"),request)
         options = []
+        progress = None
+        if page and all(target.get(field) == "PLAIN" for field in (*INVOICE_FIELDS, "remaining_invoice_amount")):
+            progress = invoice_progress([project.pk], report_month(request))[project.pk]
         for row in page:
             source = fields_by_dept[row.confirmed_department_id]
             option = {"id": row.pk, "settlement_no": row.financial_record_key,
@@ -194,6 +203,11 @@ class InvoiceSettlementOptions(ResourceAPIView):
                 option["revision_no"] = row.revision_no
             if target["settlement_period_month"] == source["settlement_period_month"] == "PLAIN":
                 option["settlement_period_month"] = row.settlement_period_month
+            line = progress.settlements.get(row.feedback_key) if progress and not progress.unresolved else None
+            # 原票可能采用过历史部门的结算版。每个来源部门在本次请求中只核验一次。
+            if line and line.status != "待核对" and all(permitted(doc.settlement_feedback.confirmed_department_id)
+                    for doc, _ in line.entries if doc.settlement_feedback_id):
+                option["remaining_invoice_amount"] = format(line.remaining, ".2f")
             options.append(option)
         return pager.get_paginated_response(options)
 

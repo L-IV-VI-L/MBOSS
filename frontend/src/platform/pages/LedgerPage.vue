@@ -75,11 +75,15 @@ const props = defineProps<{ resource:Resource }>()
 const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
+const incomeStatusLabels = {income_status:'收入确认状态',invoice_status:'开票状态',payment_status:'回款状态'} as const
+type IncomeStatus = keyof typeof incomeStatusLabels
+type StatusOptions = Partial<Record<IncomeStatus,Record<string,string>>>
 interface Page extends ApiPage<Row> {
   register_violation?:boolean; view_violation_rules?:boolean
   count_share?:boolean; choose_departments?:boolean; manage_share?:boolean
   capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
+  status_filters?:StatusOptions
   filter_fields?:string[]
   max_range_months?:number
   gmv_page_total?:string
@@ -94,11 +98,12 @@ const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
 const asOf = ref('')
 const incomeOptions = ref<IncomeFilterOptions>()
+const incomeStatuses = ref<StatusOptions>({})
+const statusKeys = Object.keys(incomeStatusLabels) as IncomeStatus[]
 // 输入中的条件只在提交查询后采用，翻页和查原单时沿用已提交的条件。
-const emptyIncomeFilter = {projectName:'', department:''}
+const emptyIncomeFilter = {projectName:'', department:'', income_status:'', invoice_status:'', payment_status:''}
 const incomeDraft = ref({...emptyIncomeFilter}), incomeFilter = ref({...emptyIncomeFilter})
-const hasIncomeFilter = computed(() => !!(incomeFilter.value.projectName || incomeFilter.value.department
-  || incomeDraft.value.projectName || incomeDraft.value.department))
+const hasIncomeFilter = computed(() => Object.values(incomeFilter.value).some(Boolean) || Object.values(incomeDraft.value).some(Boolean))
 const incomeDepartments = computed(() => {
   const choices = incomeOptions.value?.departments ?? []
   const names = new Map<string, number>()
@@ -266,7 +271,7 @@ const pickingProject = ref<{id:number;month:string}>()
 const allocating = computed(() => (isReceivable || isProjectIncome) && action.value === 'allocate')
 const awaitingPreview = computed(() => (allocating.value && !allocationPreview.value?.canSubmit)
   || (isReimbursement && action.value === 'pay_line' && !payableLineReady.value))
-const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>()
+const suggestedGross = ref<string>(), sourceSettlementMonth = ref<string>(), prefilledGross = ref<string>()
 // 用十进制文本比较金额，避免大额票据经浏览器浮点数转换后丢失分位差额。
 function comparableAmount(value:unknown) {
   const match = /^\+?(\d+)(?:\.(\d+))?$/.exec(String(value ?? '').trim())
@@ -276,10 +281,11 @@ const referenceAmount = computed(() => action.value === 'create' ? suggestedGros
 const missingReason = '票面金额与结算建议不同，请填写首次调额理由。'
 const adjustsInvoice = computed(() => isInvoice && comparableAmount(referenceAmount.value) !== null
   && comparableAmount(form.value.gross_amount) !== null && comparableAmount(form.value.gross_amount) !== comparableAmount(referenceAmount.value))
-function selectInvoiceSource(id?:number, amount?:string, settlementMonth?:string) {
+function selectInvoiceSource(id?:number, amount?:string, settlementMonth?:string, remaining?:string) {
   const data = form.value
-  if (data.gross_amount == null || data.gross_amount === '' || (suggestedGross.value !== undefined &&
-      comparableAmount(data.gross_amount) === comparableAmount(suggestedGross.value))) data.gross_amount = amount
+  if (data.gross_amount == null || data.gross_amount === '' || (prefilledGross.value !== undefined &&
+      comparableAmount(data.gross_amount) === comparableAmount(prefilledGross.value))) data.gross_amount = remaining ?? amount
+  prefilledGross.value = remaining ?? amount
   const nextMonth = settlementMonth?.slice(0,7)
   if (!data.settlement_period_month || data.settlement_period_month === sourceSettlementMonth.value) {
     data.settlement_period_month = nextMonth
@@ -415,12 +421,14 @@ const projectIncomeLabels:Record<string,string> = {
   row_number:'序号', period_month:'业务月份', department_name:'部门', project_name:'项目名称', project_code:'项目编号', planned_gsv:'规划 GSV',
   actual_gsv:'实际 GSV', planned_settlement:'规划结款', actual_settlement:'实际结款', penalty_amount:'当月扣罚',
   recognized_income:'确认收入', income_status:'收入状态', received_amount:'已回款（净核销）', remaining_amount:'剩余应收',
+  invoice_status:'开票状态', effective_invoice_amount:'关联结算有效开票净额', remaining_invoice_amount:'剩余应开',
+  independent_invoice_amount:'独立开票净额', issued_on:'实际开票日', settlement_no:'结算单号',
   payment_status:'回款情况', source_type:'来源类型', source_id:'来源编号', document_no:'原单号', revision_no:'版本',
   source_version:'来源版本', source_line:'原单行号', submitted_on:'提交日期', source_reference:'原单依据',
   receivable_id:'应收编号', settlement_feedback_id:'关联结算编号', effective_on:'生效日期', amount:'本次金额',
 }
 const projectIncomeAmounts = new Set(['planned_gsv','actual_gsv','planned_settlement','actual_settlement',
-  'penalty_amount','recognized_income','received_amount','remaining_amount'])
+  'penalty_amount','recognized_income','received_amount','remaining_amount','effective_invoice_amount','remaining_invoice_amount','independent_invoice_amount'])
 function displayedValue(key:string, value:unknown) {
   const text = display(key, value)
   if (!isProjectIncome || !projectIncomeAmounts.has(key) || !/^-?\d+(?:\.\d+)?$/.test(text)) return text
@@ -589,6 +597,7 @@ async function load(target = page.value, background = false) {
       if (endMonth.value) query.set('end_month',endMonth.value)
       if (incomeFilter.value.projectName) query.set('project_name',incomeFilter.value.projectName)
       if (incomeFilter.value.department) query.set('department_id',incomeFilter.value.department)
+      for (const key of statusKeys) if (incomeFilter.value[key]) query.set(key,incomeFilter.value[key])
     }
     if (isEmployee || isPayroll) for (const [field,value] of Object.entries(isPayroll ? payrollFilter.value : rosterFilter.value)) query.set(field,value)
     if (isMonthMetric) for (const [field,value] of Object.entries(metricFilter.value)) query.set(field,value)
@@ -624,10 +633,13 @@ async function load(target = page.value, background = false) {
     if (isProjectIncome) {
       maxIncomeMonths.value = result.max_range_months ?? 0
       incomeOptions.value = result.filter_options
+      incomeStatuses.value = result.status_filters ?? {}
+      for (const key of statusKeys) if (!incomeStatuses.value[key]) incomeDraft.value[key]=''
       const validDepartment = (id:string) => !id || incomeDepartments.value.some(choice => choice.value === id)
       if (!incomeOptions.value?.project_name) incomeDraft.value.projectName = ''
       if (!validDepartment(incomeDraft.value.department)) incomeDraft.value.department = ''
-      if ((incomeFilter.value.projectName && !incomeOptions.value?.project_name) || !validDepartment(incomeFilter.value.department)) {
+      if ((incomeFilter.value.projectName && !incomeOptions.value?.project_name) || !validDepartment(incomeFilter.value.department)
+        || statusKeys.some(key=>incomeFilter.value[key] && !incomeStatuses.value[key]?.[incomeFilter.value[key]])) {
         // 权限或月末项目变化后，避免将更大范围的数据误作原条件的结果。
         incomeFilter.value = {...emptyIncomeFilter}
         page.value = 1; rows.value = []; total.value = 0
@@ -704,6 +716,7 @@ async function load(target = page.value, background = false) {
       }
       if (isProjectIncome && reason instanceof ApiError && [401,403].includes(reason.status)) {
         incomeOptions.value = undefined
+        incomeStatuses.value = {}
         maxIncomeMonths.value = 0; endMonth.value = ''
         incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
       }
@@ -795,7 +808,7 @@ async function open(kind:string, row?:Row) {
     if (fields.value.includes('opening_status')) form.value.opening_status='ONGOING'
     form.value.target_month=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date())
   }
-  suggestedGross.value = undefined; sourceSettlementMonth.value = undefined
+  suggestedGross.value = undefined; sourceSettlementMonth.value = undefined; prefilledGross.value = undefined
   original.value=undefined; prefillBusy.value=false; prefillFailed.value=false
   if (kind==='create' && fields.value.includes('lines')) form.value.lines = [{ uiKey:crypto.randomUUID() }]
   if (fields.value.includes('attachment_count')) form.value.attachment_count = 0
@@ -1015,9 +1028,9 @@ async function submit() {
 const closingProject = ref<{version:number; month:string}>()
 const costProject = ref<{version:number; month:string}>()
 const sourceParent = ref<number>()
-// 正式原单只认工作台内的三种只读资源和正整数主键；应收保持报表的截止日。
+// 原单使用工作台声明的只读路径；应收保持报表的截止日。
 const financeOriginals = new Map(businessResources.filter(r=>[
-  'finance.income.menu.list','finance.receivable.menu.list','finance.receipt.menu.list',
+  'finance.income.menu.list','finance.receivable.menu.list','finance.receipt.menu.list','finance.invoice.menu.list',
 ].includes(r.menu)).map(r=>[r.menu.replace('.menu.list',''),r]))
 const financeSource = ref<{resource:Resource; asOf:string; projectId:number; month:string; buttonKey:string}>()
 function originalResource(row:Row) {
@@ -1259,12 +1272,15 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <a-button @click="searchAdjustments(true)">清除筛选</a-button></div>
     </form>
     <p v-if="isPayroll && payrollFilter.project_id && rows.some(row=>Object.hasOwn(row,'employee_month_gross') || Object.hasOwn(row,'employee_month_net'))" class="month-total-note">个人整月金额按可查看的工资单和币种合计。同一人同月有多笔工资单时，整月金额只计一次。</p>
-    <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length)" class="ledger-filters income-search"
+    <form v-if="isProjectIncome && (incomeOptions?.project_name || incomeDepartments.length || Object.keys(incomeStatuses).length)" class="ledger-filters income-search"
       aria-label="项目收入筛选" @submit.prevent="searchIncome()">
       <label v-if="incomeOptions?.project_name">项目名称 <input v-model="incomeDraft.projectName" type="search" maxlength="128" placeholder="输入全部或部分名称"></label>
       <label v-if="incomeDepartments.length">所属部门 <select v-model="incomeDraft.department">
         <option value="">全部部门</option><option v-for="dept in incomeDepartments" :key="dept.value" :value="dept.value">{{ dept.label }}</option>
       </select></label>
+      <template v-for="key in statusKeys" :key="key"><label v-if="incomeStatuses[key]">{{incomeStatusLabels[key]}} <select v-model="incomeDraft[key]">
+        <option value="">全部</option><option v-for="(name,value) in incomeStatuses[key]" :key="value" :value="value">{{name}}</option>
+      </select></label></template>
       <a-button html-type="submit">查询</a-button>
       <a-button :disabled="!hasIncomeFilter" @click="searchIncome(true)">清除筛选</a-button>
     </form>
