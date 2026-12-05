@@ -6,6 +6,7 @@ import { systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
 
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
+  'finance.settings.menu.list': () => import('./pages/FinanceSettings.vue'),
   'pm.self_gsv.menu.manage': () => import('./pages/SelfGsvPage.vue'),
   'finance.project_labor.menu.list': () => import('./pages/ProjectLaborReport.vue'),
   'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),

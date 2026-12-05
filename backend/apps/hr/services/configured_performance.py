@@ -180,6 +180,7 @@ def normalize_components(components, input_schema, parameter_values):
     parameters = _definitions(parameter_values, parameter=True)
     # 个人月 ROI 是本人月内已确认归因汇总之比，有别于单段 ROI。
     supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS | {
+        "project_net_profit": (None, "CNY"),
         "project_settlement": (None, "CNY"), PERSONAL_MONTH_ROI: (None, "RATIO"), "personal_live_seconds": (None, "RATIO"),
     }
     if any(code not in supported or unit != supported[code][1] for code, (_, unit) in inputs.items()):

@@ -38,6 +38,7 @@ class MonthResult(ConfirmableRecord):
     selected_income_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     business_cost = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     labor_cost = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    precommission_profit = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     management_cost = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     sales_expense = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     total_cost = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)

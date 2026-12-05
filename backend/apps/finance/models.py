@@ -216,3 +216,28 @@ class ReceivableCorrection(ProjectRecord):
 from .invoice_models import Invoice, InvoiceOriginal  # noqa: E402,F401
 from .payment_models import ReimbursementPaymentLine  # noqa: E402,F401
 from .manual_expense_models import ManualExpense  # noqa: E402,F401
+
+
+class CommissionCostAssignment(ProjectRecord):
+    """财务逐笔选定的利润提成人工成本月。每次更正追加原单版本。"""
+
+    item = models.ForeignKey("hr.PerformanceItem", on_delete=models.PROTECT, related_name="cost_assignments")
+    project = models.ForeignKey("pm.Project", on_delete=models.PROTECT, related_name="+")
+    item_key = models.CharField(max_length=64)
+    revision = models.PositiveIntegerField()
+    supersedes = models.OneToOneField("self", null=True, blank=True, on_delete=models.PROTECT, related_name="successor")
+    performance_month = models.DateField()
+    confirmation_month = models.DateField()
+    cost_month = models.DateField()
+    # 未付款时允许先定成本月，后来发薪的实际月份可沿工资行查询付款回执。
+    payment = models.ForeignKey("hr.PaymentFeedback", null=True, blank=True, on_delete=models.PROTECT, related_name="+")
+    reason = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        db_table = "fin_commission_cost_assignment"
+        constraints = [
+            models.UniqueConstraint(fields=("item_key", "revision"), name="fin_commission_cost_rev"),
+            models.CheckConstraint(condition=models.Q(revision__gte=1, performance_month__day=1,
+                confirmation_month__day=1, cost_month__day=1), name="fin_commission_cost_months"),
+        ]
+        indexes = [models.Index(fields=("project", "cost_month"), name="fin_commission_project_month")]

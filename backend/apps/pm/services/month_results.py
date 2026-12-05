@@ -9,6 +9,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.hr.models import Employee
+from apps.finance.services import commission_costs
 from apps.pm.allocation_models import LaborAllocationSource
 from apps.pm.models import ConfirmationStatus, ExpenseAllocation, ExpenseInput, MonthlyFinanceInput, MonthlyMetric, ProjectVersion, SettlementFeedback
 from apps.pm.month_result_models import MonthResult, MonthResultSource
@@ -319,34 +320,42 @@ def _sources(project_id, month, inputs):
     return rows
 
 
-def _summarize(lines, inputs):
+def _summarize(lines, inputs, commissions=None):
     adopted = {key: [row["used_amount"] for row in lines if row["component_code"] == key]
                for key in (*EXPENSE_COMPONENTS, COMPONENT.RECOGNIZED_INCOME, COMPONENT.LABOR_COST)}
     income = _money_sum(adopted[COMPONENT.RECOGNIZED_INCOME]) if adopted[COMPONENT.RECOGNIZED_INCOME] else None
     labor = _money_sum(adopted[COMPONENT.LABOR_COST]) if adopted[COMPONENT.LABOR_COST] else None
+    regular_labor = labor
+    if commissions:
+        # 工资分摊尚未齐备时仍列出已归月的提成，项目月结保留待补状态。
+        labor = money.add(labor or 0, commissions["total"])
     business, management, sales = (
         _money_sum(adopted[code]) if code in inputs["complete_cost_components"] else None for code in EXPENSE_COMPONENTS
     )
     includes_sales = inputs["include_sales_expense"]
     missing = []
     for value, reason in (
-        (income, "确认收入"), (business, "主营成本范围"), (management, "管理费用范围"), (labor, "人工分摊"),
+        (income, "确认收入"), (business, "主营成本范围"), (management, "管理费用范围"), (regular_labor, "人工分摊"),
         (includes_sales, "销售费用是否计入总成本"),
     ):
         if value is None:
             missing.append(reason)
     if includes_sales is True and sales is None:
         missing.append("销售费用范围")
-    complete_cost = all(value is not None for value in (business, management, labor, includes_sales))
+    complete_cost = all(value is not None for value in (business, management, regular_labor, includes_sales))
     total = None
     if complete_cost and (includes_sales is False or sales is not None):
         total = _money_sum((business, management, labor, sales) if includes_sales else (business, management, labor))
     profit = None if income is None or total is None else money.sub(income, total)
+    # 本业绩月计提的利润提成不得递归扣减自身的计算基数。其他月份归入的成本仍按财务决定计入。
+    before = money.add(profit, commissions["same_performance_month"]) if commissions and profit is not None else profit
     if profit is not None:
         DecimalValidator(18, 2)(profit)
+        DecimalValidator(18, 2)(before)
     return {
         "recognized_income_amount": income, "selected_income_amount": income, "business_cost": business,
         "labor_cost": labor, "management_cost": management, "sales_expense": sales, "total_cost": total, "profit_amount": profit,
+        "precommission_profit": before,
         "result_basis_code": MonthResult.Basis.INCOMPLETE if missing else MonthResult.Basis.CONFIRMED,
         "income_basis_code": MonthResult.IncomeBasis.UNRESOLVED if income is None else MonthResult.IncomeBasis.RECOGNIZED,
         "incomplete_reason": "待补齐：" + "、".join(missing) if missing else None,
@@ -358,7 +367,7 @@ def preview_month_result(*, project_id, period_month, **selection):
     inputs = _inputs(current_month_metric_id=None, previous_month_metric_id=None, **selection)
     lines = _sources(project_id, period_month, inputs)
     verify_current_expense_consumption(project_id, period_month, lines)
-    return _summarize(lines, inputs)
+    return _summarize(lines, inputs, commission_costs.snapshot(project_id, period_month))
 
 
 def _line_manifest(row):
@@ -388,7 +397,8 @@ def _calculate(project_id, month, inputs, replacing_result_id=None):
         list(Employee.objects.select_for_update().filter(pk__in=employees).order_by("pk").values_list("pk", flat=True))
     _lock_month_expenses(inputs, replacing_result_id)
     lines = _sources(project_id, month, inputs)
-    values = _summarize(lines, inputs)
+    commissions = commission_costs.snapshot(project_id, month)
+    values = _summarize(lines, inputs, commissions)
     snapshot = {
         "inputs": inputs, "sources": [_line_manifest(row) for row in lines],
         "current_metric_gsv": format(current.final_gsv, "f") if current and current.final_gsv is not None else None,
@@ -396,6 +406,8 @@ def _calculate(project_id, month, inputs, replacing_result_id=None):
         "amounts": {field: _snapshot_amount(value) for field, value in values.items() if field.endswith("_cost")
                     or field in ("recognized_income_amount", "selected_income_amount", "sales_expense", "profit_amount")},
     }
+    if commissions:
+        snapshot["profit_commissions"] = commissions
     return values, lines, snapshot
 
 
@@ -468,6 +480,7 @@ def confirm_month_result(result_id, *, actor_id=None):
     )
     if (
         result.calculation_snapshot != snapshot or any(getattr(result, field) != values[field] for field in VALUE_FIELDS)
+        or (result.precommission_profit is not None and result.precommission_profit != values["precommission_profit"])
         or [_line_manifest(row) for row in saved] != snapshot["sources"]
     ):
         raise ValidationError({"result_id": "经营来源或口径已有变化，请建立新的修订并复核。"})
@@ -499,6 +512,19 @@ def month_result_source_reviews(result_ids):
 
     def add(result_id, component, code, message):
         grouped.setdefault(result_id, {}).setdefault((code, message), set()).add(component)
+
+    # 财务改月后，新旧两个月均核对当时冻结的归属编号，不改写历史确认结果。
+    from apps.finance.models import CommissionCostAssignment
+    results = list(MonthResult.objects.filter(pk__in=result_ids).only("project_id", "period_month", "calculation_snapshot"))
+    by_month = {}
+    effective = CommissionCostAssignment.objects.filter(project_id__in={r.project_id for r in results},
+        cost_month__in={r.period_month for r in results}, successor__isnull=True).order_by("pk")
+    for project_id, month, pk in effective.values_list("project_id", "cost_month", "pk"):
+        by_month.setdefault((project_id, month), []).append(pk)
+    for result in results:
+        adopted = result.calculation_snapshot.get("profit_commissions", {}).get("assignment_ids", [])
+        if adopted != by_month.get((result.project_id, result.period_month), []):
+            add(result.pk, COMPONENT.LABOR_COST, "COMMISSION_MONTH_CHANGED", "利润提成成本归属已变更，请核对财务原单并重算月结。")
 
     # 旧版确认月结保持冻结。原单的最终结款金额或实际日期与旧口径不符时提示更正。
     old_income = MonthResultSource.objects.filter(result_id__in=result_ids, settlement_feedback_id__isnull=False).exclude(

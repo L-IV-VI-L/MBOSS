@@ -21,7 +21,7 @@ from .project_pay_review import month_evidence
 
 REAL_SOURCES = {
     "personal_gsv", "personal_ad_spend", "personal_month_roi", "project_gsv", "project_settlement",
-    "project_ad_spend", "target_gsv", "target_settlement", "personal_live_seconds",
+    "project_ad_spend", "target_gsv", "target_settlement", "personal_live_seconds", "project_net_profit",
 }
 
 

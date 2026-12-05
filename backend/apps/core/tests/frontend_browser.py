@@ -33,7 +33,13 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|commission-cost-month|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
+
+    def test_commission_cost_month(self):
+        """以普通财务在桌面和触屏布局办理同一笔利润提成。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
+            self.skipTest('此场景由隔离浏览器联验执行。')
+        self.run_workflows(['commission-cost-month.spec.ts'])
 
     def test_settlement_income(self):
         """财务和经理从项目收入、财务月台账和开票原单核对各自月份与金额。"""
@@ -189,6 +195,16 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if selectors[0] == 'commission-cost-month.spec.ts':
+            from apps.finance.tests.commission_cost_data import seed_profit
+            from apps.core.tests.workbench_role_fixtures import create_operator
+            item, _, _ = seed_profit(roi_seed)
+            dept = item.member.project.department
+            password = secrets.token_urlsafe(24) + 'Aa1!'
+            actor = create_operator(admin=admin, catalog=catalog, username='finance_cost_browser', password=password,
+                department=dept, department_ids=(dept.pk,), rights={'finance.settings':'view assign_cost_month'},
+                menus={'finance.settings'})
+            environment.update(MBOSS_E2E_COST_USER=actor.username, MBOSS_E2E_COST_PASSWORD=password)
         if selectors[0] == 'live-duty.spec.ts':
             from apps.pm.tests.live_duty_data import seed_live_duty
             environment.update(seed_live_duty(admin, catalog)[0])
@@ -286,7 +302,8 @@ class FrontendBrowserTests(LiveServerTestCase):
             return
         # 由本夹具直接持有预览子进程，Windows 无需通过 shell 查找或清理进程树。
         with socket.socket() as port_probe:
-            port_probe.bind(('127.0.0.1', 0))
+            # 指定 5174 的联验必须实际使用该端口，占用时保留现有服务并让测试明确失败。
+            port_probe.bind(('127.0.0.1', 5174 if os.environ.get('MBOSS_BROWSER_5174') == '1' else 0))
             preview_port = port_probe.getsockname()[1]
         environment['MBOSS_FRONTEND_URL'] = f'http://127.0.0.1:{preview_port}'
         server = subprocess.Popen([str(node), 'node_modules/vite/bin/vite.js', 'preview', '--host', '127.0.0.1',

@@ -63,8 +63,12 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
             use_duty=uses_duty_gsv(definitions),
         )
         ids = coverage["expected_attribution_ids"]
+    from . import profit_basis
+    profit = profit_basis.confirmed(member.project_id, month) if profit_basis.CODE in definitions else None
     origins = dict(attributions=ids, metric_id=metric.pk if metric else None,
                    target_id=target.pk if target else None, settlement_id=settlement_id)
+    if profit is not None:
+        origins["profit_basis_id"] = profit.pk
     if coverage and coverage.get("duty_gsv"):
         origins["duty_decision_ids"] = [d["id"] for d in coverage["duty_gsv"]]
     hours = None
@@ -80,7 +84,7 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
     rows = _attributions(ids, member, month, end, by_business_date=True)
     amounts, _, _, missing = _take_metrics(
         definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True,
-        personal_coverage=coverage, hours=hours
+        personal_coverage=coverage, hours=hours, profit=profit
     )
     if "project_settlement" in definitions:
         source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)

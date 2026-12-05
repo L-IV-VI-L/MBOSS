@@ -637,6 +637,8 @@ def confirm_member_plan(*, version_id, scope_code, scope_id, role_code, valid_fr
         scope_code == MemberPlan.Scope.ROOM and version.engine_version == CONFIGURED_ENGINE_VERSION)
     if not single_brand and "project_settlement" in _definitions(version.input_schema, parameter=False):
         raise ValidationError("采用品牌月确认结款的方案须匹配单个品牌项目。")
+    if not single_brand and "project_net_profit" in _definitions(version.input_schema, parameter=False):
+        raise ValidationError("采用计提前利润的方案须匹配产生该笔利润的项目。")
     if (version.engine_version == TIER_ENGINE_VERSION and scope_code != MemberPlan.Scope.ROOM
         and _definitions(version.input_schema, parameter=False).keys() & {"personal_gsv", "session_interval_roi"}):
         raise ValidationError("采用个人 GSV 或实播区间 ROI 的方案须匹配直播间角色。")

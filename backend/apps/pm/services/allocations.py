@@ -76,7 +76,9 @@ def _latest_cost(cost, month, department_id):
         raise ValidationError("部门分摊须采用该部门已确认的人员成本归属。")
     if EmployeeMonthCost.objects.filter(pk=cost.pk).filter(_employee_cost_needs_review()).exists():
         raise ValidationError("人员成本已有新的确认版本，或采用的工资、社保来源已更正，请刷新分摊来源。")
-    return _number(summary.cost_amount, "人员成本", 18, 2)
+    # 人员应发仍保留完整工资。项目侧先剔除按财务指定月份逐笔计入的利润提成。
+    from apps.finance.services.commission_costs import embedded_in_payroll
+    return _number(summary.cost_amount - embedded_in_payroll(cost), "可分摊人员成本", 18, 2)
 
 
 def _destination(entry, employee_id, month, department_id):

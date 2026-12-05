@@ -17,6 +17,7 @@ from apps.hr.performance_input_models import PerformanceInput, PerformanceInputP
 from apps.hr.services.performance_hours import LIVE_SECONDS, changed_hours_sources, hours_evidence
 from apps.hr.services.monthly_roi import changed_monthly_roi_sources, personal_gsv, room_roi_coverage, uses_duty_gsv
 from apps.pm.services import duty_gsv
+from . import profit_basis
 from apps.pm.models import DutyReview
 from apps.hr.services.performance import PERSONAL_MONTH_ROI, SCOPE_FIELDS, _definitions, plan_completion_codes
 from apps.pm.finance_input_models import SettlementFeedback
@@ -398,9 +399,10 @@ def _inputs_needing_source_review():
     invalid_rollup = Q(monthly_metric__no_live_invalidated_at__isnull=False) | Q(
         monthly_metric__live_fact_invalidated_at__isnull=False,
     )
-    return PerformanceInput.objects.filter(
+    return profit_basis.with_current_basis(PerformanceInput.objects).filter(
         _monthly_sources_need_review() | _invalidated_rollups_need_review(sources, invalid_rollup)
-        | Exists(stale_lines) | Exists(new_binding) | changed_monthly_roi_sources(sources) | changed_hours_sources(),
+        | Exists(stale_lines) | Exists(new_binding) | changed_monthly_roi_sources(sources) | changed_hours_sources()
+        | profit_basis.stale(),
     )
 
 
@@ -583,7 +585,7 @@ def _sum_values(values):
 
 
 def _take_metrics(definitions, attributions, metric, target, scopes, *, managed, scope_complete, full_month,
-                  personal_coverage=None, hours=None):
+                  personal_coverage=None, hours=None, profit=None):
     adopted, manifests, lines, missing = {}, {}, [], []
     source_definitions = definitions.copy()
     seconds = source_definitions.pop(LIVE_SECONDS, None)
@@ -602,6 +604,14 @@ def _take_metrics(definitions, attributions, metric, target, scopes, *, managed,
         source_definitions.setdefault("personal_gsv", (None, "CNY"))
         source_definitions.setdefault("personal_ad_spend", (None, "CNY"))
     for code, (_, unit) in source_definitions.items():
+        if code == profit_basis.CODE:
+            if managed or not full_month or unit != "CNY" or profit is None:
+                missing.append("本项目已确认的整月计提前利润")
+            else:
+                adopted[code] = profit_basis.value(profit)
+                manifests[code] = {"unit_code": unit, "source_kind": "PROJECT_MONTH_RESULT",
+                    "source_system_code": "PM", "source_version_ids": [profit.pk], "revision_no": profit.revision_no}
+            continue
         parts = []
         complete = True
         if code in ATTRIBUTION_FIELDS and not managed:
@@ -867,7 +877,7 @@ def record_performance_input(
     if previous is not None and previous.member_plan_id is not None and binding is None:
         raise ValidationError({"member_plan_id": "更正须保留原业务范围和角色。"})
     missing = ["任用"] if employment_id is None else []
-    member, metric, target = None, None, None
+    member, metric, target, profit = None, None, None, None
     lines, values = [], {}
     hours = None
     if binding is None:
@@ -929,9 +939,11 @@ def record_performance_input(
                     issues = monthly_coverage_issues(coverage, definitions)
                     if issues:
                         missing.append("整月实播范围待核：" + issues[0]["message"])
+        if profit_basis.CODE in definitions and member is not None and not managed and full_month:
+            profit = profit_basis.confirmed(member.project_id, start)
         adopted, manifests, numeric_lines, missing_metrics = _take_metrics(
             definitions, attributions, metric, target, scopes, managed=managed, scope_complete=scope_complete,
-            full_month=full_month, personal_coverage=coverage, hours=hours,
+            full_month=full_month, personal_coverage=coverage, hours=hours, profit=profit,
         )
         if coverage is not None and coverage["issues"]:
             # 已选来源行仍可逐条回查，只有该指标已核全时才能写入月合计。
@@ -972,7 +984,7 @@ def record_performance_input(
         period_month=period_month, business_period_start=start, business_period_end=end,
         revision_no=previous.revision_no + 1 if previous is not None else 1, supersedes=previous,
         member=member, member_plan=binding, plan_version_id=binding.plan_version_id if binding is not None else None,
-        monthly_metric=metric, target=target, source_reference=source_reference, source_file_id=source_file_id,
+        monthly_metric=metric, target=target, profit_basis_result=profit, source_reference=source_reference, source_file_id=source_file_id,
         request_snapshot=requested, incomplete_reason="、".join(missing) or None, remark=remark,
         status_code=RecordStatus.INCOMPLETE if missing else RecordStatus.DRAFT,
         created_by_id=actor_id, updated_by_id=actor_id,

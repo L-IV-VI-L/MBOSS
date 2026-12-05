@@ -26,6 +26,7 @@ export const adjustmentLabels:Record<string,string> = {
 export const wageEntryLabels:Record<string,string> = {id:'奖扣编号',period_month:'工资所属月',assignment_id:'计薪任职',
   revision_no:'版本',supersedes_id:'前版编号',entry_kind:'奖扣类型', entry_amount:'奖扣金额（元）',reason:'奖扣依据',source_record_key:'原单行号'}
 export const businessResources: Resource[] = [
+  entry('finance','settings','settings','财务配置','project_name performance_month confirmation_month payment_month cost_month',''),
   { ...entry('finance','manual_expense','manual-expenses','经营费用补录',
     'entity_name voucher_no voucher_line period_month expense_subject project_detail amount bearer_code project_name department_name revision_no status_code source_reference',
     'entity_name voucher_no voucher_line period_month expense_subject amount bearer_code project_id project_detail department_id source_reference',

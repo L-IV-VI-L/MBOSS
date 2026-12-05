@@ -33,6 +33,8 @@ class PerformanceInput(ReviewableRecord):
     business_period_start = models.DateField()
     business_period_end = models.DateField()
     monthly_metric = models.ForeignKey("pm.MonthlyMetric", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
+    # 计提前利润只可采用本项目整月的正式月结，结算日期与工资付款日期分别留在各自原单。
+    profit_basis_result = models.ForeignKey("pm.MonthResult", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     target = models.ForeignKey("pm.MonthlyTarget", on_delete=models.PROTECT, related_name="+", null=True, blank=True)
     personal_gmv = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)
     personal_gsv = models.DecimalField(max_digits=22, decimal_places=6, null=True, blank=True)

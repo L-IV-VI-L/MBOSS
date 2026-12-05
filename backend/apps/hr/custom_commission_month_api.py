@@ -8,6 +8,7 @@ from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.models import LiveParticipant, MonthlyMetric, MonthlyTarget, PerformanceAttribution, ProjectMember, SettlementFeedback
 from apps.pm.services import duty_gsv
+from apps.pm.month_result_models import MonthResult
 from apps.pm.self_gsv_declaration import RESOURCE as GSV_RESOURCE
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import positive_id, related
@@ -88,7 +89,11 @@ def _source_rights(policy, keys, evidence, member):
 
 
 def require_duty_sources(policy, evidence):
-    """旧项目工资规则和自定义方案均须具备所采用的个人登记读取权。"""
+    """旧入口和自定义方案都校验采用的月结和个人登记原单读取权。"""
+    pk = evidence.get("profit_basis_id")
+    if pk:
+        result = related(policy, "pm.month_result", MonthResult.objects.select_related("project_version"), pk=pk)
+        _plain(policy, "pm.month_result", result, ("profit_amount", "labor_cost"))
     for decision in duty_gsv.confirmed().filter(pk__in=evidence.get("duty_decision_ids", ())).select_related("review"):
         row = related(policy, GSV_RESOURCE, LiveParticipant.objects.all(), pk=decision.review.participant_id)
         _plain(policy, GSV_RESOURCE, row, ("segment", "before", "after", "registration"))

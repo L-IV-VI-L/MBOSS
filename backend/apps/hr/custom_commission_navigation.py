@@ -66,6 +66,11 @@ def source_access(policy, project, month, end):
 
     @lru_cache(maxsize=None)
     def project_allowed(codes):
+        if "project_net_profit" in codes:
+            from apps.pm.services.month_results import get_confirmed_month_result
+            profit = get_confirmed_month_result(project_id=project.pk, period_month=month)
+            if not has_access("pm.month_result", profit or fallback, ("profit_amount", "labor_cost")):
+                return False
         metrics = {"project_gsv": "final_gsv", "project_ad_spend": "total_ad_spend"}
         fields = [metrics[key] for key in codes & metrics.keys()]
         if fields and not has_access("pm.month_metric", monthly(MonthlyMetric), fields):

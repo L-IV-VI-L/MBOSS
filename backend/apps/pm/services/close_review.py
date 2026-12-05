@@ -89,6 +89,10 @@ class ClosingSources:
         self._payment_references()
         manifest = [version.pk, month.isoformat(), [(r.pk,r.revision_no) for r in self.income], self.labor,
                     self.finance.pk if self.finance else None, [(f.row.pk,f.share_id,f.component) for f in self.expenses]]
+        from apps.finance.services.commission_costs import postings
+        self.commission_ids = list(postings(project, month).values_list("pk", flat=True))
+        if self.commission_ids:
+            manifest.append({"profit_commissions": self.commission_ids})
         if self.cost_metric:
             manifest.append(self.cost_metric.pk)
         self.digest = sha256(json.dumps(manifest, separators=(",",":")).encode()).hexdigest()
@@ -145,7 +149,8 @@ class ClosingSources:
         if self.finance:
             expense.append(f"月度财务输入 #{self.finance.pk} v{self.finance.revision_no}，主营 {self.finance.base_cost}，销售 {self.finance.sales_expense}")
         result = {"id":self.version.pk, "project_name":self.version.project_name_snapshot, "period_month":self.month,
-                  "income_basis":"；".join(income), "labor_basis":"、".join(f"#{pk}" for pk in self.labor),
+                  "income_basis":"；".join(income), "labor_basis":"、".join([*(f"#{pk}" for pk in self.labor),
+                      *(f"利润提成归属单 #{pk}" for pk in self.commission_ids)]),
                   "expense_basis":"；".join(expense), "source_digest":self.digest,
                   "base_result_id":self.previous.pk if self.previous else None,
                   "source_issue":"；".join(self.issues) or "逐项核对成本分类及完整性"}
