@@ -276,6 +276,9 @@ function validate() {
   for (const line of form.lines) {
     if (!line.category_code) errors[inputId(line, 'category_code')] = '请选择一级分类。'
     if (!line.subcategory_code) errors[inputId(line, 'subcategory_code')] = '请选择二级分类。'
+    if (line.subcategory_code === 'OTHER' && !line.remark.trim()) {
+      errors[inputId(line, 'remark')] = '请在备注中填写其他费用的实际用途。'
+    }
     if (count(line.invoice_count) == null) errors[inputId(line, 'invoice_count')] = '请填写 0 至 2,147,483,647 的整数。'
     const amount = cents(line.amount)
     if (amount == null || amount <= 0n || amount > maxCents) {
@@ -454,7 +457,9 @@ onUnmounted(() => window.removeEventListener('beforeunload', guardUnload))
             <a-form-item label="费用说明" :html-for="inputId(line, 'description')">
               <a-input :id="inputId(line, 'description')" v-model:value="line.description" :maxlength="maxNotesLength" />
             </a-form-item>
-            <a-form-item label="备注" :html-for="inputId(line, 'remark')">
+            <a-form-item :label="line.subcategory_code === 'OTHER' ? '其他费用备注' : '备注'" :html-for="inputId(line, 'remark')"
+              :required="line.subcategory_code === 'OTHER'" :help="fieldErrors[inputId(line, 'remark')]"
+              :validate-status="fieldErrors[inputId(line, 'remark')] ? 'error' : ''">
               <a-input :id="inputId(line, 'remark')" v-model:value="line.remark" :maxlength="maxNotesLength" />
             </a-form-item>
           </div>

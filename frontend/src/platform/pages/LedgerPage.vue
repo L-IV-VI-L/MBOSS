@@ -931,6 +931,9 @@ function payload(keys = fields.value) {
       if (expenseTotal.value.issue) throw new Error(expenseTotal.value.issue)
       data.lines = value.map((line:Row, index:number) => {
         if (!line.category_code || !line.subcategory_code) throw new Error(`请选择第 ${index+1} 行的一级和二级科目。`)
+        if (line.subcategory_code === 'OTHER' && !String(line.remark ?? '').trim()) {
+          throw new Error(`请在第 ${index+1} 行的其他费用备注中填写实际用途。`)
+        }
         return Object.fromEntries(lineFields.filter(k => writable.value.includes('line_'+k) && line[k] !== undefined && line[k] !== null && line[k] !== '').map(k=>[k,cleaned(k,line[k])]))
       })
     } else data[field] = cleaned(field,value)
@@ -1133,9 +1136,13 @@ const detailItems = computed(() => {
 })
 const detailTables = computed(()=> {
   const record=detail.value ?? {}
-  const sections=Object.entries(record).filter(([key,val])=>key!=='rent_rooms'&&!internalFields.has(key)&&Array.isArray(val)).map(([key,rows])=>({title:detailLabel(key),rows:rows as Row[]}))
-  return [...sections,...(Array.isArray(record.sections) ? record.sections : [])] as {title:string;rows:Row[]}[]
+  const sections=Object.entries(record).filter(([key,val])=>key!=='rent_rooms'&&!internalFields.has(key)&&Array.isArray(val)).map(([key,rows])=>({key,title:detailLabel(key),rows:rows as Row[]}))
+  return [...sections,...(Array.isArray(record.sections) ? record.sections : [])] as {key?:string;title:string;rows:Row[]}[]
 })
+const expenseHighlights = ['category_code', 'subcategory_code', 'amount', 'remark']
+function otherLineFields(line:Row) {
+  return Object.keys(line).filter(key => !expenseHighlights.includes(key))
+}
 function refreshOnFocus() {
   if (document.visibilityState!=='visible') return
   if (detailOpen.value) { ++detailGeneration;detailOpen.value=false;detail.value=undefined }
@@ -1516,7 +1523,22 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         :deducted="detail.personal_social_amount" />
       <section v-for="section in detailTables" :key="section.title">
         <h3>{{ section.title }}</h3>
-        <a-table v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">
+        <template v-if="isReimbursement && compact && section.key==='lines' && section.rows.length">
+          <article v-for="(line,index) in section.rows" :key="line.approved_line_no ?? index"
+            class="receipt-line" :aria-label="'费用明细 '+(index+1)">
+            <dl class="record-fields"><template v-for="field in expenseHighlights.filter(key=>Object.hasOwn(line,key))" :key="field">
+              <dt>{{field==='remark' && line.subcategory_code==='OTHER' ? '其他费用备注' : detailLabel(field)}}</dt>
+              <dd>{{detailValue(field,line[field])}}</dd>
+            </template></dl>
+            <details v-if="otherLineFields(line).length"><summary>查看本行其他明细</summary>
+              <dl class="record-fields"><template v-for="field in otherLineFields(line)" :key="field">
+                <dt>{{detailLabel(field)}}</dt><dd>{{detailValue(field,line[field])}}</dd>
+              </template></dl>
+            </details>
+          </article>
+        </template>
+        <p v-else-if="isReimbursement && compact && section.key==='payment_history' && !section.rows.length">暂无可查看的付款记录。</p>
+        <a-table v-else v-table-scroll="section.title+'表格'" size="small" :columns="tableColumns(section.rows)" :data-source="section.rows" :pagination="false" :row-key="(row:Row)=>row.id ?? section.rows.indexOf(row)" :scroll="{x:'max-content'}">
           <template #bodyCell="{column,record}">
             <template v-if="isRelease && column.key==='release_crew'">
               <ScheduleCrew v-if="record.release_crew?.length" :people="record.release_crew" />
@@ -1545,6 +1567,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-drawer>
 </template>
 <style scoped>
+.receipt-line {padding:8px 0;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
+.receipt-line .record-fields {margin:4px 0}
+.receipt-line summary {cursor:pointer;color:var(--primary)}
 .shift-query-empty { margin:0; padding:24px 16px; text-align:center; color:var(--muted); }
 .month-total-note {margin:0 16px 12px;color:var(--muted)}
 .record-fields {display:grid;grid-template-columns:fit-content(42%) minmax(0,1fr);gap:12px clamp(8px,3vw,24px);overflow-wrap:anywhere}

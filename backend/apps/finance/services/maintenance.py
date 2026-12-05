@@ -6,7 +6,7 @@ from django.utils import timezone
 from apps.finance.commands import APPROVAL
 from apps.finance.models import FinancialAction, ReceivableCorrection
 from apps.finance.services import receivables as ar
-from apps.finance.services.reimbursements import get_reimbursement, record_reimbursement
+from apps.finance.services.reimbursements import get_reimbursement, record_reimbursement, require_other_remarks
 from apps.finance.services import payments
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.services.finance_inputs import record_settlement_feedback
@@ -158,6 +158,7 @@ def update_expense(row, code, data, event, actor):
         # 误建凭证号释放后可以重新登记，原请求仍可通过历史事件追溯。
         touch(row, actor.pk, status_code="DISCARDED", voucher_identity=_digest(["discarded", row.pk]))
     elif code == "submit":
+        require_other_remarks(row.lines.filter(subcategory_code="OTHER").values("line_no", "subcategory_code", "remark"))
         touch(row, actor.pk, status_code="DEPARTMENT", approval_round=row.approval_round + 1)
     elif code == "withdraw":
         touch(row, actor.pk, status_code="DRAFT")

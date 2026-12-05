@@ -33,13 +33,16 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
 
     def test_feishu_attendance(self):
         self.run_workflows(['feishu-attendance.spec.ts'])
+
+    def test_reimbursement_roles(self):
+        self.run_workflows(['reimbursement-roles.spec.ts', 'reimbursement-applicant.spec.ts'])
 
     def test_violation_grading(self):
         """两个普通运营账号完成登记与独立复核，用旧原单回查规则版本。"""
@@ -322,6 +325,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         if "feishu-attendance.spec.ts" in selectors:
             from apps.hr.tests.feishu_attendance_data import seed_feishu_attendance
             environment.update(seed_feishu_attendance(admin,catalog))
+        if "reimbursement-roles.spec.ts" in selectors:
+            from apps.finance.tests.reimbursement_role_data import seed_reimbursement_roles
+            environment.update(seed_reimbursement_roles(admin, catalog))
         from apps.finance.tests.project_collection_browser_data import seed_project_collection
         environment.update(seed_project_collection(admin, catalog))
         from apps.finance.tests.allocation_browser_data import seed_allocation_preview

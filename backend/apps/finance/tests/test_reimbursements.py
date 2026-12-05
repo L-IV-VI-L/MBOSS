@@ -123,6 +123,24 @@ class ReimbursementTests(TestCase):
                 self.assertFalse(ReimbursementLine.objects.exists())
                 self.assertFalse(ExpenseInput.objects.exists())
 
+    def test_other_expense_requires_its_own_remark_and_old_requests_can_replay(self):
+        first, last = self._request()["lines"]
+        last = {**last, "subcategory_code": "OTHER", "remark": "　 "}
+        body = self._request(lines=[{**first, "remark": "这是第一行的用途"}, last])
+        with self.assertRaises(ValidationError) as problem:
+            record_reimbursement(**body)
+        self.assertIn("lines.2.remark", problem.exception.message_dict)
+        self.assertFalse(Reimbursement.objects.exists())
+        # 构造规则上线以前成功写入的凭证，用相同请求重送，只返回原单。
+        with patch("apps.finance.services.reimbursements.require_other_remarks"):
+            old = record_reimbursement(**body)
+        self.assertEqual(record_reimbursement(**body).pk, old.pk)
+        with self.assertRaises(ValidationError):
+            record_reimbursement(**body, draft=old)
+        body["lines"][1]["remark"] = "临时租借样衣运费"
+        record_reimbursement(**body, draft=old)
+        self.assertEqual(old.lines.get(line_no=2).remark, "临时租借样衣运费")
+
     def test_detail_insert_failure_rolls_back_header_and_allows_retry(self):
         data = self._request()
         with patch.object(ReimbursementLine.objects, "bulk_create", side_effect=IntegrityError("合成写入失败")):

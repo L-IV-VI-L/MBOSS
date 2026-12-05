@@ -100,6 +100,13 @@ def _lines(values):
     return result
 
 
+def require_other_remarks(lines):
+    """每笔其他费用须自述用途。同一凭证上的其他行不能代填这行的依据。"""
+    for line in lines:
+        if line["subcategory_code"] == ReimbursementSubcategory.OTHER and not line["remark"].strip():
+            raise ValidationError({f"lines.{line['line_no']}.remark": "选择其他费用时，请在该行备注填写实际用途。"})
+
+
 def _voucher_value(value):
     # 统一全半角、大小写和连续空白后比较，页面继续显示录入值。
     return " ".join(normalize("NFKC", value).casefold().split())
@@ -149,6 +156,8 @@ def record_reimbursement(*, company_name, department_id, applicant_id, reimburse
         if draft.status_code not in ("DRAFT", "RETURNED") or dept_or_person_changed(draft, head):
             raise ValidationError("仅可编辑当前部门、申请人的草稿或退回报销单。")
 
+    # 已成功登记的旧请求可原样重送，新增和编辑须符合当前填写规则。
+    require_other_remarks(line_values)
     department = _get(Department.objects.only("name"), "department_id", pk=department_id)
     applicant = _get(Employee.objects.select_for_update().only("full_name"), "applicant_id", pk=applicant_id)
     project_ids = {row["project_id"] for row in line_values if row["project_id"] is not None}

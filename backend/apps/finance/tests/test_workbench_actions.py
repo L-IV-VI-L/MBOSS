@@ -70,6 +70,20 @@ class FinancialActionTests(TestCase):
         self.assertEqual(len(detail["approval_history"]), 9)
         self.assertNotIn("edit", detail["actions"])
 
+    def test_legacy_other_expense_is_completed_before_a_new_approval_round(self):
+        path, body = self.expense()
+        row = Reimbursement.objects.get()
+        row.lines.update(subcategory_code="OTHER", remark="　")
+        self.do(path, "submit", "missing-note", expected=400)
+        row.refresh_from_db()
+        self.assertEqual((row.status_code, row.approval_round), ("DRAFT", 0))
+        changes = {k:v for k,v in body.items() if k not in ("request_key", "department_id", "applicant_id")}
+        changes["lines"] = [{**body["lines"][0], "subcategory_code":"OTHER", "remark":"样品退运费"}]
+        self.do(path, "edit", "complete-note", changes)
+        self.do(path, "submit", "first-round")
+        snapshot = FinancialAction.objects.get(action="submit", object_id=row.pk).snapshot
+        self.assertEqual(snapshot["lines"][0]["remark"], "样品退运费")
+
     def test_reimbursement_edit_requires_all_original_lines_before_offering_total(self):
         """局部可见的原单仍可查详情，列表和详情均按与提交一致的范围提供整单编辑。"""
         path, body = self.expense()
