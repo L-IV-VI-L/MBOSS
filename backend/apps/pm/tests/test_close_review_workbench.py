@@ -50,6 +50,48 @@ class CloseReviewWorkbenchTests(TestCase):
         response = submit(self.client,self.command,args)
         self.assertEqual(response.status_code,expected,response.content)
 
+    def test_manager_sales_total_is_reference_and_equal_value_vouchers_are_both_adopted(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+
+        self.labor("SALES-CLOSE", "1000")
+        self._settlement(settlement_amount="12000")
+        bills = [
+            self._expense(expense_key=key, source_record_key=key, amount="500")
+            for key in ("promotion-one","promotion-two")
+        ]
+        url = f"{self.url}{self.version.pk}/"
+        params = {"period_month":"2026-11"}
+        initial = self.client.get(url, params).json()
+        self.assertNotIn("manager_sales_report", initial)
+        self.project.sales_reports.create(project_version=self.version, period_month=self.month, revision_no=1,
+            sales_expense="1000", source_reference="核对本月两张推广凭据", submitted_by=self.user, request_key="sales-ref")
+        detail = self.client.get(url, params).json()
+        self.assertEqual(detail["manager_sales_report"], {"amount":"1000.00", "revision":1, "reference":"核对本月两张推广凭据"})
+        self.assertEqual(initial["source_digest"], detail["source_digest"])
+        selected = {**params, "source_digest":detail["source_digest"], "sales_treatment":"INCLUDE",
+                    "sales_expense_ids":[row.pk for row in bills]}
+        preview = submit(self.client, url+"preview/", selected)
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["amounts"]["profit_amount"], "10000.00")
+        self.post({**selected, "cost_scope":"CHECKED"}, 204)
+        result = MonthResult.objects.get()
+        self.assertEqual(result.sales_expense, Decimal("1000.00"))
+        self.assertEqual(set(result.sources.filter(component_code="SALES_COST").values_list("expense_input_id",flat=True)),
+                         {row.pk for row in bills})
+        closer = create_operator(admin=self.user,catalog=get_catalog(),username="sales-restricted",password=PASSWORD,
+            department=self.department,department_ids=(self.department.pk,),rights={"pm.close_review":"view"},menus={"pm.close_review"})
+        reader = Client(enforce_csrf_checks=True)
+        sign_in(reader, closer.username)
+        restricted = reader.get(url, params)
+        self.assertEqual(restricted.status_code,200)
+        self.assertNotIn("manager_sales_report",restricted.json())
+        partial = create_operator(admin=self.user,catalog=get_catalog(),username="sales-amount-reader",password=PASSWORD,
+            department=self.department,department_ids=(self.department.pk,),rights={"pm.close_review":"view","pm.project":"view"},
+            menus={"pm.close_review"},read_fields={"pm.project":{"expense_month","sales_expense"}})
+        reader = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(reader,partial.username).status_code,200)
+        self.assertEqual(reader.get(url,params).json()["manager_sales_report"],{"amount":"1000.00"})
+
     def test_cost_preview_uses_current_sources_without_creating_any_month_result(self):
         from apps.pm.models import MonthResultSource
         self.labor("ESTIMATE", "360")

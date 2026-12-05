@@ -14,6 +14,7 @@ type Amounts = Partial<Record<keyof typeof labels,string>>
 type Expense = {id:number; document:string; line:string; revision:number; category:string; assignment:string; amount:string; payment:string; fixed_field?:Use}
 type Review = {project_name?:string; period_month:string; income_basis?:string; labor_basis?:string; source_issue?:string;
   expense_lines?:Expense[]; monthly_costs?:{base_cost?:string;sales_expense?:string};
+  manager_sales_report?:{amount:string; revision?:number; reference?:string};
   cost_entry?:{expense_percent:string|null; variable_cost?:string|null; total_cost?:string|null};
   source_digest?:string; base_result_id?:number|null; can_preview_amounts?:boolean; actions:string[]; action_fields?:{close_month?:string[]}}
 const review = ref<Review>(), selected = ref<Record<number,Use>>({})
@@ -126,6 +127,12 @@ onUnmounted(()=>{++generation; ++previewGeneration})
         <template v-if="review.cost_entry?.total_cost != null"><dt>基础成本与比例支出合计</dt><dd>{{review.cost_entry.total_cost}} 元</dd></template>
         <template v-if="review.monthly_costs?.sales_expense != null"><dt>月度销售费用</dt><dd>{{review.monthly_costs.sales_expense}} 元</dd></template>
       </dl>
+      <section v-if="review.manager_sales_report" class="sales-reference" aria-label="部门经理销售费用汇总">
+        <h4>部门经理销售费用汇总</h4>
+        <p><strong>{{review.manager_sales_report.amount}} 元</strong><span v-if="review.manager_sales_report.revision"> · 第 {{review.manager_sales_report.revision}} 版</span></p>
+        <p v-if="review.manager_sales_report.reference">{{review.manager_sales_report.reference}}</p>
+        <small>汇总用于对账。项目利润按本次月结采用的财务来源计算。</small>
+      </section>
       <template v-if="review.actions.includes('close_month')">
         <h4>费用用途</h4>
         <p v-if="!review.expense_lines?.length">当月没有需要逐行分类的费用。</p>
@@ -171,6 +178,8 @@ onUnmounted(()=>{++generation; ++previewGeneration})
 .sources{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px}.sources dd{margin:0;overflow-wrap:anywhere}
 .sources dt,.source span,.fixed small{color:var(--muted)}.expense{border-bottom:1px solid var(--line);padding:4px 0 12px;display:grid;grid-template-columns:minmax(0,1fr) minmax(130px,auto);gap:8px}
 .source,.fixed,.close-form label:not(.ant-checkbox-wrapper){display:grid;gap:4px}.source{overflow-wrap:anywhere}.source strong{font-variant-numeric:tabular-nums}
+.sales-reference{display:grid;gap:4px;border-top:1px solid var(--line);padding-top:10px;overflow-wrap:anywhere}
+.sales-reference small,.sales-reference span{color:var(--muted)}
 .close-form select{width:100%;min-height:36px;background:var(--surface);border:1px solid #a6b2c3;border-radius:6px;padding:4px 8px;color:inherit}
 .estimate .amounts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 16px;margin:12px 0 0;padding:12px;border:1px solid var(--line);border-radius:6px}
 .amounts dt{color:var(--muted)}.amounts dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

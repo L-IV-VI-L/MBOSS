@@ -14,6 +14,7 @@ from apps.rbac.services.declarations import Ownership
 from .close_declaration import CLOSE_OPTIONAL, CLOSE_REQUIRED, COST_ENTRY
 from .declaration import RESULT_MONEY
 from .models import ProjectVersion
+from .project_sales_api import month_access as project_sales_month_access
 from .close_source_detail import urlpatterns as source_detail_urls
 from .services.close_review import COMPONENTS, ClosingSources, month_versions
 from .services.business_costs import cost_parts, current_metric, register_cost
@@ -97,6 +98,19 @@ class CloseReviews(BusinessListView):
             result["can_preview_amounts"] = bool(preview_fields(self.policy, row))
         if detail and states.get("expense_basis") == "PLAIN":
             result["expense_lines"] = sources.expense_lines(states)
+            # 经理汇总供对照。实际采用的金额仍由同一组财务原行进入试算和正式月结。
+            try:
+                _, sales_fields, sales_report = project_sales_month_access(self.policy, row.project, self.month)
+            except PolicyDenied:
+                sales_report = None
+            if sales_report is not None:
+                reported = {"amount": format(sales_report.sales_expense, ".2f")}
+                if "expense_version" in sales_fields:
+                    reported["revision"] = sales_report.revision_no
+                if "sales_reference" in sales_fields:
+                    reported["reference"] = sales_report.source_reference
+                result["manager_sales_report"] = reported
+                record_read(actor=self.request.user, resource="pm.project", action="view", target=row.project_id)
             if sources.finance:
                 result["monthly_costs"] = {key: format(value, ".2f") for key, value in (
                     ("base_cost", sources.finance.base_cost), ("sales_expense", sources.finance.sales_expense))
