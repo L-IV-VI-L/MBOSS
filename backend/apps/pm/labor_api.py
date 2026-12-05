@@ -5,7 +5,8 @@ from django.urls import path
 from apps.rbac.api.business import BusinessListView
 from apps.rbac.services.policy import PolicyDenied
 from .allocation_models import LaborAllocation, LaborAllocationBatch
-from .labor_declaration import COUNT_WRITE, LABOR_WRITE
+from .labor_declaration import COUNT_WRITE, LABOR_WRITE, MANAGEMENT_WRITE
+from .management_share_api import ManagementShare
 from .count_share_api import CountShareReview, CountShareSave
 from .live_share_api import LiveShareReview, LiveShareSave, process_host_share
 from .models import ConfirmationStatus, Project
@@ -41,6 +42,8 @@ class LaborShares(BusinessListView):
         capability = self.policy.create_capabilities(self.resource_code, (*COUNT_WRITE,"department_ids"), action="count_share")
         fields = set(capability["create_fields"])
         response.data["count_share"] = set(COUNT_WRITE).issubset(fields)
+        management = self.policy.create_capabilities(self.resource_code, MANAGEMENT_WRITE, action='manage_share')
+        response.data['manage_share'] = set(MANAGEMENT_WRITE).issubset(management['create_fields'])
         response.data["choose_departments"] = (response.data["count_share"] and request.user.is_superuser
                                                and "department_ids" in fields)
         return response
@@ -88,4 +91,6 @@ urlpatterns = [path("labor-shares/", LaborShares.as_view()),
     path("labor-shares/live-review/", LiveShareReview.as_view()),
     path("labor-shares/live-confirm/", LiveShareSave.as_view()),
     path("labor-shares/count-review/", CountShareReview.as_view()),
-    path("labor-shares/count-confirm/", CountShareSave.as_view())]
+    path("labor-shares/count-confirm/", CountShareSave.as_view()),
+    *(path(f'labor-shares/management-{operation}/',ManagementShare.as_view(operation=operation))
+      for operation in ('history','review','confirm'))]

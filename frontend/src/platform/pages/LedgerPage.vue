@@ -60,6 +60,7 @@ import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
 import CountShares from '../CountShares.vue'
+import ManagementShares from '../ManagementShares.vue'
 import HostShares from '../HostShares.vue'
 import { laborWeight } from '../payrollProcessingActions'
 import { uploadInvoiceOriginal, openInvoiceOriginal } from '../invoiceOriginal'
@@ -71,7 +72,7 @@ const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
-  count_share?:boolean; choose_departments?:boolean
+  count_share?:boolean; choose_departments?:boolean; manage_share?:boolean
   capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
   filter_fields?:string[]
@@ -81,6 +82,7 @@ interface Page extends ApiPage<Row> {
 }
 type Choice = {value:number;label:string;department?:number;defaultGrade?:number|null}
 const canCountShare=ref(false), chooseShareDepartments=ref(false)
+const canManageShare=ref(false)
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
@@ -572,6 +574,7 @@ async function load(target = page.value, background = false) {
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     canCountShare.value=result.count_share===true
+    canManageShare.value=result.manage_share===true
     chooseShareDepartments.value=result.choose_departments===true
     if (isPayroll) payrollFields.value = result.filter_fields ?? []
     if (isManualExpense) {
@@ -1181,6 +1184,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
       <a-button v-if="isPayrollRun" disabled>晚到提成补发（暂未开放）</a-button>
       <CountShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
+      <ManagementShares v-if="resource.menu==='pm.labor_share.menu.manage' && canManageShare" @saved="load(1)" />
       <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />
       <a-button v-else-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />

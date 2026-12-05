@@ -7,6 +7,7 @@ import json
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 
+from apps.hr.services.project_payroll_costs import project_commission_references, project_commissions
 from apps.pm.models import Project, ProjectMember, ProjectVersion
 from .allocations import (MAX_DESTINATIONS, _latest_cost, confirm_labor_allocation_batch,
                           record_labor_allocation_batch, whole_month_live_basis_changed)
@@ -75,10 +76,15 @@ def project_basis(cost, group, departments):
     return projects, manual, ranges, facts
 
 
-def basis_digest(cost, group, departments, projects, manual, ranges, facts):
+def basis_digest(cost, group, departments, projects, manual, ranges, facts, commissions=None):
     """摘要只含影响分摊的业务事实，改品牌显示名称不会使月结失效。"""
     dates = [(p.pk,p.department_id,p.starts_on.isoformat(),str(p.ends_on)) for p in projects]
-    return sha256(json.dumps([cost.pk,group,departments,dates,manual,ranges,facts],sort_keys=True).encode()).hexdigest()
+    basis = [cost.pk,group,departments,dates,manual,ranges,facts]
+    if commissions is None:
+        commissions = project_commission_references(cost)
+    if commissions:
+        basis.append(commissions)
+    return sha256(json.dumps(basis,sort_keys=True).encode()).hexdigest()
 
 
 def labor_basis_changed(batch):
@@ -106,14 +112,31 @@ def labor_basis_changed(batch):
 def review(cost, group, departments, projects, manual, ranges, facts):
     """金额均来自已确认人员成本；落分尾差由经办人选择去向。"""
     total = _latest_cost(cost,cost.period_month,None)
-    unit = round_money(total / len(projects))
+    direct, sources = project_commissions(cost)
+    if direct.keys() - {p.pk for p in projects}:
+        raise ValidationError("已计薪提成涉及本次项目范围外的原单，请先核对项目归属。")
+    common = total - sum(direct.values())
+    if common < 0:
+        raise ValidationError("项目提成合计超过本版人员成本，请核对工资来源。")
+    unit = round_money(common / len(projects))
+    remainder = common - unit * len(projects)
+    adjustment = Decimal("0.01").copy_sign(remainder)
     result = {"cost_id":cost.pk, "period_month":cost.period_month.isoformat()[:7], "cost_amount":format(total,".2f"),
         "personnel_group_code":group, "department_ids":departments,"manual":manual,
-        "tail_count":int(abs(total-unit*len(projects))*100) if not manual else 0,
-        "adjusted_unit":format(unit+Decimal("0.01").copy_sign(total-unit*len(projects)),".2f") if not manual and total!=unit*len(projects) else None,
-        "projects":[{"id":p.pk,"name":p.name,"periods":ranges[p.pk],"suggested":None if manual else format(unit,".2f")} for p in projects],
-        "remainder":format(total-unit*len(projects),".2f") if not manual else "0.00"}
-    result["basis"] = basis_digest(cost,group,departments,projects,manual,ranges,facts)
+        "tail_count":int(abs(remainder)*100) if not manual else 0,
+        "adjusted_unit":format(unit+adjustment,".2f") if not manual and remainder else None,
+        "projects":[], "remainder":format(remainder,".2f") if not manual else "0.00"}
+    for project in projects:
+        project_amount = direct.get(project.pk, Decimal("0.00"))
+        suggested = unit + project_amount
+        row = {"id":project.pk,"name":project.name,"periods":ranges[project.pk],"suggested":None if manual else format(suggested,".2f")}
+        if sources:
+            row.update(commission=format(project_amount,".2f"),
+                       adjusted=format(suggested + adjustment,".2f") if remainder and not manual else None)
+        result["projects"].append(row)
+    if sources:
+        result["noncommission_cost"] = format(common, ".2f")
+    result["basis"] = basis_digest(cost,group,departments,projects,manual,ranges,facts,sources)
     return result
 
 
@@ -132,10 +155,13 @@ def save_count_share(cost, data, report, actor):
         if any(set(i)!={"project_id","amount"} for i in lines) or data.get("cent_projects"):
             raise ValidationError("请逐项核对金额。")
         destinations = []
+        direct = {p['id']: Decimal(p.get('commission', '0')) for p in report['projects']}
         for line in sorted(lines,key=lambda i:i["project_id"]):
             amount = _decimal(line["amount"],"amount",18,2)
             if amount is None or amount < 0:
                 raise ValidationError("项目承担金额须为非负金额。")
+            if amount < direct[line['project_id']]:
+                raise ValidationError("项目承担金额须包含本项目已计薪提成。")
             destinations.append({"project_id":line["project_id"],"method_code":"MANUAL","allocated_amount":format(amount,".2f")})
         if sum(Decimal(i["allocated_amount"]) for i in destinations) != Decimal(report["cost_amount"]):
             raise ValidationError("逐项金额合计须与已确认人员成本一致。")
@@ -147,9 +173,14 @@ def save_count_share(cost, data, report, actor):
     source = {"employee_month_cost_id":cost.pk,"personnel_group_code":group,"basis_note":note,
         "eligible_project_count":len(ids),"destinations":destinations}
     cents = data.get("cent_projects", [])
-    if not isinstance(cents,list) or len(cents)!=report["tail_count"] or any(type(pk) is not int or pk not in ids for pk in cents):
+    if not isinstance(cents,list) or len(cents)!=report["tail_count"] or any(type(pk) is not int or pk not in ids for pk in cents) or len(set(cents)) != len(cents):
         raise ValidationError("请选择本次舍入尾差承担项目。")
-    if cents:
+    if "noncommission_cost" in report and not report["manual"]:
+        # 比例只适用于非提成部分。先落分该部分，再加独属本项目的工资明细。
+        source["destinations"] = [{"project_id":p["id"], "method_code":method,
+            "allocated_amount":p["adjusted"] if p["id"] in cents else p["suggested"],
+            "basis_note":"本项目实际提成加其余人员成本均摊"} for p in report["projects"]]
+    elif cents:
         source["rounding_cent_lines"] = sorted(ids.index(pk)+1 for pk in cents)
     batch = record_labor_allocation_batch(batch_code=f"WB-COUNT-{cost.period_month:%Y%m}-{cost.employee_id}",
         period_month=cost.period_month,rule_version="WB-PROJECT-COUNT-V1",coverage_code="COMPANY",sources=[source],
@@ -159,6 +190,9 @@ def save_count_share(cost, data, report, actor):
         batch.coverage_snapshot = {**batch.coverage_snapshot, "count_basis":{"digest":report["basis"],
             "department_ids":report["department_ids"],"manual":report["manual"],
             "periods":{str(p["id"]):p["periods"] for p in report["projects"]}}}
+        if "noncommission_cost" in report:
+            # 只持久化原单编号。员工金额沿工资原单和加密的成本分摊行回查。
+            batch.coverage_snapshot["count_basis"]["commission_lines"] = project_commission_references(cost)
         batch.save(update_fields=["coverage_snapshot"])
     elif batch.coverage_snapshot.get("count_basis", {}).get("digest") != report["basis"]:
         raise ValidationError("项目依据已变化，请引用当前批次办理更正。")

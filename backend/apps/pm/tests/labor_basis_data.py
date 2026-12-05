@@ -66,6 +66,7 @@ def seed_labor_basis(admin, catalog):
                 valid_from=month.replace(day=day),status_code="CONFIRMED",confirmed_at=when)
     credentials = {}
     for username, departments, rights, fields in (
+        ("management_writer",[team.pk],{"pm.labor_share":"view manage_share","pm.project":"view","hr.employee_cost":"view"},None),
         ("labor_writer",[team.pk],{"pm.labor_share":"view count_share","pm.project":"view","hr.employee_cost":"view"},None),
         ("labor_reader", [team.pk], {"pm.labor_share":"view", "pm.project":"view"}, None),
         ("labor_weights", [team.pk, other.pk], {"pm.labor_share":"view"},

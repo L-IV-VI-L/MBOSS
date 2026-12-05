@@ -54,9 +54,9 @@ def publish(member, percent, mode="INDEPENDENT", source="PROJECT_GSV"):
     return publish_rule(project_id=member.project_id, rule_id=draft.pk, revision=draft.revision, actor_id=None)
 
 
-def wages(job):
+def wages(job, amount="5000.00"):
     wage = record_wage_standard(employee_id=job.employee_id, employment_id=job.pk, valid_from=MONTH,
-        items=[{"item_code": "BASIC", "item_name_snapshot": "基本工资", "amount": "5000.00", "attendance_policy_code": "PRORATE"}],
+        items=[{"item_code": "BASIC", "item_name_snapshot": "基本工资", "amount": amount, "attendance_policy_code": "PRORATE"}],
         source_system_code="MANUAL", source_record_key=f"wage-{job.pk}", source_version_key="1")
     confirm_wage_standard(wage.pk)
     return record_attendance_month(employee_id=job.employee_id, employment_id=job.pk, period_month=MONTH,

@@ -33,7 +33,13 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|commission-cost-month|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
+
+    def test_management_labor(self):
+        """以两个普通岗位核对项目专属提成及管理层可选分摊。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW')=='1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK')=='1':
+            self.skipTest('本场景使用隔离工资及分摊原单。')
+        self.run_workflows(['management-labor.spec.ts'])
 
     def test_commission_cost_month(self):
         """以普通财务在桌面和触屏布局办理同一笔利润提成。"""
@@ -195,6 +201,16 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if selectors[0]=='management-labor.spec.ts':
+            from apps.pm.tests.labor_basis_data import seed_labor_basis
+            from apps.pm.tests.test_role_commission_labor import seed_controller
+            from apps.core.tests.workbench_role_fixtures import create_operator
+            environment.update(seed_labor_basis(admin,catalog))
+            cost=seed_controller(roi_seed)
+            password=secrets.token_urlsafe(24)+'Aa1!'
+            create_operator(admin=admin,catalog=catalog,username='role_cost_writer',password=password,department=cost.department,
+                department_ids=(cost.department_id,),rights={'hr.employee_cost':'view','pm.labor_share':'view count_share','pm.project':'view'},menus={'pm.labor_share'})
+            environment['MBOSS_E2E_ROLE_COST_PASSWORD']=password
         if selectors[0] == 'commission-cost-month.spec.ts':
             from apps.finance.tests.commission_cost_data import seed_profit
             from apps.core.tests.workbench_role_fixtures import create_operator

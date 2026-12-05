@@ -6,7 +6,8 @@ import { cents, money } from '../shared/money'
 import { allPages, errorMessage, request } from './api'
 interface Cost {id:number;period_month?:string;employee_name?:string;status_code?:string;cost_amount?:string}
 interface Review {basis:string;period_month:string;department_ids:number[];cost_amount:string;manual:boolean;prior_batch_id:number|null;
-  tail_count:number;adjusted_unit:string|null;remainder:string; projects:{id:number;name:string;periods:[string,string][];suggested:string|null}[]}
+  noncommission_cost?:string;tail_count:number;adjusted_unit:string|null;remainder:string;
+  projects:{id:number;name:string;periods:[string,string][];suggested:string|null;adjusted?:string|null;commission?:string}[]}
 const props=defineProps<{chooseDepartments:boolean}>()
 const emit=defineEmits<{saved:[]}>()
 const open=ref(false), busy=ref(false), error=ref(''), success=ref('')
@@ -18,6 +19,10 @@ const needsTail=computed(()=>reviewed.value && reviewed.value.remainder!=='0.00'
 function lineCents(id: number) {
   const value = amounts.value[id]?.trim() || ''
   return value.startsWith('-') ? undefined : cents(value)
+}
+function coversCommission(project: Review['projects'][number]) {
+  const entered = lineCents(project.id)
+  return entered !== undefined && entered >= (cents(project.commission ?? '0') ?? 0n)
 }
 const balance = computed(() => {
   const plan = reviewed.value
@@ -43,7 +48,7 @@ function displayBoundary(value: string) {
 const selectedCost = computed(() => costs.value.find(entry => entry.id === cost.value))
 const selectedNames = computed(() => departments.value.filter(d => reviewed.value?.department_ids.includes(d.id)).map(d => d.name))
 const ready=computed(()=>reviewed.value && checked.value.length===reviewed.value.projects.length && reason.value.trim()
-  && (!reviewed.value.manual || (balance.value?.difference === 0n && reviewed.value.projects.every(p => lineCents(p.id) !== undefined)))
+  && (!reviewed.value.manual || (balance.value?.difference === 0n && reviewed.value.projects.every(coversCommission)))
   && (!needsTail.value || centProjects.value.length===reviewed.value.tail_count))
 async function start(){
   open.value=true; busy.value=true; error.value=''; success.value=''; reviewed.value=undefined;cost.value=undefined
@@ -97,19 +102,22 @@ async function confirm(){
     <form v-else class="basis-form" @submit.prevent="confirm">
       <p><strong v-if="selectedCost?.employee_name && selectedCost.employee_name !== '***'">{{selectedCost.employee_name}} · </strong>{{reviewed.period_month}} · 成本单 #{{cost}}</p>
       <p>人员成本 <strong>{{reviewed.cost_amount}} 元</strong> · 共 {{reviewed.projects.length}} 个项目</p>
+      <p v-if="reviewed.noncommission_cost">其中 {{reviewed.noncommission_cost}} 元为非提成人工，各项目单独承担本项目的提成。</p>
       <p v-if="selectedNames.length">纳入分摊的部门：{{ selectedNames.join('、') }}</p>
       <p v-if="reviewed.prior_batch_id">本次将更正分摊批次 #{{reviewed.prior_batch_id}}。</p>
       <p v-if="reviewed.manual">本月项目范围有变动。请核对有效期间，逐项填写并勾选确认。</p>
       <div v-for="p in reviewed.projects" :key="p.id" class="line">
         <label class="check"><input v-model="checked" type="checkbox" :value="p.id"
-          :disabled="busy || (reviewed.manual && lineCents(p.id) === undefined)">确认{{p.name}}</label>
+          :disabled="busy || (reviewed.manual && !coversCommission(p))">确认{{p.name}}</label>
         <label v-if="reviewed.manual" class="amount">承担金额（元）
           <input :value="amounts[p.id]" :aria-label="p.name+'承担金额（元）'" required inputmode="decimal"
             :disabled="busy" :aria-invalid="!!amounts[p.id]?.trim() && lineCents(p.id) === undefined"
             :aria-describedby="amounts[p.id]?.trim() && lineCents(p.id) === undefined ? 'amount-error-'+p.id : undefined"
             @input="editAmount(p.id, $event)">
         </label>
-        <span v-else class="amount">{{centProjects.includes(p.id) ? reviewed.adjusted_unit : p.suggested}} 元</span>
+        <span v-else class="amount">{{centProjects.includes(p.id) ? (p.adjusted ?? reviewed.adjusted_unit) : p.suggested}} 元</span>
+        <small v-if="p.commission">本项目提成 {{p.commission}} 元</small>
+        <small v-if="reviewed.manual && lineCents(p.id) !== undefined && !coversCommission(p)">承担金额须包含本项目的提成。</small>
         <small v-if="amounts[p.id]?.trim() && lineCents(p.id) === undefined" :id="'amount-error-'+p.id">
           请输入非负金额，整数最多 16 位，小数最多 2 位。
         </small>

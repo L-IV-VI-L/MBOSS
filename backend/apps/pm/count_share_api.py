@@ -5,6 +5,7 @@ from rest_framework.response import Response
 
 from apps.hr.employee_cost_models import EmployeeMonthCost
 from apps.hr.models import Employee
+from apps.hr.services.project_payroll_costs import project_commission_lines
 from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.org.models import Department
@@ -79,6 +80,9 @@ class CountShareReview(ResourceAPIView):
         projects, manual, ranges, facts = project_basis(cost,group,departments)
         if ids!={p.pk for p in projects}:
             raise ValidationError("项目范围已变化。")
+        if project_commission_lines(cost).exists():
+            for project in projects:
+                require_plain(context, self.resource_code, Ownership(department_id=project.department_id), ("project_commission",))
         report = review(cost,group,departments,projects,manual,ranges,facts)
         report["prior_batch_id"] = prior.pk if prior else None
         actor = context.current_user()
