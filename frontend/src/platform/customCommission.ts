@@ -13,6 +13,10 @@ export interface CommissionConfiguration {
   editor_state?: {formula:Editor; recipients?:TrialRecipient[]; legacy?:string; inputHistory?:SourceHistory; inputScopes?:Record<string,SourceScope>}
 }
 export type SourceScope = 'PERSONAL'|'PROJECT'|'OTHER'|''
+export interface CooperationTemplate {
+  code:string; name:string; description:string; role:string
+  configuration:CommissionConfiguration; sample_inputs:Record<string,string>
+}
 export interface CommissionRuleRow {
   id:number
   name:string

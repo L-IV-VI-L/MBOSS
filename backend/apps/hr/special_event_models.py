@@ -3,7 +3,7 @@
 from django.db import models
 from django.db.models import Q
 
-from apps.hr.models import RecordStatus, ReviewableRecord, confirmation_time_constraint
+from apps.hr.models import HrRecord, RecordStatus, ReviewableRecord, confirmation_time_constraint
 
 
 RECRUITMENT_MILESTONES = (30, 60, 180)
@@ -19,6 +19,25 @@ class SpecialEventType(models.TextChoices):
     PRIVATE_DOMAIN = "PRIVATE_DOMAIN", "私域绩效"
     TALENT = "TALENT", "达播绩效"
     MANUAL = "MANUAL", "人工专项奖扣"
+
+
+class SpecialRewardTemplate(HrRecord):
+    """HR 保存专项的计提条件；每次更改产生可回看的规则版本。"""
+
+    name = models.CharField(max_length=128)
+    event_type_code = models.CharField(max_length=32, choices=SpecialEventType.choices)
+    terms = models.JSONField()
+    series = models.UUIDField()
+    revision_no = models.PositiveIntegerField()
+    request_key = models.UUIDField()
+    previous = models.OneToOneField("self", null=True, on_delete=models.PROTECT, related_name="successor")
+
+    class Meta:
+        db_table = "hr_special_reward_template"
+        constraints = [
+            models.UniqueConstraint(fields=("series", "revision_no"), name="hr_srt_series_revision"),
+            models.UniqueConstraint(fields=("created_by", "request_key"), name="hr_srt_actor_request"),
+        ]
 
 
 class SpecialEvent(ReviewableRecord):

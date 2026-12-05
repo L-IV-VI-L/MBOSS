@@ -25,6 +25,7 @@ from .services.project_role_plans import (
     trial_scheme,
 )
 from .workbench_actions import business_date
+from .services.performance_inputs import settlement_fields
 
 
 def target(context, data):
@@ -73,12 +74,12 @@ def projected(policy, row):
             "period_month",
             "version",
         } <= set(writable):
-            needs_settlement = any(
-                item["code"] == "project_settlement" for item in row.plan_version.input_schema
-            )
+            amounts = settlement_fields(row.plan_version.input_schema)
+            needs_settlement = bool(amounts)
             if not needs_settlement or {"settlement_feedback_id", "coverage_note"} <= set(writable):
                 data["month_fields"] = writable
                 data["needs_settlement"] = needs_settlement
+                data["settlement_fields"] = amounts
     except PolicyDenied:
         pass
     return data
@@ -204,7 +205,9 @@ class MonthReview(ProjectPlans):
                     SettlementFeedback.objects.filter(project_id=project_id),
                     pk=positive_id(settlement_id),
                 )
-                if policy.read_fields("finance.income", "view", feedback)["settlement_amount"] != "PLAIN":
+                amounts = settlement_fields(binding.plan_version.input_schema) or ("settlement_amount",)
+                states = policy.read_fields("finance.income", "view", feedback)
+                if any(states.get(field) != "PLAIN" for field in amounts):
                     raise PolicyDenied("field")
             from .custom_commission_month_api import require_duty_sources
             result = review_paid_month(

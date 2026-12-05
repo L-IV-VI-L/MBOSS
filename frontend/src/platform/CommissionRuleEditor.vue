@@ -13,12 +13,14 @@ import CommissionTrialResult from './CommissionTrialResult.vue'
 import {
   compile, emptyEditor, forgetInput, rankEditor, readEditor, type CommissionConfiguration,
   type CommissionMode, type CommissionRuleRow, type CommissionTrial, type Expression,
-  type Input, type Source, type SourceHistory, type SourceScope, type TrialRecipient,
+  type CooperationTemplate, type Input, type Source, type SourceHistory, type SourceScope, type TrialRecipient,
 } from './customCommission'
 
 const props = defineProps<{
   project:{id:number; name:string}
-  mode:'new'|'edit'|'copy'|'simple'
+  mode:'new'|'edit'|'copy'|'simple'|'template'
+  preset?:CooperationTemplate
+  defaultMonth?:string
   row?:CommissionRuleRow
   simple?:Scheme
   sources:Source[]
@@ -111,14 +113,16 @@ function sampleHint(input:Input) {
 function initialize(row?:CommissionRuleRow) {
   current.value = props.mode==='edit' ? row : undefined
   const simple = props.mode==='simple' ? props.simple : undefined
+  const preset = props.mode==='template' ? props.preset : undefined
   const copy = props.mode==='copy' || !!simple
-  name.value = (simple?.plan_name || row?.name || '')+(copy?'（副本）':'')
-  role.value = simple ? '' : row?.role_code || 'HOST'
-  month.value = copy ? '' : row?.effective_month?.slice(0,7) || ''
+  name.value = (preset?.name || simple?.plan_name || row?.name || '')+(copy?'（副本）':'')
+  role.value = simple ? '' : preset?.role || row?.role_code || 'HOST'
+  month.value = copy ? '' : props.defaultMonth || row?.effective_month?.slice(0,7) || ''
   // 脱离列表数据引用，切换来源和放弃修改都不会改变已读取的版本。
-  const cfg:CommissionConfiguration|undefined = row ? JSON.parse(JSON.stringify(row.configuration)) : undefined
+  const sourceConfig = preset?.configuration ?? row?.configuration
+  const cfg:CommissionConfiguration|undefined = sourceConfig ? JSON.parse(JSON.stringify(sourceConfig)) : undefined
   inputs.value = cfg?.inputs ?? [{key:'base',source:simple?'':props.sources[0]?.code || ''}]
-  samples.value = Object.fromEntries(Object.entries(row?.sample_inputs || {}).map(([key,v])=>[key,String(v??'')]))
+  samples.value = Object.fromEntries(Object.entries(preset?.sample_inputs ?? row?.sample_inputs ?? {}).map(([key,v])=>[key,String(v??'')]))
   editor.value = readEditor(cfg?.calculation,cfg?.editor_state?.formula)
   history.value = cfg?.editor_state?.inputHistory ?? {}
   recipients.value = cfg?.editor_state?.recipients ?? [{id:1,rank:1,weight:'1'}]
@@ -274,7 +278,7 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
     <div>
       <button class="back" type="button" :disabled="writeBusy" @click="emit('close')"><UiIcon name="arrow" />方案列表</button>
       <div class="title-line">
-        <h1>{{ current ? current.name : (mode==='new'?'新建项目角色方案':'复制为项目角色方案') }}</h1>
+        <h1>{{ current ? current.name : (mode==='template' ? preset?.name : mode==='new'?'新建项目角色方案':'复制为项目角色方案') }}</h1>
         <span class="state" :class="{published}">{{ stateLabel }}</span>
       </div>
       <p>{{ project.name }}<template v-if="current"> · 修订 {{ current.revision }}</template></p>
@@ -285,6 +289,7 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
     </div>
   </header>
   <p v-if="legacy" class="notice">{{ legacy }}</p>
+  <p v-if="preset" class="notice">{{ preset.description }} 下方为可编辑样例，核对角色、取数和比例后保存草稿。</p>
   <p v-if="published" class="notice">已发布版本的规则已锁定。可临时替换样例试算，调整正式规则请从方案列表复制为草稿。</p>
   <a-alert v-if="ruleError" type="error" role="alert" show-icon :message="ruleError" />
   <div class="editor-layout">

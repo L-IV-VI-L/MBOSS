@@ -19,7 +19,7 @@ SOURCES = {
     "TARGET_GSV": ("项目 GSV 目标", "CNY", True),
     "TARGET_SETTLEMENT": ("项目结款目标", "CNY", True),
     "PERSONAL_SETTLEMENT": ("本人结款", "CNY", False),
-    "PROJECT_NET_SETTLEMENT": ("项目净结款", "CNY", False),
+    "PROJECT_NET_SETTLEMENT": ("项目净结款（财务原单净额）", "CNY", True),
     "PROJECT_NET_PROFIT": ("项目计提前利润", "CNY", True),
     "HOURS": ("本人实际时长（小时）", "HOUR", True),
     "ROI": ("本人月度 ROI（个人 GSV ÷ 个人消耗）", "RATIO", True),

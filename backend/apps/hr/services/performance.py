@@ -635,7 +635,7 @@ def confirm_member_plan(*, version_id, scope_code, scope_id, role_code, valid_fr
         raise ValidationError("适用期间须在所选方案版本有效期内。")
     single_brand = scope_code == MemberPlan.Scope.PROJECT or (
         scope_code == MemberPlan.Scope.ROOM and version.engine_version == CONFIGURED_ENGINE_VERSION)
-    if not single_brand and "project_settlement" in _definitions(version.input_schema, parameter=False):
+    if not single_brand and {"project_settlement", "project_net_settlement"} & _definitions(version.input_schema, parameter=False).keys():
         raise ValidationError("采用品牌月确认结款的方案须匹配单个品牌项目。")
     if not single_brand and "project_net_profit" in _definitions(version.input_schema, parameter=False):
         raise ValidationError("采用计提前利润的方案须匹配产生该笔利润的项目。")

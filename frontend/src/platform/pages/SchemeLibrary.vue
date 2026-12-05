@@ -5,6 +5,7 @@ import { useRoute,useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
 import CustomCommissionRules from '../CustomCommissionRules.vue'
+import SpecialRewardTemplates from '../SpecialRewardTemplates.vue'
 import SchemeBinding from '../SchemeBinding.vue'
 import SchemeLinkedProjects from '../SchemeLinkedProjects.vue'
 import { bases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition } from '../commissionSchemes'
@@ -12,8 +13,9 @@ type Place={id:number;name:string;is_active?:boolean;project_code?:string}
 const endpoint='/api/hr/performance-schemes/'
 const route=useRoute(), router=useRouter()
 const library=computed(()=>route.query.tab==='library')
-const editing=computed(()=>!library.value && typeof route.query.edit==='string' && !!route.query.edit)
-const roleTab=ref<HTMLButtonElement>(), libraryTab=ref<HTMLButtonElement>()
+const special=computed(()=>route.query.tab==='special')
+const editing=computed(()=>!library.value && !special.value && typeof route.query.edit==='string' && !!route.query.edit)
+const roleTab=ref<HTMLButtonElement>(), libraryTab=ref<HTMLButtonElement>(), specialTab=ref<HTMLButtonElement>()
 const roleList=ref<InstanceType<typeof CustomCommissionRules>>()
 const loaded=ref(false)
 const rows=ref<Row[]>([]), projects=ref<Place[]>([])
@@ -107,31 +109,35 @@ function ensureLoad() {
   if(!loaded.value) void load()
 }
 watch(library, show=>{ if(show) ensureLoad() }, {immediate:true})
-async function switchTab(toLibrary:boolean, focus=false) {
-  if(library.value!==toLibrary) {
-    await router.push({query:{...route.query,...roleList.value?.filters(),tab:toLibrary?'library':undefined,edit:undefined}})
-  }
+const tabs=['roles','library','special'] as const
+type Tab=typeof tabs[number]
+const tab=computed<Tab>(()=>special.value?'special':library.value?'library':'roles')
+async function switchTab(next:Tab, focus=false) {
+  if(tab.value!==next) await router.push({query:{...route.query,...roleList.value?.filters(),tab:next==='roles'?undefined:next,edit:undefined}})
   if(focus) {
     await nextTick()
-    const target=toLibrary ? libraryTab.value : roleTab.value
+    const target={roles:roleTab,library:libraryTab,special:specialTab}[next].value
     target?.focus()
   }
 }
 function moveTab(event:KeyboardEvent) {
   if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
   event.preventDefault()
-  void switchTab(event.key==='Home' ? false : event.key==='End' ? true : !library.value, true)
+  const index=tabs.indexOf(tab.value)
+  void switchTab(event.key==='Home' ? 'roles' : event.key==='End' ? 'special' : tabs[(index+(event.key==='ArrowRight'?1:2))%3]!, true)
 }
 </script>
 <template>
   <template v-if="!editing">
     <header class="page-heading"><h1>绩效方案</h1><a-button v-if="library && canCreate" type="primary" @click="openCreate">新建通用方案</a-button></header>
     <div class="scheme-tabs" role="tablist" aria-label="方案类型" @keydown="moveTab">
-      <button id="role-scheme-tab" ref="roleTab" role="tab" :aria-selected="!library" :tabindex="library ? -1 : 0" aria-controls="role-scheme-panel" @click="switchTab(false)">项目角色方案</button>
-      <button id="general-scheme-tab" ref="libraryTab" role="tab" :aria-selected="library" :tabindex="library ? 0 : -1" aria-controls="general-scheme-panel" @click="switchTab(true)">通用方案库</button>
+      <button id="role-scheme-tab" ref="roleTab" role="tab" :aria-selected="tab==='roles'" :tabindex="tab==='roles'?0:-1" aria-controls="role-scheme-panel" @click="switchTab('roles')">项目角色方案</button>
+      <button id="general-scheme-tab" ref="libraryTab" role="tab" :aria-selected="library" :tabindex="library ? 0 : -1" aria-controls="general-scheme-panel" @click="switchTab('library')">通用方案库</button>
+      <button id="special-scheme-tab" ref="specialTab" role="tab" :aria-selected="special" :tabindex="special ? 0 : -1" aria-controls="special-scheme-panel" @click="switchTab('special')">部门专项</button>
     </div>
   </template>
-  <div v-if="!library" id="role-scheme-panel" :role="editing ? undefined : 'tabpanel'" :aria-labelledby="editing ? undefined : 'role-scheme-tab'">
+  <div v-if="special" id="special-scheme-panel" role="tabpanel" aria-labelledby="special-scheme-tab"><SpecialRewardTemplates /></div>
+  <div v-else-if="!library" id="role-scheme-panel" :role="editing ? undefined : 'tabpanel'" :aria-labelledby="editing ? undefined : 'role-scheme-tab'">
     <CustomCommissionRules ref="roleList" :simple-rules="rows" :simple-loading="loading" :simple-error="error" @load-library="ensureLoad" />
   </div>
   <div v-else id="general-scheme-panel" role="tabpanel" aria-labelledby="general-scheme-tab">

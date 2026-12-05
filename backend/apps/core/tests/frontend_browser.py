@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
@@ -46,6 +46,9 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_company_report(self):
         self.run_workflows(['company-report.spec.ts'])
+
+    def test_reward_templates(self):
+        self.run_workflows(['reward-templates.spec.ts'])
 
     def test_feishu_attendance(self):
         self.run_workflows(['feishu-attendance.spec.ts'])
@@ -340,6 +343,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         if "company-report.spec.ts" in selectors:
             from apps.finance.tests.company_month_data import seed_company_month
             environment.update(seed_company_month(admin,catalog))
+        if "reward-templates.spec.ts" in selectors:
+            from apps.hr.tests.reward_template_data import seed_reward_templates
+            environment.update(seed_reward_templates(admin,catalog))
         if "feishu-attendance.spec.ts" in selectors:
             from apps.hr.tests.feishu_attendance_data import seed_feishu_attendance
             environment.update(seed_feishu_attendance(admin,catalog))

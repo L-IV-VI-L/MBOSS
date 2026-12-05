@@ -51,14 +51,18 @@ PROJECT_TARGET_FIELDS = {
     "target_roi": ("target_roi", "RATIO"),
 }
 PROJECT_SETTLEMENT = "project_settlement"
+SETTLEMENT_AMOUNTS = {PROJECT_SETTLEMENT: "settlement_amount", "project_net_settlement": "net_settlement_amount"}
 SETTLEMENT_COMPLETION = "project_settlement_completion"
+
+
+def settlement_fields(schema):
+    return [SETTLEMENT_AMOUNTS[row["code"]] for row in schema if row["code"] in SETTLEMENT_AMOUNTS]
 
 
 def performance_settlement_sources(queryset):
     """提供绩效可选的已确认结款；确认收入、到账、退款金额各有独立语义。"""
-    return with_current_settlement_feedback(queryset).filter(
-        feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT, settlement_amount__isnull=False,
-    )
+    return with_current_settlement_feedback(queryset).filter(feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT).filter(
+        Q(settlement_amount__isnull=False) | Q(net_settlement_amount__isnull=False))
 
 
 @dataclass(frozen=True, slots=True)
@@ -655,7 +659,7 @@ def _take_metrics(definitions, attributions, metric, target, scopes, *, managed,
                 source = metric if is_metric else target
                 if source is not None and full_month:
                     parts.append((_month_value(source, code, field, unit, expected_unit, managed=False), source.pk, None))
-        elif code == PROJECT_SETTLEMENT:
+        elif code in SETTLEMENT_AMOUNTS:
             # 结款按品牌整月单独核对覆盖凭据及所选反馈版本。
             continue
         else:
@@ -729,15 +733,18 @@ def _mark_confirmed(record, actor_id):
     _employment(record.employee_id, record.employment_id, start, end)
     binding = _binding(record.member_plan_id, record.plan_version_id, start, end)
     member = _member(binding, record.member_id, record.employee_id, start, end)
-    if PROJECT_SETTLEMENT in _definitions(binding.plan_version.input_schema, parameter=False):
-        settlement_line = record.sources.filter(source_kind_code=KIND.PROJECT_SETTLEMENT).first()
-        if binding.scope_code == MemberPlan.Scope.MANAGED_PROJECTS or settlement_line is None or not (
-            record.request_snapshot.get("settlement_coverage_note")
-            and (settlement_line.covered_from, settlement_line.covered_to) == (start, end)
-        ):
+    required_settlements = SETTLEMENT_AMOUNTS.keys() & _definitions(binding.plan_version.input_schema, parameter=False)
+    if required_settlements:
+        lines = list(record.sources.filter(source_kind_code=KIND.PROJECT_SETTLEMENT))
+        if (binding.scope_code == MemberPlan.Scope.MANAGED_PROJECTS or not record.request_snapshot.get("settlement_coverage_note")
+                or {line.metric_code for line in lines} != required_settlements or len(lines) != len(required_settlements)
+                or len({line.settlement_feedback_id for line in lines}) != 1
+                or any((line.covered_from, line.covered_to) != (start, end) for line in lines)):
             raise ValidationError("确认前须固定覆盖品牌整月的确认结款来源和说明。")
         project_id = binding.project_room.project_id if binding.project_room_id else binding.project_id
-        _confirmed_project_settlement(settlement_line.settlement_feedback_id, project_id, start, end)
+        source = _confirmed_project_settlement(lines[0].settlement_feedback_id, project_id, start, end)
+        if any(getattr(source, SETTLEMENT_AMOUNTS[line.metric_code]) != line.adopted_value for line in lines):
+            raise ValidationError("结款原单与已采用的金额不一致，请重新核对。")
         if SETTLEMENT_COMPLETION in plan_completion_codes(binding.plan_version) and (
             record.target_id is None or record.target.target_settlement is None or record.target.target_settlement <= 0
         ):
@@ -902,7 +909,7 @@ def record_performance_input(
         scopes, attributions, scope_complete = [], [], True
         coverage = None
         definitions = _definitions(binding.plan_version.input_schema, parameter=False)
-        uses_settlement = PROJECT_SETTLEMENT in definitions
+        uses_settlement = definitions.keys() & SETTLEMENT_AMOUNTS.keys()
         if (settlement_requested or uses_settlement) and (managed or not uses_settlement):
             raise ValidationError({"settlement_feedback_id": "请选择适用品牌结款的单品牌方案。"})
         uses_metric, uses_target = month_source_usage(definitions, managed=managed)
@@ -955,13 +962,17 @@ def record_performance_input(
                         missing_metrics.append(code)
         if uses_settlement:
             settlement = _confirmed_project_settlement(settlement_feedback_id, project_id, start, end)
-            if settlement is None or not settlement_coverage_note or definitions[PROJECT_SETTLEMENT][1] != "CNY":
-                missing.append("品牌整月确认结款及覆盖说明")
-            else:
-                adopted[PROJECT_SETTLEMENT] = settlement.settlement_amount
-                manifests[PROJECT_SETTLEMENT] = _settlement_evidence(settlement, settlement_coverage_note, start, end)
+            for code in sorted(uses_settlement):
+                value = getattr(settlement, SETTLEMENT_AMOUNTS[code], None)
+                if value is None or not settlement_coverage_note or definitions[code][1] != "CNY":
+                    label = "品牌整月确认结款" if code == PROJECT_SETTLEMENT else "财务原单确认净结款"
+                    missing.append(label + "及覆盖说明")
+                    continue
+                adopted[code] = value
+                manifests[code] = {**_settlement_evidence(settlement, settlement_coverage_note, start, end),
+                                   "source_field": SETTLEMENT_AMOUNTS[code]}
                 lines.append(_source_line(
-                    KIND.PROJECT_SETTLEMENT, ("whole_month",), PROJECT_SETTLEMENT, "CNY", settlement.settlement_amount,
+                    KIND.PROJECT_SETTLEMENT, ("whole_month",), code, "CNY", value,
                     settlement_feedback_id=settlement.pk, covered_from=start, covered_to=end,
                 ))
             if SETTLEMENT_COMPLETION in plan_completion_codes(binding.plan_version) and (

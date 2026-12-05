@@ -21,6 +21,7 @@ from .monthly_roi_api import month_value
 from .project_plan_declaration import MONTH_FIELDS, RESOURCE
 from .services.custom_commission_month import member_scope, month_rule, review_month
 from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
+from .services.performance_inputs import SETTLEMENT_AMOUNTS, settlement_fields
 
 
 def _plain(policy, resource, obj, fields):
@@ -69,7 +70,8 @@ def _source_rights(policy, keys, evidence, member):
     for pk, resource, model, fields in (
         (evidence["metric_id"], "pm.month_metric", MonthlyMetric, [metrics[c] for c in keys & metrics.keys()]),
         (evidence["target_id"], "pm.monthly_target", MonthlyTarget, keys & {"target_gsv", "target_settlement"}),
-        (evidence["settlement_id"], "finance.income", SettlementFeedback, ("settlement_amount",)),
+        (evidence["settlement_id"], "finance.income", SettlementFeedback,
+         [field for code, field in SETTLEMENT_AMOUNTS.items() if code in keys]),
     ):
         if pk:
             _plain(policy, resource, related(policy, resource, model.objects.all(), pk=pk), fields)
@@ -126,11 +128,12 @@ class CommissionMonth(ResourceAPIView):
         rule, mode = month_rule(member, month)
         if "expected_rule_id" in request.query_params:
             self._check_selected(self.policy, member, month, rule, request.query_params["expected_rule_id"])
-        needs = any(row["code"] == "project_settlement" for row in rule.plan_version.input_schema)
+        amounts = settlement_fields(rule.plan_version.input_schema)
+        needs = bool(amounts)
         if needs and not {"settlement_feedback_id", "coverage_note"}.issubset(fields):
             raise PolicyDenied("field")
         record_read(actor=request.user, resource=RESOURCE, action="commission.month.options", target=member.pk)
-        return Response({"fields": fields, "needs_settlement": needs, "distribution": mode},
+        return Response({"fields": fields, "needs_settlement": needs, "settlement_fields": amounts, "distribution": mode},
                         headers={"Cache-Control": "private, no-store"})
 
     def post(self, request):
@@ -151,13 +154,14 @@ class CommissionMonth(ResourceAPIView):
                     raise PolicyDenied("field")
             authorize(member)
             month = month_value(data["period_month"])
+            rule, _ = month_rule(member, month)
             if expected_rule:
-                self._check_selected(policy, member, month, month_rule(member, month)[0], expected_rule)
+                self._check_selected(policy, member, month, rule, expected_rule)
             settlement = data.get("settlement_feedback_id")
             if settlement is not None:
                 obj = related(policy, "finance.income", SettlementFeedback.objects.filter(project_id=member.project_id),
                               pk=positive_id(settlement))
-                _plain(policy, "finance.income", obj, ("settlement_amount",))
+                _plain(policy, "finance.income", obj, settlement_fields(rule.plan_version.input_schema) or ("settlement_amount",))
             result = review_month(member, month, settlement, data.get("coverage_note"),
                                   version=data.get("version"), reason=data.get("reason"), actor=request.user.pk, expected_rule_id=expected_rule,
                                   authorize_member=authorize, authorize_evidence=lambda keys, origins: _source_rights(policy, keys, origins, member))

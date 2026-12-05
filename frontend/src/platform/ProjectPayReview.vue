@@ -3,22 +3,24 @@
 import { computed, ref, watch } from 'vue'
 import { allPages, ApiError, errorMessage, request } from './api'
 import type { Page } from '../shared/types'
-const props=defineProps<{ projectId:number; memberId:number; planId?:number; initialMonth?:string; ruleId?:number; name:string; fields:string[]; usesSettlement:boolean }>()
+const props=defineProps<{ projectId:number; memberId:number; planId?:number; initialMonth?:string; ruleId?:number; name:string; fields:string[]; usesSettlement:boolean; settlementFields?:string[] }>()
 const emit=defineEmits<{close:[]}>()
 const month=ref(props.initialMonth ?? ''), settlement=ref<number>(), note=ref(''), reason=ref(''), busy=ref(false), failure=ref('')
 type Preview={amount:string;version:string;needs_reason:boolean;performance_item_id:number|null;evidence:{
  distribution?:string;recipient_count?:number;pool_amount?:string;employment_id:number;plan_version_id:number;attributions:number[];live_participant_ids?:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
 const preview=ref<Preview>()
 const inputLabels:Record<string,string>={project_gsv:'项目 GSV',personal_gsv:'个人 GSV',project_gmv:'项目 GMV',personal_gmv:'个人 GMV',
- personal_live_seconds:'本人实播时长',personal_month_roi:'个人月度 ROI',project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
+ personal_live_seconds:'本人实播时长',personal_month_roi:'个人月度 ROI',project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',project_net_settlement:'原单确认净结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
 function duration(seconds:string){
  const n=Number(seconds)
  return [Math.floor(n/3600)+' 小时', Math.floor(n%3600/60)+' 分', n%60+' 秒'].join(' ')
 }
 type Row=Record<string,any>
 // 自定义方案随项目角色和月份匹配，读取当月配置后再决定是否要求结款原单。
-const customInfo=ref<{needs_settlement:boolean;fields:string[];distribution:string}>(), resolving=ref(false)
+type MonthOptions={needs_settlement:boolean;settlement_fields?:string[];fields:string[];distribution:string}
+const customInfo=ref<MonthOptions>(), resolving=ref(false)
 const needsSettlement=computed(()=>props.planId ? props.usesSettlement : !!customInfo.value?.needs_settlement)
+const amountFields=computed(()=>(props.planId ? props.settlementFields : customInfo.value?.settlement_fields) ?? ['settlement_amount'])
 const allowedFields=computed(()=>props.planId ? props.fields : customInfo.value?.fields??[])
 const customEndpoint='/api/hr/custom-commission/month-review/'
 watch(month,async(value,_,cleanup)=>{
@@ -30,7 +32,7 @@ watch(month,async(value,_,cleanup)=>{
  try {
    const query=new URLSearchParams({member_id:String(props.memberId),period_month:value})
    if(props.ruleId) query.set('expected_rule_id',String(props.ruleId))
-   const info=await request<{needs_settlement:boolean;fields:string[];distribution:string}>(customEndpoint+'?'+query)
+   const info=await request<MonthOptions>(customEndpoint+'?'+query)
    if(current)customInfo.value=info
  }catch(err){if(current)failure.value=err instanceof ApiError && err.status===400?'该月份缺少可用的已发布角色方案或业绩来源。':errorMessage(err)}
  finally{if(current)resolving.value=false}
@@ -47,8 +49,8 @@ watch([month,needsSettlement],async([value,required],_,cleanup)=>{
    const first=await request<Page<Row>>(api+'?current=1&page_size=100')
    const rows=await allPages<Row>(api,first)
    if(current) settlements.value=rows.filter(r=>r.project_id===props.projectId && r.business_period_month?.slice(0,7)===value &&
-     r.status_code==='CONFIRMED' && r.settlement_amount!=null && r.settlement_amount!=='***').map(r=>({value:r.id,
-     label:(r.settlement_no ?? '#'+r.id)+' · '+r.settlement_amount+' 元'}))
+     r.status_code==='CONFIRMED' && amountFields.value.every(f=>r[f]!=null && r[f]!=='***')).map(r=>({value:r.id,
+     label:[r.settlement_no ?? '#'+r.id,...amountFields.value.map(f=>(f==='net_settlement_amount'?'原单净额 ':'结款 ')+r[f]+' 元')].join(' · ')}))
  }catch(error){if(current)failure.value=errorMessage(error)}
  finally{if(current)loadingSources.value=false}
 })

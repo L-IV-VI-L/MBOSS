@@ -22,6 +22,7 @@ from .performance_inputs import (
     _attributions,
     _binding,
     _confirmed_project_settlement,
+    SETTLEMENT_AMOUNTS,
     _member,
     _take_metrics,
     month_source_usage,
@@ -86,11 +87,16 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
         definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True,
         personal_coverage=coverage, hours=hours, profit=profit
     )
-    if "project_settlement" in definitions:
+    settled_codes = definitions.keys() & SETTLEMENT_AMOUNTS.keys()
+    if settled_codes:
         source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)
         if not source or not isinstance(note, str) or not note.strip() or len(note) > 2000:
             raise ValidationError("请选择本项目当月的确认结款并说明整月覆盖依据。")
-        amounts["project_settlement"] = source.settlement_amount
+        for code in settled_codes:
+            value = getattr(source, SETTLEMENT_AMOUNTS[code])
+            if value is None:
+                raise ValidationError("所选财务原单缺少方案采用的结款金额。")
+            amounts[code] = value
     elif settlement_id is not None or note:
         raise ValidationError("本方案不采用结款依据。")
     if missing:

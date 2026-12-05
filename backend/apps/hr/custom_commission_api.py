@@ -18,6 +18,8 @@ from .models import ProjectCommissionRule
 from .monthly_roi_api import month_value
 from .scheme_declaration import BIND, CONFIG, SCHEME
 from .services.commission_formula import SOURCES, source_precision
+from .services.cooperation_templates import cooperation_templates
+from .special_reward_api import urlpatterns as reward_urls
 from .services.custom_commission_rules import effective_project_rules, publish_rule, resolve_project_rule, save_draft, trial_configuration
 from .workbench_actions import employee_names
 
@@ -124,7 +126,8 @@ class CustomCommissionRules(ResourceAPIView):
                     status = "HISTORICAL"
                 result.update(month_status=status, can_review_month=status == "CURRENT" and bool(candidates.get(rule.role_code)))
         response = pagination.get_paginated_response(results)
-        response.data.update(can_edit=can_edit, sources=[{"code": code, "label": label, "unit": unit,
+        response.data.update(can_edit=can_edit, templates=cooperation_templates() if can_edit else [],
+                             sources=[{"code": code, "label": label, "unit": unit,
                                                           "precision": source_precision(code), "available": available}
                              for code, (label, unit, available) in SOURCES.items()])
         response["Cache-Control"] = HEADERS["Cache-Control"]
@@ -197,6 +200,7 @@ class CommissionTrial(ResourceAPIView):
 
 
 urlpatterns = [
+    *reward_urls,
     path("custom-commission-rules/", CustomCommissionRules.as_view()),
     path("custom-commission-rules/project-options/", CommissionProjectOptions.as_view()),
     path("custom-commission-rules/trial/", CommissionTrial.as_view()),

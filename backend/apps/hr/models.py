@@ -554,7 +554,7 @@ class MemberPlan(ReviewableRecord):
 from apps.hr.commission_run_models import CommissionRun, CommissionShare  # noqa: E402,F401
 from apps.hr.attendance_models import AttendanceEvidence, AttendanceMonth  # noqa: E402,F401
 from apps.hr.performance_input_models import PerformanceInput, PerformanceInputSource  # noqa: E402,F401
-from apps.hr.special_event_models import SpecialEvent  # noqa: E402,F401
+from apps.hr.special_event_models import SpecialEvent, SpecialRewardTemplate  # noqa: E402,F401
 from apps.hr.payroll_input_models import SocialInput, SocialInputItem, WageStandard, WageStandardItem  # noqa: E402,F401
 from apps.hr.payroll_models import PaymentFeedback, PayrollAdjustment, PayrollBatch, PayrollLine, PayrollRecord, TaxInput  # noqa: E402,F401
 from apps.hr.performance_result_models import PerformanceItem, PerformanceItemComponent, PerformanceItemSource  # noqa: E402,F401

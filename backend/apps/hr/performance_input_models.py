@@ -158,7 +158,7 @@ class PerformanceInputSource(models.Model):
                     source_kind_code="PROJECT_SETTLEMENT", settlement_feedback__isnull=False, duty_decision__isnull=True,
                     attribution__isnull=True, managed_project_member__isnull=True, monthly_metric__isnull=True,
                     target__isnull=True, covered_from__isnull=False, covered_to__isnull=False,
-                    covered_to__gt=F("covered_from"), metric_code__isnull=False, metric_code="project_settlement",
+                    covered_to__gt=F("covered_from"), metric_code__isnull=False, metric_code__in=("project_settlement", "project_net_settlement"),
                     unit_code__isnull=False, unit_code="CNY", adopted_value__isnull=False,
                 ) | Q(
                     source_kind_code="DUTY_GSV", duty_decision__isnull=False, attribution__isnull=True,

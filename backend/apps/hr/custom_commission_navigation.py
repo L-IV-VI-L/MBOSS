@@ -14,6 +14,7 @@ from apps.rbac.services.policy import PolicyDenied
 from .custom_commission_month_api import member_review_fields
 from .project_plan_declaration import RESOURCE
 from .services.custom_commission_month import review_distribution
+from .services.performance_inputs import SETTLEMENT_AMOUNTS
 from .services.monthly_roi_workbench import month_end
 from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
 from .services.performance_inputs import _contains, _project_end, performance_settlement_sources, with_current_month_source
@@ -78,8 +79,9 @@ def source_access(policy, project, month, end):
         targets = codes & {"target_gsv", "target_settlement"}
         if targets and not has_access("pm.monthly_target", monthly(MonthlyTarget), targets):
             return False
-        fields = ("id", "project_id", "business_period_month", "status_code", "settlement_amount")
-        return "project_settlement" not in codes or any(has_access("finance.income", row, fields) for row in settlements())
+        amounts = [field for code, field in SETTLEMENT_AMOUNTS.items() if code in codes]
+        fields = ("id", "project_id", "business_period_month", "status_code", *amounts)
+        return not amounts or any(has_access("finance.income", row, fields) for row in settlements())
 
     def person_allowed(codes, member):
         key = (member.employee_id, member.role_code, member.project_room_id)
@@ -142,7 +144,7 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
                 ):
                     raise PolicyDenied()
                 fields = member_review_fields(policy, member, require_id=True)
-                if "project_settlement" in codes and not {"settlement_feedback_id", "coverage_note"} <= set(fields):
+                if codes & SETTLEMENT_AMOUNTS.keys() and not {"settlement_feedback_id", "coverage_note"} <= set(fields):
                     raise PolicyDenied("field")
                 if not person_allowed(codes, member):
                     raise PolicyDenied("field")

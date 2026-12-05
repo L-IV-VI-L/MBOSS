@@ -6,7 +6,7 @@ import { allPages, errorMessage, request } from './api'
 import type { Page } from '../shared/types'
 import { display } from './businessResources'
 import { bases, type Scheme } from './commissionSchemes'
-import type { CommissionRuleRow, Source } from './customCommission'
+import type { CommissionRuleRow, CooperationTemplate, Source } from './customCommission'
 import { ruleSummary } from './commissionRuleSummary'
 import { session } from './session'
 import CommissionRuleEditor from './CommissionRuleEditor.vue'
@@ -39,6 +39,10 @@ const loading = ref(false)
 const issue = ref('')
 const expanded = ref<string[]>([])
 const copyOpen = ref(false)
+const templates = ref<CooperationTemplate[]>([])
+const templateOpen = ref(false), templateCode = ref('')
+const netBasis = ref('')
+const selectedTemplate = computed(()=>templates.value.find(t=>t.code===(templateCode.value==='net' ? netBasis.value : templateCode.value)))
 const simpleId = ref<number>()
 const copyOptions = computed(() => props.simpleRules.filter(s => s.id && s.plan_name && bases[s.basis] && s.rule && typeof s.rule === 'object'))
 const labels: Record<MonthStatus, string> = {CURRENT:'当月适用', DRAFT:'草稿', FUTURE:'待生效', HISTORICAL:'历史版本'}
@@ -60,6 +64,10 @@ const groups = computed(() => {
 const editRequest = computed(() => {
   if (!selected.value || !edit.value) return null
   if (edit.value === 'new') return canEdit.value ? {mode: 'new' as const} : null
+  if (edit.value.startsWith('template-')) {
+    const preset = templates.value.find(t=>t.code===edit.value.slice(9))
+    return canEdit.value && preset ? {mode:'template' as const, preset, defaultMonth:month.value} : null
+  }
   const match = /^(simple-|copy-)?([1-9]\d*)$/.exec(edit.value)
   if (!match) return null
   if (match[1] === 'simple-') {
@@ -85,6 +93,7 @@ async function load(clear = true) {
     rows.value = []
     expanded.value = []
     sources.value = []
+    templates.value = []
     canEdit.value = false
   }
   issue.value = ''
@@ -92,11 +101,12 @@ async function load(clear = true) {
   if (clear) loading.value = true
   try {
     const params = new URLSearchParams({project_id:String(selected.value.id),period_month:month.value,page_size:'100'})
-    const first = await request<Page<Version> & {sources:Source[];can_edit:boolean}>(endpoint+'?'+params)
+    const first = await request<Page<Version> & {sources:Source[];templates?:CooperationTemplate[];can_edit:boolean}>(endpoint+'?'+params)
     const records = await allPages(endpoint, first)
     if (token !== requestId) return
     rows.value = records
     sources.value = first.sources
+    templates.value = first.templates ?? []
     canEdit.value = first.can_edit
   } catch (e) {
     if (token === requestId) { issue.value = errorMessage(e); rows.value = []; canEdit.value = false }
@@ -105,7 +115,7 @@ async function load(clear = true) {
   }
 }
 onMounted(readProjects)
-watch([selected,month], () => { copyOpen.value = false; void load() })
+watch([selected,month], () => { copyOpen.value = false; templateOpen.value=false; void load() })
 watch(edit, (next, old) => {
   if (old && !next && selected.value) void load(false)
   if (next.startsWith('simple-')) emit('loadLibrary')
@@ -142,6 +152,11 @@ function useTemplate() {
   copyOpen.value = false
   open('simple-'+simpleId.value)
 }
+function useCooperationTemplate() {
+  if (!selectedTemplate.value) return
+  templateOpen.value=false
+  open('template-'+selectedTemplate.value.code)
+}
 function review(row: Version) {
   if (!row.can_review_month || row.month_status !== 'CURRENT' || !mayOpenProjects.value) return
   void router.push({path:'/pm/projects',query:{commission_project:String(row.project_id),commission_role:row.role_code,
@@ -167,6 +182,7 @@ function review(row: Version) {
           @change="filterBy({month:($event.target as HTMLInputElement).value || defaultMonth})"></label>
       </div>
       <div v-if="canEdit" class="actions">
+        <a-button v-if="templates.length" @click="templateCode='';netBasis='';templateOpen=true">按合作模式新建</a-button>
         <a-button @click="chooseTemplate">从通用方案复制</a-button>
         <a-button type="primary" @click="open('new')">新建项目角色方案</a-button>
       </div>
@@ -198,6 +214,18 @@ function review(row: Version) {
       </tbody>
     </table></div>
   </section>
+  <a-modal v-model:open="templateOpen" title="按合作模式新建" ok-text="使用模板" cancel-text="取消"
+    :ok-button-props="{disabled:!selectedTemplate}" @ok="useCooperationTemplate">
+    <label class="template-select">合作或岗位模板<select v-model="templateCode" aria-label="合作或岗位模板">
+      <option disabled value="">选择模板</option><option value="net">项目净结款计提</option>
+      <option v-for="t in templates.filter(v=>!['financial-net','net-after-spend'].includes(v.code))" :key="t.code" :value="t.code">{{ t.name }}</option>
+    </select></label>
+    <label v-if="templateCode==='net'" class="template-select net-basis">本项目净结款口径<select v-model="netBasis">
+      <option disabled value="">选择取数口径</option><option value="financial-net">财务确认的净额</option>
+      <option value="net-after-spend">项目结款减已确认消耗</option>
+    </select></label>
+    <p v-if="selectedTemplate">{{ selectedTemplate.description }} 比例和金额均为可修改的试算样例。</p>
+  </a-modal>
   <a-modal :open="copyOpen" title="从通用方案复制" ok-text="使用此方案" cancel-text="取消" :ok-button-props="{disabled:!simpleId}"
     @ok="useTemplate" @cancel="copyOpen=false">
     <p v-if="simpleLoading" role="status">正在读取通用方案…</p>
@@ -215,6 +243,7 @@ function review(row: Version) {
 .controls { justify-content:space-between;gap:20px;border-bottom:1px solid var(--line) }
 .filters { flex:1;gap:16px }
 .filters label,.template-select { display:grid;gap:6px;min-width:0;font-weight:500 }
+.net-basis { margin-top:16px }
 .filters label:first-child { flex:1 1 220px;max-width:360px }
 .filters select,.filters input,.template-select select { width:100%;height:36px;padding:4px 10px;color:var(--ink);background:var(--surface);border:1px solid #a6b2c3;border-radius:8px;font:inherit }
 .actions,.row-actions { align-items:center;gap:8px }

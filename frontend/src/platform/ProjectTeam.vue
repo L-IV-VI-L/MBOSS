@@ -232,7 +232,7 @@ async function save() {
   </a-modal>
   <ProjectPayReview v-if="customReview" :project-id="props.projectId" :member-id="customReview.id" :fields="[]" :uses-settlement="false" :name="[customReview.employee_name, display('role_code',customReview.role_code)].filter(Boolean).join(' · ')" @close="customReview=undefined" />
   <ProjectPayReview v-if="payReview" :project-id="props.projectId" :member-id="payReview.member.id" :plan-id="payReview.plan.id" :fields="payReview.plan.month_fields"
-    :uses-settlement="payReview.plan.needs_settlement" :name="[payReview.member.employee_name,payReview.plan.plan_name].filter(Boolean).join(' · ')" @close="payReview=undefined" />
+    :uses-settlement="payReview.plan.needs_settlement" :settlement-fields="payReview.plan.settlement_fields" :name="[payReview.member.employee_name,payReview.plan.plan_name].filter(Boolean).join(' · ')" @close="payReview=undefined" />
 </template>
 <style scoped>
 h3 {margin:0;font-size:1rem}
