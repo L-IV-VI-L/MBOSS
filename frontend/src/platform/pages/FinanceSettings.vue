@@ -162,8 +162,14 @@ onMounted(() => { void load() })
       </form>
       <template v-if="Array.isArray(selected.history) && selected.history.length">
         <h3>归属记录</h3><ol class="history"><li v-for="item in selected.history" :key="item.id">
-          <strong>归属单 #{{ item.id }}<template v-if="item.revision"> · 第 {{ item.revision }} 版</template><template v-if="item.cost_month"> · {{ item.cost_month }}</template></strong>
-          <small>登记于 {{ formatDateTime(item.at) }}<template v-if="Object.hasOwn(item,'payment_month')"> · 当时{{ item.payment_month ? '发薪月 ' + item.payment_month : '待发薪' }}</template></small>
+          <strong>归属单 #{{ item.id }}<template v-if="item.revision"> · 第 {{ item.revision }} 版</template></strong>
+          <small>登记于 {{ formatDateTime(item.at) }}</small>
+          <dl class="history-months">
+            <div v-if="item.cost_month"><dt>成本归属月</dt><dd>{{ item.cost_month }}</dd></div>
+            <div v-if="item.performance_month"><dt>业绩月</dt><dd>{{ item.performance_month }}</dd></div>
+            <div v-if="item.confirmation_month"><dt>确认月</dt><dd>{{ item.confirmation_month }}</dd></div>
+            <div v-if="Object.hasOwn(item,'payment_month')"><dt>当时实际发薪月</dt><dd>{{ item.payment_month || '待发薪' }}</dd></div>
+          </dl>
           <span v-if="item.reason">{{ item.reason }}</span>
         </li></ol>
       </template>
@@ -184,6 +190,8 @@ dd {margin:2px 0 0;font-variant-numeric:tabular-nums}
 .assign button {justify-self:start}
 .history {padding-left:20px}
 .history li {margin:8px 0}.history small,.history li>span {display:block}.history small {color:var(--muted)}
+.history-months {display:flex;flex-wrap:wrap;gap:6px 18px;margin:4px 0}
+.history-months dt,.history-months dd {font-size:13px}
 .saved {color:var(--success,#18794e)}
 .mobile {display:none}
 @media (max-width:700px) {
