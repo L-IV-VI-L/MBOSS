@@ -1,0 +1,132 @@
+"""FIN-15/16 expense evidence for an authorized operating-report preview.
+
+Only call with records whose row and source-field visibility has already been
+checked. This service neither selects a report's scope nor grants access.
+"""
+from collections import defaultdict
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+from hashlib import sha256
+import json
+import unicodedata
+
+
+@dataclass(frozen=True)
+class ExpenseEvidence:
+    source_key: str
+    source_kind: str
+    source_id: int
+    period_month: date
+    item_code: str | None
+    amount: Decimal | None
+    original_amount: Decimal
+    original_category: tuple[str, ...]
+    bearer_code: str
+    entity: str
+    voucher: str
+    voucher_line: int
+    project_id: int | None
+    department_id: int | None
+    approval_id: int | None = None
+    payment_event_id: int | None = None
+    paid_on: date | None = None
+    revision_no: int | None = None
+    project_expense_category: str | None = None
+    project_expense_input_id: int | None = None
+    project_allocation_id: int | None = None
+    status: str = "confirmed"
+    issues: tuple[str, ...] = ()
+    overlap_source_keys: tuple[str, ...] = ()
+    section: str = "expense"
+    representation: str = "original"
+
+
+def _voucher_candidate(value):
+    return " ".join(unicodedata.normalize("NFKC", value).split()).casefold()
+
+
+def _manual_key(row):
+    # Same physical voucher line across revisions and months; digest keeps the bounded key stable.
+    payload = json.dumps((row.entity_name, row.voucher_no, row.voucher_line), ensure_ascii=False)
+    return "MANUAL-EXP:" + sha256(payload.encode()).hexdigest()
+
+
+def _pending(row, code):
+    return replace(row, amount=None, status="pending", issues=(*row.issues, code))
+
+
+def _reimbursement(payment, map_item):
+    approval = payment.approval
+    snapshot = approval.snapshot if isinstance(approval.snapshot, dict) else {}
+    lines = snapshot.get("lines")
+    matches = [line for line in lines if isinstance(line, dict) and line.get("line_no") == payment.line_no] if isinstance(lines, list) else []
+    line = matches[0] if len(matches) == 1 else {}
+    entity = snapshot.get("company_name")
+    entity = entity if isinstance(entity, str) else ""
+    category = (payment.category_code, payment.subcategory_code)
+    month = payment.paid_on.replace(day=1)
+    item = map_item("reimbursement", category, month)
+    row = ExpenseEvidence(
+        source_key=f"REIM-PAY-{payment.pk}", source_kind="reimbursement", source_id=payment.pk,
+        period_month=month, item_code=item, amount=payment.paid_amount, original_amount=payment.paid_amount,
+        original_category=category, bearer_code=payment.assignment, entity=entity,
+        voucher=payment.payment_reference, voucher_line=payment.line_no, project_id=line.get("project_id"),
+        department_id=snapshot.get("department_id"), approval_id=payment.approval_id,
+        payment_event_id=payment.payment_event_id, paid_on=payment.paid_on,
+        project_expense_category=payment.expense_category_code,
+        project_expense_input_id=payment.expense_input_id, project_allocation_id=payment.allocation_id,
+    )
+    if (approval.resource, approval.action, approval.to_state) != ("finance.reimbursement", "general_approve", "APPROVED") or (
+        not entity or not line or (line.get("category_code"), line.get("subcategory_code")) != category
+    ):
+        row = _pending(row, "approval_source_needs_review")
+    return row
+
+
+def _manual(row, map_item):
+    category = (row.expense_subject,)
+    return ExpenseEvidence(
+        source_key=_manual_key(row), source_kind="manual", source_id=row.pk, period_month=row.period_month,
+        item_code=map_item("manual", category, row.period_month), amount=row.amount, original_amount=row.amount,
+        original_category=category, bearer_code=row.bearer_code, entity=row.entity_name,
+        voucher=row.voucher_no, voucher_line=row.voucher_line, project_id=row.project_id,
+        department_id=row.department_id, revision_no=row.revision_no,
+    )
+
+
+def collect_expense_evidence(*, period_month, reimbursements, manual_versions, map_item):
+    """Produce normalized rows for one month, with no implicit mapping or precedence.
+
+    Pass approved mapping callable as (source_kind, original_category, month) -> item code
+    or None, and one consistent authorized candidate universe for both sources (including
+    relevant adjacent months). For manual versions, preserve the newer_confirmed annotation
+    from manual_expenses.rows(); it must be computed before scoping rows or months.
+    Reimbursement originals are for an original-amount report: linked PM allocations are
+    trace evidence here, not an extra amount or per-project representation.
+    """
+    if type(period_month) is not date or period_month.day != 1:
+        raise ValueError("period_month must be the first day of the business month")
+    evidence = [_reimbursement(row, map_item) for row in reimbursements]
+    evidence.extend(_manual(row, map_item) for row in manual_versions if row.confirmed_at and not row.newer_confirmed)
+    groups = defaultdict(lambda: defaultdict(set))
+    def candidate(row):
+        return _voucher_candidate(row.entity), _voucher_candidate(row.voucher)
+    for row in evidence:
+        key = candidate(row)
+        if all(key):
+            groups[key][row.source_kind].add(row.source_key)
+    result = []
+    for row in evidence:
+        if row.period_month != period_month:
+            continue
+        if not row.item_code:
+            row = _pending(row, "expense_mapping_missing")
+        if row.bearer_code == "UNASSIGNED":
+            row = _pending(row, "expense_bearer_pending")
+        other_kind = "manual" if row.source_kind == "reimbursement" else "reimbursement"
+        overlap = groups.get(candidate(row), {}).get(other_kind)
+        if overlap:
+            row = replace(_pending(row, "same_voucher_needs_review"), overlap_source_keys=tuple(sorted(overlap)))
+        result.append(row)
+    return tuple(result)
