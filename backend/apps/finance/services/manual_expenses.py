@@ -83,6 +83,7 @@ def values(policy, data, prior=None):
         raise ValidationError('房号明细仅用于按房号分摊的租金。')
     if project is not None:
         project_row = related(policy, "pm.project", Project.objects.all(), pk=positive_id(project))
+        project = project_row.pk
         version = month_versions(month).filter(project=project_row).first()
         if not version:
             raise ValidationError("该月没有有效的项目档案。")
@@ -109,6 +110,11 @@ def register(source, facts, actor, prior=None, reason=""):
         raise ValidationError("凭据行号超出范围。")
     if prior is None and ManualExpense.objects.filter(**source).exists():
         raise ValidationError("请核对凭据主体、凭据号和行号，已登记的凭据行可从原单更正。")
+    if prior and prior.reimbursement_payment_id and "reimbursement_payment_id" not in facts:
+        from .manual_payment_matches import matches
+        if not matches(ManualExpense(**source, **facts), prior.reimbursement_payment):
+            raise ValidationError("更正内容与已关联的实付不符，请先核对或解除报销实付关联。")
+        facts = {**facts, "reimbursement_payment_id":prior.reimbursement_payment_id}
     return ManualExpense.objects.create(**source, **facts, revision_no=prior.revision_no + 1 if prior else 1,
         supersedes=prior, correction_reason=_required_text(reason,"correction_reason",255) if prior else "",
         created_by=actor)
@@ -123,6 +129,12 @@ def confirm(row, actor):
     previous = ExpenseInput.objects.filter(expense_key=key).order_by("-revision_no").first()
     # 项目「其他费用」保留到月结由经办人选择用途。税金、营业外等科目按财务原类别归集。
     project_cost = row.bearer_code == "PROJECT" and (cost_component(row.expense_subject) or row.expense_subject == "OTHER")
+    if row.reimbursement_payment_id:
+        from .manual_payment_matches import attached_elsewhere, matches
+        if not matches(row, row.reimbursement_payment) or attached_elsewhere(row, row.reimbursement_payment):
+            raise ValidationError("对应实付的归属或采用情况已变化，请先核对原单。")
+        # 实付已经生成项目成本。此前单独入账的手录来源沿原链追加待归属版本。
+        project_cost = False
     room_rent = row.bearer_code == 'ROOMS'
     # 先前计入项目的原单改归公司时追加待归属版本，项目不再引用旧额。
     if project_cost or room_rent or previous:

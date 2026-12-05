@@ -16,6 +16,16 @@ def run_preview(expenses):
 
 
 class CompanyOperatingExpenseIntegrationTests(TestCase):
+    def test_confirmation_retains_two_receipts_for_one_cash_amount(self):
+        actual = payment()
+        original = manual(pk=17,amount="40.00",voucher="BANK-A")
+        original.reimbursement_payment_id, original.project_id, original.bearer_code = actual.pk, 2, "PROJECT"
+        result = run_preview(collect(payments=[actual],manual_rows=[original]))
+        section = result["sections"]["expense"]
+        self.assertEqual(section["known_subtotal"],Decimal("40.00"))
+        source, = section["sources"]
+        self.assertEqual((source["source_key"],source["linked_manual_ids"]),("REIM-PAY-1",(17,)))
+
     def test_actual_paid_month_and_manual_original_feed_preview_once(self):
         payments = [payment(), payment(2, "60.00", DEC, "BANK-B")]
         manuals = [manual()]

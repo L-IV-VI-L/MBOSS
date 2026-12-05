@@ -10,6 +10,7 @@ import { adjustmentLabels, wageEntryLabels, budgetLabels, businessResources, com
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import RentRooms from '../RentRooms.vue'
+import ManualPaymentMatch from '../ManualPaymentMatch.vue'
 import ViolationEntry from '../ViolationEntry.vue'
 import ViolationRules from '../ViolationRules.vue'
 import MetricQueryPanel from '../MetricQueryPanel.vue'
@@ -145,7 +146,8 @@ const expenseTargets = computed<string[]>(() => action.value==='create' ? expens
 const expenseLabels:Record<string,string> = {id:'补录编号',entity_name:'凭据主体',voucher_no:'凭据号',voucher_line:'凭据行号',
   period_month:'费用所属月',expense_subject:'费用科目',amount:'金额（元）',bearer_code:'费用归属',
   project_id:'项目',department_id:'部门',project_detail:'项目费用明细',project_name:'承担项目',department_name:'承担部门',source_reference:'费用说明及依据',
-  rent_rooms:'房号分摊明细',correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
+  rent_rooms:'房号分摊明细', reimbursement_payment_id:'报销实付编号', payment_reference_label:'对应报销实付',
+  correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
 const isReimbursement = props.resource.menu === reimbursementMenu
 const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
@@ -867,6 +869,7 @@ function openIncomeAllocation(receivable:Row) {
 }
 
 function cleaned(field:string, value:any):any {
+  if (field==='reimbursement_payment_id' && value===0) return null
   if (field==='rent_rooms') {
     const entries=value as {number:string;use:string;project_id?:number}[]
     const seen=new Set<string>()
@@ -890,7 +893,7 @@ function cleaned(field:string, value:any):any {
 }
 function payload(keys = fields.value) {
   const data:Row = {}
-  if (isManualExpense && action.value!=='confirm') {
+  if (isManualExpense && ['create','revise'].includes(action.value)) {
     if (form.value.bearer_code==='ROOMS' && !form.value.rent_rooms?.length) throw new Error('请至少登记一个实际房号。')
     if (form.value.bearer_code==='PROJECT' && !form.value.project_id) throw new Error('请选择承担费用的项目。')
     if (form.value.bearer_code==='DEPARTMENT' && !form.value.department_id) throw new Error('请选择承担费用的部门。')
@@ -1264,7 +1267,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
       <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" @apply="applyAttendanceFilter" />
       <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter) && (!isManualExpense || expenseMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
-      <label v-if="isManualExpense && canFindVoucher">凭据号 <input v-model="voucherNumber" type="search" maxlength="128" @change="load(1)" @keydown.enter.prevent="load(1)"></label>
+      <label v-if="isManualExpense && canFindVoucher">凭据号 <input v-model="voucherNumber" type="search" maxlength="128" @change="load(1)" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
           :title="'留空查询单月，区间最多 ' + maxIncomeMonths + ' 个月'" @change="changeFilter($event,'end')">
@@ -1347,7 +1350,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
     <dl v-if="isManualExpense && current && action==='confirm'" class="record-fields" aria-label="待确认费用">
-      <template v-for="field in ['entity_name','voucher_line','period_month','expense_subject','project_detail','amount','bearer_code','project_name','department_name','source_reference']" :key="field">
+      <template v-for="field in ['entity_name','voucher_line','period_month','expense_subject','project_detail','amount','bearer_code','project_name','department_name','source_reference','payment_reference_label','correction_reason']" :key="field">
         <template v-if="current[field] != null && current[field]!==''"><dt>{{fieldLabel(field)}}</dt><dd>{{displayedValue(field,current[field])}}</dd></template>
       </template>
     </dl>
@@ -1426,6 +1429,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :valid-from="form.valid_from" :valid-to="form.valid_to" :disabled="saving" />
         <RentRooms v-else-if="isManualExpense && field==='rent_rooms'" v-model="form.rent_rooms" :total="String(form.amount ?? '')"
           :projects="choices[relations.project_id] ?? []" :disabled="saving || prefillBusy || choiceBusy" />
+        <ManualPaymentMatch v-else-if="isManualExpense && current && field==='reimbursement_payment_id'" :record-id="current.id"
+          :version="current.action_version" :current-id="current.reimbursement_payment_id" :current-label="current.payment_reference_label"
+          :disabled="saving" @update:model-value="form[field]=$event" />
         <template v-else-if="isInvoice && field==='initial_adjustment_reason'">
           <a-form-item v-if="adjustsInvoice || (action==='update' && current?.settlement_feedback_id)"
             label="首次调额理由" html-for="business-initial_adjustment_reason" :required="adjustsInvoice"

@@ -35,6 +35,7 @@ class ExpenseEvidence:
     project_expense_category: str | None = None
     project_expense_input_id: int | None = None
     project_allocation_id: int | None = None
+    linked_manual_ids: tuple[int, ...] = ()
     status: str = "confirmed"
     issues: tuple[str, ...] = ()
     overlap_source_keys: tuple[str, ...] = ()
@@ -42,7 +43,7 @@ class ExpenseEvidence:
     representation: str = "original"
 
 
-def _voucher_candidate(value):
+def normalized_voucher(value):
     return " ".join(unicodedata.normalize("NFKC", value).split()).casefold()
 
 
@@ -108,11 +109,29 @@ def collect_expense_evidence(*, period_month, reimbursements, manual_versions, m
     """
     if type(period_month) is not date or period_month.day != 1:
         raise ValueError("period_month must be the first day of the business month")
-    evidence = [_reimbursement(row, map_item) for row in reimbursements]
-    evidence.extend(_manual(row, map_item) for row in manual_versions if row.confirmed_at and not row.newer_confirmed)
+    cash = {row.pk:_reimbursement(row,map_item) for row in reimbursements}
+    originals = []
+    for manual in manual_versions:
+        if not manual.confirmed_at or manual.newer_confirmed:
+            continue
+        payment_id = manual.reimbursement_payment_id
+        if not payment_id:
+            originals.append(_manual(manual,map_item))
+            continue
+        payment = cash.get(payment_id)
+        if (payment and payment.status == "confirmed" and payment.project_id == manual.project_id
+                and payment.period_month == manual.period_month and payment.original_amount == manual.amount
+                and normalized_voucher(payment.entity) == normalized_voucher(manual.entity_name)):
+            cash[payment_id] = replace(payment, linked_manual_ids=(*payment.linked_manual_ids, manual.pk))
+        else:
+            # 上游未提供可读的实付，保留待核凭据，不能把补录再作为独立金额采用。
+            originals.append(_pending(_manual(manual,map_item), "linked_payment_needs_review"))
+            if payment:
+                cash[payment_id] = _pending(payment, "linked_payment_needs_review")
+    evidence = [*cash.values(), *originals]
     groups = defaultdict(lambda: defaultdict(set))
     def candidate(row):
-        return _voucher_candidate(row.entity), _voucher_candidate(row.voucher)
+        return normalized_voucher(row.entity), normalized_voucher(row.voucher)
     for row in evidence:
         key = candidate(row)
         if all(key):

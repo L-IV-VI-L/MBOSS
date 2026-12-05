@@ -17,7 +17,7 @@ from apps.pm.services.allocations import confirm_labor_allocation_batch, record_
 from apps.pm.tests.test_month_results import MonthResultTests
 
 
-def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, department=None, client=None):
+def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, department=None, client=None, with_payment=False):
     month = date(2026, 11, 1)
     start = timezone.make_aware(datetime(2026, 11, 1))
     with transaction.atomic():
@@ -56,6 +56,26 @@ def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, depar
         "FINANCE": {"pm.project":"view", "pm.close_review":"view close_month", "pm.month_result":"view",
                     "finance.manual_expense":"view"},
     }
+    if with_payment:
+        from apps.finance.models import FinancialAction
+        from apps.finance.services.maintenance import update_expense
+        from apps.finance.services.reimbursements import record_reimbursement
+        rights["FINANCE"].update({"finance.manual_expense":"view revise confirm", "finance.reimbursement":"view"})
+        with transaction.atomic():
+            claim = record_reimbursement(company_name=code, department_id=department.pk, applicant_id=job.employee_id,
+                reimbursement_date=month, voucher_no=code+"-REQ", attachment_count=0, request_key=code+"-REQ",
+                lines=[{"project_id":project.pk, "category_code":"SALES", "subcategory_code":"OTHER",
+                        "remark":"本月推广", "amount":"500.00"}], actor_id=admin.pk)
+            for step in ("submit","dept_approve","lead_approve","finance_approve","general_approve","pay_line"):
+                event = FinancialAction.objects.create(resource="finance.reimbursement", object_id=claim.pk, action=step,
+                    request_key=code+step, fingerprint="c"*64, from_state=claim.status_code, to_state=claim.status_code,
+                    created_by=admin, updated_by=admin)
+                data = {"approved_line_no":1,"paid_on":"2026-11-16","payment_reference":code+"-BANK",
+                        "paid_amount":"500.00","expense_category_code":"OTHER"} if step=="pay_line" else {}
+                update_expense(claim,step,data,event,admin)
+                event.to_state = claim.status_code
+                event.save(update_fields=("to_state","round_no","snapshot"))
+        credentials["MBOSS_E2E_MATCH_CLAIM"] = str(claim.pk)
     for role, grants in rights.items():
         username = code.lower().replace("-","_")+"_"+role.lower()
         password = secrets.token_urlsafe(24)+"Aa1!"

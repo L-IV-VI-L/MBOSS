@@ -19,10 +19,11 @@ FIELDS = {
     "department_name":"承担部门", "project_name":"承担项目",
     "project_detail":"项目费用明细",
     "rent_rooms":"房号、项目及租金分摊",
+    "reimbursement_payment_id":"对应报销实付",
 }
 MANUAL_EXPENSE = with_list_menu(form_resource(
     "manual_expense", "经营费用补录", ManualExpense, "/finance/manual-expenses", FIELDS,
-    department_path="department_id", writable=(*CREATE,*TARGETS,"correction_reason"), masked=("amount","source_reference"),
+    department_path="department_id", writable=(*CREATE,*TARGETS,"correction_reason","reimbursement_payment_id"), masked=("amount","source_reference"),
     extra_actions=(ActionSpec("confirm","确认原单",state_rule="核对凭据和最新草稿"),
                    ActionSpec("revise","更正原单",allows_write=True,state_rule="保留原版并登记更正依据")),
 ))

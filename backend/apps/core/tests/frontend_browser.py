@@ -33,13 +33,16 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|sales-close)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
 
     def test_sales_close(self):
         self.run_workflows(['sales-close.spec.ts'])
+
+    def test_manual_payment_match(self):
+        self.run_workflows(['manual-payment-match.spec.ts'])
 
     def test_feishu_attendance(self):
         self.run_workflows(['feishu-attendance.spec.ts'])
@@ -328,6 +331,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         if "sales-close.spec.ts" in selectors:
             from apps.pm.tests.sales_close_data import seed_sales_close
             environment.update(seed_sales_close(admin,catalog)[0])
+        if "manual-payment-match.spec.ts" in selectors:
+            from apps.pm.tests.sales_close_data import seed_sales_close
+            environment.update(seed_sales_close(admin,catalog,with_payment=True)[0])
         if "feishu-attendance.spec.ts" in selectors:
             from apps.hr.tests.feishu_attendance_data import seed_feishu_attendance
             environment.update(seed_feishu_attendance(admin,catalog))

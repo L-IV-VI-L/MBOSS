@@ -38,6 +38,8 @@ class ManualExpense(models.Model):
     project_detail = models.CharField(max_length=32, choices=ExpenseInput.Category.choices, blank=True)
     # 已确认的直接项目费用沿同一条凭据行入月结，换项目或转公司后旧版供追溯。
     project_expense = models.OneToOneField("pm.ExpenseInput", null=True, on_delete=models.PROTECT, related_name="manual_voucher")
+    reimbursement_payment = models.ForeignKey("fin.ReimbursementPaymentLine", null=True, blank=True,
+                                              on_delete=models.PROTECT, related_name="manual_versions")
     # 每个原单版本保留月内房号、承担项目版本及落分金额。空置和待定房号也进入房间总数。
     rent_rooms = models.JSONField(default=list, blank=True)
     rent_allocation = models.OneToOneField("pm.ExpenseAllocation", null=True, on_delete=models.PROTECT, related_name="rent_voucher")

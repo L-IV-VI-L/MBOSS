@@ -4,19 +4,19 @@ from django.urls import path
 from rest_framework.response import Response
 from kit import money
 from apps.infra.api.pagination import APIPagination, validate_query
-from apps.infra.services.authorization_audit import record_change
+from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.services.metrics import _digest
 from apps.pm.services.operations import _required_text
 from apps.pm.workbench_params import report_month
 from apps.rbac.api.base import ResourceAPIView
-from apps.rbac.api.business import check_target
+from apps.rbac.api.business import check_target, positive_id
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .manual_expense_declaration import CREATE, FACTS, ORIGIN, RESOURCE, REVISE, TARGETS
 from .models import FinancialAction
-from .services import manual_expenses as service, rent_rooms
+from .services import manual_expenses as service, manual_payment_matches as payments, rent_rooms
 from .workbench import _data
 
 
@@ -32,6 +32,8 @@ def reviewable(policy, row):
     target = {"PROJECT":("project_id",), "DEPARTMENT":("department_id",)}.get(row.bearer_code, ())
     required = (*CREATE, *target, "status_code", "revision_no")
     return (all(fields[key] == "PLAIN" for key in required) and (not row.project_detail or fields.get("project_detail") == "PLAIN")
+            and (not row.reimbursement_payment_id or (fields[payments.FIELD] == "PLAIN"
+                 and payments.visible(policy, row, row.reimbursement_payment)))
             and (row.bearer_code!='ROOMS' or (fields.get('rent_rooms')=='PLAIN' and rent_rooms.readable(policy,row.rent_rooms))))
 
 
@@ -75,10 +77,14 @@ def present(policy, row, *, detail=False):
         if show_rooms:
             values['rent_rooms'] = True
     result = policy.project(RESOURCE, "view", row, values)
+    may_review = reviewable(policy,row)
+    if row.reimbursement_payment_id and may_review:
+        result[payments.FIELD] = row.reimbursement_payment_id
+        result["payment_reference_label"] = payments.label(row.reimbursement_payment)
     if show_rooms:
         result['rent_rooms'] = [{key:value for key,value in room.items() if key in ('number','use','project_id','project_name','amount')}
                                 for room in row.rent_rooms]
-    if reviewable(policy, row) and not row.newer:
+    if may_review and not row.newer:
         result.update(command_projection(policy, RESOURCE, row, COMMANDS,
             available=lambda action: action == "revise" or row.confirmed_at is None))
         if "revise" in result["actions"]:
@@ -86,6 +92,9 @@ def present(policy, row, *, detail=False):
             if not result["revise_bearers"]:
                 result["actions"].remove("revise")
                 del result["action_fields"]["revise"], result["revise_bearers"]
+        if payments.can_choose(policy,row):
+            result["actions"].append("match_payment")
+            result["action_fields"]["match_payment"] = [payments.FIELD, "correction_reason"]
         if result["actions"]:
             result["action_version"] = version(row)
     return result
@@ -94,12 +103,22 @@ def present(policy, row, *, detail=False):
 class ManualExpenses(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get":"view", "post":"create"}
+    matching = False
 
     def present(self, row):
         return present(self.policy, row, detail=True)
 
     def get(self, request, pk=None):
         rows = self.policy.scope(RESOURCE,"view").filter(service.rows())
+        if self.matching:
+            validate_query(request)
+            row = self.policy.scope(RESOURCE,"revise").get(rows,pk)
+            if row.newer or not reviewable(self.policy,row) or not payments.can_choose(self.policy,row):
+                raise PolicyDenied()
+            response = Response({"options":payments.options(self.policy,row), "action_version":version(row)})
+            record_read(actor=request.user,resource=RESOURCE,action="payment_options",target=row.pk)
+            response["Cache-Control"] = "private, no-store"
+            return response
         if pk is not None:
             validate_query(request)
             row = rows.filter(pk=pk).first()
@@ -132,8 +151,11 @@ class ManualExpenses(ResourceAPIView):
 
     def post(self, request, pk=None):
         validate_query(request)
-        action = self.action
-        required, optional = (CREATE,TARGETS) if action == "create" else COMMANDS[action]
+        action = "match_payment" if self.matching else self.action
+        if self.matching:
+            required, optional = (payments.FIELD, "correction_reason"), ()
+        else:
+            required, optional = (CREATE,TARGETS) if action == "create" else COMMANDS[action]
         if action == "create" and isinstance(request.data, dict) and "bearer_code" not in request.data:
             required = tuple(key for key in required if key != "bearer_code")
         data = _data(request, (*required,"request_key", *(("action_version",) if pk else ())), optional)
@@ -147,12 +169,19 @@ class ManualExpenses(ResourceAPIView):
             row = None
             if pk is not None:
                 row = policy.scope(RESOURCE,"view").get(service.rows().select_for_update(),pk)
-                policy.require_object(RESOURCE,action,row)
+                policy.require_object(RESOURCE,self.action,row)
                 if not reviewable(policy,row):
                     raise PolicyDenied("field")
                 if data:
-                    policy.require_write_fields(RESOURCE,action,row,data.keys())
-            if action != "confirm":
+                    policy.require_write_fields(RESOURCE,self.action,row,data.keys())
+            if self.matching:
+                if not payments.can_choose(policy,row):
+                    raise PolicyDenied()
+                identifier = data[payments.FIELD]
+                payment = None if identifier is None else payments.selection(policy,row,positive_id(identifier))
+                facts = {field:getattr(row,field) for field in (*FACTS,*TARGETS,"project_name","department_name")}
+                facts[payments.FIELD] = payment.pk if payment else None
+            elif action != "confirm":
                 if data.get('bearer_code')=='ROOMS':
                     policy.require_write_fields(RESOURCE,action,Ownership(),('rent_rooms','project_detail'))
                 facts = service.values(policy, data, prior=row)
@@ -173,6 +202,10 @@ class ManualExpenses(ResourceAPIView):
                 return Response(status=204)
             if row and (row.newer or expected != version(row)):
                 raise ValidationError("原单版本已变化，请刷新后核对。")
+            if self.matching and facts[payments.FIELD] == row.reimbursement_payment_id:
+                raise ValidationError("请选择需要关联的另一笔实付，或解除已有的关联。")
+            if self.matching and payment and payments.attached_elsewhere(row,payment):
+                raise ValidationError("这笔实付已有对应原单，请核对当前付款凭据。")
             old_state = service.state(row) if row else ""
             if action == "confirm":
                 if row.confirmed_at:
@@ -194,5 +227,6 @@ class ManualExpenses(ResourceAPIView):
 urlpatterns = [
     path("manual-expenses/",ManualExpenses.as_view()),
     path("manual-expenses/<int:pk>/",ManualExpenses.as_view(action_map={"get":"view"})),
+    path("manual-expenses/<int:pk>/match_payment/", ManualExpenses.as_view(matching=True, action_map={"get":"revise","post":"revise"})),
     *(path("manual-expenses/<int:pk>/"+action+"/",ManualExpenses.as_view(action_map={"post":action})) for action in COMMANDS),
 ]

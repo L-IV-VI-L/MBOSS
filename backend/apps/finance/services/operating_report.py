@@ -77,6 +77,8 @@ def build_operating_preview(evidence, *, scope_complete=False):
             "revision_no": getattr(row, "revision_no", None),
             "issues": getattr(row, "issues", ()),
         })
+        if getattr(row, "linked_manual_ids", ()):
+            group["sources"][-1]["linked_manual_ids"] = row.linked_manual_ids
         if status == "confirmed":
             prior = group["known_subtotal"]
             group["known_subtotal"] = amount if prior is None else prior + amount
