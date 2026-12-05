@@ -6,6 +6,7 @@ from decimal import localcontext
 from hashlib import sha256
 import json
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import DecimalValidator
 from django.db import IntegrityError, transaction
@@ -506,6 +507,11 @@ def _wage_amounts(segment):
 def _attendance_for(batch, job, attendance_id):
     start, end = _payable_dates(batch, job)
     attendance = _confirmed(AttendanceMonth.objects.all(), attendance_id, employment=job, period_month=start.replace(day=1))
+    # 模拟联调用的逐日证据仅供开发环境试算，手工更正沿用模拟明细时同样受此限制。
+    if not getattr(settings,"MBOSS_FEISHU_SIMULATION",False) and (
+        attendance.source_system_code == "FEISHU_SIM" or attendance.evidence.filter(source_system_code="FEISHU_SIM").exists()
+    ):
+        raise ValidationError("正式工资须采用正式考勤依据。")
     assert_attendance_live_evidence_current(attendance)
     return start, end, attendance
 

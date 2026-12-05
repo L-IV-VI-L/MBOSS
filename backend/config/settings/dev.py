@@ -8,6 +8,8 @@ from .base import *  # noqa: E402,F403
 from config.env import boolean
 
 DEBUG = boolean("DJANGO_DEBUG", True)
+# 开发库可用模拟飞书响应办理完整工资试算，生产配置只保留正式出勤来源。
+MBOSS_FEISHU_SIMULATION = boolean("MBOSS_FEISHU_SIMULATION", True)
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"
 ).split(",") if host.strip()]

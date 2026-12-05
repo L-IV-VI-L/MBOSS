@@ -37,6 +37,7 @@ import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFields'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
+import FeishuAttendance from '../FeishuAttendance.vue'
 import ReimbursementApplicant from '../ReimbursementApplicant.vue'
 import ReimbursementPayableLine from '../ReimbursementPayableLine.vue'
 import DepartmentParent from '../DepartmentParent.vue'
@@ -80,6 +81,7 @@ type IncomeStatus = keyof typeof incomeStatusLabels
 type StatusOptions = Partial<Record<IncomeStatus,Record<string,string>>>
 interface Page extends ApiPage<Row> {
   register_violation?:boolean; view_violation_rules?:boolean
+  sync_feishu?:boolean
   count_share?:boolean; choose_departments?:boolean; manage_share?:boolean
   capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
@@ -154,6 +156,7 @@ const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isWageEntry = props.resource.menu === 'hr.wage_entry.menu.manage'
 const isPayrollRun = props.resource.menu === 'hr.payroll_run.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
+const feishu=ref<InstanceType<typeof FeishuAttendance>>(), canSyncFeishu=ref(false)
 const attendanceFields = ref<string[]>([])
 const attendanceFilter = ref<Record<string, string>>({})
 function applyAttendanceFilter(values: Record<string, string>) {
@@ -492,6 +495,7 @@ function rowButtons(row:Row) {
   })
   if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProject ? '查看项目详情' : isProjectIncome ? '查看依据' : '查看详情',danger:false})
   if (row.can_view_funnel === true) buttons.unshift({key:'funnel', label:'高阶指标', danger:false})
+  if (isAttendance && row.has_feishu_evidence) buttons.unshift({key:'feishu_evidence',label:'查看打卡明细',danger:false})
   return buttons
 }
 // 月份来自实际返回的项目行；单月旧响应未提供该字段时沿用单月查询上下文。
@@ -517,6 +521,7 @@ function bindingSaved() {
   refreshList()
 }
 async function selectAction(cmd:string,row:Row) {
+  if(isAttendance && cmd==='feishu_evidence'){await feishu.value?.showEvidence(row.id);return}
   if (isShift && cmd==='replace_person') {
     shiftReplacement.value={shift:row.id,label:[row.project_name,row.business_date,row.shift_code].filter(Boolean).join(' · ')}
     return
@@ -616,7 +621,7 @@ async function load(target = page.value, background = false) {
       canFindVoucher.value = result.filter_fields?.includes('voucher_no') === true
       expenseBearers.value = result.capabilities?.expense_bearers ?? []
     }
-    if (isAttendance) attendanceFields.value = result.filter_fields ?? []
+    if (isAttendance){attendanceFields.value=result.filter_fields??[];canSyncFeishu.value=result.sync_feishu===true}
     if (isManualAdjustment) {
       adjustmentFields.value = result.filter_fields ?? []
       for (const key of Object.keys(adjustmentDraft.value)) {
@@ -697,6 +702,7 @@ async function load(target = page.value, background = false) {
       }
       if (isAttendance && reason instanceof ApiError && [401, 403].includes(reason.status)) {
         attendanceFields.value = []
+        canSyncFeishu.value = false
         attendanceFilter.value = {}
         page.value = 1
       }
@@ -1235,6 +1241,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-space wrap><ViolationEntry v-if="violationEntry && !error" @saved="id=>{load(1);showDetail({id})}" />
       <ViolationRules v-if="violationRules && !error" />
+      <FeishuAttendance v-if="isAttendance" ref="feishu" :can-sync="canSyncFeishu && !error" :initial-month="attendanceFilter.period_month" @saved="load(1)" />
       <RosterImport v-if="isEmployee && rosterImportAllowed" :employee-detail-open="detailOpen"
       @view-employee="id=>showDetail({id})" @saved="load(1)" />
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />

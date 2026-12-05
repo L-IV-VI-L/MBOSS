@@ -85,7 +85,9 @@ def _source(value, *, month=False):
     if not isinstance(value, AttendanceSource):
         raise ValidationError({"source": "请提供来源系统、记录、版本及来源行。"})
     system_code = _text(value.system_code, "source_system_code", 32)
-    allowed = MANUAL_SOURCES if month else MANUAL_SOURCES | {"PM", "HR", "FINANCE"}
+    allowed = MANUAL_SOURCES | {"FEISHU_SIM"}
+    if not month:
+        allowed |= {"PM", "HR", "FINANCE"}
     if system_code not in allowed:
         raise ValidationError({"source_system_code": "该来源系统不适用于此出勤记录。"})
     return {

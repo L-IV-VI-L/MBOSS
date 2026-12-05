@@ -2,6 +2,7 @@
 import re
 from calendar import monthrange
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.urls import path
@@ -13,7 +14,9 @@ from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from apps.rbac.services.declarations import Ownership
 from .attendance_declaration import COMMANDS, CREATE, REQUIRED, RESOURCE
-from .attendance_models import AttendanceMonth
+from .attendance_models import AttendanceEvidence, AttendanceMonth
+from .feishu_attendance_api import FeishuAttendance, FeishuEvidence, readable as readable_feishu
+from .services.feishu_attendance import SYSTEM as FEISHU_SOURCE
 from .models import Assignment, RecordStatus
 from .roster_filters import readable
 from .services.attendance import confirm_attendance_month
@@ -24,7 +27,8 @@ from .services.payroll_processing import whole_month
 
 def rows():
     return AttendanceMonth.objects.select_related("employee", "employment").annotate(
-        newer=Exists(AttendanceMonth.objects.filter(supersedes_id=OuterRef("pk"))))
+        newer=Exists(AttendanceMonth.objects.filter(supersedes_id=OuterRef("pk"))),
+        has_feishu=Exists(AttendanceEvidence.objects.filter(attendance_month_id=OuterRef("pk"),source_system_code=FEISHU_SOURCE)))
 
 
 def reviewable(context, row):
@@ -112,6 +116,12 @@ class AttendanceList(BusinessListView):
         response.data["filter_fields"] = [
             key for key, fields in LIST_FILTERS.items() if readable(self.policy, RESOURCE, *fields)
         ]
+        if getattr(settings,"MBOSS_FEISHU_SIMULATION",False):
+            try:
+                self.policy.require_action(RESOURCE,"sync_feishu")
+                response.data["sync_feishu"] = True
+            except PolicyDenied:
+                pass
         response["Cache-Control"] = "private, no-store"
         return response
 
@@ -146,6 +156,8 @@ class AttendanceList(BusinessListView):
         values = {key: getattr(row, key) for key in fields}
         values.update(employee_name=row.employee.full_name, employee_no=row.employment.employee_no if row.employment else None)
         result = self.policy.project(RESOURCE, "view", row, values)
+        if row.has_feishu and readable_feishu(self.policy,row):
+            result["has_feishu_evidence"] = True
         ready = reviewable(self.policy, row) and row.employment_id is not None and not row.newer
         result.update(command_projection(self.policy, RESOURCE, row, COMMANDS, available=lambda action:
             ready and (row.status_code == RecordStatus.DRAFT if action == "confirm" else row.status_code != RecordStatus.VOID)))
@@ -188,6 +200,9 @@ class AttendanceCommand(RowCommand):
 
 
 urlpatterns = [path("attendance-months/", AttendanceList.as_view()),
-               path("attendance-months/assignments/", AttendanceAssignments.as_view())]
+               path("attendance-months/assignments/", AttendanceAssignments.as_view()),
+               path("attendance-months/feishu/preview/",FeishuAttendance.as_view()),
+               path("attendance-months/feishu/apply/",FeishuAttendance.as_view(save_review=True)),
+               path("attendance-months/<int:pk>/feishu-evidence/",FeishuEvidence.as_view())]
 urlpatterns += [path(f"attendance-months/<int:pk>/{action}/", AttendanceCommand.as_view(action_map={"post": action}))
                 for action in COMMANDS]
