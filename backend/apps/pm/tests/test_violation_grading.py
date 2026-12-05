@@ -10,7 +10,7 @@ from apps.pm.services.violations import confirm_violation
 from apps.pm.violations_models import Violation, ViolationRule
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
-from .violation_grading_data import grading_projects, grading_sessions
+from .violation_grading_data import grading_projects, grading_roles, grading_sessions
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -147,3 +147,13 @@ class GradingTests(TestCase):
         for decision in ("confirm","return"):
             self.assertEqual(self.approve(pk,decision=decision,expected={"count":1,"level":"1"}).status_code,400)
         self.assertEqual(Violation.objects.get(pk=pk).status_code,"DRAFT")
+
+    def test_projects_in_one_department_use_one_scope_grant(self):
+        project = self.projects[0]
+        env = grading_roles(self.admin, get_catalog(), [project, project], "grade_onedept", configure=False)
+        client = Client()
+        self.assertEqual(sign_in(client, env["MBOSS_E2E_VIO_ENTRY"], env["MBOSS_E2E_VIO_ENTRY_PASSWORD"]).status_code, 200)
+        a = client.get("/api/pm/violations/participants/", {"business_date":self.a.session.business_date.isoformat()})
+        b = client.get("/api/pm/violations/participants/", {"business_date":self.b.session.business_date.isoformat()})
+        self.assertEqual([p["id"] for p in a.json()["participants"]], [self.a.pk])
+        self.assertEqual(b.json()["participants"], [])

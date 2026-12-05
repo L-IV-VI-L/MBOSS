@@ -67,7 +67,7 @@ def grading_roles(admin, catalog, projects, prefix, *, configure):
         rights = {**common, "pm.violation": "view", "pm.violation_entry": actions.removeprefix("view "),
                   "pm.violation_rule": "view create" if configure and role=="review" else "view"}
         user = create_operator(admin=admin, catalog=catalog, username=prefix+"_"+role, password=password,
-            department=projects[0].department, department_ids=tuple(p.department_id for p in projects),
+            department=projects[0].department, department_ids=tuple(dict.fromkeys(p.department_id for p in projects)),
             menus=("pm.violation",), rights=rights)
         env["MBOSS_E2E_VIO_"+role.upper()] = user.username
         env["MBOSS_E2E_VIO_"+role.upper()+"_PASSWORD"] = password
