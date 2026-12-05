@@ -17,6 +17,10 @@ ROLES = ("项目经理", "运营", "部门经理", "人力资源经理", "行政
 def seed_reimbursement_roles(admin, catalog, *, dept=None, prefix="QA-RB-EDGE"):
     if dept is None:
         dept = Department.objects.create(code=prefix, name="报销授权验收部")
+        # 人选多于下拉框首屏，报销人须通过可见工号查找，同名者仍可区分。
+        for index in range(18):
+            hire_employee(full_name="报销验收同名员工", employee_no=f"{prefix}-EX-{index}",
+                          hired_on=date(2026, 10, 1), assignment=AssignmentDetails(dept.pk, "运营", "REGULAR"))
     outside = Department.objects.create(code=prefix+"-OUT", name="报销验收范围外·"+prefix)
     access = {}
     for index, title in enumerate(ROLES, start=1):

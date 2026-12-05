@@ -9,6 +9,7 @@ async function choose(form:Locator, selector:string, label:string) {
   const input = form.locator(selector)
   await expect(input).toBeEnabled()
   await input.click()
+  if (selector === '#business-applicant_id') await input.fill(label)
   await form.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).first().click()
 }
 

@@ -42,6 +42,7 @@ function popupRoot(node:HTMLElement) { return node.closest<HTMLElement>('.ant-mo
       @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey" :options="selectOptions" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-select v-else-if="field in relations && choices" :id="inputId" v-model:value="value" :mode="multi ? 'multiple' : undefined"
       :open="dropdownOpen" @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey"
+      :placeholder="field==='applicant_id' ? '输入姓名或工号搜索' : undefined"
       :options="choices" show-search option-filter-prop="label" :allow-clear="!required" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-input v-else-if="multi" :id="inputId" :value="Array.isArray(value) ? value.join(',') : value" placeholder="填写编号，用逗号分隔" :disabled="disabled" @update:value="(v: string) => value = v" />
     <a-input-number v-else-if="numeric" :id="inputId" v-model:value="value" :min="minimum" :precision="0"
