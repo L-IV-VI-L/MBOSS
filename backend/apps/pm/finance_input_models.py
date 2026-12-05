@@ -47,6 +47,7 @@ class SettlementFeedback(FinanceSource):
     related_financial_record_key = models.CharField(max_length=128, null=True, blank=True)
     recognized_income_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     settlement_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
+    net_settlement_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     invoice_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     collection_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
     tax_amount = models.DecimalField(max_digits=18, decimal_places=2, null=True, blank=True)
@@ -70,6 +71,8 @@ class SettlementFeedback(FinanceSource):
                 name="pm_settle_amount_kind",
             ),
             confirmation_time_constraint("pm_settle_confirmed_time"),
+            models.CheckConstraint(condition=Q(net_settlement_amount__isnull=True) | Q(feedback_kind_code="SETTLEMENT"),
+                                   name="pm_settle_net_kind"),
         ]
 
 

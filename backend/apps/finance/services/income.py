@@ -28,6 +28,7 @@ def record_income(project_id, number, values, *, actor_id, prior=None):
         recognized_income_amount=values["recognized_income_amount"], source_system_code="MBOSS_SETTLEMENT",
         # 来源单未填写实际结款时保留空值；旧客户端更正其他字段时沿用上一版已登记的值。
         settlement_amount=values.get("settlement_amount", prior.settlement_amount if prior else None),
+        net_settlement_amount=values.get("net_settlement_amount", prior.net_settlement_amount if prior else None),
         tax_amount=prior.tax_amount if prior else None,
         related_financial_record_key=prior.related_financial_record_key if prior else None,
         source_record_key=origin, source_version_key=str(prior.revision_no + 1 if prior else 1),

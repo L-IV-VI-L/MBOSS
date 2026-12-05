@@ -34,7 +34,7 @@ class IncomeLedger(ResourceAPIView):
 
     def present(self, row, offer_invoice=False):
         values = {key: getattr(row, key) for key in ("id", "project_id", "business_period_month", "settlement_period_month",
-                  "recognized_income_amount", "settlement_amount", "source_reference", "status_code", "revision_no", "supersedes_id", "correction_reason")}
+                  "recognized_income_amount", "settlement_amount", "net_settlement_amount", "source_reference", "status_code", "revision_no", "supersedes_id", "correction_reason")}
         values.update(settlement_no=row.financial_record_key, settled_at=row.occurred_at)
         data = self.policy.project(self.resource_code, "view", row, values)
         if data.get("status_code") in ("DRAFT", "CONFIRMED"):

@@ -18,7 +18,7 @@ from apps.pm.services.operations import _decimal, _get, _mark_confirmed, _projec
 
 
 SETTLEMENT_FIELDS = {
-    SettlementFeedback.Kind.SETTLEMENT: ("recognized_income_amount", "settlement_amount"),
+    SettlementFeedback.Kind.SETTLEMENT: ("recognized_income_amount", "settlement_amount", "net_settlement_amount"),
     SettlementFeedback.Kind.INVOICE: ("invoice_amount",),
     SettlementFeedback.Kind.COLLECTION: ("collection_amount",),
     SettlementFeedback.Kind.REFUND: ("collection_amount",),
@@ -134,7 +134,7 @@ def _confirm(query, record, actor_id):
 @transaction.atomic
 def record_settlement_feedback(*, project_id, feedback_key, business_period_month, settlement_period_month,
                                feedback_kind_code, financial_record_key, occurred_at, source_record_key, source_version_key,
-                               recognized_income_amount=None, settlement_amount=None, invoice_amount=None,
+                               recognized_income_amount=None, settlement_amount=None, net_settlement_amount=None, invoice_amount=None,
                                collection_amount=None, tax_amount=None, related_financial_record_key=None,
                                source_system_code="MANUAL", source_line_key="ROOT", source_reference=None, source_file_id=None,
                                supersedes_id=None, correction_reason=None, actor_id=None):
@@ -147,6 +147,7 @@ def record_settlement_feedback(*, project_id, feedback_key, business_period_mont
     amounts = {
         "recognized_income_amount": _decimal(recognized_income_amount, "recognized_income_amount", 18, 2),
         "settlement_amount": _decimal(settlement_amount, "settlement_amount", 18, 2),
+        "net_settlement_amount": _decimal(net_settlement_amount, "net_settlement_amount", 18, 2),
         "invoice_amount": _decimal(invoice_amount, "invoice_amount", 18, 2),
         "collection_amount": _decimal(collection_amount, "collection_amount", 18, 2),
     }
