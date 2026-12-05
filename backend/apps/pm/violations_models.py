@@ -3,7 +3,27 @@
 from django.db import models
 from django.db.models import F, Q
 
-from .models import ConfirmableRecord, confirmation_time_constraint
+from .models import ConfirmableRecord, ProjectRecord, confirmation_time_constraint
+
+
+class ViolationRule(ProjectRecord):
+    """每次发布新增一版。历史登记保留当时采用的次数窗口及停播边界。"""
+
+    revision_no = models.PositiveIntegerField(unique=True)
+    window_days = models.PositiveSmallIntegerField(default=30)
+    repeat_count = models.PositiveSmallIntegerField(default=2)
+    major_stop_minutes = models.PositiveIntegerField(default=1440)
+    long_stop_days = models.PositiveSmallIntegerField(default=3)
+    boundary_level = models.CharField(max_length=1, choices=(("5", "五级"), ("6", "六级")), default="5")
+    change_reason = models.CharField(max_length=255)
+
+    class Meta:
+        db_table = "pm_violation_rule"
+        constraints = [models.CheckConstraint(
+            condition=Q(window_days__gte=1, repeat_count__gte=2, major_stop_minutes__gte=1,
+                        long_stop_days__gte=1, boundary_level__in=("5", "6")),
+            name="pm_violation_rule_limits",
+        )]
 
 
 class Violation(ConfirmableRecord):
@@ -38,6 +58,10 @@ class Violation(ConfirmableRecord):
     source_fingerprint = models.CharField(max_length=64)
     occurred_at = models.DateTimeField()
     occurrence_count = models.PositiveIntegerField(null=True, blank=True)
+    grading_rule = models.ForeignKey(ViolationRule, on_delete=models.PROTECT, null=True, related_name="+")
+    registered_participant = models.ForeignKey("pm.LiveParticipant", on_delete=models.PROTECT, null=True, related_name="+")
+    registered_count = models.PositiveBigIntegerField(null=True)
+    cumulative_count = models.PositiveBigIntegerField(null=True)
     level_code = models.CharField(max_length=32, choices=Level.choices)
     assessment_point = models.CharField(max_length=128, null=True, blank=True)
     description = models.TextField(null=True, blank=True)
@@ -49,7 +73,8 @@ class Violation(ConfirmableRecord):
 
     class Meta:
         db_table = "pm_violation"
-        indexes = [models.Index(fields=["project", "occurred_at"], name="pm_violation_project_time")]
+        indexes = [models.Index(fields=["project", "occurred_at"], name="pm_violation_project_time"),
+                   models.Index(fields=["assessment_point", "occurred_at"], name="pm_violation_point_time")]
         constraints = [
             models.UniqueConstraint(fields=["violation_key", "revision_no"], name="pm_violation_key_rev"),
             models.UniqueConstraint(fields=["source_system_code", "source_record_key", "source_version_key", "source_line_key"], name="pm_violation_source_version"),

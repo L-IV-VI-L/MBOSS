@@ -21,7 +21,7 @@
 
 [shift_filters.py](shift_filters.py) 处理排班列表筛选，复用班次详情的计划成员和历史任职校验。
 
-[violation_api.py](violation_api.py) 按原实播与排班交叉授权，返回已有班次违规、次数、人工等级和实际处理。
+[violation_api.py](violation_api.py) 按原实播与排班交叉授权查看原单。[violation_workflow.py](violation_workflow.py) 提供按业务日选参与段、登记、更正、独立复核及公司规则发布。已有只读权限和新增办理权限独立配置。
 
 [operating_scope.py](operating_scope.py) 为排班、实播及个人业绩原单声明只读本人关系。实播详情与列表共用授权和字段投影。
 

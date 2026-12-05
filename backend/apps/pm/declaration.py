@@ -6,7 +6,7 @@ from .live_declaration import LIVE_RESOURCES
 from .self_gsv_declaration import SELF_GSV
 from .host_report_declaration import HOST_REPORT
 from .revenue_board_declaration import REVENUE_BOARD
-from .violation_declaration import VIOLATION
+from .violation_declaration import VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE
 from .operating_scope import scheduled_view
 from .models import Client, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, ProjectRoom, Shift
 from .budget_declaration import BUDGET
@@ -81,4 +81,4 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
                   masked=("total_gmv", "total_ad_spend", "final_gsv", "implied_refund_rate")),
     form_resource("month_result", "项目月结", MonthResult, "/pm/month-results", RESULT_FIELDS,
                   department_path="project_version.department_id", masked=RESULT_MONEY),
-))) + LIVE_RESOURCES + (LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, HOST_REPORT, REVENUE_BOARD, SELF_GSV), sort_order=20)
+))) + LIVE_RESOURCES + (LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE, HOST_REPORT, REVENUE_BOARD, SELF_GSV), sort_order=20)

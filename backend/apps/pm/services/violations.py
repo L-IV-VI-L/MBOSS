@@ -121,12 +121,14 @@ def violation_live_evidence_is_current(party):
 
 
 @transaction.atomic
-def confirm_violation(violation_id, *, actor_id=None):
+def confirm_violation(violation_id, *, actor_id=None, graded_review=False):
     """确认该版事实，等级本身不产生处理结果或工资扣款。"""
 
     project, violation = _locked_violation(violation_id)
     if violation.status_code == CONFIRMED:
         return violation
+    if violation.grading_rule_id and (not graded_review or not actor_id or actor_id == violation.created_by_id):
+        raise ValidationError("请由另一人通过班次违规复核入口核对累计及分级。")
     if violation.status_code != DRAFT:
         raise ValidationError("违规记录缺少可确认的事实说明或来源。")
     _require_latest(Violation.objects.filter(violation_key=violation.violation_key), violation)

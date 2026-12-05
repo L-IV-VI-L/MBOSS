@@ -48,6 +48,7 @@
 - `test_business_days.py` 检查跨日实播冲突、无实播确认和撤销历史、零值月度汇总完整性及来源失效后的月报重查。
 - `test_scheduling.py`、`test_metrics.py` 检查跨日班次、发布快照、经营区间及个人 GSV 来源。
 - `test_violations.py`、`test_finance_inputs.py` 检查违规事实、责任、财务来源和更正版本。
+- [test_violation_grading.py](test_violation_grading.py) 检查跨项目累计、跨午夜、独立复核、配置与历史版本。浏览器用 [violation_grading_data.py](violation_grading_data.py) 模拟一人在两个项目上班。
 - `test_business_workflow.py` 使用合成数据联验 PM 建档与 HR 方案确认。
 - `test_business_preview.py` 核对隔离预览的随机库、回环、CSRF 和请求边界。
 - `business_browser.py` 由 `--business-browser` 或 `--business-preview` 显式启动，使用测试 URL 配置连接已构建的业务页面和实际服务。

@@ -10,6 +10,8 @@ import { adjustmentLabels, wageEntryLabels, budgetLabels, businessResources, com
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import RentRooms from '../RentRooms.vue'
+import ViolationEntry from '../ViolationEntry.vue'
+import ViolationRules from '../ViolationRules.vue'
 import MetricQueryPanel from '../MetricQueryPanel.vue'
 import ShiftQueryPanel from '../ShiftQueryPanel.vue'
 import RosterFilters from '../RosterFilters.vue'
@@ -74,6 +76,7 @@ const route = useRoute(), router = useRouter()
 type Row = Record<string, any>
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 interface Page extends ApiPage<Row> {
+  register_violation?:boolean; view_violation_rules?:boolean
   count_share?:boolean; choose_departments?:boolean; manage_share?:boolean
   capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
@@ -85,6 +88,7 @@ interface Page extends ApiPage<Row> {
 type Choice = {value:number;label:string;department?:number;defaultGrade?:number|null}
 const canCountShare=ref(false), chooseShareDepartments=ref(false)
 const canManageShare=ref(false)
+const violationEntry=ref(false), violationRules=ref(false)
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
@@ -384,10 +388,12 @@ const payrollAmountLabels: Record<string,string> = {
 const violationGuidance:Record<string,string> = {
   '1':'首次警告，不停播。', '2':'同一考核点重复违规，给予警告。',
   '3':'停播 10 分钟。', '4':'下链接 24 小时。',
-  '5':'停播 1 至 3 天，并取消相应业绩；恰好 3 天的分级待确认。',
-  '6':'停播 3 天以上并专项处理；恰好 3 天的分级待确认。',
+  '5':'请按平台通知及已登记的责任依据核对停播或业绩处置。',
+  '6':'请核对长期停播及专项处理的原始依据。',
 }
 const violationLabels:Record<string,string> = {
+  cumulative_count:'累计次数',registered_count:'登记时累计次数',participant_id:'责任人实播参与段',supersedes_id:'上一版原单编号',
+  participant_label:'责任人及班次',review_note:'复核意见',
   occurred_at:'发生时间（北京时间）', occurrence_count:'本次违规次数', level_code:'违规等级',
   assessment_point:'考核点', description:'事实说明', source_reference:'原始依据',
   action_code:'实际处理', stop_duration_minutes:'停播分钟数', restriction_ends_at:'限制截止时间（北京时间）',
@@ -591,6 +597,7 @@ async function load(target = page.value, background = false) {
     if (isManualAdjustment) for (const [key, value] of Object.entries(adjustmentFilter.value)) query.set(key, value)
     const result = await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
+    violationEntry.value=result.register_violation===true;violationRules.value=result.view_violation_rules===true
     canCountShare.value=result.count_share===true
     canManageShare.value=result.manage_share===true
     chooseShareDepartments.value=result.choose_departments===true
@@ -1062,7 +1069,7 @@ function tableColumns(entries:Row[]) {
   }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','revise_bearers','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments'])
+const internalFields = new Set(['actions','action_fields','action_version','revise_bearers','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments','can_revise_violation'])
 const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
@@ -1213,7 +1220,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 </script>
 <template>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
-    <a-space wrap><RosterImport v-if="isEmployee && rosterImportAllowed" :employee-detail-open="detailOpen"
+    <a-space wrap><ViolationEntry v-if="violationEntry && !error" @saved="id=>{load(1);showDetail({id})}" />
+      <ViolationRules v-if="violationRules && !error" />
+      <RosterImport v-if="isEmployee && rosterImportAllowed" :employee-detail-open="detailOpen"
       @view-employee="id=>showDetail({id})" @saved="load(1)" />
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
       <a-button v-if="isPayrollRun" disabled>晚到提成补发（暂未开放）</a-button>
@@ -1470,7 +1479,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           </template>
         </dl>
       </section>
-      <p v-if="resource.menu==='pm.violation.menu.manage' && violationGuidance[detail.level_code]">
+      <ViolationEntry v-if="resource.menu==='pm.violation.menu.manage'" :detail="detail" @saved="id=>{load(1);showDetail({id})}" @original="id=>showDetail({id})" />
+      <p v-if="resource.menu==='pm.violation.menu.manage' && !detail.rule_basis && violationGuidance[detail.level_code]">
         等级处置参考 · {{ violationGuidance[detail.level_code] }}</p>
       <PayrollIncomeCalendar v-if="isPayroll && detailOpen && detail.income_calendar" :key="detail.id"
         :source="'/api/hr/payroll/'+detail.id+'/income-calendar/'" :payroll="detail.id"

@@ -33,7 +33,13 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-settlement|manual-expenses)\.spec\.ts'])
+
+    def test_violation_grading(self):
+        """两个普通运营账号完成登记与独立复核，用旧原单回查规则版本。"""
+        if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK') == '1':
+            self.skipTest('采用独立的跨项目违规数据。')
+        self.run_workflows(['violation-grading.spec.ts'])
 
     def test_shift_replacement(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW')=='1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK')=='1':
@@ -275,6 +281,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         if 'manual-expenses.spec.ts' in selectors:
             from apps.finance.tests.manual_expense_data import seed_manual_expenses
             environment.update(seed_manual_expenses(admin,catalog))
+        if 'violation-grading.spec.ts' in selectors:
+            from apps.pm.tests.violation_grading_data import seed_grading
+            environment.update(seed_grading(admin,catalog))
         if 'shift-replacement.spec.ts' in selectors:
             from apps.pm.tests.shift_replacement_data import seed_replacement
             environment.update(seed_replacement(admin,catalog))

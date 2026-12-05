@@ -8,6 +8,8 @@ from apps.rbac.api.business import BusinessListView, related
 from apps.rbac.services.policy import PolicyDenied
 from .models import LiveSession
 from .violations_models import Violation
+from . import violation_workflow as workflow
+from .violation_declaration import ENTRY, ENTRY_RESOURCE
 
 FACT_FIELDS = (
     "id",
@@ -33,6 +35,14 @@ class Violations(BusinessListView):
     resource_code = "pm.violation"
     action_map = {"get": "view"}
     ordering = ("-occurred_at", "-pk")
+
+    def get(self, request):
+        response = super().get(request)
+        ability = self.policy.create_capabilities(ENTRY_RESOURCE, ENTRY)
+        response.data["register_violation"] = ability["can_create"] and set(ENTRY) <= set(ability["create_fields"]) and all(
+            workflow.permitted(self.policy.require_action, resource, "view") for resource in ("pm.participant", "pm.shift"))
+        response.data["view_violation_rules"] = workflow.rule_access(self.policy)
+        return response
 
     def queryset(self):
         self.policy.require_action("pm.live_session", "view")
@@ -74,12 +84,13 @@ class ViolationDetail(ResourceAPIView):
         ledger = Violations()
         ledger.policy = self.policy
         row = related(self.policy, self.resource_code, ledger.queryset(), pk=pk)
-        response = Response(ledger.present(row))
+        response = Response({**ledger.present(row), **workflow.flow_detail(self.policy, row)})
         response["Cache-Control"] = "private, no-store"
         return response
 
 
 urlpatterns = [
+    *workflow.urlpatterns,
     path("violations/", Violations.as_view()),
     path("violations/<int:pk>/", ViolationDetail.as_view()),
 ]
