@@ -9,6 +9,7 @@ import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../rei
 import { adjustmentLabels, wageEntryLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, roomMemberRoles, type Resource } from '../businessResources'
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
+import RentRooms from '../RentRooms.vue'
 import MetricQueryPanel from '../MetricQueryPanel.vue'
 import ShiftQueryPanel from '../ShiftQueryPanel.vue'
 import RosterFilters from '../RosterFilters.vue'
@@ -132,7 +133,7 @@ const expenseTargets = computed<string[]>(() => action.value==='create' ? expens
 const expenseLabels:Record<string,string> = {id:'补录编号',entity_name:'凭据主体',voucher_no:'凭据号',voucher_line:'凭据行号',
   period_month:'费用所属月',expense_subject:'费用科目',amount:'金额（元）',bearer_code:'费用归属',
   project_id:'项目',department_id:'部门',project_detail:'项目费用明细',project_name:'承担项目',department_name:'承担部门',source_reference:'费用说明及依据',
-  correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
+  rent_rooms:'房号分摊明细',correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
 const isReimbursement = props.resource.menu === reimbursementMenu
 const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')
 const isProjectIncome = props.resource.menu === 'finance.project_income.menu.list'
@@ -321,6 +322,15 @@ function updateField(field:string, value:unknown) {
   if (isManualExpense && field==='bearer_code') {
     if (value!=='PROJECT') delete form.value.project_id
     if (value!=='DEPARTMENT') delete form.value.department_id
+    if (value==='ROOMS') {
+      form.value.expense_subject='RENT_UTILITIES_RENOVATION'
+      form.value.project_detail='RENT'
+      form.value.rent_rooms ??= [{number:'',use:'PROJECT'}]
+    }
+  }
+  if (isManualExpense && field==='expense_subject' && value!=='RENT_UTILITIES_RENOVATION' && form.value.bearer_code==='ROOMS') {
+    form.value.bearer_code=expenseTargets.value.includes('COMPANY') ? 'COMPANY' : undefined
+    delete form.value.project_detail
   }
   if (field === 'position_grade_level') personalGradeEdited.value = true
 }
@@ -356,7 +366,9 @@ const visibleFields = computed(() => openingProject.value ? fields.value.filter(
   key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value :
   isManualExpense ? fields.value.filter(key => (key !== 'project_id' || form.value.bearer_code === 'PROJECT'
     || (form.value.bearer_code === 'COMPANY' && expenseTargets.value.includes('PROJECT')))
-    && (key !== 'department_id' || form.value.bearer_code === 'DEPARTMENT')) :
+    && (key !== 'department_id' || form.value.bearer_code === 'DEPARTMENT')
+    && (key !== 'project_detail' || form.value.bearer_code !== 'ROOMS')
+    && (key !== 'rent_rooms' || form.value.bearer_code === 'ROOMS')) :
   isRelease ? fields.value.filter(key=>!['date_to','shift_revisions'].includes(key)) :
   isShift && action.value==='create' ? fields.value.filter(key => {
     if (key==='second_host_id') return shiftShareFields.every(share=>fields.value.includes(share))
@@ -710,11 +722,12 @@ async function loadChoices() {
     && !(isReimbursement && k==='applicant_id') && !(isDepartment && k==='parent_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
+  if (isManualExpense && fields.value.includes('rent_rooms') && expenseTargets.value.includes('ROOMS')) targets.add(relations.project_id)
   const result:Record<string,Choice[]> = {}
   try {
     await Promise.all([...targets].map(async path=>{
       const resource = businessResources.find(r=>r.path === path)
-      const expenseChoice = isManualExpense && ((path===relations.project_id && expenseTargets.value.includes('PROJECT'))
+      const expenseChoice = isManualExpense && ((path===relations.project_id && expenseTargets.value.some(code=>['PROJECT','ROOMS'].includes(code)))
         || (path===relations.department_id && expenseTargets.value.includes('DEPARTMENT')))
       if (!resource || (!expenseChoice && !session.menus.some(m=>m.code === resource.menu))) return
       try {
@@ -775,12 +788,14 @@ async function open(kind:string, row?:Row) {
   if (fields.value.includes('attachment_count')) form.value.attachment_count = 0
   void loadChoices()
   const token=formGeneration
-  if (!row || !(activeSpec.value?.prefill || activeSpec.value?.detailPrefill)) return
+  const rentOriginal=isManualExpense && row?.bearer_code==='ROOMS' && ['confirm','revise'].includes(kind)
+  if (!row || !(rentOriginal || activeSpec.value?.prefill || activeSpec.value?.detailPrefill)) return
   // 只能回填本次动作获准写入的明文；脱敏值不能作为编辑输入再提交。
   prefillBusy.value=true
   try {
-    const values=activeSpec.value.detailPrefill || cumulativeMode.value ? await request<Row>(props.resource.api+row.id+'/') : row
+    const values=rentOriginal || activeSpec.value?.detailPrefill || cumulativeMode.value ? await request<Row>(props.resource.api+row.id+'/') : row
     if (token!==formGeneration) return
+    if (rentOriginal && (!Array.isArray(values.rent_rooms) || !values.actions?.includes(kind))) throw new Error('当前无法核对完整房号，请关闭表单并刷新费用原单。')
     // 编辑前复核详情的当前授权，避免把局部可见的费用行预填成完整原单。
     if (isReimbursement && kind === 'edit' && !values.actions?.includes('edit')) {
       prefillFailed.value=true
@@ -808,7 +823,7 @@ async function open(kind:string, row?:Row) {
       else if(field.endsWith('_at')) form.value[field]=formatDateTime(val).replace(' ','T')
       else form.value[field]=val
     }
-    if(values.action_version!==undefined) current.value={...row,action_version:values.action_version}
+    if(values.action_version!==undefined) current.value=rentOriginal ? values : {...row,action_version:values.action_version}
   } catch(reason) { if(token===formGeneration) { prefillFailed.value=true; formError.value=errorMessage(reason) } }
   finally { if(token===formGeneration) prefillBusy.value=false }
 }
@@ -820,6 +835,18 @@ function openIncomeAllocation(receivable:Row) {
 }
 
 function cleaned(field:string, value:any):any {
+  if (field==='rent_rooms') {
+    const entries=value as {number:string;use:string;project_id?:number}[]
+    const seen=new Set<string>()
+    return entries.map(room=>{
+      const number=room.number.normalize('NFKC').trim()
+      if (!number) throw new Error('请填全房号。')
+      if (seen.has(number.toLowerCase())) throw new Error('房号重复，请每间只登记一次。')
+      seen.add(number.toLowerCase())
+      if (room.use==='PROJECT' && !room.project_id) throw new Error('请给每间房选择承担项目、空置或项目待确认。')
+      return room.use==='PROJECT' ? {number,use:room.use,project_id:room.project_id} : {number,use:room.use}
+    })
+  }
   if (field.endsWith('_ids')) {
     const ids = Array.isArray(value) ? value : String(value).split(/[,，]/).map(v=>Number(v.trim()))
     if ((!ids.length && field!=='adjustment_ids') || !ids.every(id=>Number.isSafeInteger(id) && id>0)) throw new Error('编号须为正整数。')
@@ -832,6 +859,7 @@ function cleaned(field:string, value:any):any {
 function payload(keys = fields.value) {
   const data:Row = {}
   if (isManualExpense && action.value!=='confirm') {
+    if (form.value.bearer_code==='ROOMS' && !form.value.rent_rooms?.length) throw new Error('请至少登记一个实际房号。')
     if (form.value.bearer_code==='PROJECT' && !form.value.project_id) throw new Error('请选择承担费用的项目。')
     if (form.value.bearer_code==='DEPARTMENT' && !form.value.department_id) throw new Error('请选择承担费用的部门。')
     if ((form.value.bearer_code==='COMPANY' || ['OTHER','SALES_OTHER','MANAGEMENT_OTHER'].includes(form.value.expense_subject)
@@ -1073,7 +1101,7 @@ const detailItems = computed(() => {
 })
 const detailTables = computed(()=> {
   const record=detail.value ?? {}
-  const sections=Object.entries(record).filter(([key,val])=>!internalFields.has(key)&&Array.isArray(val)).map(([key,rows])=>({title:detailLabel(key),rows:rows as Row[]}))
+  const sections=Object.entries(record).filter(([key,val])=>key!=='rent_rooms'&&!internalFields.has(key)&&Array.isArray(val)).map(([key,rows])=>({title:detailLabel(key),rows:rows as Row[]}))
   return [...sections,...(Array.isArray(record.sections) ? record.sections : [])] as {title:string;rows:Row[]}[]
 })
 function refreshOnFocus() {
@@ -1278,6 +1306,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <template v-if="current[field] != null && current[field]!==''"><dt>{{fieldLabel(field)}}</dt><dd>{{displayedValue(field,current[field])}}</dd></template>
       </template>
     </dl>
+    <RentRooms v-if="isManualExpense && action==='confirm' && Array.isArray(current?.rent_rooms)" :model-value="current?.rent_rooms" readonly />
     <p v-if="isDepartment && action==='create' && !fields.includes('parent_id')">保存后为第 1 级部门（无上级）。</p>
     <dl v-if="isAttendance && current && (action==='confirm' || action==='revise')" class="record-fields">
       <template v-for="field in ['employee_name','employee_no','period_month','unit_code','required_units','credited_units','source_reference']" :key="field">
@@ -1350,6 +1379,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           @select="selectInvoiceSource" />
         <RoiPlanScope v-else-if="isRoiPlan && field==='project_room_id' && action" v-model:room-id="form.project_room_id" v-model:role="form.role_code"
           :valid-from="form.valid_from" :valid-to="form.valid_to" :disabled="saving" />
+        <RentRooms v-else-if="isManualExpense && field==='rent_rooms'" v-model="form.rent_rooms" :total="String(form.amount ?? '')"
+          :projects="choices[relations.project_id] ?? []" :disabled="saving || prefillBusy || choiceBusy" />
         <template v-else-if="isInvoice && field==='initial_adjustment_reason'">
           <a-form-item v-if="adjustsInvoice || (action==='update' && current?.settlement_feedback_id)"
             label="首次调额理由" html-for="business-initial_adjustment_reason" :required="adjustsInvoice"
@@ -1414,6 +1445,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
       <dl v-else class="record-fields"><template v-for="item in detailItems" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></template></dl>
+      <RentRooms v-if="Array.isArray(detail.rent_rooms)" :model-value="detail.rent_rooms" readonly />
       <InvoiceProjectBasis v-if="isInvoice && detailOpen && invoiceBasisAllowed && Number.isSafeInteger(detail.project_id) && detail.business_period_month"
         :key="detail.id" :project-id="detail.project_id" :month="detail.business_period_month" />
       <p v-if="isMonthMetric && typeof detail.implied_refund_rate === 'string' && detail.implied_refund_rate !== '***'">

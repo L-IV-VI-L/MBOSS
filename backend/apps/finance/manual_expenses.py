@@ -16,7 +16,7 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .manual_expense_declaration import CREATE, FACTS, ORIGIN, RESOURCE, REVISE, TARGETS
 from .models import FinancialAction
-from .services import manual_expenses as service
+from .services import manual_expenses as service, rent_rooms
 from .workbench import _data
 
 
@@ -31,7 +31,8 @@ def reviewable(policy, row):
     fields = policy.read_fields(RESOURCE, "view", row)
     target = {"PROJECT":("project_id",), "DEPARTMENT":("department_id",)}.get(row.bearer_code, ())
     required = (*CREATE, *target, "status_code", "revision_no")
-    return all(fields[key] == "PLAIN" for key in required) and (not row.project_detail or fields.get("project_detail") == "PLAIN")
+    return (all(fields[key] == "PLAIN" for key in required) and (not row.project_detail or fields.get("project_detail") == "PLAIN")
+            and (row.bearer_code!='ROOMS' or (fields.get('rent_rooms')=='PLAIN' and rent_rooms.readable(policy,row.rent_rooms))))
 
 
 def version(row):
@@ -54,14 +55,29 @@ def bearer_choices(policy, action, writable):
         policy.require_write_fields(RESOURCE,action,target,CREATE if action == "create" else REVISE)
     except PolicyDenied:
         return choices
+    if 'rent_rooms' in writable and 'project_detail' in writable:
+        try:
+            policy.require_write_fields(RESOURCE,action,target,('rent_rooms','project_detail'))
+            choices.append('ROOMS')
+        except PolicyDenied:
+            pass
     return [*choices,"COMPANY","UNASSIGNED"]
 
 
-def present(policy, row):
-    values = {key:getattr(row,key) for key in (*CREATE,*TARGETS,"revision_no","supersedes_id","correction_reason")}
+def present(policy, row, *, detail=False):
+    values = {key:getattr(row,key) for key in (*CREATE,*TARGETS,"revision_no","supersedes_id","correction_reason") if key!='rent_rooms'}
     values.update(id=row.pk, status_code=service.state(row), amount=money.fmt(row.amount),
                   department_name=row.department_name, project_name=row.project_name)
+    show_rooms = False
+    if detail and row.bearer_code=='ROOMS':
+        fields = policy.read_fields(RESOURCE,'view',row)
+        show_rooms = all(fields.get(key)=='PLAIN' for key in ('rent_rooms','amount','bearer_code')) and rent_rooms.readable(policy,row.rent_rooms)
+        if show_rooms:
+            values['rent_rooms'] = True
     result = policy.project(RESOURCE, "view", row, values)
+    if show_rooms:
+        result['rent_rooms'] = [{key:value for key,value in room.items() if key in ('number','use','project_id','project_name','amount')}
+                                for room in row.rent_rooms]
     if reviewable(policy, row) and not row.newer:
         result.update(command_projection(policy, RESOURCE, row, COMMANDS,
             available=lambda action: action == "revise" or row.confirmed_at is None))
@@ -80,7 +96,7 @@ class ManualExpenses(ResourceAPIView):
     action_map = {"get":"view", "post":"create"}
 
     def present(self, row):
-        return present(self.policy, row)
+        return present(self.policy, row, detail=True)
 
     def get(self, request, pk=None):
         rows = self.policy.scope(RESOURCE,"view").filter(service.rows())
@@ -89,7 +105,7 @@ class ManualExpenses(ResourceAPIView):
             row = rows.filter(pk=pk).first()
             if row is None:
                 raise PolicyDenied()
-            return Response(present(self.policy,row))
+            return Response(present(self.policy,row,detail=True))
         if "period_month" in request.query_params:
             self.policy.require_query_fields(RESOURCE,"view",("period_month",))
             rows = rows.filter(period_month=report_month(request))
@@ -137,6 +153,8 @@ class ManualExpenses(ResourceAPIView):
                 if data:
                     policy.require_write_fields(RESOURCE,action,row,data.keys())
             if action != "confirm":
+                if data.get('bearer_code')=='ROOMS':
+                    policy.require_write_fields(RESOURCE,action,Ownership(),('rent_rooms','project_detail'))
                 facts = service.values(policy, data, prior=row)
                 if action == "create":
                     check_target(policy, RESOURCE, facts["department_id"], data)
@@ -145,7 +163,7 @@ class ManualExpenses(ResourceAPIView):
                     policy.require_object(RESOURCE,action,target)
                     policy.require_write_fields(RESOURCE,action,target,data.keys())
                     # 由项目或部门改为其他去向，同样涉及旧归属字段的写权。
-                    prior_target = {"PROJECT":"project_id","DEPARTMENT":"department_id"}.get(row.bearer_code)
+                    prior_target = {"PROJECT":"project_id","DEPARTMENT":"department_id","ROOMS":"rent_rooms"}.get(row.bearer_code)
                     if prior_target and prior_target not in data:
                         policy.require_write_fields(RESOURCE,action,row,(prior_target,))
             saved = FinancialAction.objects.filter(request_key=key).first()
@@ -159,6 +177,8 @@ class ManualExpenses(ResourceAPIView):
             if action == "confirm":
                 if row.confirmed_at:
                     raise ValidationError("此版已确认。")
+                if row.bearer_code=='ROOMS' and rent_rooms.prepare(policy,row.period_month,row.amount,rent_rooms.inputs(row.rent_rooms))!=row.rent_rooms:
+                    raise ValidationError('采用的房号或项目月档案已变化，请先更正原单再确认。')
                 service.confirm(row,request.user)
                 result = row
             else:

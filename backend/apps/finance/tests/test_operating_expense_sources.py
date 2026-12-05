@@ -27,7 +27,7 @@ def manual(pk=1, amount="20.00", month=NOV, revision=1, voucher="FEE-B",
     return Record(pk=pk, amount=Decimal(amount), period_month=month, expense_subject="HANDLING_FEE",
         entity_name=entity, voucher_no=voucher, voucher_line=line, revision_no=revision,
         confirmed_at=date(2026, 12, 1) if confirmed else None, newer_confirmed=replaced,
-        bearer_code="COMPANY", department_id=None, project_id=None)
+        bearer_code="COMPANY", department_id=None, project_id=None, project_expense_id=None, rent_allocation_id=None)
 
 
 MAP = {("reimbursement", ("MANAGEMENT", "DEVICE")): "MGMT_DEVICE",

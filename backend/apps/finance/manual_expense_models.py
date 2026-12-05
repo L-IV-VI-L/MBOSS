@@ -25,6 +25,7 @@ class ManualExpense(models.Model):
 
     class Bearer(models.TextChoices):
         PROJECT = "PROJECT", "项目承担"
+        ROOMS = "ROOMS", "房租按房号分摊"
         DEPARTMENT = "DEPARTMENT", "部门承担"
         COMPANY = "COMPANY", "公司承担"
         UNASSIGNED = "UNASSIGNED", "待核归属"
@@ -37,6 +38,9 @@ class ManualExpense(models.Model):
     project_detail = models.CharField(max_length=32, choices=ExpenseInput.Category.choices, blank=True)
     # 已确认的直接项目费用沿同一条凭据行入月结，换项目或转公司后旧版供追溯。
     project_expense = models.OneToOneField("pm.ExpenseInput", null=True, on_delete=models.PROTECT, related_name="manual_voucher")
+    # 每个原单版本保留月内房号、承担项目版本及落分金额。空置和待定房号也进入房间总数。
+    rent_rooms = models.JSONField(default=list, blank=True)
+    rent_allocation = models.OneToOneField("pm.ExpenseAllocation", null=True, on_delete=models.PROTECT, related_name="rent_voucher")
     amount = models.DecimalField(max_digits=18, decimal_places=2)
     bearer_code = models.CharField(max_length=16, choices=Bearer.choices)
     department = models.ForeignKey("org.Department", null=True, on_delete=models.PROTECT)
@@ -62,7 +66,7 @@ class ManualExpense(models.Model):
                                    | Q(confirmed_at__isnull=False, confirmed_by__isnull=False), name="fin_manual_confirmation"),
             models.CheckConstraint(condition=Q(bearer_code="PROJECT", project__isnull=False)
                                    | Q(bearer_code="DEPARTMENT", project__isnull=True, department__isnull=False)
-                                   | Q(bearer_code__in=("COMPANY","UNASSIGNED"), project__isnull=True, department__isnull=True),
+                                   | Q(bearer_code__in=("COMPANY","UNASSIGNED","ROOMS"), project__isnull=True, department__isnull=True),
                                    name="fin_manual_bearer"),
         ]
         indexes = [models.Index(fields=("department","period_month","expense_subject"), name="fin_manual_dept_month")]

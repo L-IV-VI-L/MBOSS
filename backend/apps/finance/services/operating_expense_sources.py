@@ -92,6 +92,7 @@ def _manual(row, map_item):
         original_category=category, bearer_code=row.bearer_code, entity=row.entity_name,
         voucher=row.voucher_no, voucher_line=row.voucher_line, project_id=row.project_id,
         department_id=row.department_id, revision_no=row.revision_no,
+        project_expense_input_id=row.project_expense_id, project_allocation_id=row.rent_allocation_id,
     )
 
 

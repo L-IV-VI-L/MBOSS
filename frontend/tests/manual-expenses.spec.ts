@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test'
 
-async function login(page:Page, account:string, password:string) {
+async function login(page:Page, account:string, password:string, mobile=false) {
   await page.goto('/login')
   await page.getByLabel('登录名',{exact:true}).fill(account)
   await page.getByLabel('密码',{exact:true}).fill(password)
   await page.getByRole('button',{name:'登录',exact:true}).click()
+  if(mobile) await page.getByRole('button',{name:'打开导航'}).tap()
   await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'财务管理',exact:true}).click()
   await page.getByRole('link',{name:'经营费用补录',exact:true}).click()
 }
@@ -16,6 +17,80 @@ async function chooseExpenseField(page:Page, field:string, name:string) {
   if(field==='expense_subject') await input.fill(name)
   await page.locator('.ant-select-item-option:visible').filter({hasText:name}).first().click()
 }
+
+test('经办按房号均摊租金，财务在模拟手机确认并回查更正前的原单',async({page,browser,baseURL})=>{
+  test.setTimeout(120000)
+  const voucher=process.env.MBOSS_E2E_RENT_VOUCHER ?? 'TEST-RENT-ROOMS'
+  const projectA=process.env.MBOSS_E2E_RENT_A ?? '千川验收项目'
+  const projectB=process.env.MBOSS_E2E_RENT_B ?? '房租验收项目'
+  await login(page,process.env.MBOSS_E2E_RENT_ENTRY ?? 'manual_exp_entry',process.env.MBOSS_E2E_MANUAL_EXP_ENTRY!)
+  await page.getByRole('button',{name:'登记费用原单'}).click()
+  const form=page.getByRole('dialog')
+  await form.getByLabel('凭据主体').fill('房租功能验收')
+  await form.getByLabel('凭据号',{exact:true}).fill(voucher)
+  await form.getByLabel('凭据行号').fill('1')
+  await form.getByLabel('费用所属月').fill('2026-11')
+  await form.getByLabel('金额（元）',{exact:true}).fill('12000')
+  await chooseExpenseField(page,'bearer_code','房租按房号分摊')
+  await form.getByRole('button',{name:'添加房号'}).click()
+  await form.getByRole('button',{name:'添加房号'}).click()
+  for (const [index,project] of [projectA,projectA,projectB].entries()) {
+    const row=form.getByRole('group',{name:'第 '+(index+1)+' 间房'})
+    await row.getByLabel('房号',{exact:true}).fill(String(201+index))
+    const select=row.getByLabel('承担项目')
+    const choice=select.getByRole('option').filter({hasText:project})
+    await expect(choice).toHaveCount(1)
+    await select.selectOption((await choice.getAttribute('value'))!)
+  }
+  await expect(form.getByLabel('按承担方合计')).toContainText('8000.00 元')
+  await form.getByLabel('费用说明及依据').fill('按租用的 201 至 203 房登记')
+  async function save(p:Page) {
+    const dialog=p.getByRole('dialog')
+    await dialog.getByRole('button',{name:'提交',exact:true}).click()
+    await expect(dialog).toBeHidden()
+  }
+  await save(page)
+  const bill=(p:Page,month:string)=>p.getByRole('row').filter({hasText:voucher}).filter({hasText:month})
+  const phone=await browser.newContext({baseURL,viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2})
+  try {
+    const review=await phone.newPage()
+    await login(review,process.env.MBOSS_E2E_RENT_REVIEW ?? 'manual_exp_review',process.env.MBOSS_E2E_MANUAL_EXP_REVIEW!,true)
+    async function openRow(month:string,action:string) {
+      const row=bill(review,month)
+      const direct=row.getByRole('button',{name:action,exact:true})
+      await expect(row).toBeVisible()
+      if (await direct.count()) await direct.tap()
+      else {
+        await row.getByRole('button',{name:'操作',exact:true}).tap()
+        await review.getByRole('menuitem',{name:action,exact:true}).tap()
+      }
+    }
+    await openRow('2026-11','确认费用原单')
+    const check=review.getByRole('dialog')
+    await expect(check.getByLabel('按承担方合计')).toContainText(projectA+'8000.00 元')
+    await expect(check.getByLabel('按承担方合计')).toContainText(projectB+'4000.00 元')
+    await save(review)
+    await page.reload()
+    await bill(page,'2026-11').getByRole('button',{name:'更正费用原单'}).click()
+    await expect(form.getByRole('group')).toHaveCount(3)
+    await form.getByLabel('费用所属月').fill('2026-12')
+    await form.getByLabel('金额（元）').fill('100.01')
+    await form.getByRole('group',{name:'第 2 间房'}).getByLabel('承担项目').selectOption('VACANT')
+    await form.getByRole('group',{name:'第 3 间房'}).getByLabel('承担项目').selectOption('PENDING')
+    await form.getByLabel('更正原因').fill('按十二月租金单更正房间用途')
+    await save(page)
+    await review.reload()
+    await openRow('2026-12','确认费用原单')
+    await expect(check.getByLabel('按承担方合计')).toContainText('项目待确认33.33 元')
+    await save(review)
+    await openRow('2026-11','查看详情')
+    const detail=review.locator('.ant-drawer-content:visible')
+    await expect(detail.getByLabel('房号分摊明细')).toContainText(projectA)
+    await expect(detail.getByLabel('按承担方合计')).toContainText('8000.00 元')
+    await expect(detail).toContainText('已有后续版本')
+    expect(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
+  } finally {await phone.close()}
+})
 
 test('财务按部门登记手续费，确认后跨月更正并回查旧凭据行',async({page,browser},info)=>{
   test.setTimeout(120000)

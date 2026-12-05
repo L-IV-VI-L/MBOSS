@@ -14,8 +14,8 @@ const sign = (label:string) => ({label,fields:['correction_reason'],optional:['c
 const actions:ActionCatalog = {
   'finance.manual_expense.menu.list': {
     confirm:{label:'确认费用原单',confirm:'请核对费用所属月、科目、金额及承担方。确认后，此版作为费用原单。'},
-    revise:{label:'更正费用原单',fields:['period_month','expense_subject','amount','bearer_code','department_id','project_id','project_detail','source_reference','correction_reason'],
-      optional:['department_id','project_id','project_detail'],clearable:['project_detail'],prefill:true},
+    revise:{label:'更正费用原单',fields:['period_month','expense_subject','amount','bearer_code','department_id','project_id','project_detail','rent_rooms','source_reference','correction_reason'],
+      optional:['department_id','project_id','project_detail','rent_rooms'],clearable:['project_detail'],prefill:true},
   },
   'finance.income.menu.list': {
     start_invoice:{label:'按结算开票'},

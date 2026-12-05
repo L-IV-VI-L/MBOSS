@@ -14,10 +14,11 @@ def seed_manual_expenses(admin, catalog):
     start = timezone.make_aware(datetime(2026, 11, 1))
     client = Client.objects.create(client_code="EXP-EDGE", code_month=month, sequence_no=9785,
         name="经营费用验收客户", create_request_key="exp-edge-client", create_request_fingerprint="a"*64)
-    project = Project.objects.create(client=client, department=department, project_code="EXP-EDGE-P", code_month=month,
-        sequence_no=9785, name="千川验收项目", starts_on=month, create_request_key="exp-edge-project", create_request_fingerprint="c"*64)
-    ProjectVersion.objects.create(project=project, revision_no=1, department=department, effective_from_at=start, recorded_at=start,
-        department_name_snapshot=department.name, project_name_snapshot=project.name, project_status_code=project.status_code)
+    for sequence,code,name in ((9785,"EXP-EDGE-P","千川验收项目"),(9786,"EXP-EDGE-R","房租验收项目")):
+        project = Project.objects.create(client=client, department=department, project_code=code, code_month=month,
+            sequence_no=sequence, name=name, starts_on=month, create_request_key=code, create_request_fingerprint="c"*64)
+        ProjectVersion.objects.create(project=project, revision_no=1, department=department, effective_from_at=start, recorded_at=start,
+            department_name_snapshot=department.name, project_name_snapshot=project.name, project_status_code=project.status_code)
     credentials = {}
     for key, actions in (("entry","view create revise"),("review","view confirm")):
         password = secrets.token_urlsafe(24) + "Aa1!"

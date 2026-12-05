@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.org.models import Department
 from apps.pm.models import ExpenseInput, Project
 from apps.pm.services.finance_inputs import confirm_expense_input, record_expense_input
+from apps.pm.services.expense_allocation import confirm_expense_allocation, record_expense_allocation
 from apps.pm.services.close_review import month_versions
 from apps.pm.services.operations import _decimal, _required_text
 from apps.pm.workbench_params import day
@@ -15,6 +16,7 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from kit import money
 from ..manual_expense_models import ManualExpense
+from . import rent_rooms
 
 
 MANAGEMENT = {"EQUIPMENT", "TRAVEL", "ENTERTAINMENT", "RENT_UTILITIES_RENOVATION", "BENEFITS", "OFFICE",
@@ -70,6 +72,15 @@ def values(policy, data, prior=None):
     if (project is not None) != (bearer == "PROJECT") or (department is not None) != (bearer == "DEPARTMENT"):
         raise ValidationError("项目承担须选择项目，部门承担须选择部门。")
     department_name = project_name = ""
+    rooms = []
+    if bearer == 'ROOMS':
+        if subject!='RENT_UTILITIES_RENOVATION' or ('project_detail' in data and detail not in ('','RENT')):
+            raise ValidationError('房号分摊须选择房租水电及装修科目，并登记本笔租金。')
+        detail = 'RENT'
+        entries = data.get('rent_rooms',rent_rooms.inputs(prior.rent_rooms) if prior else [])
+        rooms = rent_rooms.prepare(policy,month,amount,entries)
+    elif data.get('rent_rooms'):
+        raise ValidationError('房号明细仅用于按房号分摊的租金。')
     if project is not None:
         project_row = related(policy, "pm.project", Project.objects.all(), pk=positive_id(project))
         version = month_versions(month).filter(project=project_row).first()
@@ -87,7 +98,7 @@ def values(policy, data, prior=None):
         if policy.read_fields("hr.department","view",dept)["name"] != "PLAIN":
             raise PolicyDenied("field")
         department_name = dept.name
-    return {"period_month":month, "expense_subject":subject, "project_detail":detail, "amount":money.round_money(amount),
+    return {"period_month":month, "expense_subject":subject, "project_detail":detail, "amount":money.round_money(amount), "rent_rooms":rooms,
             "bearer_code":bearer, "project_id":project, "department_id":department, "project_name":project_name,
             "department_name":department_name, "source_reference":_required_text(reference,"source_reference",255)}
 
@@ -112,16 +123,29 @@ def confirm(row, actor):
     previous = ExpenseInput.objects.filter(expense_key=key).order_by("-revision_no").first()
     # 项目「其他费用」保留到月结由经办人选择用途。税金、营业外等科目按财务原类别归集。
     project_cost = row.bearer_code == "PROJECT" and (cost_component(row.expense_subject) or row.expense_subject == "OTHER")
+    room_rent = row.bearer_code == 'ROOMS'
     # 先前计入项目的原单改归公司时追加待归属版本，项目不再引用旧额。
-    if project_cost or previous:
+    if project_cost or room_rent or previous:
         detail = row.project_detail or (row.expense_subject if row.expense_subject in ExpenseInput.Category.values else "OTHER")
         fact = record_expense_input(expense_key=key, period_month=row.period_month, expense_category_code=detail,
-            amount=row.amount, assignment_code="DIRECT" if project_cost else "UNASSIGNED",
+            amount=row.amount, assignment_code="SHARED" if room_rent else "DIRECT" if project_cost else "UNASSIGNED",
             project_id=row.project_id if project_cost else None, department_id=row.department_id,
+            allocation_basis=f'按当月 {len(row.rent_rooms)} 个房号均摊' if room_rent else None,
+            allocation_rule_version='FIN-ROOMS-1' if room_rent else None,
             source_system_code="FIN_MANUAL_EXPENSE", source_record_key=key, source_line_key=str(row.voucher_line),
             source_version_key=str(row.revision_no), source_reference=f"{row.voucher_no} · {row.source_reference}"[:255],
             supersedes_id=previous.pk if previous else None, correction_reason=row.correction_reason if previous else None,
             actor_id=actor.pk)
         row.project_expense = confirm_expense_input(fact.pk, actor_id=actor.pk)
+        if room_rent:
+            # 与同一笔财务原单、费用及确认状态一起提交，换月或换房保留原分摊版本。
+            row.save(update_fields=['project_expense'])
+            previous_share = ManualExpense.objects.filter(entity_name=row.entity_name,voucher_no=row.voucher_no,
+                voucher_line=row.voucher_line,revision_no__lt=row.revision_no,rent_allocation__isnull=False).order_by('-revision_no')
+            prior_share = previous_share.values_list('rent_allocation_id',flat=True).first()
+            allocation = record_expense_allocation(expense_input_id=fact.pk,request_key=f'FIN-RENT-{row.pk}',
+                basis=fact.allocation_basis,shares=rent_rooms.project_shares(row.rent_rooms),supersedes_id=prior_share,
+                correction_reason=row.correction_reason if prior_share else None,actor_id=actor.pk)
+            row.rent_allocation = confirm_expense_allocation(allocation.pk,actor_id=actor.pk)
     row.confirmed_at, row.confirmed_by = timezone.now(), actor
-    row.save(update_fields=["confirmed_at","confirmed_by","project_expense"])
+    row.save(update_fields=["confirmed_at","confirmed_by","project_expense","rent_allocation"])

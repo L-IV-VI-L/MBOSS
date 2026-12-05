@@ -119,14 +119,21 @@ def _snapshot(source, shares):
     zone = timezone.get_default_timezone()
     start = datetime.combine(month, time.min, tzinfo=zone)
     end = datetime.combine(month.replace(day=monthrange(month.year, month.month)[1]), time.max, tzinfo=zone)
+    # 财务房号原单采用月末最后有效档案，回填更早生效的版本不覆盖该档案。
+    by_room = source.source_system_code == "FIN_MANUAL_EXPENSE" and source.allocation_rule_version == "FIN-ROOMS-1"
+    ordering = ("project_id","-effective_from_at","-revision_no") if by_room else ("project_id","-revision_no")
     history = ProjectVersion.timeline.filter(project_id__in=shares, effective_from_at__lte=end).filter(
         Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=start),
-    ).order_by("project_id", "-revision_no")
+    ).order_by(*ordering)
     versions = {}
     for version in history:
         versions.setdefault(version.project_id, version)
     if versions.keys() != shares.keys():
         raise ValidationError({"shares": "份额项目须具有该月可核对的归属版本。"})
+    if by_room:
+        frozen = {r["project_id"]:r["project_version_id"] for r in source.manual_voucher.rent_rooms if r["use"]=="PROJECT"}
+        if any(frozen.get(pk)!=v.pk for pk,v in versions.items()):
+            raise ValidationError("房号原单与分摊采用的项目档案发生变化，请更正原单后再确认。")
     return [{
         "project_id": project_id, "project_version_id": versions[project_id].pk,
         "project_name": versions[project_id].project_name_snapshot, "amount": format(value, ".2f"),
@@ -156,6 +163,12 @@ def record_expense_allocation(*, expense_input_id, request_key, basis, shares,
             raise ValidationError({"request_key": "同一次分摊请求已经登记，内容不同。"})
         return existing
     source = _source(expense_input_id, root)
+    if source.source_system_code=='FIN_MANUAL_EXPENSE' and source.allocation_rule_version=='FIN-ROOMS-1':
+        # 房号原单已经固定分母和项目份额，通用手工分摊入口不能再覆盖同一凭据。
+        from apps.finance.services.rent_rooms import project_shares
+        voucher = getattr(source,'manual_voucher',None)
+        if voucher is None or key!=f'FIN-RENT-{voucher.pk}' or normalized!=_normalize_shares(project_shares(voucher.rent_rooms)):
+            raise ValidationError('请从经营费用补录更正房租的房号原单。')
     origin = _digest(expense_origin(root))
     if ExpenseAllocation.objects.filter(origin_digest=origin).exclude(expense_root=root).exists():
         raise ValidationError({"expense_input_id": "同一原始财务来源已有其他费用分摊。"})
