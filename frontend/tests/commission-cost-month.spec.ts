@@ -1,5 +1,5 @@
 /** 普通财务从工作台导航选择月份，再在模拟手机上更正并回查同一张原单。 */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 async function enter(page: Page, mobile = false) {
   await page.goto('/login')
@@ -13,9 +13,23 @@ async function enter(page: Page, mobile = false) {
   await expect(page.getByRole('heading',{name:'利润提成成本归属'})).toBeVisible()
 }
 
+async function verifyHistory(dialog: Locator) {
+  await expect(dialog.getByText(/第 2 版 · 2027-01/)).toBeVisible()
+  await expect(dialog.getByText(/第 1 版 · 2026-12/)).toBeVisible()
+  await expect(dialog.getByText(/登记于.*当时待发薪/)).toHaveCount(2)
+  await expect(dialog.getByText('财务复核后结转一月',{exact:true})).toBeVisible()
+}
+
 test('财务从首页逐笔选月，手机更正后保留原单和两个归属版本', async ({page,browser,baseURL}) => {
   test.setTimeout(100000)
   await enter(page)
+  if (process.env.MBOSS_E2E_COST_EXISTING === '1') {
+    // 持久验收项目只复查已经办理的凭据，避免对同一笔提成反复改月。
+    await page.getByLabel('成本归属月',{exact:true}).fill('2027-01')
+    await page.getByRole('button',{name:'查看归属',exact:true}).click()
+    await verifyHistory(page.getByRole('dialog'))
+    return
+  }
   await page.getByLabel('归属状态').selectOption('PENDING')
   await expect(page.getByText('1000.00',{exact:true}).first()).toBeVisible()
   await page.getByRole('button',{name:'选择月份',exact:true}).click()
@@ -43,8 +57,7 @@ test('财务从首页逐笔选月，手机更正后保留原单和两个归属�
     await expect(screen.getByText('当前筛选下没有提成原单')).toBeVisible()
     await screen.getByLabel('成本归属月',{exact:true}).fill('2027-01')
     await screen.getByRole('button',{name:'查看归属',exact:true}).tap()
-    await expect(sheet.getByText(/第 2 版 · 2027-01/)).toBeVisible()
-    await expect(sheet.getByText(/第 1 版 · 2026-12/)).toBeVisible()
+    await verifyHistory(sheet)
     expect(await screen.evaluate(()=>document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   } finally { await phone.close() }
 })

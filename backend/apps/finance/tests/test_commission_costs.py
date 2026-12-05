@@ -102,6 +102,18 @@ class CommissionCostTests(TestCase):
             source=FeedbackSource("FINANCE","profit-paid","1"))
         self.assertEqual(commission_costs.latest_payment(item).pk, payment.pk)
         self.assertEqual(commission_costs.snapshot(item.member.project_id, END)["total"], "1000.00")
+        second = commission_costs.assign(item,MONTH,1,'归回业绩月',None)
+        self.assertEqual(second.payment_id,payment.pk)
+        record_payment_feedback(payroll_id=net.pk, payment_status_code='PAID', payment_amount='6000',
+            occurred_at=datetime(2027,2,1,10,tzinfo=timezone.get_default_timezone()),
+            source=FeedbackSource('FINANCE','profit-paid','2'), supersedes_id=payment.pk, correction_reason='核对实际付款日期')
+        admin = User.objects.create_superuser('cost-history',PASSWORD,must_change_password=False)
+        synchronize_catalog(get_catalog(),publish_workbench=True,enable_workbench=True)
+        sign_in(self.client,admin.username)
+        original = self.client.get(f'/api/finance/settings/commission-costs/{item.pk}/').json()
+        self.assertEqual(original['payment_month'],'2027-02')
+        self.assertEqual([(r['cost_month'],r['payment_month']) for r in original['history']],
+                         [('2026-11','2027-01'),('2026-12',None)])
 
     def test_finance_original_and_department_scope(self):
         catalog = get_catalog()

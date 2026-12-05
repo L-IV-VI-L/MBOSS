@@ -49,13 +49,12 @@ def present(policy, item, *, detail=False):
     # 打开财务原单才读取归属历史。逐字段筛选，付款回执晚到时仍能沿绩效和工资单回查。
     if detail and states.get("history") == "PLAIN":
         history = []
-        for original in CommissionCostAssignment.objects.filter(item_key=item.item_key).select_related(
-                "item", "payment").order_by("-revision"):
+        for original in CommissionCostAssignment.objects.filter(item_key=item.item_key).select_related("payment").order_by("-revision"):
             facts = {"revision": original.revision, "reason": original.reason, "cost_month": ym(original.cost_month),
                 "performance_month": ym(original.performance_month), "confirmation_month": ym(original.confirmation_month)}
             if states.get("payment_month") == "PLAIN":
-                payment = commission_costs.latest_payment(original.item)
-                facts["payment_month"] = ym(timezone.localdate(payment.occurred_at)) if payment else None
+                # 归属原单引用当时已确认的回执。顶部展示当前回执，两者可追溯晚到或更正的发薪记录。
+                facts["payment_month"] = ym(timezone.localdate(original.payment.occurred_at)) if original.payment_id else None
             history.append({"id": original.pk, "item_id": original.item_id, "at": timezone.localtime(original.created_at).isoformat(),
                             **{k:v for k,v in facts.items() if states.get(k) == "PLAIN"}})
         output["history"] = history

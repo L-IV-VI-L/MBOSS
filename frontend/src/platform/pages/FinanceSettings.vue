@@ -1,10 +1,12 @@
 <script setup lang="ts">
 /** 财务逐笔核对四个月份，查看归属历史后办理登记或更正。 */
 import { computed, onMounted, ref } from 'vue'
+import { formatDateTime } from '../../shared/dateTime'
 import type { Page } from '../../shared/types'
 import { errorMessage, request } from '../api'
 
-interface History { id: number; revision: number; item_id: number; cost_month: string; reason: string; at: string }
+interface History { id: number; revision?: number; item_id: number; cost_month?: string; reason?: string; at: string;
+  performance_month?: string; confirmation_month?: string; payment_month?: string | null }
 interface Row {
   id: number; project_name?: string; employee_name?: string; amount?: string; performance_month?: string;
   confirmation_month?: string; payment_month?: string | null; cost_month?: string | null;
@@ -160,8 +162,9 @@ onMounted(() => { void load() })
       </form>
       <template v-if="Array.isArray(selected.history) && selected.history.length">
         <h3>归属记录</h3><ol class="history"><li v-for="item in selected.history" :key="item.id">
-          归属单 #{{ item.id }} · 第 {{ item.revision }} 版 · {{ item.cost_month }}
-          <span v-if="item.reason"> · {{ item.reason }}</span>
+          <strong>归属单 #{{ item.id }}<template v-if="item.revision"> · 第 {{ item.revision }} 版</template><template v-if="item.cost_month"> · {{ item.cost_month }}</template></strong>
+          <small>登记于 {{ formatDateTime(item.at) }}<template v-if="Object.hasOwn(item,'payment_month')"> · 当时{{ item.payment_month ? '发薪月 ' + item.payment_month : '待发薪' }}</template></small>
+          <span v-if="item.reason">{{ item.reason }}</span>
         </li></ol>
       </template>
     </template>
@@ -180,6 +183,7 @@ dd {margin:2px 0 0;font-variant-numeric:tabular-nums}
 .assign {display:grid;align-items:start}
 .assign button {justify-self:start}
 .history {padding-left:20px}
+.history li {margin:8px 0}.history small,.history li>span {display:block}.history small {color:var(--muted)}
 .saved {color:var(--success,#18794e)}
 .mobile {display:none}
 @media (max-width:700px) {
