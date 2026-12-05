@@ -210,3 +210,52 @@ test('财务逐项目核对共享付款，回查两个项目月结和公司承�
     }
   } finally {await device.close()}
 })
+
+test('财务从月报科目回查原始凭据，手机核实共享和公司的费用',async({page,browser,baseURL})=>{
+  test.skip(process.env.MBOSS_E2E_SHARED_MATCH!=='1','需要共享付款和公司差旅的验收月份')
+  test.setTimeout(90000)
+  const code=process.env.MBOSS_E2E_SALES_CODE!
+  async function find(p:Page,month:string) {
+    const lookup=p.getByRole('form',{name:'查询月度费用'})
+    await lookup.getByLabel('费用月份').fill(month)
+    await lookup.getByLabel('凭据主体').fill(code)
+    await lookup.getByRole('button',{name:'查询费用'}).click()
+    const summary=p.getByRole('region',{name:'当月费用小计'})
+    await expect(summary).toContainText(month)
+    return summary
+  }
+  await login(page)
+  await navigate(page,'财务管理','经营费用月报')
+  const totals=await find(page,'2026-11')
+  await expect(totals).toContainText('1045.00')
+  await totals.getByRole('button',{name:/销售费用 · 千川投流.*1000.00/}).click()
+  const sources=page.getByRole('region',{name:'费用来源明细'})
+  await expect(sources.getByRole('listitem')).toHaveCount(2)
+  const independent=sources.getByRole('listitem').filter({hasText:code+'-PROMO'})
+  await independent.getByRole('link',{name:/手录原单/}).click()
+  await expect(page.locator('.ant-drawer-content:visible')).toContainText(code+'-PROMO')
+  await page.goBack()
+  await expect(page.getByRole('region',{name:'费用来源明细'}).getByRole('listitem')).toHaveCount(2)
+  const device=await browser.newContext({baseURL,isMobile:true,hasTouch:true,viewport:{width:390,height:844}})
+  try {
+    const phone=await device.newPage()
+    await login(phone)
+    await navigate(phone,'财务管理','经营费用月报',true)
+    const summary=await find(phone,'2026-12')
+    await expect(summary).toContainText('60.00')
+    await expect(summary).toContainText('待核 1 笔')
+    const detail=phone.getByRole('region',{name:'费用来源明细'})
+    const shared=detail.getByRole('listitem').filter({hasText:code+'-BANK-S'})
+    await expect(shared.getByRole('link',{name:/对应手录/})).toHaveCount(2)
+    await shared.getByRole('link',{name:/报销原单/}).click()
+    await expect(phone.locator('.ant-drawer-content:visible')).toContainText(code+'-BANK-S')
+    await phone.goBack()
+    await detail.getByRole('button',{name:'只看待核'}).click()
+    await expect(detail.getByRole('listitem')).toHaveCount(1)
+    await expect(detail).toContainText(code+'-OTHER')
+    await expect(detail).toContainText('原单 7.00 元')
+    await expect(detail).toContainText('原科目待归类')
+    await detail.getByRole('link',{name:/手录原单/}).click()
+    await expect(phone.locator('.ant-drawer-content:visible')).toContainText('报表科目待财务核对')
+  } finally {await device.close()}
+})

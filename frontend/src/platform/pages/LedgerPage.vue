@@ -1206,6 +1206,11 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 async function loadLanding() {
   const from = route.query
   await load()
+  if ((isReimbursement || isManualExpense) && route.path===props.resource.path && typeof from.view_expense==='string'
+      && /^[1-9]\d*$/.test(from.view_expense)) {
+    const id = Number(from.view_expense)
+    if (Number.isSafeInteger(id)) await showDetail({id})
+  }
   if (props.resource.menu==='pm.month_result.menu.manage' && route.path===props.resource.path &&
       typeof from.view_month_result==='string' && /^[1-9]\d*$/.test(from.view_month_result)) {
     const id = Number(from.view_month_result)

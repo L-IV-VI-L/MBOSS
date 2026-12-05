@@ -68,4 +68,9 @@ def seed_shared_payment(admin, project, employee_id):
             project_name=target.name if target else "",department_name=department.name if target else "",
             source_reference="财务独立登记的差旅凭据",created_by=admin)
         confirm_expense(row,admin)
+    # 「其他」保留用途，缺少该主体的报表归类时只进入待核清单。
+    pending = ManualExpense.objects.create(entity_name=code,voucher_no=code+"-OTHER",voucher_line=1,period_month=month,
+        expense_subject="OTHER",amount="7.00",bearer_code="COMPANY",source_reference="用途已登记，报表科目待财务核对",
+        created_by=admin)
+    confirm_expense(pending,admin)
     return {"MBOSS_E2E_SHARED_MATCH":"1"}

@@ -62,7 +62,7 @@ def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, depar
         from apps.finance.services.maintenance import update_expense
         from apps.finance.services.reimbursements import record_reimbursement
         rights["FINANCE"].update({"finance.manual_expense":"view revise confirm", "finance.reimbursement":"view",
-                                  "finance.expense_mapping":"view create"})
+                                  "finance.expense_mapping":"view create","finance.operating_expenses":"view"})
         with transaction.atomic():
             claim = record_reimbursement(company_name=code, department_id=department.pk, applicant_id=job.employee_id,
                 reimbursement_date=month, voucher_no=code+"-REQ", attachment_count=0, request_key=code+"-REQ",

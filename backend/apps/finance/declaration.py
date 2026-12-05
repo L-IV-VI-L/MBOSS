@@ -82,6 +82,8 @@ def _resource(key, name, model, writable, readonly, actions, path):
 CONFIRM = ActionSpec("confirm", "确认", state_rule="按原单状态与当前有效版本确认")
 MODULE = ModuleSpec("finance", "财务管理", (
     MANUAL_EXPENSE, SETTINGS, EXPENSE_MAPPING,
+    with_list_menu(form_resource("operating_expenses", "经营费用月报", Reimbursement, "/finance/operating-expenses",
+        {"id":"原单编号","period_month":"费用月份","entity":"凭据主体","summary":"可见凭据汇总","sources":"费用来源明细"})),
     _resource("receivable", "正式应收", Receivable, (*AR_CREATE, "settlement_feedback_id", "receipt_id", "effective_on", "allocation_id", "refund_id","correction_reason","corrected_amount"),
               ("balance", "age_days", "overdue_days", "aging_bucket", "status_code", "movements", "kind","corrections"),
               (CONFIRM, ActionSpec("allocate", "核销", allows_write=True, state_rule="同项目确认应收与到账且余额足够"),

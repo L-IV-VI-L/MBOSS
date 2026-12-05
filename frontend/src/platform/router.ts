@@ -8,6 +8,7 @@ import { refreshSession, session } from './session'
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
   'finance.settings.menu.list': () => import('./pages/FinanceSettings.vue'),
   'finance.expense_mapping.menu.list': () => import('./pages/ExpenseMappings.vue'),
+  'finance.operating_expenses.menu.list': () => import('./pages/MonthlyExpenses.vue'),
   'pm.self_gsv.menu.manage': () => import('./pages/SelfGsvPage.vue'),
   'finance.project_labor.menu.list': () => import('./pages/ProjectLaborReport.vue'),
   'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),

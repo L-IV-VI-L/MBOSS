@@ -91,13 +91,18 @@ class MonthMappings:
         return self.decision(":".join((kind,*category))).item
 
 
+def receipt_entity(payment):
+    """主体取自付款采用的终审快照；历史单缺少主体时交给报表列为待核。"""
+    snapshot = payment.approval.snapshot
+    value = snapshot.get("company_name") if isinstance(snapshot,dict) else None
+    return value if isinstance(value,str) else ""
+
+
 def assigned_evidence(*, entity, period_month, reimbursements, manual_versions):
     """将已获准查看的凭据按发生月映射，返回实际采用的配置版本和跨入口核对结果。"""
     from .operating_expense_sources import collect_expense_evidence
     normalized = normalized_voucher(entity)
-    cash = [p for p in reimbursements if isinstance(p.approval.snapshot,dict)
-            and isinstance(p.approval.snapshot.get("company_name"),str)
-            and normalized_voucher(p.approval.snapshot["company_name"]) == normalized]
+    cash = [p for p in reimbursements if normalized_voucher(receipt_entity(p)) == normalized]
     manuals = [r for r in manual_versions if normalized_voucher(r.entity_name) == normalized]
     @lru_cache
     def configured(month):
