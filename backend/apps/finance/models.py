@@ -218,6 +218,27 @@ from .payment_models import ReimbursementPaymentLine  # noqa: E402,F401
 from .manual_expense_models import ManualExpense  # noqa: E402,F401
 
 
+class OperatingExpenseMapping(ProjectRecord):
+    """某个凭据主体和原科目的归类决定。版本只追加，生效月决定哪期取用。"""
+
+    entity_name = models.CharField(max_length=128)
+    entity_key = models.CharField(max_length=64)
+    source_key = models.CharField(max_length=96)
+    effective_month = models.DateField()
+    item_code = models.CharField(max_length=32, blank=True)
+    revision_no = models.PositiveIntegerField()
+    reason = models.CharField(max_length=255)
+    request_key = models.CharField(max_length=64, unique=True)
+
+    class Meta:
+        db_table = "fin_operating_expense_mapping"
+        constraints = [
+            models.UniqueConstraint(fields=("entity_key","source_key","revision_no"), name="fin_map_origin_revision"),
+            models.CheckConstraint(condition=Q(effective_month__day=1,revision_no__gt=0), name="fin_map_month_revision"),
+        ]
+        indexes = [models.Index(fields=("entity_key","source_key","effective_month","revision_no"), name="fin_map_effective")]
+
+
 class CommissionCostAssignment(ProjectRecord):
     """财务逐笔选定的利润提成人工成本月。每次更正追加原单版本。"""
 

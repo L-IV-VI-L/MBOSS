@@ -20,6 +20,7 @@ FIELDS = {
     "project_detail":"项目费用明细",
     "rent_rooms":"房号、项目及租金分摊",
     "reimbursement_payment_id":"对应报销实付",
+    "operating_mapping":"手录科目的报表归类",
 }
 MANUAL_EXPENSE = with_list_menu(form_resource(
     "manual_expense", "经营费用补录", ManualExpense, "/finance/manual-expenses", FIELDS,

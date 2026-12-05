@@ -146,7 +146,7 @@ const expenseTargets = computed<string[]>(() => action.value==='create' ? expens
 const expenseLabels:Record<string,string> = {id:'补录编号',entity_name:'凭据主体',voucher_no:'凭据号',voucher_line:'凭据行号',
   period_month:'费用所属月',expense_subject:'费用科目',amount:'金额（元）',bearer_code:'费用归属',
   project_id:'项目',department_id:'部门',project_detail:'项目费用明细',project_name:'承担项目',department_name:'承担部门',source_reference:'费用说明及依据',
-  rent_rooms:'房号分摊明细', reimbursement_payment_id:'报销实付编号', payment_reference_label:'对应报销实付',
+  rent_rooms:'房号分摊明细', reimbursement_payment_id:'报销实付编号', payment_reference_label:'对应报销实付',operating_mapping:'手录科目的报表归类',
   correction_reason:'更正原因',supersedes_id:'上一版编号',revision_no:'版本',status_code:'确认状态'}
 const isReimbursement = props.resource.menu === reimbursementMenu
 const pendingOnly = computed(() => isReimbursement && route.query.pending_approval === '1')

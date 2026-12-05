@@ -5,11 +5,13 @@ from .reimbursement_applicants import ReimbursementApplicants
 from .project_income_workbench import InvoiceProjectBasis, ProjectIncomeLedger
 from .project_labor import ProjectLaborReport
 from .commission_settings import CommissionSettings
+from .expense_mappings import ExpenseMappings
 from .workbench import AllocationPreview, FinanceCommand, PendingApprovalCount, Receipts, Receivables, Reimbursements
 from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOptions, Original, SPECS
 from .workbench import ReimbursementPayableLines
 
 urlpatterns = [
+    path("expense-mappings/",ExpenseMappings.as_view()),
     path("settings/commission-costs/", CommissionSettings.as_view(action_map={"get":"view"})),
     path("settings/commission-costs/<int:pk>/", CommissionSettings.as_view()),
     path("", include("apps.finance.manual_expenses")),

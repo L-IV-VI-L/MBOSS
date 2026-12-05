@@ -36,6 +36,7 @@ class ExpenseEvidence:
     project_expense_input_id: int | None = None
     project_allocation_id: int | None = None
     linked_manual_ids: tuple[int, ...] = ()
+    mapping_id: int | None = None
     status: str = "confirmed"
     issues: tuple[str, ...] = ()
     overlap_source_keys: tuple[str, ...] = ()

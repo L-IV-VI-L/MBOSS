@@ -57,24 +57,38 @@ def seed_sales_close(admin, catalog, *, code="SALES-CLOSE", sequence=9785, depar
                     "finance.manual_expense":"view"},
     }
     if with_payment:
-        from apps.finance.models import FinancialAction
+        from apps.finance.models import FinancialAction, ReimbursementPaymentLine
         from apps.finance.services.maintenance import update_expense
         from apps.finance.services.reimbursements import record_reimbursement
-        rights["FINANCE"].update({"finance.manual_expense":"view revise confirm", "finance.reimbursement":"view"})
+        rights["FINANCE"].update({"finance.manual_expense":"view revise confirm", "finance.reimbursement":"view",
+                                  "finance.expense_mapping":"view create"})
         with transaction.atomic():
             claim = record_reimbursement(company_name=code, department_id=department.pk, applicant_id=job.employee_id,
                 reimbursement_date=month, voucher_no=code+"-REQ", attachment_count=0, request_key=code+"-REQ",
                 lines=[{"project_id":project.pk, "category_code":"SALES", "subcategory_code":"OTHER",
-                        "remark":"本月推广", "amount":"500.00"}], actor_id=admin.pk)
-            for step in ("submit","dept_approve","lead_approve","finance_approve","general_approve","pay_line"):
+                        "remark":"本月推广", "amount":"500.00"},
+                       {"project_id":None, "category_code":"MANAGEMENT", "subcategory_code":"TRAVEL",
+                        "remark":"公司差旅", "amount":"40.00"},
+                       {"project_id":None, "category_code":"FINANCIAL", "subcategory_code":"HANDLING_FEE",
+                        "remark":"银行手续费", "amount":"5.00"}], actor_id=admin.pk)
+
+            def apply(step, key, data):
                 event = FinancialAction.objects.create(resource="finance.reimbursement", object_id=claim.pk, action=step,
-                    request_key=code+step, fingerprint="c"*64, from_state=claim.status_code, to_state=claim.status_code,
+                    request_key=code+key, fingerprint="c"*64, from_state=claim.status_code, to_state=claim.status_code,
                     created_by=admin, updated_by=admin)
-                data = {"approved_line_no":1,"paid_on":"2026-11-16","payment_reference":code+"-BANK",
-                        "paid_amount":"500.00","expense_category_code":"OTHER"} if step=="pay_line" else {}
                 update_expense(claim,step,data,event,admin)
                 event.to_state = claim.status_code
                 event.save(update_fields=("to_state","round_no","snapshot"))
+
+            for step in ("submit","dept_approve","lead_approve","finance_approve","general_approve"):
+                apply(step,step,{})
+            # 只有第一行进项目月结。另两条真实实付用于公司差旅、手续费的归类验收。
+            for line, suffix, amount, item in ((1,"-BANK","500.00","OTHER"),(2,"-TRAVEL","40.00","TRAVEL"),(3,"-FEE","5.00","OTHER")):
+                apply("pay_line",suffix,{"approved_line_no":line,"paid_on":"2026-11-16","payment_reference":code+suffix,
+                     "paid_amount":amount,"expense_category_code":item})
+                if line > 1:
+                    part = ReimbursementPaymentLine.objects.get(approval__object_id=claim.pk,line_no=line)
+                    apply("company_payment",suffix+"-C",{"payment_line_id":part.pk,"correction_reason":"公司承担"})
         credentials["MBOSS_E2E_MATCH_CLAIM"] = str(claim.pk)
     for role, grants in rights.items():
         username = code.lower().replace("-","_")+"_"+role.lower()

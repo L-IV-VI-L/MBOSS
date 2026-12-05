@@ -303,6 +303,8 @@ class Reimbursements(FinanceRows):
                 if line_number_visible:
                     result["lines"][-1]["approved_line_no"] = line.line_no
         if states["payment_history"] == "PLAIN":
+            from .expense_mappings import source_labels
+            mapping_label = source_labels(self.policy) if states["operating_mapping"] == "PLAIN" else None
             result["payment_history"] = []
             for payment in payments.payment_rows(row).select_related("approval","expense_input","allocation").order_by("pk"):
                 projects = payments.target_projects(payment)
@@ -320,6 +322,13 @@ class Reimbursements(FinanceRows):
                 result["payment_history"].append({key:value for key, value in part.items()
                     if all(fields[aliases.get(key,key)] == "PLAIN" and (key != "shares" or fields["project_id"] == "PLAIN")
                            for fields in scopes)})
+                mapping_fields = ("operating_mapping","company_name","paid_on","line_category_code","line_subcategory_code")
+                if mapping_label and all(fields[k]=="PLAIN" for fields in scopes for k in mapping_fields):
+                    snapshot = payment.approval.snapshot
+                    entity = snapshot.get("company_name") if isinstance(snapshot,dict) else None
+                    if isinstance(entity,str) and entity:
+                        result["payment_history"][-1]["operating_mapping"] = mapping_label(entity,payment.paid_on.replace(day=1),
+                            ":".join(("reimbursement",payment.category_code,payment.subcategory_code)))
         if states["approval_history"]=="PLAIN" and states["status_code"]=="PLAIN":
             result["approval_history"] = []
             for event in FinancialAction.objects.filter(resource=self.resource_code,object_id=row.pk).order_by("pk"):

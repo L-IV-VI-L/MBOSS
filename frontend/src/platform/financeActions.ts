@@ -3,6 +3,7 @@ import type {ActionCatalog} from './rowActions'
 
 const reason = { correction_reason:'办理说明' }
 const paymentLabels = {
+  operating_mapping:'报销实付的报表归类',
   approved_line_no:'终审原单行号', paid_on:'实际付款日', payment_reference:'付款凭据号', paid_amount:'本次付款金额（元）',
   expense_category_code:'项目费用科目', payment_line_id:'付款行编号', share_amount:'该项目分摊金额（元）',
   payment_history:'实际付款与成本归属', approval_id:'终审记录编号', assignment:'费用归属', expense_input_id:'项目费用编号',

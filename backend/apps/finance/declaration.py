@@ -4,6 +4,7 @@ from django.db.models import Q
 from apps.finance.models import Receivable, Reimbursement
 from apps.finance.commands import RULES
 from .manual_expense_declaration import MANUAL_EXPENSE
+from .expense_mapping_declaration import EXPENSE_MAPPING
 from .settings_declaration import SETTINGS
 from .invoice_declaration import INVOICE
 from .income_declaration import INCOME, RECONCILIATION, with_list_menu
@@ -45,6 +46,7 @@ LABELS = {
     "share_amount":"该项目分摊金额", "payment_history":"实际付款与成本归属",
     "approval_id":"终审记录编号", "assignment":"付款费用归属", "expense_input_id":"项目费用编号",
     "expense_allocation_id":"共享费用分摊编号",
+    "operating_mapping":"报销实付的报表归类",
 }
 
 
@@ -79,7 +81,7 @@ def _resource(key, name, model, writable, readonly, actions, path):
 
 CONFIRM = ActionSpec("confirm", "确认", state_rule="按原单状态与当前有效版本确认")
 MODULE = ModuleSpec("finance", "财务管理", (
-    MANUAL_EXPENSE, SETTINGS,
+    MANUAL_EXPENSE, SETTINGS, EXPENSE_MAPPING,
     _resource("receivable", "正式应收", Receivable, (*AR_CREATE, "settlement_feedback_id", "receipt_id", "effective_on", "allocation_id", "refund_id","correction_reason","corrected_amount"),
               ("balance", "age_days", "overdue_days", "aging_bucket", "status_code", "movements", "kind","corrections"),
               (CONFIRM, ActionSpec("allocate", "核销", allows_write=True, state_rule="同项目确认应收与到账且余额足够"),
@@ -89,7 +91,7 @@ MODULE = ModuleSpec("finance", "财务管理", (
               "approved_line_no","paid_on","payment_reference","paid_amount","expense_category_code","payment_line_id","project_id","share_amount"),
               ("status_code", "total_amount","approval_history","approval_round","payment_history","approval_id",
                "applicant_name_snapshot", "department_name_snapshot",
-               "assignment","expense_input_id","expense_allocation_id"), (), "/finance/reimbursements"),
+               "assignment","expense_input_id","expense_allocation_id","operating_mapping"), (), "/finance/reimbursements"),
     INVOICE, INCOME, RECONCILIATION, PROJECT_INCOME,
     with_list_menu(form_resource("project_labor", "项目人工成本报表", MonthResult, "/finance/project-labor",
         {"id":"月结编号", "period_month":"业务月", "project_name":"项目名称", "revision_no":"月结版次",

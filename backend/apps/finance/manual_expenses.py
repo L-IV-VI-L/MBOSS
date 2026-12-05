@@ -77,6 +77,13 @@ def present(policy, row, *, detail=False):
         if show_rooms:
             values['rent_rooms'] = True
     result = policy.project(RESOURCE, "view", row, values)
+    if detail:
+        states = policy.read_fields(RESOURCE,"view",row)
+        if all(states[k] == "PLAIN" for k in ("operating_mapping","entity_name","expense_subject","period_month")):
+            from .expense_mappings import source_labels
+            describe = source_labels(policy)
+            if describe:
+                result["operating_mapping"] = describe(row.entity_name,row.period_month,"manual:"+row.expense_subject)
     may_review = reviewable(policy,row)
     if row.reimbursement_payment_id and may_review:
         result[payments.FIELD] = row.reimbursement_payment_id

@@ -84,3 +84,69 @@ test('财务选择同一笔实付，手机确认后回查项目月结',async({pa
     await expect(closing).toBeHidden()
   } finally {await phone.close()}
 })
+
+test('财务按主体和生效月配置报表项目，再从手录和报销原单回查',async({page,browser,baseURL})=>{
+  test.setTimeout(90000)
+  const entity=process.env.MBOSS_E2E_SALES_CODE!
+  const expenseGroups: Record<string,string> = {SALES:'销售费用',MANAGEMENT:'管理费用',FINANCIAL:'财务费用'}
+  async function look(p:Page,period:string,source:string) {
+    const form=p.getByRole('form',{name:'查询原科目归类'})
+    await form.getByLabel('凭据主体').fill(entity)
+    await form.getByLabel('所属月').fill(period)
+    if(source.startsWith('reimbursement:')) {
+      await form.getByLabel('原单类型').selectOption('reimbursement')
+      const group = expenseGroups[source.split(':')[1]]
+      if (!group) throw new Error('测试原单缺少一级科目')
+      await form.getByLabel('一级科目').selectOption(group)
+    }
+    await form.getByLabel('原科目',{exact:true}).selectOption(source)
+    await form.getByRole('button',{name:'查询归类'}).click()
+    const result=p.getByRole('region',{name:'当月采用的归类'})
+    await expect(result).toContainText(period)
+    return result
+  }
+  async function setItem(p:Page,source:string,why:string) {
+    const result=await look(p,'2026-11',source)
+    await expect(result).toContainText('销售费用 · 其他')
+    await result.getByRole('button',{name:'设置当月归类'}).click()
+    const edit=result.getByRole('form',{name:'设置报表归类'})
+    await edit.getByLabel('报表项目').selectOption('DOUYIN_ADS')
+    await edit.getByLabel('设置依据').fill(why)
+    await edit.getByRole('button',{name:'保存归类'}).click()
+    await expect(result).toContainText('销售费用 · 千川投流')
+    await expect(p.getByRole('region',{name:'归类历史'})).toContainText(why)
+  }
+  await login(page)
+  await navigate(page,'财务管理','经营报表科目')
+  await expect(await look(page,'2026-11','manual:OTHER')).toContainText('待归类')
+  await setItem(page,'manual:SALES_OTHER','按原始推广订单核对手录科目')
+  await expect(await look(page,'2026-10','manual:SALES_OTHER')).toContainText('销售费用 · 其他')
+  await expect(await look(page,'2026-12','manual:SALES_OTHER')).toContainText('销售费用 · 千川投流')
+  await navigate(page,'财务管理','经营费用补录')
+  const voucher=entity+'-PROMO'
+  const response=page.waitForResponse(r=>new URL(r.url()).searchParams.get('voucher_no')===voucher && r.ok())
+  await page.getByLabel('凭据号',{exact:true}).fill(voucher)
+  await page.getByLabel('凭据号',{exact:true}).press('Enter')
+  await response
+  await action(page,page.getByRole('row').filter({hasText:voucher}),'查看详情')
+  await expect(page.locator('.ant-drawer-content:visible')).toContainText('销售费用 · 千川投流（配置 #')
+
+  const phone=await browser.newContext({baseURL,isMobile:true,hasTouch:true,viewport:{width:390,height:844}})
+  try {
+    const screen=await phone.newPage()
+    await login(screen)
+    await navigate(screen,'财务管理','经营报表科目',true)
+    await setItem(screen,'reimbursement:SALES:OTHER','按报销付款依据核对千川支出')
+    await expect(await look(screen,'2026-11','reimbursement:FINANCIAL:FINANCIAL_INTEREST')).toContainText('财务费用 · 财务利息')
+    await expect(await look(screen,'2026-11','reimbursement:FINANCIAL:BENEFITS')).toContainText('待归类')
+    const panel=screen.getByRole('region',{name:'财务经营报表科目'})
+    expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
+    await navigate(screen,'财务管理','费用报销',true)
+    await action(screen,screen.getByRole('row').filter({hasText:entity+'-REQ'}),'查看详情')
+    const detail=screen.locator('.ant-drawer-content:visible')
+    await expect(detail).toContainText(entity+'-BANK')
+    await expect(detail).toContainText('销售费用 · 千川投流（配置 #')
+    await expect(detail).toContainText('管理费用 · 差旅费用（报表模板）')
+    await expect(detail).toContainText('财务费用 · 手续费（报表模板）')
+  } finally {await phone.close()}
+})
