@@ -39,6 +39,7 @@ import { rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFie
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
 import FeishuAttendance from '../FeishuAttendance.vue'
+import AttendanceFilePreview from '../AttendanceFilePreview.vue'
 import ReimbursementApplicant from '../ReimbursementApplicant.vue'
 import ReimbursementPayableLine from '../ReimbursementPayableLine.vue'
 import DepartmentParent from '../DepartmentParent.vue'
@@ -82,7 +83,7 @@ type IncomeStatus = keyof typeof incomeStatusLabels
 type StatusOptions = Partial<Record<IncomeStatus,Record<string,string>>>
 interface Page extends ApiPage<Row> {
   register_violation?:boolean; view_violation_rules?:boolean
-  sync_feishu?:boolean
+  sync_feishu?:boolean; preview_file?:boolean
   count_share?:boolean; choose_departments?:boolean; manage_share?:boolean
   capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
   filter_options?:IncomeFilterOptions
@@ -159,6 +160,7 @@ const isWageEntry = props.resource.menu === 'hr.wage_entry.menu.manage'
 const isPayrollRun = props.resource.menu === 'hr.payroll_run.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
 const feishu=ref<InstanceType<typeof FeishuAttendance>>(), canSyncFeishu=ref(false)
+const canPreviewAttendanceFile=ref(false)
 const attendanceFields = ref<string[]>([])
 const attendanceFilter = ref<Record<string, string>>({})
 function applyAttendanceFilter(values: Record<string, string>) {
@@ -623,7 +625,10 @@ async function load(target = page.value, background = false) {
       canFindVoucher.value = result.filter_fields?.includes('voucher_no') === true
       expenseBearers.value = result.capabilities?.expense_bearers ?? []
     }
-    if (isAttendance){attendanceFields.value=result.filter_fields??[];canSyncFeishu.value=result.sync_feishu===true}
+    if (isAttendance){
+      attendanceFields.value=result.filter_fields??[];canSyncFeishu.value=result.sync_feishu===true
+      canPreviewAttendanceFile.value=result.preview_file===true
+    }
     if (isManualAdjustment) {
       adjustmentFields.value = result.filter_fields ?? []
       for (const key of Object.keys(adjustmentDraft.value)) {
@@ -705,6 +710,7 @@ async function load(target = page.value, background = false) {
       if (isAttendance && reason instanceof ApiError && [401, 403].includes(reason.status)) {
         attendanceFields.value = []
         canSyncFeishu.value = false
+        canPreviewAttendanceFile.value = false
         attendanceFilter.value = {}
         page.value = 1
       }
@@ -1261,6 +1267,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-space wrap><ViolationEntry v-if="violationEntry && !error" @saved="id=>{load(1);showDetail({id})}" />
       <ViolationRules v-if="violationRules && !error" />
+      <AttendanceFilePreview v-if="isAttendance && canPreviewAttendanceFile && !error"
+        :can-lookup="attendanceFields.includes('employee_no') && attendanceFields.includes('period_month')"
+        @ledger="(month,number)=>applyAttendanceFilter({period_month:month,employee_no:number})" />
       <FeishuAttendance v-if="isAttendance" ref="feishu" :can-sync="canSyncFeishu && !error" :initial-month="attendanceFilter.period_month" @saved="load(1)" />
       <RosterImport v-if="isEmployee && rosterImportAllowed" :employee-detail-open="detailOpen"
       @view-employee="id=>showDetail({id})" @saved="load(1)" />
@@ -1275,7 +1284,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
-      <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" @apply="applyAttendanceFilter" />
+      <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" :applied="attendanceFilter" @apply="applyAttendanceFilter" />
       <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter) && (!isManualExpense || expenseMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isManualExpense && canFindVoucher">凭据号 <input v-model="voucherNumber" type="search" maxlength="128" @change="load(1)" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份

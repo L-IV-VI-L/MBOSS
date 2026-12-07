@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /** 登记、补录与确认共用一组已提交条件，翻页时仍可找到同一人月。 */
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
-const props = defineProps<{ fields: string[] }>()
+const props = defineProps<{ fields: string[]; applied:Record<string,string> }>()
 const emit = defineEmits<{ apply: [values: Record<string, string>] }>()
 const empty = { period_month: '', employee_name: '', employee_no: '', work_state: '' }
 const form = ref({ ...empty })
+// 从出勤文件定位某位员工时，同时显示台账实际使用的月份与工号。
+watch(() => props.applied, values => { form.value = { ...empty, ...values } }, { immediate:true })
 
 function apply() {
   const values: Record<string, string> = {}

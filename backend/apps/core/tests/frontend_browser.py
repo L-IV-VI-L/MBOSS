@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
@@ -52,6 +52,10 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_feishu_attendance(self):
         self.run_workflows(['feishu-attendance.spec.ts'])
+
+    def test_attendance_file_preview(self):
+        """同一普通 HR 上传两种来源，核对图片、逐日原文与台账定位。"""
+        self.run_workflows(['attendance-file-preview.spec.ts'])
 
     def test_reimbursement_roles(self):
         self.run_workflows(['reimbursement-roles.spec.ts', 'reimbursement-applicant.spec.ts'])
@@ -346,9 +350,13 @@ class FrontendBrowserTests(LiveServerTestCase):
         if "reward-templates.spec.ts" in selectors:
             from apps.hr.tests.reward_template_data import seed_reward_templates
             environment.update(seed_reward_templates(admin,catalog))
-        if "feishu-attendance.spec.ts" in selectors:
+        if {"feishu-attendance.spec.ts", "attendance-file-preview.spec.ts"}.intersection(selectors):
             from apps.hr.tests.feishu_attendance_data import seed_feishu_attendance
             environment.update(seed_feishu_attendance(admin,catalog))
+        if "attendance-file-preview.spec.ts" in selectors:
+            from apps.hr.tests.attendance_file_samples import source_examples
+            number = environment["MBOSS_E2E_FEISHU_NUMBER"]
+            environment["MBOSS_E2E_DAILY_FILE"], environment["MBOSS_E2E_GROUPED_FILE"] = source_examples(number, "验收出勤·" + number)
         if "reimbursement-roles.spec.ts" in selectors:
             from apps.finance.tests.reimbursement_role_data import seed_reimbursement_roles
             environment.update(seed_reimbursement_roles(admin, catalog))

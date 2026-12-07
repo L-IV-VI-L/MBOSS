@@ -14,6 +14,7 @@ from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from apps.rbac.services.declarations import Ownership
 from .attendance_declaration import COMMANDS, CREATE, REQUIRED, RESOURCE
+from .attendance_file_api import AttendanceFilePreview, can_preview_attendance_file
 from .attendance_models import AttendanceEvidence, AttendanceMonth
 from .feishu_attendance_api import FeishuAttendance, FeishuEvidence, readable as readable_feishu
 from .services.feishu_attendance import SYSTEM as FEISHU_SOURCE
@@ -116,6 +117,7 @@ class AttendanceList(BusinessListView):
         response.data["filter_fields"] = [
             key for key, fields in LIST_FILTERS.items() if readable(self.policy, RESOURCE, *fields)
         ]
+        response.data["preview_file"] = can_preview_attendance_file(self.policy)
         if getattr(settings,"MBOSS_FEISHU_SIMULATION",False):
             try:
                 self.policy.require_action(RESOURCE,"sync_feishu")
@@ -200,6 +202,7 @@ class AttendanceCommand(RowCommand):
 
 
 urlpatterns = [path("attendance-months/", AttendanceList.as_view()),
+               path("attendance-months/file-preview/", AttendanceFilePreview.as_view()),
                path("attendance-months/assignments/", AttendanceAssignments.as_view()),
                path("attendance-months/feishu/preview/",FeishuAttendance.as_view()),
                path("attendance-months/feishu/apply/",FeishuAttendance.as_view(save_review=True)),

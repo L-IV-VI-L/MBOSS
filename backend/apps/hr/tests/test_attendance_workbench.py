@@ -173,6 +173,31 @@ class AttendanceWorkbenchTests(TestCase):
         self.post(f"{URL}{record.pk}/confirm/", {}, 403)
         self.assertEqual(self.client.get(URL, {"period_month": "2026-11"}).status_code, 403)
 
+    def test_upload_preview_requires_attendance_fields_and_keeps_payroll_untouched(self):
+        from apps.hr.models import PayrollRecord
+        from .attendance_file_samples import source_examples
+        endpoint = URL + "file-preview/"
+        daily, grouped = source_examples("ATT001")
+        self.post(URL, {**self.form, "credited_units": "18"})
+        current = AttendanceMonth.objects.get()
+        self.enter(self.operator(self.first, "file-hr"))
+        self.assertTrue(self.client.get(URL).json()["preview_file"])
+        for data, fields in ((daily, 1), (grouped, 2), (daily, 1)):
+            response = submit(self.client, endpoint, {"workbook_data": data})
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(len(response.json()["day_fields"]), fields)
+            self.assertIn("no-store", response["Cache-Control"])
+        current.refresh_from_db()
+        self.assertEqual((AttendanceMonth.objects.count(), current.credited_units, current.status_code), (1, 18, "DRAFT"))
+        self.assertFalse(PayrollRecord.objects.exists())
+        for actor in (self.operator(self.first, "hidden-file", {"employee_no", "period_month"}),
+                      create_operator(admin=self.root, catalog=self.catalog, username="view-file", password=PASSWORD,
+                                      department=self.first, department_ids=(self.first.pk,),
+                                      rights={RESOURCE: "view"}, menus={RESOURCE})):
+            self.enter(actor)
+            self.assertFalse(self.client.get(URL).json()["preview_file"])
+            self.post(endpoint, {"workbook_data": daily}, 403)
+
     def test_historical_picker_scopes_transferred_and_departed_assignments(self):
         """跨部门月份及已离职后的月份不出现；可在任职当月找到旧任职并按字段裁剪。"""
         transfer_assignment(employment_id=self.job.pk, effective_on=date(2026, 11, 15),
