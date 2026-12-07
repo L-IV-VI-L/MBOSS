@@ -4,6 +4,8 @@
 
 ## 文件与使用
 
+- [工作台、岗位权限与查询性能验收](workbench-ui-role-performance.md)记录三系统入口、账号批量分配、浏览器复核与 MySQL 实测。
+
 - [经营月结、项目人工与工资规则实施计划](monthly-business-rules.md)列出 12 月 4 日的 23 项业务决定、各岗位办理入口及可复算的验收数据。
 
 - [下一轮开发计划与稳定性验证](stability-and-next-iteration.md)记录 11 月 21 日的全量回归、预览导航断点、同月金额对账样本及下一轮验收条件。

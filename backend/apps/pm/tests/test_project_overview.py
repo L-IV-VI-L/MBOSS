@@ -250,16 +250,17 @@ class ProjectComparisonTests(TestCase):
             "settlement_period_month": self.month, "feedback_kind_code": "SETTLEMENT", "financial_record_key": "overview-income",
             "occurred_at": datetime(2026, 11, 15, 0, tzinfo=ZoneInfo("Asia/Shanghai")), "source_record_key": "overview-income",
         }
+        # 已确认零结款需要原单明确填零，空金额会使旧月结进入待核。
         actual = confirm_settlement_feedback(record_settlement_feedback(
-            **facts, source_version_key="1", recognized_income_amount="0.00",
+            **facts, source_version_key="1", recognized_income_amount="0.00", settlement_amount="0.00",
         ).pk)
         MonthResultSource.objects.create(
             result=result, line_no=1, source_kind_code="SETTLEMENT", component_code="RECOGNIZED_INCOME",
             settlement_feedback=actual, used_amount="0.00", consumption_key="settlement-overview", basis_snapshot={},
         )
         correction = record_settlement_feedback(
-            **facts, source_version_key="2", recognized_income_amount="-4.00",
-            supersedes_id=actual.pk, correction_reason="核对确认收入",
+            **facts, source_version_key="2", recognized_income_amount="0.00", settlement_amount="4.00",
+            supersedes_id=actual.pk, correction_reason="按财务原单更正最终结款",
         )
         draft = self._overview()["summary"]["metrics"]
         self.assertEqual(draft["income"], {

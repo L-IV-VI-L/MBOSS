@@ -4,6 +4,8 @@
 
 ## 开发前读什么
 
+12 月 7 日的工作台改版、岗位验收与 SQL 对照见[工作台验收记录](plans/workbench-ui-role-performance.md)。可离线打开[交互样例](workbench-preview/README.md)。
+
 12 月 4 日新增的经营、项目及工资口径和每批验收样例见[经营月结与工资实施计划](plans/monthly-business-rules.md)。
 
 1. **定位功能。** 首次接手先读[项目首页](../README.md)和[仓库开发约定](../AGENTS.md)。每次按原图编号找到对应系统条目，读功能要求和验收条件，再查最近一次开发及发布记录。[人力资源 HR-01～26](requirements-progress/人力资源/README.md) · [项目管理 PM-01～33](requirements-progress/项目管理/README.md) · [财务管理 FIN-01～21](requirements-progress/财务管理/README.md) · [开发进度](development-progress.md)

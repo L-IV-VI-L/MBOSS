@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[工作台与岗位权限](workbench-journeys.spec.ts)从实际菜单逐页打开三系统，用六个普通岗位验证入口，并按账号搜索、批量增加与移除角色成员。对应 Django 用例为 `FrontendBrowserTests.test_workbench_redesign`。
+
 [公司经营月报](company-report.spec.ts) 由普通财务从首页选月出表。桌面核对结款原单，模拟手机核对房租的两笔份额、公司承担的营业外支出及项目月结。
 
 [个人 GSV 登记用例](self-gsv.spec.ts) 使用主播、场控和复核人三个独立会话。覆盖 390px 窄屏、上传失败重试、已保存截图、历史版本、本人月累计，以及跨两个经营区间的差额分摊。隔离浏览器夹具为 `FrontendBrowserTests.test_self_gsv`。
