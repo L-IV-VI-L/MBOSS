@@ -82,12 +82,10 @@ function missingTerm(e:Expression):boolean {
 }
 const publishIssue = computed(()=>{
   if (!role.value || !distribution.value || inputs.value.some(v=>!v.source)) return '请补全项目角色、业绩指标和分配方式。'
-  if (rank.value) return '名次资格仅支持试算，发布需要已确认的排名来源。'
-  if (distribution.value==='WEIGHTED') return '权重分配仅支持试算，发布需要已确认的权重来源。'
   const unavailable = inputs.value.find(v=>!sourceFor(v)?.available)
   if (unavailable) return (sourceFor(unavailable)?.label || '该指标')+'仅支持试算。'
   if (inputs.value.some(v=>scopeOf(v.source)==='PERSONAL')) {
-    if (distribution.value==='EQUAL') return '共享池须使用项目整体的业绩指标。'
+    if (distribution.value!=='INDEPENDENT') return '共享池须使用项目整体的业绩指标。'
     if (['MANAGER','GENERAL_MANAGER','DEPUTY_GENERAL_MANAGER'].includes(role.value)) return '管理角色须选择项目整体的业绩指标。'
   }
   if (distribution.value==='EQUAL' && !inputs.value.length) return '共享池须选择可核对的项目业绩指标。'
@@ -335,10 +333,10 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
           <CommissionFormula :editor="editor" :inputs="variables"/>
           <label>分配方式<select v-model="distribution" aria-label="分配方式">
             <option value="" disabled>选择分配方式</option><option value="INDEPENDENT">按人独立计提</option>
-            <option value="EQUAL">共享池等额分配</option><option value="WEIGHTED">共享池按权重分配（仅试算）</option>
+            <option value="EQUAL">共享池等额分配</option><option value="WEIGHTED">共享池按确认实播时长分配</option>
           </select></label>
           <p v-if="distribution==='EQUAL'" class="field-note">先按项目业绩计算整个提成池，再由符合资格的人员等分。</p>
-          <p v-if="distribution==='WEIGHTED'" class="inline-note">先计算项目提成池，再按试算人员的权重分配。当前权重仅支持试算。</p>
+          <p v-if="distribution==='WEIGHTED'" class="inline-note">正式计提采用项目经理确认的当月实播时长。试算可填写示例时长。</p>
           <details :open="showRank" @toggle="showRank=($event.target as HTMLDetailsElement).open">
             <summary>名次资格<span v-if="rank"> · 第 {{ rank }} 名</span></summary>
             <div class="detail-body"><label>可领取名次<input v-model="rank" inputmode="numeric" placeholder="留空表示全员"></label>

@@ -34,7 +34,7 @@ class TemplateFormulaTests(SimpleTestCase):
     def test_cooperation_rates_bases_and_ranked_templates(self):
         expected = {"service-gsv":"8000.00", "settlement":"3200.00", "settlement-spend":"2240.00",
                     "financial-net":"2720.00", "net-after-spend":"2800.00", "personal-gsv":"2500.00",
-                    "ranked-gsv":"2500.00", "personal-share":"500.00", "fixed-content":"1000.00"}
+                    "ranked-gsv":"2500.00", "personal-share":"800.00", "fixed-content":"1000.00"}
         for preset in cooperation_templates():
             with self.subTest(preset=preset["code"]):
                 result = trial_configuration(preset["configuration"], preset["sample_inputs"], [{"id":1,"rank":1,"weight":"1"}])

@@ -17,7 +17,7 @@ class Reconciliation(ResourceAPIView):
     resource_code = "finance.reconciliation"
     action_map = {"get": "view"}
 
-    def present(self, project, month):
+    def present(self, project, month, *, details=False):
         end = last_day(month)
         output = self.policy.read_fields(self.resource_code, "view", project)
         owner = Ownership(department_id=project.department_id)
@@ -58,7 +58,23 @@ class Reconciliation(ResourceAPIView):
         balance = may_read("closing_balance", "finance.receivable", ("balance", "status_code"))
         if applied or balance:
             values.update(receivable_totals(sources("finance.receivable", Receivable), month, end, applied=applied, balance=balance))
-        return self.policy.project(self.resource_code, "view", project, values)
+        projected=self.policy.project(self.resource_code, "view", project, values)
+        required=("month_cash","month_invoiced","month_applied","closing_balance")
+        if output["received_unbilled"]!="HIDDEN" and all(output[key]=="PLAIN" and key in values for key in required):
+            from .services.cash_invoice_reconciliation import cash_invoice_report
+            def authorize(resource,row,fields):
+                states=self.policy.read_fields(resource,"view",row)
+                if any(states.get(field)!="PLAIN" for field in fields):
+                    raise PolicyDenied("field")
+            try:
+                result=cash_invoice_report(project,month,end,authorize,details=details)
+            except PolicyDenied:
+                result=None
+            if result is not None:
+                projected["received_unbilled"]=result["received_unbilled"] if output["received_unbilled"]=="PLAIN" else "***"
+                if details and output["received_unbilled"]=="PLAIN":
+                    projected["cash_invoice"]=result
+        return projected
 
     def get(self, request, pk=None):
         if "period_month" in request.query_params:
@@ -67,7 +83,8 @@ class Reconciliation(ResourceAPIView):
         scope = self.policy.scope(self.resource_code, "view")
         if pk is not None:
             validate_query(request, ("period_month",))
-            return Response(self.present(scope.get(Project.objects.all(), pk), month))
+            return Response(self.present(scope.get(Project.objects.all(), pk), month,details=True),
+                            headers={"Cache-Control":"private, no-store"})
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params, "period_month")
         rows = pager.paginate_queryset(scope.filter(Project.objects.all()), request)

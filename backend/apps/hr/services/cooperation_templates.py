@@ -50,9 +50,9 @@ def cooperation_templates():
                   [gsv], {"type": "PERCENT_OF", "input": "gsv", "percent": "1"}),
         _template("ranked-gsv", "主播 GSV 排名", "按个人名次选择比例。档位、比例和末档均可改。", "HOST",
                   [gsv, ("rank", "RANK", "1")], ranked),
-        _template("personal-share", "个人结款率", "先明确金额基数，再选比例的分子、分母。示例使用项目 GSV ×（个人结款 ÷ 项目结款）× 提成率。", "HOST",
-                  [("base", "PROJECT_GSV", "250000"), ("personal", "PERSONAL_SETTLEMENT", "20000"), settled],
-                  _operation("MUL", _operation("MUL", _value("base"), share), {"type": "RATIO", "percent": "1"})),
+        _template("personal-share", "个人结款率", "项目结款 ×（个人已归属结款 ÷ 同笔项目结款）× 提成率。", "HOST",
+                  [("personal", "PERSONAL_SETTLEMENT", "20000"), settled],
+                  _operation("MUL", _operation("MUL", _value("settled"), share), {"type": "RATIO", "percent": "4"})),
         _template("fixed-content", "内容岗位固定绩效", "按项目约定填写固定绩效金额。", "CONTENT",
                   [], {"type": "FIXED", "amount": "1000"}),
     ]

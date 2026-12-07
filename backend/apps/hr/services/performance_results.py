@@ -184,16 +184,20 @@ def _calculate_project(source):
         reason = f"确认输入缺少必要指标：{'、'.join(missing)}。" if missing else run.failure
         amounts = PerformanceAmounts() if reason else PerformanceAmounts(run.gross, run.deduction, ZERO, run.net)
         if share is not None and not reason:
-            from .commission_formula import equal_share_amount
+            from .commission_distribution import payment
             if run.deduction != ZERO:
                 raise ValidationError("自定义提成分配只接受已核对的正向计提项。")
-            allocated = equal_share_amount(run.net, share.run.member_count, share.ordinal)
+            bases=list(share.run.bases.all())
+            mode = share.run.distribution_mode or share.run.rule.configuration["distribution"]["mode"]
+            allocated = payment(share.run.rule,mode,bases,source.employee_id,run.net,
+                {k:format(v,"f") for k,(v,_) in values.items()},share.run.member_count,share.ordinal)
             amounts = PerformanceAmounts(allocated, ZERO, ZERO, allocated)
             snapshot["commission_allocation"] = {
                 "run": share.run_id, "revision": share.run.revision, "rule_id": share.run.rule_id,
                 "project_id": share.run.project_id, "role_code": share.run.role_code,
                 "total": str(run.net), "recipient_count": share.run.member_count, "ordinal": share.ordinal,
                 "share": str(allocated),
+                "distribution":mode,"basis_ids":[b.pk for b in bases],
             }
         return Calculation(snapshot, amounts, incomplete_reason=reason, components=run.components)
     component = version.components.get()
@@ -322,7 +326,11 @@ def calculate_performance_result(*, performance_input_id=None, special_event_id=
         raise ValidationError("更正须保留原员工、任用及核算月。")
 
     if isinstance(source, PerformanceInput):
-        _validate_employment(employment, employee_id, source.business_period_start, source.business_period_end - timedelta(days=1))
+        from apps.pm.models import RoleMonthBasis
+        from .commission_distribution import dates
+        lower,upper=dates(list(RoleMonthBasis.objects.filter(commission_runs__shares__source=source)),source.member,
+                          source.business_period_start,source.business_period_end)
+        _validate_employment(employment, employee_id, lower, upper - timedelta(days=1))
         outcome = _calculate_project(source)
         fields = {"category_code": PerformanceItem.Category.PROJECT_ROLE, "member_id": source.member_id,
                   "member_plan_id": source.member_plan_id, "plan_version_id": source.plan_version_id}

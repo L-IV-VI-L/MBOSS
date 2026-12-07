@@ -1,5 +1,6 @@
 """项目工作区按品牌项目所属部门控制业务记录，客户及直播间基础字典为全局资源。"""
 
+from dataclasses import replace
 from apps.rbac.services.business_resources import form_resource
 from apps.rbac.services.declarations import ActionSpec, ModuleSpec
 from .live_declaration import LIVE_RESOURCES
@@ -8,7 +9,7 @@ from .host_report_declaration import HOST_REPORT
 from .revenue_board_declaration import REVENUE_BOARD
 from .violation_declaration import VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE
 from .operating_scope import scheduled_view
-from .models import Client, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, ProjectRoom, Shift
+from .models import Client, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, ProjectRoom, RoleMonthBasis, Shift
 from .budget_declaration import BUDGET
 from .close_declaration import CLOSE
 from .labor_declaration import LABOR
@@ -43,6 +44,14 @@ METRIC_FIELDS = {
 RESULT_MONEY = {"selected_income_amount": "采用收入", "business_cost": "主营业务成本", "labor_cost": "人工成本",
                 "management_cost": "管理费用", "sales_expense": "销售费用", "total_cost": "总成本", "profit_amount": "利润"}
 RESULT_FIELDS = {**MONTH_FIELDS, "result_basis_code": "月结依据", "income_basis_code": "收入口径", **RESULT_MONEY}
+
+# 单据从项目档案办理；确认和明读原单分别授权，历史版本使用当时项目部门。
+ROLE_BASIS = replace(form_resource("role_month_basis", "人员月度业绩归属", RoleMonthBasis, "/pm/projects",
+    {"id":"归属单编号","facts":"人员及归属依据","note":"确认说明"}, department_path="department_id",
+    masked=("facts",), writable=("facts","note"), extra_actions=(
+        ActionSpec("confirm","确认月度归属",allows_write=True,is_sensitive=True,
+                   state_rule="可核对的本月角色名单及当前确认原单，变动后须重新预览"),)), menus=())
+ROLE_BASIS = replace(ROLE_BASIS, actions=tuple(action for action in ROLE_BASIS.actions if action.key!="create"))
 
 MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
     form_resource("client", "客户", Client, "/pm/clients", {
@@ -81,4 +90,4 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
                   masked=("total_gmv", "total_ad_spend", "final_gsv", "implied_refund_rate")),
     form_resource("month_result", "项目月结", MonthResult, "/pm/month-results", RESULT_FIELDS,
                   department_path="project_version.department_id", masked=RESULT_MONEY),
-))) + LIVE_RESOURCES + (LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE, HOST_REPORT, REVENUE_BOARD, SELF_GSV), sort_order=20)
+))) + LIVE_RESOURCES + (ROLE_BASIS, LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE, HOST_REPORT, REVENUE_BOARD, SELF_GSV), sort_order=20)

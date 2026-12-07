@@ -56,7 +56,10 @@ SETTLEMENT_COMPLETION = "project_settlement_completion"
 
 
 def settlement_fields(schema):
-    return [SETTLEMENT_AMOUNTS[row["code"]] for row in schema if row["code"] in SETTLEMENT_AMOUNTS]
+    fields=[SETTLEMENT_AMOUNTS[row["code"]] for row in schema if row["code"] in SETTLEMENT_AMOUNTS]
+    if any(row["code"]=="personal_settlement" for row in schema) and "settlement_amount" not in fields:
+        fields.append("settlement_amount")
+    return fields
 
 
 def performance_settlement_sources(queryset):
@@ -406,7 +409,7 @@ def _inputs_needing_source_review():
     return profit_basis.with_current_basis(PerformanceInput.objects).filter(
         _monthly_sources_need_review() | _invalidated_rollups_need_review(sources, invalid_rollup)
         | Exists(stale_lines) | Exists(new_binding) | changed_monthly_roi_sources(sources) | changed_hours_sources()
-        | profit_basis.stale(),
+        | profit_basis.stale() | Q(commission_share__run__bases__revision__isnull=False),
     )
 
 
@@ -422,6 +425,10 @@ def performance_input_sources_need_review(performance_input_id):
 
 def assert_performance_input_sources_current(performance_input_id):
     """校验新采用所依赖的 PM 来源，原确认快照可继续查询。"""
+    from apps.pm.models import RoleMonthBasis
+    from apps.pm.services.role_month_basis import verify
+    for basis in RoleMonthBasis.objects.filter(commission_runs__shares__source_id=performance_input_id):
+        verify(basis)
     if performance_input_sources_need_review(performance_input_id):
         if PerformanceInput.objects.filter(pk=performance_input_id, member_plan__revisions__status_code=CONFIRMED).exists():
             raise ValidationError("采用的适用方案绑定已有确认更正，请从原绩效输入更正后复核。")
@@ -730,9 +737,13 @@ def _mark_confirmed(record, actor_id):
         raise ValidationError({"performance_input_id": "请选择资料齐全且尚未替代的绩效输入。"})
     assert_performance_input_sources_current(record.pk)
     start, end = record.business_period_start, record.business_period_end
-    _employment(record.employee_id, record.employment_id, start, end)
-    binding = _binding(record.member_plan_id, record.plan_version_id, start, end)
-    member = _member(binding, record.member_id, record.employee_id, start, end)
+    from .commission_distribution import dates
+    from apps.pm.models import RoleMonthBasis
+    bases=list(RoleMonthBasis.objects.filter(commission_runs__shares__source=record))
+    lower,upper=dates(bases,record.member,start,end)
+    _employment(record.employee_id, record.employment_id, lower, upper)
+    binding = _binding(record.member_plan_id, record.plan_version_id, lower, upper)
+    member = _member(binding, record.member_id, record.employee_id, lower, upper)
     required_settlements = SETTLEMENT_AMOUNTS.keys() & _definitions(binding.plan_version.input_schema, parameter=False)
     if required_settlements:
         lines = list(record.sources.filter(source_kind_code=KIND.PROJECT_SETTLEMENT))
@@ -878,8 +889,11 @@ def record_performance_input(
         or previous.employment_id not in (None, employment_id) or correction_reason is None
     ):
         raise ValidationError({"supersedes_id": "更正须保留原员工、期间和已明确的任用，并填写原因。"})
-    _employment(employee_id, employment_id, start, end)
-    binding = _binding(member_plan_id, plan_version_id, start, end)
+    from .commission_distribution import dates, inputs as basis_inputs
+    bases=list(commission_run.bases.all()) if commission_run is not None else []
+    lower,upper=dates(bases,ProjectMember.objects.get(pk=member_id),start,end) if bases else (start,end)
+    _employment(employee_id, employment_id, lower, upper)
+    binding = _binding(member_plan_id, plan_version_id, lower, upper)
     _check_commission_entry(binding, employment_id, period_month, commission_run, managed_requests)
     if previous is not None and previous.member_plan_id is not None and binding is None:
         raise ValidationError({"member_plan_id": "更正须保留原业务范围和角色。"})
@@ -892,7 +906,7 @@ def record_performance_input(
             raise ValidationError({"settlement_feedback_id": "请选择适用品牌结款的单品牌方案。"})
         missing.append("已确认的方案适用关系")
     else:
-        member = _member(binding, member_id, employee_id, start, end)
+        member = _member(binding, member_id, employee_id, lower, upper)
         managed = binding.scope_code == MemberPlan.Scope.MANAGED_PROJECTS
         if (managed and (monthly_metric_id or target_id or attribution_ids)) or (not managed and managed_requests):
             raise ValidationError("来源选项与绩效方案适用范围不一致。")
@@ -909,8 +923,10 @@ def record_performance_input(
         scopes, attributions, scope_complete = [], [], True
         coverage = None
         definitions = _definitions(binding.plan_version.input_schema, parameter=False)
+        approved,basis_manifests=basis_inputs(bases,employee_id,definitions)
+        definitions={k:v for k,v in definitions.items() if k not in approved}
         uses_settlement = definitions.keys() & SETTLEMENT_AMOUNTS.keys()
-        if (settlement_requested or uses_settlement) and (managed or not uses_settlement):
+        if (settlement_requested or uses_settlement) and (managed or (not uses_settlement and "personal_settlement" not in approved)):
             raise ValidationError({"settlement_feedback_id": "请选择适用品牌结款的单品牌方案。"})
         uses_metric, uses_target = month_source_usage(definitions, managed=managed)
         full_month = _full_month(start, end)
@@ -931,7 +947,8 @@ def record_performance_input(
             if member is not None:
                 if LIVE_SECONDS in definitions and full_month and binding.project_room_id and employment_id:
                     hours = hours_evidence(member, employment_id, start, end)
-                monthly_personal = _requires_monthly_personal_coverage(binding, start, end)
+                monthly_personal = bool(definitions.keys() & (ATTRIBUTION_FIELDS.keys() | {PERSONAL_MONTH_ROI})) and (
+                    _requires_monthly_personal_coverage(binding, start, end))
                 from .project_role_plans import TEMPLATE as paid_template
                 role_month = full_month and (binding.trial_snapshot or {}).get("template") == paid_template
                 attributions = _attributions(attribution_ids, member, start, end, by_business_date=monthly_personal or role_month)
@@ -981,6 +998,8 @@ def record_performance_input(
                 adopted.pop("target_settlement", None)
                 manifests.pop("target_settlement", None)
                 missing.append("同月大于零的确认结款目标")
+        adopted.update(approved)
+        manifests.update(basis_manifests)
         values = _frozen_values(adopted, manifests)
         lines.extend(numeric_lines)
         missing.extend(missing_metrics)

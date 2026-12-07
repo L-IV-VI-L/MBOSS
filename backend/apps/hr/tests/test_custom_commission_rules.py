@@ -130,7 +130,7 @@ class FormulaTests(SimpleTestCase):
         with self.assertRaises(ValidationError):
             trial_configuration(rule, sample, [rows[0], {"id": 20}])
         rule["distribution"]["rank"] = 1
-        self.assertEqual(trial_configuration(rule, sample, [*rows, {"id": 30, "rank": 1}])["total"], "20000.00")
+        self.assertEqual(trial_configuration(rule, sample, [*rows, {"id": 30, "rank": 1}])["total"], "10000.00")
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -213,9 +213,7 @@ class CustomRuleAPITests(TestCase):
 
     def test_trial_only_sources_and_management_roles_fail_closed(self):
         for role, source, mode, rank in (("MANAGER", "PERSONAL_GSV", "INDEPENDENT", None),
-                                         ("HOST", "PERSONAL_SETTLEMENT", "INDEPENDENT", None),
-                                         ("HOST", "PROJECT_GSV", "WEIGHTED", None),
-                                         ("HOST", "PROJECT_GSV", "EQUAL", 1)):
+                                         ("HOST", "COMPLETION", "INDEPENDENT", None)):
             rule = config(source=source, mode=mode)
             if rank is not None:
                 rule["distribution"]["rank"] = rank

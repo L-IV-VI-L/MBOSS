@@ -22,6 +22,7 @@ SOURCE_LABELS = {
 REPORT_LABELS = {
     "id": "项目编号", "project_name": "项目", "period_month": "核对月份", "month_income": "业务月收入",
     "month_invoiced": "本月净开票", "month_cash": "本月到账", "month_applied": "本月净核销", "closing_balance": "月末应收余额",
+    "received_unbilled": "已收待开及结算票款明细",
 }
 
 
@@ -40,5 +41,5 @@ INCOME = with_list_menu(form_resource(
 INCOME = with_frozen_department(INCOME, "confirmed_department_id")
 RECONCILIATION = with_list_menu(form_resource(
     "reconciliation", "项目月度对账", Project, "/finance/reconciliation", REPORT_LABELS, department_path="department_id",
-    masked=("month_income", "month_invoiced", "month_cash", "month_applied", "closing_balance"),
+    masked=("month_income", "month_invoiced", "month_cash", "month_applied", "closing_balance", "received_unbilled"),
 ))

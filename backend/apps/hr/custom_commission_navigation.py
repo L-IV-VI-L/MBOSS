@@ -123,28 +123,37 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
     for role, employees in groups.items():
         rule = rules[role]
         try:
-            pooled = review_distribution(rule) == "EQUAL"
+            mode=review_distribution(rule)
+            from .services.commission_distribution import kinds
+            basis_types=kinds(rule,mode)
+            pooled = mode!="INDEPENDENT" or "RANK" in basis_types
         except ValidationError:
             continue
         codes = frozenset(item["code"] for item in rule.plan_version.input_schema)
+        partial_role=any(not _contains(month,end,row.valid_from,row.valid_to)
+                         for assignments in employees.values() for row in assignments)
+        special=bool(basis_types) or (mode=="EQUAL" and partial_role)
+        if special:
+            from apps.pm.role_month_basis_api import can_open
+            if not can_open(policy,project):
+                continue
         if not project_allowed(codes):
             continue
         personal = any(code.startswith("personal_") for code in codes)
         for assignments in employees.values():
             member = assignments[0]  # 正式核算按相同顺序选择整体来源的唯一领取人。
             try:
-                if (personal and len(assignments) != 1) or not all(
-                    _contains(month, end, row.valid_from, row.valid_to) for row in assignments
-                ):
+                partial=not all(_contains(month,end,row.valid_from,row.valid_to) for row in assignments)
+                if not special and ((personal and len(assignments)!=1) or partial):
                     raise PolicyDenied()
-                if not roster_relation_visible(member, project_fields, room_ids):
+                if not all(roster_relation_visible(row,project_fields,room_ids) for row in assignments):
                     raise PolicyDenied()
-                if member.project_room_id and not _contains(
+                if not special and member.project_room_id and not _contains(
                     month, end, member.project_room.valid_from, member.project_room.valid_to
                 ):
                     raise PolicyDenied()
                 fields = member_review_fields(policy, member, require_id=True)
-                if codes & SETTLEMENT_AMOUNTS.keys() and not {"settlement_feedback_id", "coverage_note"} <= set(fields):
+                if codes & (SETTLEMENT_AMOUNTS.keys() | {"personal_settlement"}) and not {"settlement_feedback_id", "coverage_note"} <= set(fields):
                     raise PolicyDenied("field")
                 if not person_allowed(codes, member):
                     raise PolicyDenied("field")

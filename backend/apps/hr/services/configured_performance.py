@@ -182,6 +182,7 @@ def normalize_components(components, input_schema, parameter_values):
     supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS | {
         "project_net_profit": (None, "CNY"), "project_net_settlement": (None, "CNY"),
         "project_settlement": (None, "CNY"), PERSONAL_MONTH_ROI: (None, "RATIO"), "personal_live_seconds": (None, "RATIO"),
+        "personal_settlement": (None, "CNY"), "rank": (None, "RATIO"),
     }
     if any(code not in supported or unit != supported[code][1] for code, (_, unit) in inputs.items()):
         raise ValidationError("输入须引用已支持的绩效取数指标和单位。")

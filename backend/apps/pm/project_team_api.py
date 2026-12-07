@@ -20,6 +20,7 @@ from apps.rbac.services.policy import PolicyDenied
 from .declaration import MEMBER_WRITE, PROJECT_READ
 from .project_management_api import management_visible
 from .brand_statement_api import can_open as can_open_statement
+from .role_month_basis_api import can_open as can_open_basis
 from .income_plan_api import ProjectIncomePlan, can_read_plan
 from .models import Client, LiveRoom, Project, ProjectMember, ProjectRoom
 
@@ -156,7 +157,7 @@ class ProjectDetail(ResourceAPIView):
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
             "scheme_binding_link": bool(binding_departments(policy, (project.department_id,))),
             "budget_link": budget_link, "income_plan_link": can_read_plan(project_fields),
-            "brand_statement_link": can_open_statement(policy, project),
+            "brand_statement_link": can_open_statement(policy, project), "role_basis_link":can_open_basis(policy,project),
             "penalty_link": all(project_fields.get(key) == "PLAIN" for key in ("penalty_month", "project_penalty")),
             "sales_expense_link": all(project_fields.get(key) == "PLAIN" for key in ("expense_month", "sales_expense")),
             "health_link": all(project_fields.get(key) == "PLAIN" for key in ("health_request_id", "health_review_status")),

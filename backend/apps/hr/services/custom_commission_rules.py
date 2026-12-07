@@ -10,7 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 from apps.pm.models import Project
 from apps.hr.models import ProjectCommissionRule, RecordStatus
-from apps.hr.services.commission_formula import CommissionFormula, eligible_recipients, source_code, trial_shares
+from apps.hr.services.commission_formula import CommissionFormula, eligible_recipients, equal_share_amount, source_code, trial_shares
 from apps.hr.services.performance import (
     MANAGEMENT_ROLES, ROOM_ROLES, create_configured_plan_version, create_plan, trial_plan_version,
 )
@@ -70,18 +70,24 @@ def trial_configuration(configuration, sample_inputs, recipients=None):
     distribution = configuration["distribution"]
     rank_key = next((key for key, source in formula.inputs.items() if source == "RANK"), None)
     eligible = eligible_recipients(distribution, recipients, require_rank=rank_key is not None)
-    if rank_key is not None:
+    if rank_key is not None or (distribution["mode"]=="INDEPENDENT" and distribution.get("rank") is not None):
         if not isinstance(sample_inputs, dict):
             raise ValidationError("请填写有效的试算数据。")
         # 以每位合格人员自己的名次覆盖示例名次，其余试算来源保留。该分支仅用于独立计提。
         shares = []
         total = Decimal("0.00")
-        for person, (rank, _) in sorted(eligible.items()):
-            trial = formula.trial({**sample_inputs, rank_key: rank})
-            shares.append({"id": person, **trial})
-            total += Decimal(trial["amount"])
+        for rank in sorted({rank for rank,_ in eligible.values()}):
+            tied=sorted(p for p,(place,_) in eligible.items() if place==rank)
+            positions=[i for i in range(rank,rank+len(tied)) if distribution.get("rank") in (None,i)]
+            trials=[formula.trial({**sample_inputs,rank_key:i} if rank_key else sample_inputs) for i in positions]
+            prize=sum(Decimal(t["amount"]) for t in trials)
+            for ordinal,p in enumerate(tied):
+                amount=equal_share_amount(prize,len(tied),ordinal)
+                shares.append({"id":p,**trials[0],"amount":format(amount,".2f"),"occupied_ranks":positions})
+                total+=amount
+        shares.sort(key=lambda s:s["id"])
         # 如另填有独立试算样例，保留其自身的金额与明细；各人员分额始终来自上方各自的计算。
-        if sample_inputs.get(rank_key) not in (None, ""):
+        if rank_key is None or sample_inputs.get(rank_key) not in (None, ""):
             result = formula.trial(sample_inputs)
         else:
             first = shares[0]

@@ -33,6 +33,7 @@ from .services.projects import ProjectOpening, create_client, create_project
 from .services.scheduling import _period, create_shift
 from .shift_candidates import ShiftHostOptions, planned_people
 from .shift_location_api import ShiftProjectOptions, ShiftRoomOptions
+from .role_month_basis_api import RoleBasis
 from .shift_filters import ShiftPagination, filter_shifts, shift_filters, visible_rooms
 from .workbench_params import day, instant, request_key, room_link
 from .workbench_commands import PMList, annotated, command_routes
@@ -315,6 +316,7 @@ class MonthResults(PMList):
 
 
 urlpatterns = [
+    path("projects/<int:pk>/role-month-basis/",RoleBasis.as_view()),
     path("", include("apps.pm.project_team_api")),
     path("", include("apps.pm.project_health_api")),
     path("", include("apps.pm.project_sales_api")),

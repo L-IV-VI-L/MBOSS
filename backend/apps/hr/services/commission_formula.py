@@ -18,12 +18,12 @@ SOURCES = {
     "PROJECT_AD_SPEND": ("项目消耗", "CNY", True),
     "TARGET_GSV": ("项目 GSV 目标", "CNY", True),
     "TARGET_SETTLEMENT": ("项目结款目标", "CNY", True),
-    "PERSONAL_SETTLEMENT": ("本人结款", "CNY", False),
+    "PERSONAL_SETTLEMENT": ("本人已归属结款", "CNY", True),
     "PROJECT_NET_SETTLEMENT": ("项目净结款（财务原单净额）", "CNY", True),
     "PROJECT_NET_PROFIT": ("项目计提前利润", "CNY", True),
     "HOURS": ("本人实际时长（小时）", "HOUR", True),
     "ROI": ("本人月度 ROI（个人 GSV ÷ 个人消耗）", "RATIO", True),
-    "RANK": ("项目内个人名次", "RANK", False),
+    "RANK": ("项目角色内确认 GSV 名次", "RANK", True),
     "COMPLETION": ("完成率（比例值）", "RATIO", False),
 }
 
@@ -80,12 +80,15 @@ def eligible_recipients(distribution, recipients, *, require_rank=False):
         if distribution.get("rank") is not None:
             if rank is None:
                 raise ValidationError("名单缺少用于筛选的名次。")
-            if rank != distribution["rank"]:
-                continue
         weight = _decimal(row.get("weight")) if distribution["mode"] == "WEIGHTED" else Decimal(1)
         if weight < 0:
             raise ValidationError("权重须为非负数。")
         eligible[person] = (rank, weight)
+    cutoff=distribution.get("rank")
+    if cutoff is not None:
+        from collections import Counter
+        counts=Counter(rank for rank,_ in eligible.values())
+        eligible={p:(rank,w) for p,(rank,w) in eligible.items() if rank<=cutoff<rank+counts[rank]}
     if not eligible or not any(weight for _, weight in eligible.values()):
         raise ValidationError("没有符合资格且有有效权重的人员。")
     return eligible
@@ -167,10 +170,6 @@ class CommissionFormula:
         if distribution.get("rank") is not None:
             if type(distribution["rank"]) is not int or distribution["rank"] < 1:
                 raise ValidationError("参与资格名次须为正整数。")
-            if publish:
-                raise ValidationError("名次须有已确认的排名来源后才能入薪。")
-        if publish and distribution["mode"] == "WEIGHTED":
-            raise ValidationError("权重需要已确认的正式来源。")
         if publish and distribution["mode"] == "EQUAL" and not self.inputs:
             raise ValidationError("正式共享池至少需要一个可核对的项目来源。")
         if distribution["mode"] != "INDEPENDENT" and any(

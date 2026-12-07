@@ -15,6 +15,8 @@ class CommissionRun(models.Model):
     revision = models.PositiveIntegerField()
     digest = models.CharField(max_length=64)
     member_count = models.PositiveIntegerField()
+    distribution_mode = models.CharField(max_length=16, blank=True, default="")
+    bases = models.ManyToManyField("pm.RoleMonthBasis", related_name="commission_runs")
 
     class Meta:
         db_table = "hr_commission_run"

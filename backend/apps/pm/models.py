@@ -590,6 +590,28 @@ class MonthlyMetric(ConfirmableRecord):
         ]
 
 
+class RoleMonthBasis(ProjectRecord):
+    """项目经理确认的个人归属原单。按项目、角色、月份、依据类别及结算链追加版本。"""
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT)
+    department = models.ForeignKey("org.Department", on_delete=models.PROTECT)
+    role_code = models.CharField(max_length=32)
+    period_month = models.DateField()
+    kind = models.CharField(max_length=16)
+    origin_key = models.CharField(max_length=128, blank=True)
+    settlement = models.ForeignKey("pm.SettlementFeedback", null=True, on_delete=models.PROTECT)
+    previous = models.OneToOneField("self", null=True, on_delete=models.PROTECT, related_name="revision")
+    revision_no = models.PositiveIntegerField()
+    facts = models.JSONField()
+    digest = models.CharField(max_length=64)
+    evidence_note = models.CharField(max_length=500)
+
+    class Meta:
+        db_table = "pm_role_month_basis"
+        constraints = [models.UniqueConstraint(fields=("project","role_code","period_month","kind","origin_key","revision_no"),
+                                               name="pm_role_basis_version")]
+
+
 # Django 从应用模型入口注册各业务专题的模型。
 from apps.pm.metrics_models import (  # noqa: E402,F401
     MetricCapture, MetricCaptureValue, MetricDefinition, PerformanceAttribution, SessionMetric,

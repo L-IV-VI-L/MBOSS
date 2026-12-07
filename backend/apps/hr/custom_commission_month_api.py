@@ -20,6 +20,7 @@ from .models import MemberPlan, ProjectCommissionRule
 from .monthly_roi_api import month_value
 from .project_plan_declaration import MONTH_FIELDS, RESOURCE
 from .services.custom_commission_month import member_scope, month_rule, review_month
+from .services.commission_distribution import kinds
 from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
 from .services.performance_inputs import SETTLEMENT_AMOUNTS, settlement_fields
 
@@ -36,6 +37,13 @@ def _rights(policy, member):
     from .custom_commission_api import readable_project
     readable_project(policy, member.project_id)
     return member_review_fields(policy, member)
+
+
+def basis_kinds(policy, project, rule, mode):
+    required=kinds(rule, mode)
+    if required:
+        _plain(policy,"pm.role_month_basis",Ownership(department_id=project.department_id),("facts","note"))
+    return required
 
 
 def member_review_fields(policy, member, *, require_id=False):
@@ -66,6 +74,10 @@ def can_review_member(policy, member):
 
 
 def _source_rights(policy, keys, evidence, member):
+    from apps.pm.models import RoleMonthBasis
+    from apps.pm.role_month_basis_api import authorize_facts
+    for basis in RoleMonthBasis.objects.filter(pk__in=evidence.get("basis_ids",())).select_related("project","settlement"):
+        authorize_facts(policy,basis.project,basis.kind,basis.facts,basis.settlement,basis)
     metrics = {"project_gsv": "final_gsv", "project_ad_spend": "total_ad_spend"}
     for pk, resource, model, fields in (
         (evidence["metric_id"], "pm.month_metric", MonthlyMetric, [metrics[c] for c in keys & metrics.keys()]),
@@ -133,7 +145,8 @@ class CommissionMonth(ResourceAPIView):
         if needs and not {"settlement_feedback_id", "coverage_note"}.issubset(fields):
             raise PolicyDenied("field")
         record_read(actor=request.user, resource=RESOURCE, action="commission.month.options", target=member.pk)
-        return Response({"fields": fields, "needs_settlement": needs, "settlement_fields": amounts, "distribution": mode},
+        return Response({"fields": fields, "needs_settlement": needs, "settlement_fields": amounts, "distribution": mode,
+                         "basis_kinds":basis_kinds(self.policy,member.project,rule,mode)},
                         headers={"Cache-Control": "private, no-store"})
 
     def post(self, request):
@@ -154,7 +167,8 @@ class CommissionMonth(ResourceAPIView):
                     raise PolicyDenied("field")
             authorize(member)
             month = month_value(data["period_month"])
-            rule, _ = month_rule(member, month)
+            rule, mode = month_rule(member, month)
+            basis_kinds(policy,member.project,rule,mode)
             if expected_rule:
                 self._check_selected(policy, member, month, rule, expected_rule)
             settlement = data.get("settlement_feedback_id")

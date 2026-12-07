@@ -36,18 +36,24 @@ from .performance_results import (
 )
 
 
-def month_evidence(binding, member, month, end, settlement_id, note, *, authorize_sources=None):
+def month_evidence(binding, member, month, end, settlement_id, note, *, authorize_sources=None, bases=()):
     """按成员实际参与范围读取当月已确认来源，返回可复核的金额与凭据。"""
-    _member(binding, member.pk, member.employee_id, month, end)
+    from .commission_distribution import dates, inputs, person
+    lower,upper=dates(bases,member,month,end)
+    _member(binding, member.pk, member.employee_id, lower, upper)
     jobs = list(
         Employment.objects.filter(
-            employee_id=member.employee_id, hired_on__lte=month, status_code="CONFIRMED"
-        ).filter(Q(left_on__isnull=True) | Q(left_on__gte=end - timedelta(days=1)))[:2]
+            employee_id=member.employee_id, hired_on__lte=lower, status_code="CONFIRMED"
+        ).filter(Q(left_on__isnull=True) | Q(left_on__gte=upper - timedelta(days=1)))[:2]
     )
     if len(jobs) != 1:
         raise ValidationError("整月初审需要该员工唯一且覆盖本月的已确认任用。")
     job = jobs[0]
     definitions = _definitions(binding.plan_version.input_schema, parameter=False)
+    approved,_=inputs(bases,member.employee_id,definitions)
+    if any(person(b,member.employee_id)["job"]!=job.pk for b in bases):
+        raise ValidationError("任用与项目经理确认的归属单不一致。")
+    definitions={key:value for key,value in definitions.items() if key not in approved}
     metric_needed, target_needed = month_source_usage(definitions, managed=False)
     lookup = dict(project_id=member.project_id, period_month=month)
     metric = (
@@ -68,6 +74,8 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
     profit = profit_basis.confirmed(member.project_id, month) if profit_basis.CODE in definitions else None
     origins = dict(attributions=ids, metric_id=metric.pk if metric else None,
                    target_id=target.pk if target else None, settlement_id=settlement_id)
+    if bases:
+        origins["basis_ids"]=[b.pk for b in bases]
     if profit is not None:
         origins["profit_basis_id"] = profit.pk
     if coverage and coverage.get("duty_gsv"):
@@ -87,6 +95,7 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
         definitions, rows, metric, target, [], managed=False, scope_complete=True, full_month=True,
         personal_coverage=coverage, hours=hours, profit=profit
     )
+    amounts.update(approved)
     settled_codes = definitions.keys() & SETTLEMENT_AMOUNTS.keys()
     if settled_codes:
         source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)
@@ -97,7 +106,7 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
             if value is None:
                 raise ValidationError("所选财务原单缺少方案采用的结款金额。")
             amounts[code] = value
-    elif settlement_id is not None or note:
+    elif (settlement_id is not None or note) and "personal_settlement" not in approved:
         raise ValidationError("本方案不采用结款依据。")
     if missing:
         if hours is not None and hours[1] is None:

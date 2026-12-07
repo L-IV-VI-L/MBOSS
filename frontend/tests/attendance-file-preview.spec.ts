@@ -29,6 +29,13 @@ test('两种月出勤原表、折算附图和台账核对', async ({page}) => {
   const photo = modal.getByRole('img', {name:'原表 K2 折算说明'})
   await expect(photo).toBeVisible()
   await expect.poll(() => photo.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(1)
+  await modal.getByLabel('同月对照表（可选）').setInputFiles({name:'打卡原始记录.xlsx',
+    mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(process.env.MBOSS_E2E_GROUPED_FILE!,'base64')})
+  await expect(modal).toContainText('同月两表匹配 1 人，本表待核 1 行，对照表待核 0 行')
+  await expect(modal).toContainText('有 1 人应出勤天数不同')
+  await modal.getByLabel('筛选两表差异').selectOption('应出勤有差异')
+  await expect(matched).toContainText('对照表 21 天')
+  await expect(modal.getByRole('region',{name:'同月对照明细'})).toContainText('09:00,18:00')
   await choose('MBOSS_E2E_GROUPED_FILE')
   await expect(modal).toContainText('分组月度汇总')
   await expect(photo).toHaveCount(0)

@@ -64,5 +64,5 @@ def source_examples(number="TEST001", name="合成出勤"):
              ["缺号样例", "合成部门", "离职", "-", None, 10, 0, "-", None, None, None, None]]
     grouped = [["姓名", "基本信息", "出勤统计", None, "打卡时间", "每日考勤结果"],
                [None, "工号", "应出勤天数", "工作日出勤天数", "2026-11-01", "2026-11-01 星期日"],
-               [name, number, 20, 19.5, "09:00,18:00", "正常"]]
+               [name, number, 21, 19.5, "09:00,18:00", "正常"]]
     return workbook(daily, note_column=10), workbook(grouped, narrow_dimension=True)

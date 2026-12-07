@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
@@ -56,6 +56,9 @@ class FrontendBrowserTests(LiveServerTestCase):
     def test_attendance_file_preview(self):
         """同一普通 HR 上传两种来源，核对图片、逐日原文与台账定位。"""
         self.run_workflows(['attendance-file-preview.spec.ts'])
+
+    def test_role_month_review(self):
+        self.run_workflows(['role-month-review.spec.ts','attendance-file-preview.spec.ts'])
 
     def test_reimbursement_roles(self):
         self.run_workflows(['reimbursement-roles.spec.ts', 'reimbursement-applicant.spec.ts'])
@@ -237,6 +240,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if 'role-month-review.spec.ts' in selectors:
+            from apps.hr.tests.role_month_browser_data import seed_review
+            environment.update(seed_review(roi_seed,admin,catalog))
         if selectors[0]=='management-labor.spec.ts':
             from apps.pm.tests.labor_basis_data import seed_labor_basis
             from apps.pm.tests.test_role_commission_labor import seed_controller

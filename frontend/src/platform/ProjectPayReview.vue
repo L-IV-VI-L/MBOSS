@@ -7,9 +7,9 @@ const props=defineProps<{ projectId:number; memberId:number; planId?:number; ini
 const emit=defineEmits<{close:[]}>()
 const month=ref(props.initialMonth ?? ''), settlement=ref<number>(), note=ref(''), reason=ref(''), busy=ref(false), failure=ref('')
 type Preview={amount:string;version:string;needs_reason:boolean;performance_item_id:number|null;evidence:{
- distribution?:string;recipient_count?:number;pool_amount?:string;employment_id:number;plan_version_id:number;attributions:number[];live_participant_ids?:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
+ distribution?:string;recipient_count?:number;pool_amount?:string;rank_start?:number;tie_count?:number;weight_seconds?:number;total_seconds?:number;distribution_basis?:{id:number;kind:string;revision:number}[];employment_id:number;plan_version_id:number;attributions:number[];live_participant_ids?:number[];metric_id:number|null;target_id:number|null;settlement_id:number|null;inputs:Record<string,string>}}
 const preview=ref<Preview>()
-const inputLabels:Record<string,string>={project_gsv:'项目 GSV',personal_gsv:'个人 GSV',project_gmv:'项目 GMV',personal_gmv:'个人 GMV',
+const inputLabels:Record<string,string>={rank:'起始名次',personal_settlement:'个人已归属结款',project_gsv:'项目 GSV',personal_gsv:'个人 GSV',project_gmv:'项目 GMV',personal_gmv:'个人 GMV',
  personal_live_seconds:'本人实播时长',personal_month_roi:'个人月度 ROI',project_ad_spend:'项目消耗',personal_ad_spend:'个人消耗',project_settlement:'确认结款',project_net_settlement:'原单确认净结款',target_roi:'目标 ROI',target_gsv:'目标 GSV',target_settlement:'目标结款'}
 function duration(seconds:string){
  const n=Number(seconds)
@@ -17,7 +17,7 @@ function duration(seconds:string){
 }
 type Row=Record<string,any>
 // 自定义方案随项目角色和月份匹配，读取当月配置后再决定是否要求结款原单。
-type MonthOptions={needs_settlement:boolean;settlement_fields?:string[];fields:string[];distribution:string}
+type MonthOptions={needs_settlement:boolean;settlement_fields?:string[];fields:string[];distribution:string;basis_kinds?:string[]}
 const customInfo=ref<MonthOptions>(), resolving=ref(false)
 const needsSettlement=computed(()=>props.planId ? props.usesSettlement : !!customInfo.value?.needs_settlement)
 const amountFields=computed(()=>(props.planId ? props.settlementFields : customInfo.value?.settlement_fields) ?? ['settlement_amount'])
@@ -76,11 +76,15 @@ async function act(confirm:boolean){
  <a-form layout="vertical"><a-form-item label="业务月" html-for="role-pay-month"><a-input id="role-pay-month" v-model:value="month" type="month" :disabled="busy || !!initialMonth" /></a-form-item>
  <p v-if="resolving" role="status">正在读取当月适用方案…</p>
  <a-alert v-if="customInfo?.distribution==='EQUAL'" type="info" message="将为本项目本角色的全部合格人员等额分配。核对无误后，一次确认全池分额。" />
+ <p v-if="customInfo?.basis_kinds?.length">先在项目档案的「月度业绩归属」确认本月人员及原单，再核对本次绩效。</p>
  <template v-if="needsSettlement"><a-form-item label="本项目当月确认结款" html-for="role-settlement"><a-select id="role-settlement" v-model:value="settlement" :options="settlements" show-search option-filter-prop="label" :loading="loadingSources" :disabled="busy || !month" placeholder="选择结算单号及金额" /></a-form-item>
  <a-form-item label="整月结款覆盖依据" html-for="role-coverage"><a-textarea id="role-coverage" v-model:value="note" :maxlength="2000" :disabled="busy" /></a-form-item></template>
  <template v-if="preview">
   <p role="status">当月绩效 <strong>{{ preview.amount }} 元</strong> · 方案版本 #{{ preview.evidence.plan_version_id }}</p>
-  <p v-if="preview.evidence.distribution==='EQUAL'">共享池 {{ preview.evidence.pool_amount }} 元 · 领取人数 {{ preview.evidence.recipient_count }} 人</p>
+  <p v-if="preview.evidence.pool_amount">共享池 {{ preview.evidence.pool_amount }} 元 · 领取人数 {{ preview.evidence.recipient_count }} 人</p>
+  <p v-if="preview.evidence.distribution==='WEIGHTED'">本人 {{duration(String(preview.evidence.weight_seconds))}} / 全组 {{duration(String(preview.evidence.total_seconds))}}</p>
+  <p v-if="preview.evidence.rank_start">第 {{preview.evidence.rank_start}} 名，同名次 {{preview.evidence.tie_count}} 人</p>
+  <p v-for="b in preview.evidence.distribution_basis" :key="b.id">项目归属单 #{{b.id}} · 第 {{b.revision}} 版</p>
   <p v-for="(v,k) in preview.evidence.inputs" :key="k">{{ inputLabels[k] ?? k }}　{{ k==='personal_live_seconds'?duration(v):v }}</p>
   <p v-if="preview.evidence.live_participant_ids?.length">已确认实播参与段 #{{ preview.evidence.live_participant_ids.join('、') }}</p>
   <p>任用 #{{ preview.evidence.employment_id }}<span v-if="preview.evidence.metric_id"> · 月报 #{{ preview.evidence.metric_id }}</span><span v-if="preview.evidence.target_id"> · 目标 #{{ preview.evidence.target_id }}</span><span v-if="preview.evidence.settlement_id"> · 结款 #{{ preview.evidence.settlement_id }}</span><span v-if="preview.evidence.attributions.length"> · 归因 #{{ preview.evidence.attributions.join('、') }}</span></p>

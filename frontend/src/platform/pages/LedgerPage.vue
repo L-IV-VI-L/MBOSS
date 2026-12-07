@@ -1500,6 +1500,16 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
       <DutyShortcut v-if="isShift && detailOpen && Number.isSafeInteger(detail.id)" :shift-id="detail.id" :business-date="detail.business_date" />
+      <section v-if="detail.cash_invoice" aria-label="按结算单对票款">
+        <h3>按结算单对票款</h3>
+        <p>截至月末待匹配到结算的净到账 {{detail.cash_invoice.unmatched_cash}} 元，独立发票净额 {{detail.cash_invoice.independent_invoiced}} 元，未关联结算的应收余额 {{detail.cash_invoice.unlinked_balance}} 元。本月实际退款 {{detail.cash_invoice.month_refunds}} 元。</p>
+        <p v-if="detail.cash_invoice.cash_to_review && detail.cash_invoice.cash_to_review!=='0.00'">需核对到账更正或退款冲回 {{detail.cash_invoice.cash_to_review}} 元。</p>
+        <div style="overflow:auto"><table class="ant-table"><thead><tr><th>结算单 / 业务月</th><th>已匹配到账</th><th>本月净开票</th><th>累计净开票</th><th>已收待开</th><th>应收余额</th><th>原单编号</th></tr></thead>
+          <tbody><tr v-for="(s,i) in detail.cash_invoice.rows" :key="i"><td>{{s.settlement_no}} · {{s.business_month}}</td>
+            <td>{{s.matched_cash}}</td><td>{{s.month_invoiced}}</td><td>{{s.net_invoiced}}</td><td>{{s.received_unbilled??'待核对退款'}}</td><td>{{s.closing_balance}}</td>
+            <td><div v-if="s.receipt_ids.length">到账 #{{s.receipt_ids.join('、')}}</div><div v-if="s.invoice_ids.length">发票 #{{s.invoice_ids.join('、')}}</div><div v-if="s.receivable_ids.length">应收 #{{s.receivable_ids.join('、')}}</div></td></tr></tbody>
+        </table></div>
+      </section>
       <template v-if="isEmployee">
         <section v-for="group in rosterDetailGroups.filter(g=>g.fields.some(field=>detailKeys.includes(field)))" :key="group.name">
           <h3>{{ group.name }}</h3>
