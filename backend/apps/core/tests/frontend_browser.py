@@ -221,6 +221,10 @@ class FrontendBrowserTests(LiveServerTestCase):
                                            department=department, must_change_password=False)
         User.objects.create_user('browser_candidate', secrets.token_urlsafe(24), display_name='可分配成员', department=department)
         User.objects.create_user('browser_outside', secrets.token_urlsafe(24), display_name='范围外成员')
+        if 'workbench-journeys.spec.ts' in selectors:
+            # 足够跨过一页的本部门候选，仅用于勾选和撤回，不需要登录。
+            User.objects.bulk_create([User(username=f'browser_page_{i:02d}', display_name=f'岗位联验 {i:02d}',
+                                          department=department, password='!') for i in range(1, 22)])
         manager = create_role(actor=admin, catalog=catalog, code='browser_delegate_manager', name='受限管理载体')
         target = create_role(actor=admin, catalog=catalog, code='browser_delegate_target', name='委派演示角色', protected=False)
         readonly = create_role(actor=admin, catalog=catalog, code='browser_delegate_readonly', name='只读演示角色', protected=False)

@@ -85,21 +85,19 @@ function saveMetadata() {
   if ('is_active' in changes) Modal.confirm({ title: '确认修改角色状态？', content: '停用会影响该角色成员的访问权限。', onOk: apply })
   else void apply()
 }
-async function membership(user: DelegatedMember, remove: boolean) {
-  if (!target.value?.can_assign) return
-  await mutate(() => request(`${writePath}members/${user.id}/`, remove ? 'DELETE' : 'PUT', {}), remove ? '成员已移除' : '成员已添加')
-}
-async function batchMembers(remove: boolean) {
-  if (!target.value?.can_assign || !selected.value.length || selected.value.length > 100) return
+async function changeMembers(remove: boolean, member?: DelegatedMember) {
+  const ids = member ? [member.id] : [...selected.value]
+  if (!target.value?.can_assign || !ids.length || ids.length > 100) return
+  const success = (member ? '成员' : '所选成员') + (remove ? '已移除' : '已添加')
   await mutate(() => request(writePath + 'members/batch/', 'POST', {
-    user_ids: selected.value, operation: remove ? 'remove' : 'add',
-  }), remove ? '所选成员已移除' : '所选成员已添加')
+    user_ids: ids, operation: remove ? 'remove' : 'add',
+  }), success)
 }
 const selection = computed(() => target.value?.can_assign ? {
   selectedRowKeys: selected.value,
   preserveSelectedRowKeys: true,
   onChange: (keys: (string | number)[]) => { selected.value = keys.map(Number) },
-  getCheckboxProps: () => ({ disabled: saving.value }),
+  getCheckboxProps: (member: DelegatedMember) => ({ disabled: saving.value, 'aria-label': `选择${label(member)}` }),
 } : undefined)
 function confirmDiscard(): Promise<boolean> {
   if (!dirty.value) return Promise.resolve(true)
@@ -144,28 +142,28 @@ onUnmounted(() => { disposed = true; generation++; rowsGeneration++; window.remo
         </a-tab-pane>
         <a-tab-pane v-if="target.can_view_members" key="members" tab="角色成员">
           <p class="muted">仅显示你获准查看的普通账号，未显示的成员不代表不存在。</p>
-          <a-popconfirm v-if="selected.length" :title="`确认移除选中 ${selected.length} 位成员的此角色？`" @confirm="batchMembers(true)">
+          <a-popconfirm v-if="selected.length" :title="`确认移除选中 ${selected.length} 位成员的此角色？`" @confirm="changeMembers(true)">
             <a-button danger :disabled="saving || selected.length > 100">移除所选（{{ selected.length }}）</a-button>
           </a-popconfirm>
           <a-table :columns="columns" :row-selection="selection" :data-source="members" row-key="id" :pagination="false" :loading="rowsBusy" :scroll="{ x: 450 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'identity'">{{ label(record) }}<div v-if="record.display_name && record.username" class="cell-secondary">{{ record.username }}</div></template>
               <template v-else-if="column.key === 'state'">{{ record.is_active === undefined ? '未授权查看' : record.is_active ? '有效' : '已停用' }}</template>
-              <a-popconfirm v-else-if="column.key === 'action' && target.can_assign" :title="`确认移除 ${label(record)} 的角色？`" @confirm="membership(record, true)"><a-button type="link" danger :disabled="saving">移除成员</a-button></a-popconfirm>
+              <a-popconfirm v-else-if="column.key === 'action' && target.can_assign" :title="`确认移除 ${label(record)} 的角色？`" @confirm="changeMembers(true, record)"><a-button type="link" danger :disabled="saving">移除成员</a-button></a-popconfirm>
             </template>
           </a-table>
           <div class="pagination"><a-pagination :current="memberPage" :total="memberCount" :page-size="20" :show-size-changer="false" @change="loadRows" /></div>
         </a-tab-pane>
         <a-tab-pane v-if="target.can_view_members && target.can_assign" key="candidates" tab="添加成员">
           <p class="muted">仅显示获准查看、有效且尚未加入的普通账号。</p>
-          <a-popconfirm v-if="selected.length" :title="`确认给选中 ${selected.length} 个账号分配此角色？`" @confirm="batchMembers(false)">
+          <a-popconfirm v-if="selected.length" :title="`确认给选中 ${selected.length} 个账号分配此角色？`" @confirm="changeMembers(false)">
             <a-button type="primary" :disabled="saving || selected.length > 100">添加所选（{{ selected.length }}）</a-button>
           </a-popconfirm>
           <a-table :columns="columns" :row-selection="selection" :data-source="candidates" row-key="id" :pagination="false" :loading="rowsBusy" :scroll="{ x: 450 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'identity'">{{ label(record) }}<div v-if="record.display_name && record.username" class="cell-secondary">{{ record.username }}</div></template>
               <template v-else-if="column.key === 'state'">{{ record.is_active === undefined ? '未授权查看' : record.is_active ? '有效' : '已停用' }}</template>
-              <a-popconfirm v-else-if="column.key === 'action'" :title="`确认给 ${label(record)} 添加该角色？`" @confirm="membership(record, false)"><a-button type="link" :disabled="saving">添加成员</a-button></a-popconfirm>
+              <a-popconfirm v-else-if="column.key === 'action'" :title="`确认给 ${label(record)} 添加该角色？`" @confirm="changeMembers(false, record)"><a-button type="link" :disabled="saving">添加成员</a-button></a-popconfirm>
             </template>
           </a-table>
           <div class="pagination"><a-pagination :current="candidatePage" :total="candidateCount" :page-size="20" :show-size-changer="false" @change="loadRows" /></div>

@@ -154,7 +154,8 @@ test('场控查看全部已排场次、主播仅见本人业绩、部门经理�
     const managerIssue=sessionRow(manager.page,'ISSUE_C')
     await expect(managerIssue).toContainText('5 级')
     await managerIssue.getByRole('button',{name:'查看详情'}).click()
-    await expect(manager.page.getByText(/等级处置参考.*停播 1 至 3 天/)).toBeVisible()
+    // 历史原单没有冻结规则版本，保留当时登记的停播时长及平台通知依据。
+    await expect(manager.page.getByText(/等级处置参考.*平台通知及已登记的责任依据/)).toBeVisible()
     await expect(manager.page.getByRole('definition').filter({hasText:/^1440$/})).toBeVisible()
     await expect(manager.page.getByRole('term').filter({hasText:'本次违规次数'}).locator('+ dd')).toHaveText('—')
   } finally {

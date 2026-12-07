@@ -192,6 +192,8 @@ test('南方主播按个人 ROI 选累进档，刷新后恢复同一项目草稿
 
 test('整体结款分摊可对账，并列第一保留全部两人',async({page})=>{
   const dialog=await newRule(page,'联验·结款共享池')
+  // 十一月使用个人归因方案，十二月验证同一项目角色可发布共享池的新版本。
+  await dialog.getByLabel('生效月份').fill('2026-12')
   await selectSource(dialog,'base','PROJECT_SETTLEMENT')
   await dialog.getByTestId('sample-base').fill('100000')
   await dialog.getByLabel('提成比例（%）').fill('10')
@@ -216,8 +218,13 @@ test('整体结款分摊可对账，并列第一保留全部两人',async({page}
   const weighted=await trial(dialog,'10000.00')
   await expand(dialog.getByRole('region',{name:'试算结果'}),'计算明细')
   await expect(weighted.getByRole('listitem').filter({hasText:'样例人员 #2'})).toContainText('7,500.00 元')
+  await expect(weighted.getByRole('listitem').filter({hasText:'2,500.00 元'})).toHaveCount(1)
   await dialog.getByRole('button',{name:'保存草稿'}).click()
-  await expect(dialog.getByRole('button',{name:'发布方案'})).toBeDisabled()
+  // 正式权重来自项目经理确认的当月实播时长；样例权重仅供当前试算。
+  await dialog.getByRole('button',{name:'发布方案'}).click()
+  await page.getByRole('button',{name:'确认发布'}).click()
+  await expect(dialog).toContainText('已发布')
+  await expect(dialog.getByLabel('分配方式')).toBeDisabled()
 })
 
 

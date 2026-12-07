@@ -569,7 +569,7 @@ python scripts/verify_models.py --frontend-preview
 
 最小链路为：rbac.role 的 view / ALL 与所需名称等读取字段；需要编辑时追加 edit / ALL 及实际可改字段；需要成员操作时追加 assign / ALL 与 members 写权，再给 rbac.member 的 view 及合适的部门读取范围/字段；菜单为 rbac.role.menu.delegated。管理账号加入管理角色后，从“受限角色管理”进入。
 
-该入口只展示当前明确委派的普通角色。成员和候选列表要求 `can_assign` 以及独立的成员读取授权。批量调整在提交时重新检查每位成员的可见范围，排除本人、超级账号和受保护角色成员。原有单成员接口的动作授权与批量接口的范围条件分别见[授权契约](authorization-contract.md)。
+该入口只展示当前明确委派的普通角色。成员和候选列表要求 `can_assign` 以及独立的成员读取授权。在页面逐人办理或批量调整时，提交前都重新检查每位成员的可见范围，排除本人、超级账号和受保护角色成员。接口条件见[授权契约](authorization-contract.md)。
 
 撤回委派、Grant、菜单或停用模块后，后续请求重新判定。旧页面在刷新或重新激活时清除不再可读的信息；已有浏览器显示不是继续访问的凭证。
 

@@ -25,7 +25,7 @@ async function choose(page:Page, field:string, label:string | RegExp) {
   await form.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).click()
 }
 
-test('结算收入按业务月出现在财务对账页',async ({page})=>{
+test('结算按实际结款月取最终金额，更正草稿保留原确认版',async ({page})=>{
   await openWorkbench(page)
   await page.goto('/finance/income')
   await page.getByRole('button',{name:'登记收入结算'}).click()
@@ -45,7 +45,7 @@ test('结算收入按业务月出现在财务对账页',async ({page})=>{
   const actualSettlement = form.locator('#business-settlement_amount')
   await expect(actualSettlement).toHaveValue('1300.75')
   await actualSettlement.fill('')
-  await form.locator('#business-correction_reason').fill('客户撤回实际结款数字，确认收入仍按原单')
+  await form.locator('#business-correction_reason').fill('客户申请重新核对最终结款金额')
   await save(page)
   // 清空是一次有依据的更正。原版仍保存 1,300.75，草稿不应把清空误记为零或沿用旧值。
   const incomeRows = await page.request.get('/api/finance/income/?period_month=2027-01')
@@ -53,12 +53,17 @@ test('结算收入按业务月出现在财务对账页',async ({page})=>{
   const versions = (await incomeRows.json()).results.filter((r:{settlement_no:string}) => r.settlement_no === 'EDGE-SET-JAN')
   expect(versions.map((r:{settlement_amount:string|null}) => r.settlement_amount)).toEqual([null, '1300.75'])
   await page.goto('/finance/reconciliation')
-  await page.getByLabel('所属月份').fill('2027-01')
   const project = page.getByRole('row').filter({hasText:'联验应收项目'})
-  await expect(project).toContainText('1234.56')
+  for (const [month, amount] of [['2027-01', '0.00'], ['2027-02', '1300.75']]) {
+    await page.getByLabel('所属月份').fill(month)
+    await expect(project.getByRole('cell', {name:month, exact:true})).toBeVisible()
+    const column = await page.getByRole('columnheader', {name:'当月最终结款收入（元）', exact:true})
+      .evaluate(header => (header as HTMLTableCellElement).cellIndex)
+    await expect(project.getByRole('cell').nth(column)).toHaveText(amount)
+  }
   await project.getByRole('button',{name:'查看详情'}).click()
-  await expect(page.locator('.ant-drawer')).toContainText('2027-01')
-  await expect(page.locator('.ant-drawer')).toContainText('1234.56')
+  await expect(page.locator('.ant-drawer-content:visible')).toContainText('2027-02')
+  await expect(page.locator('.ant-drawer-content:visible')).toContainText('1300.75')
 })
 
 test('运营经办人从实播、参与段和区间原单确认个人归因',async ({page})=>{

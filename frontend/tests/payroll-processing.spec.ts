@@ -190,8 +190,9 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await open('财务管理','结算收入台账')
   await page.getByRole('button',{name:'登记收入结算'}).click()
   await choose('project_id','工资分摊项目1')
-  const settlement = {settlement_no:'WEBPAY-SETTLEMENT',business_period_month:'2026-11',settlement_period_month:'2026-12',
-    settled_at:'2026-12-03T10:00:00',recognized_income_amount:'1000',source_reference:'三岗同月签收结算原单'}
+  // 十一月项目月结采用当月实际结款日和最终结款额。原单确认额另存，供核对取数。
+  const settlement = {settlement_no:'WEBPAY-SETTLEMENT',business_period_month:'2026-11',settlement_period_month:'2026-11',
+    settled_at:'2026-11-30T10:00:00',settlement_amount:'1000',recognized_income_amount:'900',source_reference:'三岗同月签收结算原单'}
   for (const [field,value] of Object.entries(settlement)) await dialog.locator('#business-'+field).fill(value)
   await save()
   const financial = page.getByRole('row').filter({hasText:'WEBPAY-SETTLEMENT'})

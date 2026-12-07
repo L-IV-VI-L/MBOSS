@@ -69,7 +69,7 @@ def seed_month_browser_roles(admin, catalog, *, include_scheme_link=False):
                                     "settlement_rate", "base_service_fee", "settlement_preview", "starts_on", "ends_on"},
           "pm.month_metric": {"project_id", "period_month", "final_gsv"},
           "hr.employee_cost": {"status_code", "revision_no"},
-          "finance.income": {"settlement_no", "source_reference", "status_code", "recognized_income_amount",
+          "finance.income": {"settlement_no", "source_reference", "status_code", "recognized_income_amount", "settlement_amount", "settled_at",
                              "project_id", "business_period_month", "settlement_period_month", "revision_no"}}),
     )
     credentials = {}
