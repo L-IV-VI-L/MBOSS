@@ -201,6 +201,15 @@ def set_module_enabled(code, enabled, *, actor, catalog):
         raise
 
 
+def published_spec(resource, catalog):
+    """对同一次查询读出的资源、模块和声明做一致性校验。"""
+    spec = catalog.resources.get(resource.code)
+    if (spec is None or not resource.module.enabled or resource.module.code != resource.code.split(".")[0]
+            or resource.definition != spec.definition()):
+        raise PermissionDenied("资源未注册或尚不可用。")
+    return spec
+
+
 def require_enabled_resource(code, *, catalog):
     """按完整资源 code 和可信 Catalog 返回已发布 ResourceSpec。
 
@@ -209,10 +218,9 @@ def require_enabled_resource(code, *, catalog):
     """
     if type(catalog) is not Catalog or not isinstance(code, str):
         raise PermissionDenied("资源未注册或尚不可用。")
-    spec = catalog.resources.get(code)
-    if spec is None:
+    if code not in catalog.resources:
         raise PermissionDenied("资源未注册或尚不可用。")
-    resource = Resource.objects.filter(code=code, module__code=code.split(".")[0], module__enabled=True).first()
-    if resource is None or resource.definition != spec.definition():
+    resource = Resource.objects.select_related("module").filter(code=code).first()
+    if resource is None:
         raise PermissionDenied("资源未注册或尚不可用。")
-    return spec
+    return published_spec(resource, catalog)

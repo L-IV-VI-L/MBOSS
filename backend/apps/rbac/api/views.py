@@ -7,7 +7,7 @@ from apps.infra.api.pagination import APIPagination, paginated_response
 from apps.rbac.api.base import AuthorizationAPIView, ControlAPIView, ManagementAPIView
 from apps.rbac.api.serializers import (
     AccountRolesInput, AuthorizationsInput, DelegationInput, DelegationOutput, ModuleInput, ModuleOutput,
-    PermissionOutput, ProtectionInput, RoleCreateInput, RoleOutput, RoleUpdateInput,
+    MemberSearchInput, PermissionOutput, ProtectionInput, RoleCreateInput, RoleMembersInput, RoleOutput, RoleUpdateInput,
 )
 from apps.rbac.services import authorization, delegated, management
 from apps.rbac.services.catalog import set_module_enabled
@@ -140,6 +140,24 @@ class AccountRolesView(ControlAPIView):
         values = validated(AccountRolesInput, request).validated_data
         authorization.replace_account_roles(actor=request.user, catalog=get_catalog(), user_id=user_id, **values)
         return Response(status=204)
+
+
+class MemberSearchView(ControlAPIView):
+    """候选只提供身份字段，每次读取 20 人，额外一行判断能否继续翻页。"""
+    def post(self, request, role_id):
+        data = validated(MemberSearchInput, request).validated_data
+        offset = (data["page"] - 1) * 20
+        candidates = management.member_candidates(actor=request.user, role_id=role_id, query=data["query"])
+        rows = list(candidates[offset:offset + 21])
+        return Response({"results": IdentityOutput(rows[:20], many=True).data, "more": len(rows) > 20})
+
+
+class RoleMembersBatchView(ManagementAPIView):
+    """受权账号原子增减多位成员，只返回实际变更人数。"""
+    def post(self, request, role_id):
+        data = validated(RoleMembersInput, request).validated_data
+        changed = authorization.change_role_members(actor=request.user, catalog=get_catalog(), role_id=role_id, **data)
+        return Response({"changed": changed})
 
 
 class MemberView(ManagementAPIView):

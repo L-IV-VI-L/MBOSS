@@ -1,0 +1,162 @@
+/* ============================================================
+   Design Tokens — B 端中后台
+   配色：飞书图表色板（VChart 内核 default color-scheme）
+   圆角：MBOSS 主题 A「轻盈大圆角」体系
+   变量名对齐 Element Plus，可直接搬进 Vue 项目
+   ============================================================ */
+
+:root {
+  /* ---------- 品牌主色（= 数据色板第 1 色 = TONES.blue） ---------- */
+  --el-color-primary: #1664FF;
+  --el-color-primary-light-3: #5C93FF;
+  --el-color-primary-light-5: #8BB2FF;
+  --el-color-primary-light-7: #B9D1FF;
+  --el-color-primary-light-8: #D0E0FF;
+  --el-color-primary-light-9: #E8F0FF;
+  --el-color-primary-dark-2: #1250CC;
+
+  /* ---------- 语义色（固定，永不参与数据色板轮转） ---------- */
+  --el-color-success: #07A35A;
+  --el-color-success-light-9: #E6F6EF;
+  --el-color-success-text: #06864A;   /* 文字用，白底 4.65:1 */
+  --el-color-warning: #FFC528;
+  --el-color-warning-light-9: #FFF9EA;
+  --el-color-warning-text: #8A6A16;   /* 原色白底仅 1.58:1，不可作文字 */
+  --el-color-danger: #E33232;
+  --el-color-danger-light-9: #FCEBEB;
+  --el-color-danger-text: #CC2D2D;    /* 白底 5.28:1 */
+  --el-color-error: #E33232;
+  --el-color-info: #3073F2;
+  --el-color-info-light-9: #EAF1FE;
+  --el-color-info-text: #2B68DA;      /* 白底 5.13:1 */
+  --el-color-neutral: #8B959E;        /* 中性 / 未开始，不等同 info */
+
+  /* ---------- 业务语义色（TONES，与状态标签一一对应） ---------- */
+  --tone-teal: #3CC780;   /* 进行中 / 正常 / 已上架 */
+  --tone-red: #E33232;    /* 风险 / 延期 / 超时 */
+  --tone-blue: #1664FF;   /* 验收 / 审批 / 主流程 */
+  --tone-amber: #FF8A00;  /* 暂停 / 搁置 */
+  --tone-gray: #8B959E;   /* 草稿 / 未开始 / 其他 */
+
+  --tone-teal-bg: #E8F8F0;   --tone-teal-fg: #257B4F;
+  --tone-red-bg: #FCE6E6;    --tone-red-fg: #C32B2B;
+  --tone-blue-bg: #E3ECFF;   --tone-blue-fg: #1356DB;
+  --tone-amber-bg: #FFF1E0;  --tone-amber-fg: #9E5600;
+  --tone-gray-bg: #F1F2F3;   --tone-gray-fg: #61686F;
+
+  /* ---------- 数据色板 10 色（分类 ≤10 顺序取色） ---------- */
+  --chart-1: #1664FF;  --chart-1-soft: #B2CFFF;
+  --chart-2: #1AC6FF;  --chart-2-soft: #94EFFF;
+  --chart-3: #FF8A00;  --chart-3-soft: #FFCE7A;
+  --chart-4: #3CC780;  --chart-4-soft: #B9EDCD;
+  --chart-5: #7442D4;  --chart-5-soft: #DDC5FA;
+  --chart-6: #FFC400;  --chart-6-soft: #FAE878;
+  --chart-7: #304D77;  --chart-7-soft: #8B959E;
+  --chart-8: #B48DEB;  --chart-8-soft: #EFE3FF;
+  --chart-9: #009488;  --chart-9-soft: #59BAA8;
+  --chart-10: #FF7DDA; --chart-10-soft: #FFCFEE;
+
+  /* ---------- 图表非数据色 ---------- */
+  --chart-bg: #FFFFFF;
+  --chart-axis-label: #89909D;
+  --chart-axis-grid: #F1F2F5;
+  --chart-axis-domain: #D9DDE4;
+
+  /* ---------- 文字（四级） ---------- */
+  --el-text-color-primary: #21252C;
+  --el-text-color-regular: #606773;
+  --el-text-color-secondary: #89909D;
+  --el-text-color-placeholder: #BCC1CB;
+  --el-text-color-disabled: #CDD1D8;
+
+  /* ---------- 边框 ---------- */
+  --el-border-color: #E3E5E8;
+  --el-border-color-light: #EBEDF0;
+  --el-border-color-lighter: #F1F2F5;
+  --el-border-color-extra-light: #F6F7F9;
+  --el-border-color-dark: #D9DDE4;
+
+  /* ---------- 填充与背景 ---------- */
+  --el-fill-color: #F1F2F5;
+  --el-fill-color-light: #F6F7F9;
+  --el-fill-color-lighter: #FAFBFC;
+  --el-fill-color-blank: #FFFFFF;
+  --el-bg-color: #FFFFFF;
+  --el-bg-color-page: #F5F7FA;
+  --el-bg-color-overlay: #FFFFFF;
+  --el-mask-color: rgba(33, 37, 44, 0.45);
+
+  /* ---------- 字号阶梯（七档，28 仅 KPI 数值） ---------- */
+  --font-size-display: 28px;         /* 仅看板 KPI 数值，详情页指标降为 20 */
+  --el-font-size-extra-large: 20px;  /* 页面标题 */
+  --el-font-size-large: 18px;        /* 弹窗/抽屉标题、二级分组标题 */
+  --el-font-size-medium: 16px;       /* 区块标题、卡片标题 */
+  --el-font-size-base: 14px;         /* 正文、表格内容、按钮 */
+  --el-font-size-small: 13px;        /* 次要信息、页面说明 */
+  --el-font-size-extra-small: 12px;  /* 标签、角标、表格副信息 */
+  --el-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --el-font-family-number: "DIN Alternate", "SF Mono", Consolas, monospace;
+
+  /* ---------- 字重（只用这两级） ---------- */
+  --fw-regular: 400;
+  --fw-medium: 500;
+
+  /* ---------- 行高（三档，文本块只能取这三档） ---------- */
+  --line-height-none: 1;     /* 数字、按钮文字、图标容器，靠 flex 居中 */
+  --line-height-base: 1.5;   /* 标题、正文、表格、表单 */
+  --line-height-loose: 1.6;  /* 多行说明段落、空态描述 */
+
+  /* ---------- 字距（仅 ≥20px 的标题与数值收紧） ---------- */
+  --letter-spacing-tight: -0.02em;
+
+  /* ---------- 间距（基数 4，只用这些档位） ---------- */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* ---------- 圆角（主题 A：轻盈大圆角） ---------- */
+  --radius-xs: 4px;      /* 角标、内嵌 chip、警示条 */
+  --radius-sm: 6px;      /* 标签、涨跌标、focus ring */
+  --radius-md: 8px;      /* 小控件、版本 chip、导航项 */
+  --radius-lg: 10px;     /* 按钮、输入框、图标容器 */
+  --radius-xl: 18px;     /* 悬浮顶栏、表格容器、面板 */
+  --radius-2xl: 20px;    /* 卡片、KPI 卡、弹窗、抽屉 */
+  --radius-pill: 999px;  /* 胶囊、头像 */
+  --radius-bar: 3px;     /* 进度条、迷你条 */
+
+  --el-border-radius-small: var(--radius-xs);
+  --el-border-radius-base: var(--radius-lg);
+  --el-border-radius-round: var(--radius-pill);
+  --radius-card: var(--radius-2xl);
+  --radius-dialog: var(--radius-2xl);
+
+  /* ---------- 阴影（仅两级，大圆角配柔阴影） ---------- */
+  --el-box-shadow-light: 0 1px 2px rgba(33, 37, 44, 0.04);
+  --el-box-shadow: 0 12px 32px -18px rgba(33, 37, 44, 0.32);
+
+  /* ---------- 组件级（Element Plus 同名，可覆盖） ---------- */
+  --el-component-size: 32px;
+  --el-component-size-small: 28px;
+  --el-component-size-large: 36px;
+
+  --el-table-header-bg-color: #F1F2F5;
+  --el-table-header-text-color: #606773;
+  --el-table-row-hover-bg-color: #F6F9FF;
+  --el-table-border-color: #F1F2F5;
+  --el-table-text-color: #21252C;
+
+  --el-menu-bg-color: #FFFFFF;
+  --el-menu-text-color: #606773;
+  --el-menu-active-color: #1664FF;
+  --el-menu-hover-bg-color: #F1F2F5;
+  --el-menu-item-height: 40px;
+
+  --el-dialog-padding-primary: 20px;
+  --el-card-padding: 20px;
+}

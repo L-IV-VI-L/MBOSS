@@ -1,5 +1,7 @@
 """超级控制面的只读查询，不把授权编辑能力转成普通管理员的目录读取权。"""
 
+from django.db.models import Case, Q, Value, When
+
 from apps.core.models import User
 from apps.core.services.guards import current_superuser
 from apps.rbac.models import Module, Permission, Role, RoleDelegation
@@ -41,6 +43,18 @@ def members(*, actor, role_id):
     """成员清单只对超级控制面开放，普通成员写入不隐含账号读取权。"""
     target = role(actor=actor, role_id=role_id)
     return User.objects.filter(roles=target).order_by("pk")
+
+
+def member_candidates(*, actor, role_id, query):
+    """先排除现有成员和停用账号，再按登录名或姓名查找可选人。"""
+    target = role(actor=actor, role_id=role_id)
+    rows = User.objects.filter(is_active=True).exclude(roles=target)
+    if not target.is_active or target.code == ROLE_CODE:
+        return rows.none()
+    if query:
+        return rows.filter(Q(username__icontains=query) | Q(display_name__icontains=query)).order_by(
+            Case(When(username=query, then=Value(0)), default=Value(1)), "pk")
+    return rows.order_by("pk")
 
 
 def account_roles(*, actor, user_id):

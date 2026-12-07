@@ -25,7 +25,7 @@ async function save() {
 }
 </script>
 <template>
-  <div class="page-heading"><div><div class="eyebrow">ORGANIZATION</div><h1>部门管理</h1><p>维护部门及上下级关系，为团队管理建立清晰结构。</p></div><a-button type="primary" @click="edit()">＋ 新建部门</a-button></div>
+  <div class="page-heading"><div><h1>部门管理</h1><p>维护部门及上下级关系，为团队管理建立清晰结构。</p></div><a-button type="primary" @click="edit()">＋ 新建部门</a-button></div>
   <a-alert v-if="error" :message="error" type="error" show-icon class="form-alert" role="alert" />
   <section class="panel table-panel"><div class="table-toolbar"><h2>组织部门 <span class="count-badge">{{ total }}</span></h2><a-button :loading="busy" @click="load()">刷新</a-button></div>
     <a-table :columns="columns" :data-source="rows" row-key="id" :loading="busy" :pagination="false" :scroll="{ x: 650 }"><template #bodyCell="{ column, record }"><template v-if="column.key === 'parent'">{{ record.parent_id ? `部门 #${record.parent_id}` : '顶级部门' }}</template><template v-else-if="column.key === 'status'"><a-tag :color="record.is_active ? 'green' : 'default'">{{ record.is_active ? '有效' : '已停用' }}</a-tag></template><a-button v-else-if="column.key === 'actions'" type="link" size="small" @click="edit(record)">编辑</a-button></template></a-table>

@@ -6,6 +6,7 @@ import { Modal, message } from 'ant-design-vue'
 import type { DelegatedMember, DelegatedRole, Page } from '../shared/types'
 import { errorMessage, request } from './api'
 import { session } from './session'
+import { drawerTitle as vDrawerTitle } from '../shared/drawerTitle'
 
 const props = defineProps<{ roleId: number }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
@@ -19,6 +20,7 @@ const dirty = computed(() => writable.value.some(key => form[key] !== target.val
 const members = ref<DelegatedMember[]>([]), candidates = ref<DelegatedMember[]>([])
 const memberPage = ref(1), candidatePage = ref(1), memberCount = ref(0), candidateCount = ref(0)
 const rowsBusy = ref(false)
+const selected = ref<number[]>([])
 let generation = 0, rowsGeneration = 0, disposed = false
 const path = `/api/rbac/delegated-roles/${props.roleId}/`
 const writePath = `/api/rbac/roles/${props.roleId}/`
@@ -36,6 +38,7 @@ function clearRows() { rowsGeneration++; rowsBusy.value = false; members.value =
 async function load(preserve = true) {
   const pendingChanges = preserve ? patchValues() : {}
   const current = ++generation
+  selected.value = []
   busy.value = true; error.value = ''; target.value = null; clearRows()
   Object.assign(form, { name: '', description: '', is_active: false })
   try {
@@ -86,6 +89,18 @@ async function membership(user: DelegatedMember, remove: boolean) {
   if (!target.value?.can_assign) return
   await mutate(() => request(`${writePath}members/${user.id}/`, remove ? 'DELETE' : 'PUT', {}), remove ? '成员已移除' : '成员已添加')
 }
+async function batchMembers(remove: boolean) {
+  if (!target.value?.can_assign || !selected.value.length || selected.value.length > 100) return
+  await mutate(() => request(writePath + 'members/batch/', 'POST', {
+    user_ids: selected.value, operation: remove ? 'remove' : 'add',
+  }), remove ? '所选成员已移除' : '所选成员已添加')
+}
+const selection = computed(() => target.value?.can_assign ? {
+  selectedRowKeys: selected.value,
+  preserveSelectedRowKeys: true,
+  onChange: (keys: (string | number)[]) => { selected.value = keys.map(Number) },
+  getCheckboxProps: () => ({ disabled: saving.value }),
+} : undefined)
 function confirmDiscard(): Promise<boolean> {
   if (!dirty.value) return Promise.resolve(true)
   return new Promise(resolve => Modal.confirm({ title: '放弃未保存的角色信息？', okText: '放弃修改', cancelText: '继续编辑', onOk: () => resolve(true), onCancel: () => resolve(false) }))
@@ -94,6 +109,7 @@ async function close() { if (!saving.value && await confirmDiscard()) emit('clos
 async function switchTab(next: string) {
   if (busy.value || saving.value || !await confirmDiscard()) return
   const reset = dirty.value
+  selected.value = []
   active.value = next
   if (reset) await load(false)
   else await loadRows(1)
@@ -110,7 +126,8 @@ onUnmounted(() => { disposed = true; generation++; rowsGeneration++; window.remo
 </script>
 
 <template>
-  <a-drawer open :title="target?.name ?? `角色 #${roleId}`" :width="720" :mask-closable="false" :closable="!saving" :keyboard="!saving" @close="close">
+  <a-drawer open :width="720" :mask-closable="false" :closable="!saving" :keyboard="!saving" @close="close">
+    <template #title><span :id="'delegated-title-'+roleId" v-drawer-title>{{ target?.name ?? `角色 #${roleId}` }}</span></template>
     <a-alert v-if="error" :message="error" type="error" show-icon role="alert" class="form-alert" />
     <a-button :loading="busy" :disabled="saving" class="form-alert" @click="load()">重新读取</a-button>
     <a-spin :spinning="busy">
@@ -127,7 +144,10 @@ onUnmounted(() => { disposed = true; generation++; rowsGeneration++; window.remo
         </a-tab-pane>
         <a-tab-pane v-if="target.can_view_members" key="members" tab="角色成员">
           <p class="muted">仅显示你获准查看的普通账号，未显示的成员不代表不存在。</p>
-          <a-table :columns="columns" :data-source="members" row-key="id" :pagination="false" :loading="rowsBusy" :scroll="{ x: 450 }">
+          <a-popconfirm v-if="selected.length" :title="`确认移除选中 ${selected.length} 位成员的此角色？`" @confirm="batchMembers(true)">
+            <a-button danger :disabled="saving || selected.length > 100">移除所选（{{ selected.length }}）</a-button>
+          </a-popconfirm>
+          <a-table :columns="columns" :row-selection="selection" :data-source="members" row-key="id" :pagination="false" :loading="rowsBusy" :scroll="{ x: 450 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'identity'">{{ label(record) }}<div v-if="record.display_name && record.username" class="cell-secondary">{{ record.username }}</div></template>
               <template v-else-if="column.key === 'state'">{{ record.is_active === undefined ? '未授权查看' : record.is_active ? '有效' : '已停用' }}</template>
@@ -138,7 +158,10 @@ onUnmounted(() => { disposed = true; generation++; rowsGeneration++; window.remo
         </a-tab-pane>
         <a-tab-pane v-if="target.can_view_members && target.can_assign" key="candidates" tab="添加成员">
           <p class="muted">仅显示获准查看、有效且尚未加入的普通账号。</p>
-          <a-table :columns="columns" :data-source="candidates" row-key="id" :pagination="false" :loading="rowsBusy" :scroll="{ x: 450 }">
+          <a-popconfirm v-if="selected.length" :title="`确认给选中 ${selected.length} 个账号分配此角色？`" @confirm="batchMembers(false)">
+            <a-button type="primary" :disabled="saving || selected.length > 100">添加所选（{{ selected.length }}）</a-button>
+          </a-popconfirm>
+          <a-table :columns="columns" :row-selection="selection" :data-source="candidates" row-key="id" :pagination="false" :loading="rowsBusy" :scroll="{ x: 450 }">
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'identity'">{{ label(record) }}<div v-if="record.display_name && record.username" class="cell-secondary">{{ record.username }}</div></template>
               <template v-else-if="column.key === 'state'">{{ record.is_active === undefined ? '未授权查看' : record.is_active ? '有效' : '已停用' }}</template>

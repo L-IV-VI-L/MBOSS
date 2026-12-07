@@ -57,7 +57,8 @@ const groups = computed(() => {
   }
   return Array.from(roles.entries(), ([role, versions]) => {
     const current = versions.find(v => v.month_status === 'CURRENT')
-    const first = current ?? versions[0]!
+    const first = current ?? versions.filter(v => v.month_status === 'FUTURE')
+      .sort((a,b) => a.effective_month.localeCompare(b.effective_month))[0] ?? versions[0]!
     return {role, current, first, rest: versions.filter(v => v !== first)}
   }).sort((a,b) => display('role_code',a.role).localeCompare(display('role_code',b.role),'zh-CN'))
 })

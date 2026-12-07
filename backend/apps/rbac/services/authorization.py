@@ -225,6 +225,43 @@ def assign_role(*, actor, catalog, role_id, user_id, remove=False):
         record_change(actor=context.current_user(), action="role.assign", target=target)
 
 
+def change_role_members(*, actor, catalog, role_id, user_ids, operation):
+    """一次加减同一角色。先复核全部账号，成员、其他角色与审计在同一控制事务内处理。"""
+    with _change(actor, catalog=catalog) as context:
+        if operation not in ("add", "remove") or not isinstance(user_ids, list) or not 1 <= len(user_ids) <= 100:
+            raise ValidationError("请选择 1 到 100 个账号及成员操作。")
+        if any(type(pk) is not int or pk < 1 for pk in user_ids) or len(set(user_ids)) != len(user_ids):
+            raise ValidationError("账号清单无效。")
+        role = _role(role_id)
+        context.require_delegation(role, "assign")
+        operator = context.current_user()
+        targets = User.objects.all()
+        if not operator.is_superuser:
+            # 批量选择来自受限角色的可见成员；提交时重新执行同一读取范围和保护过滤。
+            context.require_object("rbac.role", "view", role)
+            targets = context.scope("rbac.member", "view").filter(context.assignable_users())
+        adding = operation == "add"
+        if adding:
+            if not role.is_active:
+                raise PolicyDenied("delegation")
+            targets = targets.filter(is_active=True)
+        if targets.filter(pk__in=user_ids).values("pk").distinct().count() != len(user_ids):
+            raise PolicyDenied("delegation")
+        memberships = UserRole.objects.filter(role=role, user_id__in=user_ids)
+        existing = set(memberships.values_list("user_id", flat=True))
+        changed = sorted(set(user_ids) - existing if adding else existing)
+        if adding:
+            UserRole.objects.bulk_create([UserRole(role=role, user_id=pk) for pk in changed])
+        elif changed:
+            memberships.delete()
+        AuditLog.objects.bulk_create([
+            AuditLog(actor=operator, actor_label=operator.audit_label, action="role.assign", target_id=str(pk),
+                     detail={"added" if adding else "removed": [role.pk]})
+            for pk in changed
+        ])
+        return len(changed)
+
+
 def replace_account_roles(*, actor, catalog, user_id, role_ids, expected_role_ids):
     """锁内用原配置比对并替换人工角色，保护系统绑定和并行管理操作。"""
     with _change(actor, catalog=catalog, superuser=True) as context:

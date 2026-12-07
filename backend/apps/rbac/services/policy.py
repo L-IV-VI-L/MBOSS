@@ -7,12 +7,12 @@ from types import MappingProxyType
 from uuid import UUID
 
 from django.core.exceptions import PermissionDenied
-from django.db.models import Q, QuerySet
+from django.db.models import Prefetch, Q, QuerySet, prefetch_related_objects
 
 from apps.core.services.guards import current_identity
 from apps.org.models import Department
 from apps.rbac.models import Grant, GrantField, Permission, RoleMenu
-from apps.rbac.services.catalog import require_enabled_resource
+from apps.rbac.services.catalog import published_spec, require_enabled_resource
 from apps.rbac.services.declarations import Catalog, FieldClass, Ownership
 from apps.rbac.services.registry import get_catalog
 
@@ -193,12 +193,18 @@ class PolicyContext:
         action_spec = next((item for item in spec.actions if item.key == action), None)
         if action_spec is None:
             raise PolicyDenied("action")
-        tree = DepartmentTree()
-        grants = Grant.objects.filter(
+        grants = list(Grant.objects.filter(
             role__users=user, role__is_active=True, permission__code=f"{resource}.action.{action}",
             permission__kind=Permission.Kind.ACTION, permission__resource__code=resource,
             permission__is_sensitive=action_spec.is_sensitive,
-        ).select_related("role", "permission").prefetch_related("departments", "fields__permission")
+        ).select_related("role", "permission").prefetch_related(
+            Prefetch("fields", queryset=GrantField.objects.select_related("permission"))))
+        custom = [grant for grant in grants if grant.scope == Grant.Scope.CUSTOM]
+        if custom:
+            prefetch_related_objects(custom, "departments")
+        # 全公司与本人范围不依赖部门表。只在存在部门授权时读取当前部门图。
+        tree = DepartmentTree() if any(g.scope in (Grant.Scope.CUSTOM, Grant.Scope.DEPT, Grant.Scope.DEPT_AND_CHILD)
+                                        for g in grants) else None
         qualified = []
         for grant in grants:
             if grant.scope not in spec.scopes_for(action) or (action_spec.is_sensitive and not grant.role.is_protected):
@@ -448,11 +454,15 @@ class PolicyContext:
         """导航只合并当前有效角色的显式菜单，不推导任何 API 动作权限。"""
         user = self.current_user()
         visible = {}
-        rows = RoleMenu.objects.filter(role__users=user, role__is_active=True, permission__kind="MENU").select_related("permission__resource__module", "permission__parent")
+        rows = RoleMenu.objects.filter(role__users=user, role__is_active=True, permission__kind="MENU",
+                                       permission__resource__module__enabled=True).select_related(
+                                           "permission__resource__module", "permission__parent")
         for row in rows:
             permission = row.permission
+            if permission.code in visible:
+                continue
             try:
-                spec = require_enabled_resource(permission.resource.code, catalog=self.catalog)
+                spec = published_spec(permission.resource, self.catalog)
             except PermissionDenied:
                 continue
             if permission.code == f"{permission.resource.code}.menu.{permission.key}" and any(menu.key == permission.key for menu in spec.menus):

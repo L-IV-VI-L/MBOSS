@@ -3,7 +3,7 @@ export interface Identity { id: number; username: string; display_name: string; 
 export interface Account extends Identity { is_active: boolean; is_superuser: boolean; department_id: number | null; login_kind: 'NAMED' | 'MOBILE' }
 export interface Page<T> { count: number; next: string | null; previous: string | null; results: T[] }
 export interface Menu { code: string; name: string; path: string; parent: string | null; sort_order: number }
-export interface Role { id: number; code: string; name: string; description: string; is_active: boolean; is_builtin: boolean; is_protected: boolean }
+export interface Role { id: number; code: string; name: string; description: string; is_active: boolean; is_builtin: boolean; is_protected: boolean; managed?: boolean }
 export interface Department { id: number; code: string; name: string; parent_id: number | null; is_active: boolean; sort_order: number }
 export interface Module { code: string; name: string; enabled: boolean }
 export interface Permission { code: string; resource: string; kind: 'ACTION' | 'FIELD' | 'MENU'; key: string; name: string; is_sensitive: boolean; path: string; parent_id: number | null; sort_order: number; allowed_scopes?: string[] }
@@ -46,4 +46,3 @@ export interface PrivateFileRecord {
   can_download: boolean
   can_revoke: boolean
 }
-

@@ -6,6 +6,7 @@ import { errorMessage } from './api'
 import { logout, session } from './session'
 import UiIcon from '../shared/UiIcon.vue'
 import WorkspaceNav from './WorkspaceNav.vue'
+import FindEntry from './FindEntry.vue'
 import { systemLinks, visibleSystems } from './resourceMenus'
 import { approvalInbox, approvalSummary, canReadReimbursements, clearApprovalCount, refreshApprovalCount } from './reimbursementApprovals'
 
@@ -146,6 +147,7 @@ onUnmounted(() => {
             <strong aria-current="page">{{ route.meta.title }}</strong>
           </div>
         </div>
+        <FindEntry />
         <router-link v-if="canReadReimbursements && approvalSummary?.count" class="approval-reminder"
           :to="approvalInbox" :aria-label="'报销待办 ' + approvalSummary.count"
           :aria-current-value="route.query.pending_approval === '1' ? 'page' : 'false'">
@@ -175,7 +177,7 @@ onUnmounted(() => {
 
 <style scoped>
 .approval-reminder {
-  margin-inline-start: auto; flex-shrink: 0; min-height: 44px; display: inline-flex; align-items: center; gap: 6px;
+  flex-shrink: 0; min-height: 44px; display: inline-flex; align-items: center; gap: 6px;
   font-size: 13px; font-weight: 600; color: var(--primary); white-space: nowrap;
 }
 .approval-reminder:hover { text-decoration: underline; }

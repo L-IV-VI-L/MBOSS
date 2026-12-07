@@ -8,7 +8,7 @@ from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.org.models import Department
 from apps.rbac.declaration import MODULE
-from apps.rbac.models import Grant, Role, UserRole
+from apps.rbac.models import Grant, Role
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations, set_delegation
 from apps.rbac.services.catalog import set_module_enabled, synchronize_catalog
 from apps.rbac.services.declarations import build_catalog
@@ -120,6 +120,17 @@ class DelegatedReadTests(TestCase):
         self.configure(member_view=False)
         self.assertEqual(self.client.get(self.url).status_code, 200)
         self.assertEqual(self.client.get(self.url + 'candidates/').status_code, 403)
+
+    def test_batch_members_rechecks_department_protection_and_delegation(self):
+        url = f'/api/rbac/roles/{self.target.pk}/members/batch/'
+        def change(*ids):
+            return submit(self.client, url, {'operation':'add', 'user_ids':list(ids)})
+        for restricted in (self.outside, self.staff, self.root):
+            self.assertEqual(change(self.local.pk, restricted.pk).status_code, 403)
+            self.assertFalse(self.target.users.exists())
+        self.assertEqual(change(self.local.pk).json(), {'changed':1})
+        self.delegate(assign=False)
+        self.assertEqual(change(self.local.pk).status_code, 403)
 
     def test_candidate_scope_is_applied_before_count(self):
         response = self.client.get(self.url + 'candidates/?page_size=1')

@@ -37,6 +37,11 @@ export function visibleSystems() {
 
 /** 组内次序按业务办理顺序排列，未授权功能和空组由本次会话过滤。 */
 const workflows: Record<string, {name:string; paths:string[]}[]> = {
+  platform: [
+    {name:'账号与权限', paths:['accounts','roles','delegated-roles']},
+    {name:'组织与配置', paths:['departments','modules','dictionaries']},
+    {name:'文件与审计', paths:['files','audit']},
+  ],
   pm: [
     {name:'项目与团队', paths:['projects','project-rooms','members']},
     {name:'客户与直播间', paths:['clients','rooms']},
@@ -66,7 +71,7 @@ export function systemGroups(key:string) {
   const groups = workflows[key].map(group => ({
     name:group.name,
     links:group.paths.flatMap(slug => {
-      const path = '/' + key + '/' + slug
+      const path = key === 'platform' ? '/' + slug : '/' + key + '/' + slug
       const link = remaining.get(path)
       remaining.delete(path)
       return link ? [link] : []
@@ -75,4 +80,21 @@ export function systemGroups(key:string) {
   // 新接入的获准路由仍然可达，发布时再按业务归入对应组。
   if (remaining.size) groups.push({name:'其他功能', links:[...remaining.values()]})
   return groups.filter(group => group.links.length)
+}
+
+/** 各系统优先放日常办理入口；专岗只看到本次会话获准的项目。 */
+export function workbenchTasks() {
+  const priority: Record<string, string[]> = {
+    hr: ['/hr/attendance-months', '/hr/employees', '/hr/payroll-runs', '/hr/achievements', '/hr/payroll'],
+    pm: ['/pm/shifts', '/pm/projects', '/pm/close-reviews', '/pm/live-sessions'],
+    finance: ['/finance/receipts', '/finance/reconciliation', '/finance/reimbursements', '/finance/invoices'],
+    platform: ['/accounts', '/roles', '/delegated-roles'],
+  }
+  return visibleSystems().flatMap(area => {
+    const links = systemLinks(area.key)
+    const preferred = priority[area.key].flatMap(path => links.filter(link => link.path === path))
+    return [...new Map([...preferred, ...links].map(link => [link.path, link])).values()]
+      .filter(link => link.path !== '/pm/self-gsv').slice(0, 2)
+      .map(link => ({ ...link, area: area.name, icon: area.icon }))
+  })
 }

@@ -158,7 +158,7 @@ function lookup(row:EmployeeRow) {
 </script>
 
 <template>
-  <a-button @click="show">上传出勤表</a-button>
+  <a-button type="primary" @click="show">上传出勤表</a-button>
   <a-modal :open="opened" title="出勤文件预览" :width="880" :footer="null" destroy-on-close @cancel="close">
     <div class="attendance-file">
       <label>出勤表（.xlsx）<input type="file" accept=".xlsx" @change="selectFile" /></label>

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MBOSS · 岗位工作台交互样例</title><link rel="stylesheet" href="tokens.css"><link rel="stylesheet" href="app.css"><script defer src="app.js"></script></head>
+<body><a class="skip" href="#main">跳到主要内容</a><aside><b class="brand"><i>M</i> MBOSS</b>
+<nav aria-label="样例导航"><button type="button" data-to="home" aria-current="page">工作台</button><button type="button" data-to="access">角色成员</button></nav></aside>
+<div class="frame"><header><span id="crumb">工作台</span><label>查看岗位 <select id="job"><option>平台管理员</option><option>人力经办</option><option>项目负责人</option><option>财务经办</option></select></label></header>
+<main id="main" tabindex="-1"><section id="home"><h1>岗位工作台</h1><h2>常用功能</h2><div class="cards" id="tasks"></div></section>
+<section id="access" hidden><h1>角色成员</h1><div class="card"><div class="tools"><h2>财务经办</h2><button class="primary" id="assign" disabled>添加成员</button></div>
+<div class="filters"><label for="search">账号查询</label><input type="search" id="search" placeholder="输入姓名或登录名"><button id="reset" type="button">清除</button></div>
+<table><thead><tr><th scope="col">选择</th><th scope="col">账号</th><th scope="col">当前状态</th></tr></thead><tbody id="people"></tbody></table>
+<p id="empty" hidden>没有匹配的账号。</p><p id="result" role="status"></p></div></section>
+<section id="task" hidden><h1 id="task-name"></h1><div class="card"><p>当前岗位在样例中没有业务记录。</p><button data-to="home">返回工作台</button></div></section></main></div>
+<dialog id="confirm"><form method="dialog"><h2>确认分配角色</h2><p id="confirm-text"></p><div class="actions"><button value="cancel" autofocus>取消</button><button value="save" class="primary">确认分配</button></div></form></dialog></body></html>

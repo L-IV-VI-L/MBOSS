@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
@@ -120,6 +120,10 @@ class FrontendBrowserTests(LiveServerTestCase):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':
             self.skipTest('可见预览已由业务联验入口启动。')
         self.run_workflows(['workspace.spec.ts'])
+
+    def test_workbench_redesign(self):
+        """遍历正式目录、六类普通账号以及批量角色成员办理。"""
+        self.run_workflows(['workbench-journeys.spec.ts', '--output', '../.cache/workbench-test-results'])
 
     def test_project_approval_workflows(self):
         if os.environ.get('MBOSS_BROWSER_PREVIEW') == '1':

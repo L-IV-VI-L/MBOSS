@@ -98,6 +98,7 @@ const canCountShare=ref(false), chooseShareDepartments=ref(false)
 const canManageShare=ref(false)
 const violationEntry=ref(false), violationRules=ref(false)
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
+const pageSize = ref(20)
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
 const asOf = ref('')
@@ -473,7 +474,8 @@ const listedFields = computed(() => {
 const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
   title:fieldLabel(k),
   dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
-  align:(isMonthMetric && ['total_gmv','total_ad_spend','final_gsv','implied_refund_rate'].includes(k))
+  align:(/(?:^|_)(?:amount|balance|cost|gmv|gsv|total)$/.test(k) || ['month_cash','month_income','month_invoiced','month_applied','received_unbilled'].includes(k))
+    || (isMonthMetric && ['total_gmv','total_ad_spend','final_gsv','implied_refund_rate'].includes(k))
     || (isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k))
     || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
 })))
@@ -594,7 +596,7 @@ async function load(target = page.value, background = false) {
       const invalidPeriod = incomePeriodError()
       if (invalidPeriod) { error.value = invalidPeriod; return }
     }
-    const query = new URLSearchParams({ page_size: isPosition ? '100' : '20', page: String(target) })
+    const query = new URLSearchParams({ page_size: isPosition ? '100' : String(pageSize.value), page: String(target) })
     if (isDepartment) query.set('hierarchy','1')
     if (liveLedgers.some(code => props.resource.menu === code + '.menu.manage')) query.set('recent','1')
     if (pendingOnly.value) query.set('pending_approval','1')
@@ -681,7 +683,7 @@ async function load(target = page.value, background = false) {
       rows.value = positions
     } else {
       // 项目月收入台账的序号跨页连续，明细仍按真正的项目主键与月份打开。
-      rows.value = isProjectIncome ? result.results.map((row, index) => ({...row, row_number:(target - 1) * 20 + index + 1})) : result.results
+      rows.value = isProjectIncome ? result.results.map((row, index) => ({...row, row_number:(target - 1) * pageSize.value + index + 1})) : result.results
       const month = result.results[0]?.period_month
       if (isProjectIncome && !periodMonth.value && typeof month === 'string' && /^\d{4}-\d{2}/.test(month)) {
         periodMonth.value = month.slice(0, 7)
@@ -1161,6 +1163,18 @@ function refreshList() {
   if (isReimbursement) void refreshApprovalCount()
   void load()
 }
+function turnPage(next: number, size: number) {
+  if (size !== pageSize.value) { pageSize.value = size; next = 1 }
+  void load(next)
+}
+const emptyText = computed(() => {
+  if (error.value || loading.value) return '—'
+  if (pendingOnly.value) return '当前没有待我审批的报销单'
+  const filtered = [rosterFilter, payrollFilter, attendanceFilter, metricFilter, shiftFilter, adjustmentFilter, incomeFilter]
+    .some(filter => Object.values(filter.value).some(Boolean))
+  return filtered || periodMonth.value || asOf.value || voucherNumber.value
+    ? '没有符合当前查询条件的记录。' : `暂无${props.resource.name}记录。`
+})
 watch(pendingOnly, () => {
   if (route.path !== props.resource.path) return
   ++detailGeneration
@@ -1176,7 +1190,7 @@ watch(approvalSummary, summary => {
     ++generation
     rows.value = []; total.value = 0; page.value = 1; loading.value = false; error.value = ''
   } else if (!loading.value) {
-    const lastPage = Math.ceil(summary.count / 20)
+    const lastPage = Math.ceil(summary.count / pageSize.value)
     void load(Math.min(page.value, lastPage), true)
   }
 })
@@ -1278,9 +1292,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <CountShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
       <ManagementShares v-if="resource.menu==='pm.labor_share.menu.manage' && canManageShare" @saved="load(1)" />
       <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />
-      <a-button v-else-if="canCreate && !pendingOnly" type="primary" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
-  <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert" />
-  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span class="count-badge">{{ total }}</span></h2>
+      <a-button v-else-if="canCreate && !pendingOnly" :type="isAttendance && canPreviewAttendanceFile ? 'default' : 'primary'" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
+  <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert">
+    <template #action><a-button type="link" @click="refreshList">重新读取</a-button></template>
+  </a-alert>
+  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span v-if="!loading && !error" class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
@@ -1326,11 +1342,15 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>
+    <div v-else-if="loading && !rows.length" class="ledger-loading" role="status">
+      <span class="sr-only">正在读取{{ resource.name }}。</span>
+      <div v-for="line in 8" :key="line" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
     <p v-else-if="isShift && !loading && !error && !rows.length && Object.keys(shiftFilter).length" class="shift-query-empty" role="status">没有符合条件的排班</p>
     <a-table v-else v-table-scroll="resource.name+'表格'" :columns="tableColumnsWithActions"
       :class="{'room-table':isRoom}" :table-layout="isRoom ? 'auto' : undefined"
       :data-source="rows" :pagination="false" :row-key="ledgerRowKey" :loading="loading"
-      :locale="pendingOnly && !loading && !error ? {emptyText:'当前没有待我审批的报销单'} : undefined"
+      :locale="{emptyText}"
       :scroll="{x:isRoom ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
@@ -1355,7 +1375,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <span v-else-if="resource.menu==='pm.labor_share.menu.manage' && (column.key==='numerator' || column.key==='denominator')" class="ledger-cell">{{ laborWeight(record[column.key],record.method_code) }}</span>
         <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
-    </a-table><div v-if="!isPosition && total > 20" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load($event)" /></div>
+    </a-table><div v-if="!isPosition && total > 10" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="pageSize" :show-size-changer="!compact" :page-size-options="['10','20','50','100']" @change="turnPage" /></div>
   </section>
   <ProjectMonthClose v-if="closingProject" v-bind="closingProject" @close="closingProject=undefined"
     @saved="closingProject=undefined; refreshList()" />
@@ -1618,6 +1638,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .invoice-upload input {max-inline-size:100%}
 .ledger-filters {display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%}
+.ledger-loading > div { display:grid;grid-template-columns:2fr 1fr 1fr;align-items:center;gap:24px;height:44px;padding:0 16px;border-top:1px solid var(--el-border-color-light) }
+.ledger-loading i { height:8px;max-width:70%;background:var(--el-fill-color);border-radius:var(--radius-xs) }
+.ledger-panel :deep(.ant-table-content) {max-height:max(320px,65dvh);overflow:auto}
+.ledger-panel :deep(.ant-table-thead > tr > th) {position:sticky;top:0;z-index:2;background:var(--el-fill-color-light)}
+.ledger-panel :deep(.ant-table-thead > tr > th.ant-table-cell-fix-right) {z-index:3}
 .ledger-filters label {display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%}
 .ledger-filters :is(input,select) {border:1px solid var(--line);border-radius:6px;padding:4px 6px;color:inherit;background:var(--surface);font:inherit;max-width:100%}
 .income-search,.adjustment-search {padding:0 16px 12px}

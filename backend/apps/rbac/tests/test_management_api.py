@@ -54,6 +54,32 @@ class ManagementAPITests(TestCase):
                 self.assertEqual(Client().get(path).status_code, 401)
                 self.assertEqual(self.staff_client.get(path).status_code, 403)
 
+    def test_batch_members_is_atomic_repeatable_and_preserves_other_roles(self):
+        url = self.role_url + "members/batch/"
+        ids = [self.staff.pk, self.recipient.pk]
+        assign_role(actor=self.root, catalog=self.catalog, role_id=self.manager.pk, user_id=self.staff.pk)
+        before = AuditLog.objects.filter(action="role.assign").count()
+        for count in (2, 0):
+            self.assertEqual(submit(self.client, url, {"operation":"add", "user_ids":ids}).json(), {"changed":count})
+        self.assertEqual(AuditLog.objects.filter(action="role.assign").count(), before + 2)
+        self.assertEqual(submit(self.client, url, {"operation":"remove", "user_ids":[ids[0], 999999]}).status_code, 403)
+        self.assertEqual(set(self.target.users.values_list("pk", flat=True)), set(ids))
+        self.assertEqual(submit(self.client, url, {"operation":"remove", "user_ids":ids}).json(), {"changed":2})
+        self.assertTrue(self.manager.users.filter(pk=self.staff.pk).exists())
+        self.assertEqual(submit(self.client, url, {"operation":"add", "user_ids":[ids[0],ids[0]]}).status_code, 400)
+
+    def test_role_member_candidates_search_before_paging(self):
+        search = self.role_url + "members/search/"
+        for i in range(25):
+            User.objects.create_user(f"lookup_{i:02d}", display_name="同岗位")
+        first = submit(self.client, search, {"query":"同岗位"}).json()
+        second = submit(self.client, search, {"query":"同岗位", "page":2}).json()
+        self.assertEqual((len(first["results"]), first["more"], len(second["results"]), second["more"]), (20, True, 5, False))
+        user = second["results"][-1]
+        assign_role(actor=self.root, catalog=self.catalog, role_id=self.target.pk, user_id=user["id"])
+        self.assertEqual(submit(self.client, search, {"query":user["username"]}).json()["results"], [])
+        self.assertEqual(submit(self.staff_client, search, {"query":"同岗位"}).status_code, 403)
+
     def test_first_password_change_is_required_for_management(self):
         User.objects.filter(pk=self.root.pk).update(must_change_password=True)
         self.assertEqual(self.client.get("/api/rbac/roles/").status_code, 403)

@@ -2,6 +2,7 @@
 import { createApp } from 'vue'
 import { Alert, Button, Checkbox, ConfigProvider, Drawer, Empty, Form, Input, InputNumber, Modal, Pagination, Popconfirm, Radio, Select, Space, Spin, Switch, Table, Tabs, Tag } from 'ant-design-vue'
 import 'ant-design-vue/dist/reset.css'
+import './assets/tokens.css'
 import './assets/main.css'
 import App from './App.vue'
 import { router } from './platform/router'

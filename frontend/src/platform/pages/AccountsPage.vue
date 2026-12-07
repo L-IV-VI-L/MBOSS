@@ -63,7 +63,7 @@ async function toggle(account: Account) {
 function close() { open.value = false; form.password = ''; formError.value = '' }
 </script>
 <template>
-  <div class="page-heading"><div><div class="eyebrow">IDENTITY & ACCESS</div><h1>账号管理</h1><p>管理登录身份与账号状态，保持团队访问有序。</p></div><a-button type="primary" @click="edit('create')">＋ 新建账号</a-button></div>
+  <div class="page-heading"><div><h1>账号管理</h1><p>给一个账号分配多个角色，或在「角色与权限」中为多人分配同一角色。</p></div><a-button type="primary" @click="edit('create')">＋ 新建账号</a-button></div>
   <a-alert v-if="error" :message="error" type="error" class="form-alert" show-icon role="alert" />
   <section class="panel table-panel"><div class="table-toolbar"><h2>{{ activeSearch ? '查询结果' : '全部账号' }} <span class="count-badge">{{ total }}</span></h2><a-button :loading="busy" @click="load()">刷新</a-button></div>
     <form class="account-search" aria-label="账号查询" @submit.prevent="search(searchText)">

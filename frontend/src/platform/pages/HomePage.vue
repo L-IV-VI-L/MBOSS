@@ -5,24 +5,34 @@ import { errorMessage, request } from '../api'
 import { session } from '../session'
 import UiIcon from '../../shared/UiIcon.vue'
 import DutyShortcut from './DutyShortcut.vue'
-import { systemGroups, systemLinks, visibleSystems } from '../resourceMenus'
+import { systemGroups, visibleSystems, workbenchTasks } from '../resourceMenus'
 const health = ref('正在检查…'), error = ref('')
 const entries = computed(visibleSystems)
+const tasks = computed(workbenchTasks)
 onMounted(async () => {
   try { const data = await request<{ status: string }>('/api/infra/health/'); health.value = data.status === 'ok' ? '服务在线' : '状态未知' }
   catch (reason) { health.value = '连接异常'; error.value = errorMessage(reason) }
 })
 </script>
 <template>
-  <div class="page-heading"><div><h1>你好，{{ session.user?.display_name || session.user?.username }}</h1><p>选择系统进入工作区。</p></div><div class="health-pill" role="status"><span class="status-dot" :class="{ offline: health !== '服务在线' }"></span>{{ health }}</div></div>
+  <div class="page-heading"><div><h1>你好，{{ session.user?.display_name || session.user?.username }}</h1></div><div class="health-pill" role="status"><span class="status-dot" :class="{ offline: health !== '服务在线' }"></span>{{ health }}</div></div>
   <a-alert v-if="error" :message="error" type="warning" class="form-alert" />
   <DutyShortcut />
+  <section v-if="tasks.length" class="home-work" aria-labelledby="work-heading">
+    <div class="section-heading"><h2 id="work-heading">常用功能</h2></div>
+    <div class="home-work-list" :data-count="tasks.length">
+      <router-link v-for="task in tasks" :key="task.path" :to="task.path" class="home-task">
+        <span class="quick-icon" :class="task.icon"><UiIcon :name="task.icon" /></span>
+        <div><small>{{ task.area }}</small><strong>{{ task.name }}</strong></div><UiIcon name="chevron" />
+      </router-link>
+    </div>
+  </section>
   <div class="home-columns">
     <section aria-labelledby="system-heading"><div class="section-heading"><h2 id="system-heading">我的系统</h2></div>
       <div v-if="entries.length" class="quick-grid">
         <router-link v-for="entry in entries" :key="entry.key" :to="entry.path" class="quick-card">
           <span class="quick-icon" :class="entry.icon"><UiIcon :name="entry.icon" /></span>
-          <div><h3>{{ entry.name }}</h3><p>{{ entry.key==='platform' ? systemLinks(entry.key).slice(0,3).map(link=>link.name).join(' · ') : systemGroups(entry.key).map(group=>group.name).join(' · ') }}</p></div><UiIcon name="arrow" />
+          <div><h3>{{ entry.name }}</h3><p>{{ systemGroups(entry.key).map(group => group.name).join(' · ') }}</p></div><UiIcon name="arrow" />
         </router-link>
       </div><div v-else class="panel business-empty">暂无可用业务入口。开通后将在这里显示。</div>
     </section>

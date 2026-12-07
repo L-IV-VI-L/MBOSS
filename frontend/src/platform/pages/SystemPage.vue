@@ -19,7 +19,7 @@ const groups = computed(() => systemGroups(props.systemKey))
   </div>
 </template>
 <style scoped>
-.system-directory {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 288px),1fr));gap:16px;max-width:1120px}
+.system-directory {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 288px),1fr));gap:16px}
 .workflow {padding:16px}
 .workflow h2 {font-size:17px;margin:0 0 8px;padding:0 8px 12px;border-bottom:1px solid var(--line)}
 .workflow a {display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:8px;color:var(--ink);border-radius:8px}

@@ -7,7 +7,7 @@ type Button = {key:string;label:string;danger?:boolean}
 const props=defineProps<{buttons:Button[]; compact:boolean}>()
 const emit=defineEmits<{ select:[key:string] }>()
 // 窄内容区将多个动作合在同一个入口；只有一项时仍可直接点击。
-const inlineCount=computed(()=>props.compact && props.buttons.length>1 ? 0 : props.buttons.length>4 ? 2 : props.buttons.length)
+const inlineCount=computed(()=>props.compact && props.buttons.length>1 ? 0 : props.buttons.length>3 ? 2 : props.buttons.length)
 </script>
 <template>
   <div class="row-actions" :class="{'compact-actions':compact}">

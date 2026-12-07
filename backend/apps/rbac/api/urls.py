@@ -19,6 +19,8 @@ urlpatterns = [
     path("roles/<int:role_id>/delegations/", views.DelegationsView.as_view()),
     path("roles/<int:role_id>/delegations/<int:target_role_id>/", views.DelegationView.as_view()),
     path("roles/<int:role_id>/members/", views.MembersView.as_view()),
+    path("roles/<int:role_id>/members/batch/", views.RoleMembersBatchView.as_view()),
+    path("roles/<int:role_id>/members/search/", views.MemberSearchView.as_view()),
     path("roles/<int:role_id>/members/<int:user_id>/", views.MemberView.as_view()),
     path("modules/", views.ModulesView.as_view()),
     path("modules/<slug:module_code>/", views.ModuleView.as_view()),

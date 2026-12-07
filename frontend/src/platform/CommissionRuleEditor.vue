@@ -97,7 +97,8 @@ const publishIssue = computed(()=>{
 const copyReady = computed(()=>props.mode!=='simple' || !!distribution.value && inputs.value.every(v=>!!v.source))
 const canSave = computed(()=>!locked.value && !writeBusy.value && (!current.value || dirty.value)
   && !!name.value.trim() && !!role.value && !!month.value && copyReady.value)
-const canPublish = computed(()=>!!current.value && !locked.value && !writeBusy.value && !dirty.value && !publishIssue.value)
+// 首次保存会从新建页进入持久草稿页。确认弹窗由保存后的页面持有，避免路由切换时消失。
+const canPublish = computed(()=>props.mode==='edit' && !!current.value && !locked.value && !writeBusy.value && !dirty.value && !publishIssue.value)
 function sourceFor(input:Input) { return props.sources.find(s=>s.code===input.source) }
 function sampleLabel(input:Input,i:number) {
   const s=sourceFor(input)

@@ -5,6 +5,7 @@ from rest_framework import serializers
 from apps.core.api.serializers import StrictSerializer
 from apps.rbac.models import Grant, GrantField, Module, Permission, Role, RoleDelegation
 from apps.rbac.services.authorization import FieldRule, GrantRule
+from apps.rbac.services.workbench import ROLE_CODE
 
 
 class RoleCreateInput(StrictSerializer):
@@ -25,6 +26,18 @@ class RoleUpdateInput(StrictSerializer):
 class ProtectionInput(StrictSerializer):
     """保护标记单独提交，服务仍检查敏感能力及委派反向关系。"""
     protected = serializers.BooleanField()
+
+
+class MemberSearchInput(StrictSerializer):
+    """用请求体接收账号查询词，分页与加载更多共用。"""
+    query = serializers.CharField(max_length=64, allow_blank=True)
+    page = serializers.IntegerField(min_value=1, max_value=1000000, default=1)
+
+
+class RoleMembersInput(StrictSerializer):
+    """每次仅增减一个角色，单账号的其他授权保留。"""
+    user_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False, max_length=100)
+    operation = serializers.ChoiceField(choices=("add", "remove"))
 
 
 class AccountRolesInput(StrictSerializer):
@@ -74,9 +87,14 @@ class ModuleInput(StrictSerializer):
 
 class RoleOutput(serializers.ModelSerializer):
     """仅供超级控制面使用的角色元信息。"""
+    managed = serializers.SerializerMethodField()
+
+    def get_managed(self, role):
+        return role.code == ROLE_CODE
+
     class Meta:
         model = Role
-        fields = ("id", "code", "name", "description", "is_active", "is_builtin", "is_protected")
+        fields = ("id", "code", "name", "description", "is_active", "is_builtin", "is_protected", "managed")
 
 
 class DelegationOutput(serializers.ModelSerializer):
