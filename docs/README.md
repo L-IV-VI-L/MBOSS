@@ -70,6 +70,7 @@
 - [平台数据模型](platform-data-model.md)说明现行平台模型、关系和约束。
 - [平台使用指南](platform-user-guide.md)和[模块接入指南](module-onboarding.md)分别面向管理员和模块开发者。
 - [本机部署与恢复](local-deployment.md)提供发布、启动预检、备份和恢复操作。
+- [Windows Server 原生部署操作手册](windows-server-native-deployment.md)按 `E:\MBOSS` 整理原生部署步骤；IIS、服务托管与正式备份恢复仍待服务器验收。
 
 ## 业务规划与评审
 

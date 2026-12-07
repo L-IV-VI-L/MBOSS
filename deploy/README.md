@@ -10,7 +10,7 @@
 - [snapshot.py](snapshot.py)：服务停止后一起导出单库逻辑快照和私有文件，清单校验；恢复函数只允许新建的 mboss_restore_test_* 空库与新目录，不能覆盖开发/生产库。
 - [tests/](tests/README.md)：工具安全边界反例；真实 HTTPS 和 MySQL 恢复演练由仓库测试夹具完成。
 
-本机操作入口与边界见[部署演练说明](../docs/local-deployment.md)。正式服务器的 HTTPS 终止、服务账号 ACL、Windows 服务自启及备份保管策略需另行确认验收。此目录不放真实环境文件或证书。
+本机操作入口与边界见[部署演练说明](../docs/local-deployment.md)。Windows Server 原生部署步骤见[操作手册](../docs/windows-server-native-deployment.md)；其中正式服务器的 HTTPS 终止、服务账号 ACL、Windows 服务自启及备份保管策略仍需另行确认验收。此目录不放真实环境文件或证书。
 
 截图识别使用 Windows 本机简体中文 OCR。发布工具仅收录其固定运行脚本，并为脚本建立与代码相同的文件摘要。[本机要求](../docs/local-deployment.md#本人-gsv-截图识别)
 
