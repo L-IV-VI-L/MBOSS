@@ -59,6 +59,7 @@ def build(month):
     receipts,issues = [],[]
     for row,original,parts in expenses:
         entry = {"kind":row.source_kind,"id":row.source_id,"original_id":original.approval.object_id if row.source_kind=="reimbursement" else row.source_id,
+            "department_id":row.department_id,"bearer":row.bearer_code,"source_revision":row.revision_no,
             "entity":row.entity,"voucher":row.voucher,"line":row.voucher_line,"item":row.item_code,
             "amount":money.fmt(row.original_amount),"mapping_id":row.mapping_id,"related_manual_ids":list(row.linked_manual_ids),
             "project_cost_id":row.project_expense_input_id,"allocation_id":row.project_allocation_id,"shares":[],
@@ -67,7 +68,8 @@ def build(month):
         if row.status!="confirmed":
             continue
         for (bearer,pk),amount in parts.items():
-            share = {"bearer":bearer,"project_id":pk,"amount":money.fmt(amount),"adopted_in_close":False}
+            # 冻结该份额是否真正进入经营成本，避免历史钻取把待复核凭据算进项目。
+            share = {"bearer":bearer,"project_id":pk,"amount":money.fmt(amount),"adopted_in_close":False,"included":False}
             entry["shares"].append(share)
             if bearer=="pending":
                 entry["issues"].append("凭据仍有待分配份额")
@@ -92,9 +94,10 @@ def build(month):
                     continue
                 else:
                     project["additional_cost"] += amount
+            share["included"] = True
             items[row.item_code] += amount
 
-    labor_rows,labor_issues = sources.outside_project_labor(month)
+    labor_rows,labor_issues,pending_labor = sources.outside_project_labor(month)
     company_labor = sum((money.d(line["amount"]) for line in labor_rows),money.ZERO)
     if labor_rows:
         items["LABOR_COST"] += company_labor
@@ -120,7 +123,23 @@ def build(month):
             "labor_percent":money.fmt(items.get("LABOR_COST",money.ZERO)*100/known_income) if ready and known_income else None},
         "items":[{"code":code,"group":group,"label":label,"amount":money.fmt(items[code])} for code,(group,label) in REPORT_ITEMS.items()
                  if code in items and (code in ITEMS or items[code])],
-        "projects":list(projects.values()),"expenses":receipts,"labor":labor_rows}
+        "projects":list(projects.values()),"expenses":receipts,"labor":labor_rows,"_pending_labor":pending_labor}
+
+
+def report_payload(snapshot):
+    """保持经营月报原有对外字段，成本拆分的权限依据只供服务内部使用。"""
+    projects = [{k:v for k,v in p.items() if k!="department_id"} for p in snapshot["projects"]]
+    expenses = []
+    for entry in snapshot["expenses"]:
+        value = {k:v for k,v in entry.items() if k not in ("bearer","department_id","source_revision")}
+        value["shares"] = [{k:v for k,v in s.items() if k!="included"} for s in entry["shares"]]
+        expenses.append(value)
+    return {**{k:v for k,v in snapshot.items() if k!="_pending_labor"},"projects":projects,"expenses":expenses}
+
+
+def same_as_legacy(snapshot, current):
+    """首次升级仅增补追溯字段时，保留来源相同的既有月报版本。"""
+    return "_pending_labor" not in snapshot and report_payload(snapshot) == report_payload(current)
 
 
 def archive(month, *, actor=None, reason="月初自动出表", expected=None, authorize=None):
@@ -140,7 +159,7 @@ def archive(month, *, actor=None, reason="月初自动出表", expected=None, au
             raise ValidationError("该月已出新版，请刷新后重新核对。")
         data = build(month)
         digest = sha256(json.dumps(data,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()).hexdigest()
-        if latest and digest==latest.source_digest:
+        if latest and (digest==latest.source_digest or same_as_legacy(latest.snapshot,data)):
             return latest,False
         if replay:
             raise ValidationError("来源已变化，请刷新后重新核对。")

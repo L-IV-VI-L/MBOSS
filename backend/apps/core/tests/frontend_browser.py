@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|multirole-labor|finance-analytics|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|multirole-labor|finance-analytics|workspace-nav-groups|cost-analysis|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
@@ -41,6 +41,10 @@ class FrontendBrowserTests(LiveServerTestCase):
     def test_finance_analytics(self):
         """普通财务从两种跨项目看板下钻实际票据和应收原单。"""
         self.run_workflows(['finance-analytics.spec.ts', 'workspace-nav-groups.spec.ts'])
+
+    def test_cost_analysis(self):
+        """普通财务从两个月的同一套 HR、项目和财务原单核对成本及月报版本。"""
+        self.run_workflows(['cost-analysis.spec.ts'])
 
     def test_sales_close(self):
         self.run_workflows(['sales-close.spec.ts'])
@@ -262,6 +266,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         if 'finance-analytics.spec.ts' in selectors:
             from apps.finance.tests.finance_analytics_browser_data import seed_finance_analytics
             environment.update(seed_finance_analytics(admin, catalog))
+        if 'cost-analysis.spec.ts' in selectors:
+            from apps.finance.tests.two_month_cost_data import seed_two_month_costs
+            environment.update(seed_two_month_costs(admin, catalog, month=date(2022, 3, 1), code="QA-COST-" + secrets.token_hex(3)))
         if 'role-month-review.spec.ts' in selectors:
             from apps.hr.tests.role_month_browser_data import seed_review
             environment.update(seed_review(roi_seed,admin,catalog))

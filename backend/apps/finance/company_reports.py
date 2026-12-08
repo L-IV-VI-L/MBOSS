@@ -11,7 +11,7 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .expense_mappings import month, read_access
 from .models import CompanyOperatingReport
-from .services.company_reports import archive, previous_month
+from .services.company_reports import archive, previous_month, report_payload
 from .services.monthly_expense_report import CASH_FIELDS, MANUAL, MANUAL_FIELDS, REIM
 from .workbench import _data
 
@@ -64,7 +64,7 @@ class CompanyReports(ResourceAPIView):
         report = None
         if row:
             summary = row.snapshot["summary"]
-            report = {**row.snapshot, "summary": {**summary, "final_profit": summary["profit_after_non_operating"]}}
+            report = {**report_payload(row.snapshot), "summary": {**summary, "final_profit": summary["profit_after_non_operating"]}}
         response = Response({"period_month":period.isoformat()[:7],"history":history,
             "revision":row.revision_no if row else None,"report":report,
             "can_generate":caps["can_create"] and set(WRITE)<=set(caps["create_fields"])})

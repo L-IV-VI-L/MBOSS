@@ -1,0 +1,98 @@
+/** 与三系统两月联验共用工资、分摊、共享付款和公司月报原单。 */
+import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
+
+const credentials = {
+  user:process.env.MBOSS_E2E_COST_USER!,
+  password:process.env.MBOSS_E2E_COST_PASSWORD!,
+}
+const first = process.env.MBOSS_E2E_COST_START!, last = process.env.MBOSS_E2E_COST_END!
+const projectA = process.env.MBOSS_E2E_COST_A!, projectB = process.env.MBOSS_E2E_COST_B!
+const figure = (page:Page, key:string) => page.locator('[data-metric="' + key + '"] strong')
+const drawer = (page:Page) => page.locator('.ant-drawer-content:visible')
+async function enter(page:Page, mobile = false) {
+  await page.goto('/login')
+  await page.getByLabel('登录名', {exact:true}).fill(credentials.user)
+  await page.getByLabel('密码', {exact:true}).fill(credentials.password)
+  await page.getByRole('button', {name:'登录', exact:true}).click()
+  await expect(page.getByRole('heading', {name:'我的系统'})).toBeVisible()
+  if (mobile) await page.getByRole('button', {name:'打开导航'}).click()
+  const nav = page.getByRole('navigation', {name:'主导航'})
+  await nav.getByRole('button', {name:'财务管理', exact:true}).click()
+  await openWorkflowEntry(nav, '成本分析看板')
+  await expect(page.getByRole('heading', {name:'成本分析看板', exact:true})).toBeVisible()
+  await page.getByLabel('开始月份', {exact:true}).fill(first)
+  await page.getByLabel('结束月份', {exact:true}).fill(last)
+}
+
+test('普通财务对平两个月的项目成本、公司费用及待归属款，并打开采用的月报版本', async ({page}, info) => {
+  await enter(page)
+  await page.getByRole('button', {name:'查询', exact:true}).click()
+  await expect(figure(page, 'total')).toHaveText('2,650.00')
+  for (const [key, expected] of [['labor','2,300.00'], ['direct','130.00'], ['shared','150.00'], ['company','70.00'], ['pending','7.00']]) {
+    await expect(figure(page, key)).toHaveText(expected)
+  }
+  const reconciliation = page.getByRole('region', {name:'经营月报核对', exact:true})
+  const march = reconciliation.getByRole('row').filter({hasText:first})
+  const april = reconciliation.getByRole('row').filter({hasText:last})
+  await expect(march.getByRole('cell', {name:'1,380.00', exact:true})).toHaveCount(2)
+  await expect(april.getByRole('cell', {name:'1,270.00', exact:true})).toHaveCount(2)
+  await expect(april.getByRole('cell', {name:'0.00',exact:true})).toBeVisible()
+  const projects = page.getByRole('region', {name:'项目成本明细', exact:true})
+  await expect(projects.getByRole('row').filter({hasText:projectA})).toContainText('1,155.00')
+  await expect(projects.getByRole('row').filter({hasText:projectB})).toContainText('1,425.00')
+  await page.screenshot({path:info.outputPath('cost-analysis-desktop.png'), animations:'disabled'})
+  await march.getByRole('link', {name:/版月报/}).click()
+  await expect(page).toHaveURL(/\/finance\/company-reports\?.*revision=\d+/)
+  await expect(page.getByLabel('出表版本')).toBeVisible()
+  await page.goBack()
+  await expect(figure(page, 'total')).toHaveText('2,650.00')
+  await page.locator('[data-metric="pending"]').getByRole('button', {name:'查看来源'}).click()
+  await expect(drawer(page)).toContainText('7.00 元')
+  const pendingOriginal = drawer(page).getByRole('link').first()
+  await expect(pendingOriginal).toBeVisible()
+  await pendingOriginal.click()
+  await expect(page).toHaveURL(/\/finance\/(manual-expenses|reimbursements)\?.*view_expense=/)
+  await expect(drawer(page)).toBeVisible()
+})
+
+test('手机财务核对单项目，查看分摊来源并重现筛选与空态', async ({page}, info) => {
+  await page.setViewportSize({width:390, height:844})
+  await enter(page, true)
+  const query = page.getByRole('button', {name:'查询', exact:true})
+  await query.click()
+  const department = page.getByLabel('项目部门')
+  const ownDepartment = department.getByRole('option', {name:/成本验收部/}).first()
+  await expect(ownDepartment).toBeAttached()
+  await department.selectOption({label:(await ownDepartment.textContent())!})
+  await query.click()
+  await expect(figure(page, 'total')).toHaveText('2,580.00')
+  await expect(page.getByRole('region', {name:'公司承担与待归属'})).toHaveCount(0)
+  await page.getByLabel('项目名称', {exact:true}).fill(projectA)
+  await query.click()
+  await expect(figure(page, 'total')).toHaveText('1,155.00')
+  await expect(figure(page, 'labor')).toHaveText('1,000.00')
+  await expect(figure(page, 'shared')).toHaveText('75.00')
+  await expect(page.getByRole('region', {name:'公司承担与待归属'})).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.screenshot({path:info.outputPath('cost-analysis-mobile.png'), animations:'disabled'})
+  const monthly = page.getByRole('region', {name:'经营月报核对'}).getByRole('row').filter({hasText:first})
+  await monthly.getByRole('button', {name:/版来源/}).click()
+  await expect(drawer(page)).toContainText(first)
+  await expect(drawer(page)).toContainText('月报第 2 版')
+  await page.keyboard.press('Escape')
+  await page.locator('[data-metric="shared"]').getByRole('button', {name:'查看来源'}).click()
+  await expect(drawer(page)).toContainText('30.00 元')
+  await expect(drawer(page)).toContainText('45.00 元')
+  const original = drawer(page).getByRole('link').first()
+  await expect(original).toBeVisible()
+  await original.click()
+  await expect(page).toHaveURL(/\/(finance\/(manual-expenses|reimbursements)|pm\/month-results)\?view_/)
+  await expect(drawer(page)).toBeVisible()
+  await page.goBack()
+  await expect(page.getByLabel('项目名称', {exact:true})).toHaveValue(projectA)
+  await expect(figure(page, 'total')).toHaveText('1,155.00')
+  await page.getByLabel('项目名称', {exact:true}).fill(projectA + '不存在')
+  await query.click()
+  await expect(page.getByRole('heading', {name:'当前条件下没有可查看的项目成本'})).toBeVisible()
+})

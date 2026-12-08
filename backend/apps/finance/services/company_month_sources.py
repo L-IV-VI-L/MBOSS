@@ -96,6 +96,7 @@ def project_sources(month, expense_projects):
             if any(getattr(close,key) is None for key in COMPONENTS.values()):
                 issues.append("项目月结尚缺完整成本范围")
         yield project.pk, {"project_id":project.pk,"name":version.project_name_snapshot if version else project.name,
+            "department_id":version.department_id if version else project.department_id,
             "close_id":close.pk if close else None,"revision":close.revision_no if close else None,
             "income":money.fmt(known) if income and any(x["amount"] is not None for x in income) else None,
             "settlements":income,"issues":list(dict.fromkeys(issues))}, close, lines[close.pk] if close else []
@@ -113,11 +114,17 @@ def outside_project_labor(month):
     if active_costs.exclude(pk__in=sources.values("employee_month_cost_id")).exists():
         issues.append("存在尚未确认分摊的人员成本")
     totals = defaultdict(lambda:money.ZERO)
+    pending = defaultdict(lambda:money.ZERO)
+    # 已经确认的批次有确切的未分配额。尚无确认批次、或分摊采用的工资已变，只冻结原因。
+    unknown = list(issues)
     shares = LaborAllocation.objects.filter(source__in=sources.exclude(pk__in=stale),project__isnull=True).select_related("source")
     for line in shares.order_by("source__batch_id","pk"):
         amount = line.allocated_amount
         if line.destination_code=="DEPARTMENT":
             totals[line.source.batch_id] += amount
         elif amount:
+            pending[line.source.batch_id] += amount
             issues.append(f"人工分摊批次 #{line.source.batch_id} 仍有待归属金额")
-    return [{"batch_id":pk,"amount":money.fmt(value)} for pk,value in totals.items()],list(dict.fromkeys(issues))
+    pending_snapshot = {"batches":[{"batch_id":pk,"amount":money.fmt(value)} for pk,value in pending.items()],
+                        "unknown":unknown}
+    return [{"batch_id":pk,"amount":money.fmt(value)} for pk,value in totals.items()],list(dict.fromkeys(issues)),pending_snapshot

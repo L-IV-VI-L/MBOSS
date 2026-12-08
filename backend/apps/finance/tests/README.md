@@ -22,4 +22,8 @@
 
 报销测试覆盖多行保存、预算空值和零、精确合计、重送、主单与明细回查，以及隔离请求校验。
 
+[成本分析回归](test_cost_analysis.py) 从已冻结的公司经营月报复算项目成本并钻取原单，覆盖共享份额、实际发生费用、项目过滤、旧快照、新旧版本、未出表月份与岗位权限。
+
+[双项目跨两个月回归](test_two_month_costs.py) 联验同一组出勤文件、工资、实播、人工分摊、财务票款、项目月结及公司月报。[业务样本](two_month_cost_data.py) 同时提供浏览器验收使用的普通只读财务账号。各岗位输入和预期金额见[人工复算账本](../../../../docs/plans/two-month-cost-acceptance.md)。
+
 结算开票分别覆盖[普通财务接口及字段范围](test_invoice_settlement_workbench.py)、[首次开票与后续更正的版本留存](test_invoice_settlement_versions.py)和[旧票升级](test_invoice_settlement_migration.py)。从已确认结算到开票、对账与项目利润的同月样本见[六岗联调](../../pm/tests/test_three_system_month_close.py)。

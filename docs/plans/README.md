@@ -4,6 +4,8 @@
 
 ## 文件与使用
 
+- [双项目跨两个月的三系统验收账本](two-month-cost-acceptance.md)按岗位列出建档、排班、上传出勤、工资、票款、项目月结与公司出表的输入和预期金额，也是 FIN-19 的对账样本。
+
 - [多岗人工、收入与开票、回款分析](multi-role-and-finance-boards.md)记录三项 P1 的分摊口径、财务取数与岗位验收。
 
 - [工作台、岗位权限与查询性能验收](workbench-ui-role-performance.md)记录三系统入口、账号批量分配、浏览器复核与 MySQL 实测。

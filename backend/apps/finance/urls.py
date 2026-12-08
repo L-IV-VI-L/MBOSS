@@ -2,6 +2,7 @@
 from django.urls import include, path
 from .reconciliation_workbench import Reconciliation
 from .analytics_workbench import FinanceAnalysis
+from .cost_analysis import CostAnalysis
 from .reimbursement_applicants import ReimbursementApplicants
 from .project_income_workbench import InvoiceProjectBasis, ProjectIncomeLedger
 from .project_labor import ProjectLaborReport
@@ -14,6 +15,8 @@ from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOpt
 from .workbench import ReimbursementPayableLines
 
 urlpatterns = [
+    path("analytics/costs/", CostAnalysis.as_view()),
+    path("analytics/costs/sources/", CostAnalysis.as_view(sources=True)),
     path("analytics/income-invoice/", FinanceAnalysis.as_view()),
     path("analytics/income-invoice/<int:pk>/", FinanceAnalysis.as_view()),
     path("analytics/collections/", FinanceAnalysis.as_view(collections=True)),

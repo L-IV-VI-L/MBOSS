@@ -1,6 +1,6 @@
 /** 两种财务看板共用的服务端数据和固定的图例；计算金额始终取后端结果。 */
 export type AnalysisKind = 'income-invoice' | 'collections'
-export type Metric = 'income'|'invoiced'|'difference'|'cash'|'refunds'|'net_cash'|'applied'|'unapplied'|'balance'
+export type Metric = 'income'|'invoiced'|'difference'|'cash'|'refunds'|'net_cash'|'applied'|'unapplied'|'balance'|'labor'|'direct'|'shared'
 export type Amounts = Partial<Record<Metric,string|null>>
 export type ProjectAmounts = Amounts & {project_id:number;project_name:string}
 export type Trend = Amounts & {period_month:string}
@@ -11,11 +11,13 @@ export type Originals = {project_name:string;project_id:number;count:number;resu
 export const metricLabels:Record<Metric,string> = {
   income:'最终结款收入',invoiced:'净开票',difference:'结款减净开票',cash:'实际到账',refunds:'退款',
   net_cash:'净到账',applied:'净核销',unapplied:'截至日未核销',balance:'截至日应收余额',
+  labor:'项目人工',direct:'项目直接成本',shared:'项目共享费用',
 }
 export const metricColors:Record<Metric,string> = {
   income:'var(--chart-1)',invoiced:'var(--chart-2)',difference:'var(--chart-3)',
   cash:'var(--chart-1)',refunds:'var(--chart-3)',net_cash:'var(--chart-1)',applied:'var(--chart-2)',
   unapplied:'var(--chart-3)',balance:'var(--chart-5)',
+  labor:'var(--chart-1)',direct:'var(--chart-2)',shared:'var(--chart-3)',
 }
 export const incomeMetrics:Metric[]=['income','invoiced','difference']
 export const collectionMetrics:Metric[]=['cash','refunds','net_cash','applied','unapplied','balance']

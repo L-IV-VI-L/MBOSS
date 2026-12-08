@@ -1,5 +1,7 @@
 # 平台前端
 
+[成本分析数据](costAnalysis.ts) 定义按月报版本查询成本、来源及公司可见范围的数据结构，供正式成本分析看板使用。
+
 [MultiRoleShares.vue](MultiRoleShares.vue) 从项目人工分摊工作台读取当月有效岗位，按已确认成本核定各岗普通人工，试算并确认项目承担额，支持旧版回查。
 
 [项目角色方案](CustomCommissionRules.vue)按项目和月份列出角色实际适用版本。[独立编辑页](CommissionRuleEditor.vue)使用[公式表单](CommissionFormula.vue)编辑分档、分段与领取资格，[试算结果](CommissionTrialResult.vue)展示服务端金额及分额。[项目核算人员](CommissionReviewMembers.vue)按所选版本读取可办理成员，再到[月度角色绩效](ProjectPayReview.vue)核对正式来源。

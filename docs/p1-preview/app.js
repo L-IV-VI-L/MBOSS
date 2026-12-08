@@ -123,16 +123,80 @@ function renderFinance() {
   ).join('');
 }
 
+// 各行保存一个实际承担额，跨项目付款以两个份额入表。待归属原额保留在成本合计之外。
+const costs = [
+  ['2022-03', '甲项目', '人工', 60000, '三月人工分摊更正版'],
+  ['2022-03', '乙项目', '人工', 60000, '三月人工分摊更正版'],
+  ['2022-03', '甲项目', '直接成本', 8000, '甲项目直接费用'],
+  ['2022-03', '甲项目', '共享费用', 3000, '三月共享付款 60 元 · 甲项目份额'],
+  ['2022-03', '乙项目', '共享费用', 3000, '三月共享付款 60 元 · 乙项目份额'],
+  ['2022-03', '', '公司承担', 4000, '三月公司承担费用'],
+  ['2022-04', '甲项目', '人工', 40000, '四月人工分摊'],
+  ['2022-04', '乙项目', '人工', 70000, '四月人工分摊'],
+  ['2022-04', '乙项目', '直接成本', 5000, '乙项目直接费用'],
+  ['2022-04', '甲项目', '共享费用', 4500, '四月共享付款 90 元 · 甲项目份额'],
+  ['2022-04', '乙项目', '共享费用', 4500, '四月共享付款 90 元 · 乙项目份额'],
+  ['2022-04', '', '公司承担', 3000, '四月公司承担费用'],
+  ['2022-04', '', '待归属', 700, '四月待归属原额'],
+].map(([period, project, type, cents, label]) => ({period, project, type, cents, label}));
+const costFilter = document.getElementById('cost-filter');
+
+function renderCosts() {
+  const {period, project} = costFilter.elements;
+  const rows = costs.filter(row => (!period.value || row.period === period.value) &&
+    (!project.value || row.project === project.value));
+  const known = rows.filter(row => row.type !== '待归属').reduce((sum, row) => sum + row.cents, 0);
+  const cards = [['已核对成本', known]];
+  if (!project.value) {
+    cards.push(['公司承担', sumDocuments(rows, '公司承担')], ['待归属', sumDocuments(rows, '待归属')]);
+  }
+  document.getElementById('cost-totals').replaceChildren(...cards.map(([label, amount]) => {
+    const card = document.createElement('article');
+    card.textContent = label + '（元）';
+    const figure = document.createElement('b');
+    figure.textContent = formatAmount(amount);
+    card.append(figure);
+    return card;
+  }));
+  const table = document.getElementById('cost-projects');
+  table.replaceChildren();
+  for (const name of project.value ? [project.value] : projectNames) {
+    const records = rows.filter(row => row.project === name);
+    const amounts = ['人工','直接成本','共享费用'].map(label => sumDocuments(records, label));
+    const row = table.insertRow();
+    row.insertCell().textContent = name;
+    for (const value of [...amounts, amounts.reduce((sum, current) => sum + current, 0)]) {
+      const cell = row.insertCell();
+      cell.className = 'num';
+      cell.textContent = formatAmount(value);
+    }
+    const button = document.createElement('button');
+    button.textContent = '查看来源';
+    button.onclick = () => {
+      document.getElementById('lines').replaceChildren(...records.map(source => {
+        const line = document.createElement('p');
+        line.textContent = source.period + ' · ' + source.label + '　' + formatAmount(source.cents) + ' 元';
+        return line;
+      }));
+      document.getElementById('source').showModal();
+    };
+    row.insertCell().append(button);
+  }
+}
+
 function selectMode(button) {
   activeMode = button.dataset.mode;
   navigationButtons.forEach((item) => item.removeAttribute('aria-current'));
   button.setAttribute('aria-current', 'page');
   document.querySelector('h1').textContent = button.textContent;
   document.getElementById('allocation').hidden = activeMode !== 'labor';
-  document.getElementById('finance').hidden = activeMode === 'labor';
+  document.getElementById('finance').hidden = activeMode !== 'income' && activeMode !== 'cash';
+  document.getElementById('cost').hidden = activeMode !== 'cost';
 
   if (activeMode === 'labor') {
     calculateAllocation();
+  } else if (activeMode === 'cost') {
+    renderCosts();
   } else {
     renderFinance();
   }
@@ -148,5 +212,9 @@ laborForm.onsubmit = (event) => {
 financeFilter.onsubmit = (event) => {
   event.preventDefault();
   renderFinance();
+};
+costFilter.onsubmit = (event) => {
+  event.preventDefault();
+  renderCosts();
 };
 navigationButtons[0].click();

@@ -4,7 +4,7 @@
 
 ## 开发前读什么
 
-12 月 8 日多岗人工分摊及两个财务看板的[办理口径](plans/multi-role-and-finance-boards.md)与[离线样例](p1-preview/README.md)供开发和验收核对。
+12 月 8 日的[两个月验收账本](plans/two-month-cost-acceptance.md)从 HR 建档、出勤和工资一直核到项目月结、公司经营月报与成本分析看板。多岗人工分摊及两个票款看板另有[办理口径](plans/multi-role-and-finance-boards.md)与[离线样例](p1-preview/README.md)。
 
 12 月 7 日的工作台改版、岗位验收与 SQL 对照见[工作台验收记录](plans/workbench-ui-role-performance.md)。可离线打开[交互样例](workbench-preview/README.md)。
 

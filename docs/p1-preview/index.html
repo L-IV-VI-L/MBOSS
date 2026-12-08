@@ -18,6 +18,7 @@
         <button data-mode="labor">多岗人工分摊</button>
         <button data-mode="income">收入与开票看板</button>
         <button data-mode="cash">回款分析看板</button>
+        <button data-mode="cost">成本分析看板</button>
       </nav>
 
       <main>
@@ -74,8 +75,25 @@
           </section>
         </div>
 
+        <div id="cost" hidden>
+          <section>
+            <form id="cost-filter">
+              <label>月报期间<select name="period">
+                <option value="">2022-03 至 2022-04</option><option>2022-03</option><option>2022-04</option>
+              </select></label>
+              <label>承担项目<select name="project"><option value="">全部项目及公司</option><option>甲项目</option><option>乙项目</option></select></label>
+              <button>查询</button>
+            </form>
+          </section>
+          <div class="kpis" id="cost-totals"></div>
+          <section><h2>项目成本明细</h2><div class="scroll"><table>
+            <thead><tr><th>项目</th><th class="num">人工（元）</th><th class="num">直接成本（元）</th><th class="num">共享费用（元）</th><th class="num">合计（元）</th><th>原单</th></tr></thead>
+            <tbody id="cost-projects"></tbody>
+          </table></div></section>
+        </div>
+
         <dialog id="source">
-          <h2>项目原单</h2>
+          <h2>来源原单</h2>
           <div id="lines"></div>
           <form method="dialog">
             <button>关闭</button>
