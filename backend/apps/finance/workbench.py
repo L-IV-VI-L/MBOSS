@@ -210,7 +210,25 @@ class Receipts(FinanceRows):
     commands = ("confirm", *RULES[resource_code])
 
     def queryset(self):
+        # 回款分析可钻取确认的退款凭据；原到账列表和核销候选沿用收款口径。
+        if self.kwargs.get("pk") is not None:
+            return SettlementFeedback.objects.filter(
+                Q(feedback_kind_code=SettlementFeedback.Kind.COLLECTION)
+                | Q(feedback_kind_code=SettlementFeedback.Kind.REFUND, status_code="CONFIRMED")
+            )
         return SettlementFeedback.objects.filter(feedback_kind_code=SettlementFeedback.Kind.COLLECTION)
+
+    def detail(self, row):
+        if row.feedback_kind_code != SettlementFeedback.Kind.REFUND:
+            return super().detail(row)
+        # 退款原单只读。收款原单与报表均须有权，转部门后继续核验原始确认部门的字段。
+        result_rights = self.policy.read_fields("finance.reconciliation", "view", row.project)
+        if result_rights.get("month_cash") != "PLAIN":
+            raise PolicyDenied("field")
+        owner = Ownership(department_id=row.confirmed_department_id or row.project.department_id)
+        former = self.policy.read_fields(self.resource_code, "view", owner)
+        values = {key: getattr(row, key) for key in self.read_keys if former.get(key) == "PLAIN" and hasattr(row, key)}
+        return {**self.policy.project(self.resource_code, "view", row, values), "actions": [], "action_fields": {}}
 
     def create_record(self, request):
         fields = _data(request, (*CASH_CREATE, "request_key"))

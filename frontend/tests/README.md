@@ -1,5 +1,7 @@
 # 浏览器联验
 
+[财务看板](finance-analytics.spec.ts) 用独立财务岗位验证两项目的跨月结款、补票、退款与核销，按截至日查应收原单并验证窄屏。对应 Django 用例为 `FrontendBrowserTests.test_finance_analytics`。
+
 [工作台与岗位权限](workbench-journeys.spec.ts)从实际菜单逐页打开三系统，用六个普通岗位验证入口，并按账号搜索、批量增加与移除角色成员。对应 Django 用例为 `FrontendBrowserTests.test_workbench_redesign`。
 
 [公司经营月报](company-report.spec.ts) 由普通财务从首页选月出表。桌面核对结款原单，模拟手机核对房租的两笔份额、公司承担的营业外支出及项目月结。

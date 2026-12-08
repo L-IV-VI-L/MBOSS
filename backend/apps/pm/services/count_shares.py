@@ -30,15 +30,38 @@ def _whole_period(intervals, start, end):
     return until >= end
 
 
-def project_basis(cost, group, departments):
+def multi_memberships(cost):
+    """取任期、项目及直播间共同有效的月份区间，排除已结束项目遗留的开放成员任期。"""
+    start, end = cost.period_month, _month_end(cost.period_month)
+    candidates = ProjectMember.objects.filter(employee_id=cost.employee_id, status_code="CONFIRMED",
+        valid_from__lt=end).filter(Q(valid_to=None) | Q(valid_to__gt=start)).select_related("project","project_room")
+    result = []
+    for member in candidates.order_by("pk"):
+        project, room = member.project, member.project_room
+        left = max(start, member.valid_from, project.starts_on)
+        right = min(end, member.valid_to or end)
+        if project.ends_on and project.ends_on < end:
+            right = min(right, project.ends_on + timedelta(days=1))
+        if room:
+            if room.status_code != "CONFIRMED":
+                continue
+            left, right = max(left, room.valid_from), min(right, room.valid_to or end)
+        if left < right:
+            result.append((project.pk, member.role_code, left, right))
+    return result
+
+
+def project_basis(cost, group, departments, *, mixed=False, memberships=None):
     """以业务月内确认的任期和项目历史期间确定分母，并标出需要逐笔确认的月份。"""
     start = cost.period_month
     end = _month_end(start)
-    memberships = list(ProjectMember.objects.filter(employee_id=cost.employee_id, status_code="CONFIRMED",
-        valid_from__lt=end).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=start))
-        .values_list("project_id","role_code","valid_from","valid_to").order_by("pk"))
-    selected = [row for row in memberships if row[1] in ROLES[group]]
-    if not selected or any(row[1] not in ROLES[group] for row in memberships):
+    if memberships is None:
+        memberships = list(ProjectMember.objects.filter(employee_id=cost.employee_id, status_code="CONFIRMED",
+            valid_from__lt=end).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=start))
+            .values_list("project_id","role_code","valid_from","valid_to").order_by("pk"))
+    role_codes = ("HOST",) if mixed and group == "HOST" else ROLES[group]
+    selected = [row for row in memberships if row[1] in role_codes]
+    if not selected or (not mixed and any(row[1] not in role_codes for row in memberships)):
         raise ValidationError("请先核对该员工当月的单一分摊岗位。")
     periods = {}
     for pk, _, left, right in selected:
@@ -89,6 +112,9 @@ def basis_digest(cost, group, departments, projects, manual, ranges, facts, comm
 
 def labor_basis_changed(batch):
     """沿用实播核对；按项目数的批次核回冻结范围，标记变更以便经办人复核。"""
+    if "multi_role_basis" in batch.coverage_snapshot:
+        from .multirole_shares import basis_has_changed
+        return basis_has_changed(batch)
     manual_host = batch.coverage_snapshot.get("host_manual")
     if manual_host:
         from .host_shares import host_basis

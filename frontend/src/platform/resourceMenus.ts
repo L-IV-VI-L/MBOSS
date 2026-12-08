@@ -20,6 +20,11 @@ const controlMenus = [
   { path: '/departments', name: '部门管理', icon: 'departments' },
   { path: '/modules', name: '模块管理', icon: 'modules' },
 ]
+/** 这两种分析沿用项目对账读权，原单读权仍在服务端逐项检查。 */
+export const financeAnalysisPages = [
+  {kind:'income-invoice', path:'/finance/income-invoice-analysis', name:'收入与开票看板'},
+  {kind:'collections', path:'/finance/collections-analysis', name:'回款分析看板'},
+] as const
 export function systemLinks(key: string) {
   const menus = new Set(session.menus.map(m => m.code))
   if (key === 'platform') return [
@@ -29,6 +34,9 @@ export function systemLinks(key: string) {
   const links = businessResources.filter(item => item.system === key && menus.has(item.menu)).map(item => ({
     path: item.path, name: item.name, icon: systems.find(s => s.key === key)!.icon,
   }))
+  if (key === 'finance' && menus.has('finance.reconciliation.menu.list')) {
+    links.push(...financeAnalysisPages.map(({path,name}) => ({path,name,icon:'modules'})))
+  }
   return links
 }
 export function visibleSystems() {
@@ -59,7 +67,7 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
     {name:'结算与开票', paths:['income','invoices']},
     {name:'应收与回款', paths:['receivables','receipts']},
     {name:'费用与报销', paths:['reimbursements','manual-expenses']},
-    {name:'收入与对账', paths:['project-income','reconciliation']},
+    {name:'收入与对账', paths:['project-income','reconciliation','income-invoice-analysis','collections-analysis']},
     {name:'经营报表', paths:['company-reports','operating-expenses','project-labor']},
     {name:'设置', paths:['settings','expense-mappings']},
   ],

@@ -4,6 +4,8 @@
 
 ## 文件与使用
 
+- [多岗人工、收入与开票、回款分析](multi-role-and-finance-boards.md)记录三项 P1 的分摊口径、财务取数与岗位验收。
+
 - [工作台、岗位权限与查询性能验收](workbench-ui-role-performance.md)记录三系统入口、账号批量分配、浏览器复核与 MySQL 实测。
 
 - [经营月结、项目人工与工资规则实施计划](monthly-business-rules.md)列出 12 月 4 日的 23 项业务决定、各岗位办理入口及可复算的验收数据。

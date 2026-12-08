@@ -1,5 +1,7 @@
 # 项目管理数据库迁移
 
+[0027](0027_multirole_cost_group.py) 为正式人工来源增加多岗分类。旧批次可按已有版本链办理更正。
+
 [0022](0022_duty_gsv_manager_decision.py)保存部门经理对具体实播段和读数版本的确认金额、经办人及退回原因。
 
 [0021_live_duty_handover.py](0021_live_duty_handover.py) 为现场个人任务、交接端点、读数版本及运营与实播参与段的核准关系建表。原个人 GSV 登记和旧工资不需要补写。

@@ -1,6 +1,7 @@
 """正式财务接口，同源 Session 与每个动作的资源策略同时生效。"""
 from django.urls import include, path
 from .reconciliation_workbench import Reconciliation
+from .analytics_workbench import FinanceAnalysis
 from .reimbursement_applicants import ReimbursementApplicants
 from .project_income_workbench import InvoiceProjectBasis, ProjectIncomeLedger
 from .project_labor import ProjectLaborReport
@@ -13,6 +14,10 @@ from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOpt
 from .workbench import ReimbursementPayableLines
 
 urlpatterns = [
+    path("analytics/income-invoice/", FinanceAnalysis.as_view()),
+    path("analytics/income-invoice/<int:pk>/", FinanceAnalysis.as_view()),
+    path("analytics/collections/", FinanceAnalysis.as_view(collections=True)),
+    path("analytics/collections/<int:pk>/", FinanceAnalysis.as_view(collections=True)),
     path("company-reports/",CompanyReports.as_view()),
     path("operating-expenses/",MonthlyExpenses.as_view()),
     path("expense-mappings/",ExpenseMappings.as_view()),

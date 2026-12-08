@@ -146,7 +146,7 @@ export const options: Record<string, Record<string,string>> = {
   identity_type_code:{CN_ID:'居民身份证',PASSPORT:'护照',OTHER:'其他证件'},
   sex:{M:'男',F:'女'},
   unit_code:{DAY:'天',HOUR:'小时',SESSION:'场次'},
-  personnel_group_code:{HOST:'主播', PM:'项目负责人（PM）', CONTROLLER:'场控', CONTENT:'内容', DEPT_MANAGER:'部门经理',
+  personnel_group_code:{HOST:'主播', PM:'项目负责人（PM）', CONTROLLER:'场控', CONTENT:'内容', DEPT_MANAGER:'部门经理', MULTI:'多岗',
     MANAGEMENT:'管理层', UNRESOLVED:'分类待确认'},
   method_code:{FULL:'全额归属', LIVE_TIME:'按实播时长', PROJECT_COUNT:'按负责项目数', DEPT_PROJECT_COUNT:'按部门项目数',
     COMPANY_PROJECT_COUNT:'按公司项目数', MANUAL:'人工确认', UNRESOLVED:'待确认'},

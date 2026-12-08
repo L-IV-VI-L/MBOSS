@@ -64,6 +64,8 @@ class CountShareReview(ResourceAPIView):
         cost = related(context,"hr.employee_cost",EmployeeMonthCost.objects.filter(status_code="CONFIRMED"),pk=positive_id(data.get("cost_id")))
         require_plain(context,"hr.employee_cost",cost,("cost_amount","period_month","status_code"))
         prior = LaborAllocationBatch.objects.filter(batch_code=f"WB-COUNT-{cost.period_month:%Y%m}-{cost.employee_id}").order_by("-revision_no").first()
+        if prior and prior.rule_version=="WB-MULTI-V1":
+            raise ValidationError("此月已按多岗核定，请从多岗人工分摊更正并保留旧版明细。")
         if prior and not context.current_user().is_superuser and prior.sources.filter(personnel_group_code="DEPT_MANAGER").exists():
             raise PolicyDenied("action")
         projects, _, _, _ = project_basis(cost,group,departments)

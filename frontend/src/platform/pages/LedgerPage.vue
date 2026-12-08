@@ -67,6 +67,7 @@ import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
 import CountShares from '../CountShares.vue'
+import MultiRoleShares from '../MultiRoleShares.vue'
 import ManagementShares from '../ManagementShares.vue'
 import HostShares from '../HostShares.vue'
 import { laborWeight } from '../payrollProcessingActions'
@@ -1225,7 +1226,14 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 }
 async function loadLanding() {
   const from = route.query
+  // 从回款看板打开应收原单时沿用当时的截至日。
+  if (isReceivable && typeof from.as_of==='string' && /^\d{4}-\d{2}-\d{2}$/.test(from.as_of)) asOf.value=from.as_of
   await load()
+  if (['finance.invoice.menu.list','finance.receipt.menu.list','finance.receivable.menu.list'].includes(props.resource.menu)
+      && route.path===props.resource.path && typeof from.view_original==='string' && /^[1-9]\d*$/.test(from.view_original)) {
+    const id=Number(from.view_original)
+    if(Number.isSafeInteger(id)) await showDetail({id})
+  }
   if (props.resource.menu==='finance.income.menu.list' && route.path===props.resource.path &&
       typeof from.view_settlement==='string' && /^[1-9]\d*$/.test(from.view_settlement)) {
     const id = Number(from.view_settlement)
@@ -1290,6 +1298,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <RosterImport v-if="isEmployee && payrollImports.length" :kinds="payrollImports" @saved="load(1)" />
       <a-button v-if="isPayrollRun" disabled>晚到提成补发（暂未开放）</a-button>
       <CountShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
+      <MultiRoleShares v-if="resource.menu==='pm.labor_share.menu.manage' && !loading && !error && canCountShare" :choose-departments="chooseShareDepartments" @saved="load(1)" />
       <ManagementShares v-if="resource.menu==='pm.labor_share.menu.manage' && canManageShare" @saved="load(1)" />
       <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />
       <a-button v-else-if="canCreate && !pendingOnly" :type="isAttendance && canPreviewAttendanceFile ? 'default' : 'primary'" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>

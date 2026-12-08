@@ -33,10 +33,14 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|multirole-labor|finance-analytics|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
+
+    def test_finance_analytics(self):
+        """普通财务从两种跨项目看板下钻实际票据和应收原单。"""
+        self.run_workflows(['finance-analytics.spec.ts'])
 
     def test_sales_close(self):
         self.run_workflows(['sales-close.spec.ts'])
@@ -79,6 +83,10 @@ class FrontendBrowserTests(LiveServerTestCase):
         if os.environ.get('MBOSS_BROWSER_PREVIEW')=='1' or os.environ.get('MBOSS_DEPLOYMENT_CHECK')=='1':
             self.skipTest('本场景使用隔离工资及分摊原单。')
         self.run_workflows(['management-labor.spec.ts'])
+
+    def test_multirole_labor(self):
+        """普通经办人用两个实际岗位办理分摊和更正，回查原版本。"""
+        self.run_workflows(['multirole-labor.spec.ts'])
 
     def test_commission_cost_month(self):
         """以普通财务在桌面和触屏布局办理同一笔利润提成。"""
@@ -248,6 +256,12 @@ class FrontendBrowserTests(LiveServerTestCase):
         roi_seed.segment(1, '6000', '2000')
         roi_seed.segment(2, '12000', '6000')
         environment = os.environ.copy()
+        if 'multirole-labor.spec.ts' in selectors:
+            from apps.pm.tests.multirole_data import seed_multirole
+            environment.update(seed_multirole(admin, catalog))
+        if 'finance-analytics.spec.ts' in selectors:
+            from apps.finance.tests.finance_analytics_browser_data import seed_finance_analytics
+            environment.update(seed_finance_analytics(admin, catalog))
         if 'role-month-review.spec.ts' in selectors:
             from apps.hr.tests.role_month_browser_data import seed_review
             environment.update(seed_review(roi_seed,admin,catalog))

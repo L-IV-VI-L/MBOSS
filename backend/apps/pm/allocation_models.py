@@ -58,6 +58,7 @@ class LaborAllocationSource(ProjectRecord):
         CONTENT = "CONTENT", "内容"
         DEPT_MANAGER = "DEPT_MANAGER", "部门经理"
         MANAGEMENT = "MANAGEMENT", "管理层"
+        MULTI = "MULTI", "多岗"
         UNRESOLVED = "UNRESOLVED", "分类待确认"
 
     batch = models.ForeignKey(LaborAllocationBatch, on_delete=models.PROTECT, related_name="sources")

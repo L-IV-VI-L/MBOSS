@@ -53,4 +53,5 @@
 - `test_business_preview.py` 核对隔离预览的随机库、回环、CSRF 和请求边界。
 - `business_browser.py` 由 `--business-browser` 或 `--business-preview` 显式启动，使用测试 URL 配置连接已构建的业务页面和实际服务。
 - 从仓库根目录运行 `python scripts/verify_models.py` 执行隔离验证。
+- [多岗人工测试](test_multirole_shares.py) 核对两岗余额、已计薪提成、实播权重、权限、原单更正及尾差，与浏览器的[隔离样例](multirole_data.py)配套。
 - `test_live_duty.py` 用已发布排班核对一场直播的个人归属、共用交接截图、更正后双方重新核对、跨午夜及临时顶班。`test_duty_ocr.py` 固定罗盘两栏指标名和金额不完整时的识别行为。

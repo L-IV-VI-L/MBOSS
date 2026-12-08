@@ -38,6 +38,9 @@ def process_host_share(context, data, *, preview=False, legacy=False):
         require_plain(context, "hr.employee_cost", cost, ("cost_amount","period_month","status_code"))
     chain = LaborAllocationBatch.objects.filter(batch_code=f"WB-LIVE-{cost.period_month:%Y%m}-{cost.employee_id}")
     latest = chain.order_by("-revision_no").first()
+    from .services.multirole_shares import role_groups
+    if (latest and latest.rule_version=="WB-MULTI-V1") or len(role_groups(cost))>1:
+        raise ValidationError("本成本月涉及多个岗位，请进入多岗人工分摊按岗位核定普通人工。")
     prior_id = data.get("prior_batch_id")
     if prior_id is not None:
         prior_id = positive_id(prior_id)

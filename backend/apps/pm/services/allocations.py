@@ -393,7 +393,8 @@ def _batch_identity(batch_code, revision_no):
 
 @transaction.atomic
 def record_labor_allocation_batch(*, batch_code, period_month, rule_version, coverage_code, sources,
-                                  department_id=None, supersedes_id=None, change_reason=None, actor_id=None):
+                                  department_id=None, supersedes_id=None, change_reason=None, actor_id=None,
+                                  multi_role_record=None):
     """按批登记明确分摊及未分配余额，个人金额密文保存。"""
 
     code = _required_text(batch_code, "batch_code", 64)
@@ -410,6 +411,9 @@ def record_labor_allocation_batch(*, batch_code, period_month, rule_version, cov
     chain.select_for_update().filter(revision_no=1).first()
     manifest = {"month": month.isoformat(), "coverage_code": coverage_code, "department_id": department_id,
                 "rule_version": rule, "sources": _manifest_value(sources), "change_reason": reason}
+    if multi_role_record is not None:
+        # 岗位个人金额仅放在该版加密凭据中，纳入同一事务与重送比对。
+        manifest["multi_role_record"] = multi_role_record
     replay = chain.filter(supersedes_id=supersedes_id).first()
     if replay:
         stored = open_payroll_payload(replay.request_ciphertext, replay.key_version, purpose="pm-labor-batch",
@@ -586,10 +590,10 @@ def get_confirmed_project_allocations(*, batch_id, project_id, period_month):
     batch = _get(LaborAllocationBatch.objects, "batch_id", pk=_id(batch_id), period_month=_month(period_month), status_code=CONFIRMED)
     if LaborAllocationBatch.objects.filter(pk=batch.pk).filter(labor_batch_needs_review()).exists():
         raise ValidationError("已采用的人工分摊已有更新确认版本。")
-    if batch.coverage_snapshot.get("host_manual"):
+    if batch.coverage_snapshot.get("host_manual") or batch.coverage_snapshot.get("multi_role_basis"):
         from .count_shares import labor_basis_changed
         if labor_basis_changed(batch):
-            raise ValidationError("主播人工决定所用任期或实播已有变化，请先复核分摊。")
+            raise ValidationError("人工分摊所用岗位、任期或实播已有变化，请先复核分摊。")
     shares = _project_allocation_lines(project_id).filter(source__batch=batch)
     # 同批其他品牌的成本来源与本项目采用额无关，确认整批时仍核对所有来源。
     if shares.filter(labor_cost_needs_review("source__")).exists():

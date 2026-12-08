@@ -2,7 +2,7 @@
 import type { Component } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import { businessResources } from './businessResources'
-import { systems, systemLinks } from './resourceMenus'
+import { financeAnalysisPages, systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
 
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
@@ -30,6 +30,8 @@ export const router = createRouter({
         props: { systemKey: area.key }, meta: { title: area.name, system: area.key } })),
       ...businessResources.map(item => ({ path: item.path.slice(1), component: businessPages[item.menu] ?? (() => import('./pages/LedgerPage.vue')),
         props: { resource: item }, meta: { title: item.name, menu: item.menu } })),
+      ...financeAnalysisPages.map(item => ({ path: item.path.slice(1), component: () => import('./pages/FinanceAnalysis.vue'),
+        props: {kind:item.kind}, meta: {title:item.name, menu:'finance.reconciliation.menu.list'} })),
       { path:'pm/project-performance', redirect:'/pm/projects' },
       { path:'hr/project-plans', redirect:'/hr/performance-schemes' },
       { path: 'password', component: () => import('./pages/PasswordPage.vue'), meta: { title: '修改密码' } },

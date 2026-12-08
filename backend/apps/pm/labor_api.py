@@ -7,6 +7,7 @@ from apps.rbac.services.policy import PolicyDenied
 from .allocation_models import LaborAllocation, LaborAllocationBatch
 from .labor_declaration import COUNT_WRITE, LABOR_WRITE, MANAGEMENT_WRITE
 from .management_share_api import ManagementShare
+from .multirole_share_api import MultiRoleShare
 from .count_share_api import CountShareReview, CountShareSave
 from .live_share_api import LiveShareReview, LiveShareSave, process_host_share
 from .models import ConfirmationStatus, Project
@@ -92,5 +93,7 @@ urlpatterns = [path("labor-shares/", LaborShares.as_view()),
     path("labor-shares/live-confirm/", LiveShareSave.as_view()),
     path("labor-shares/count-review/", CountShareReview.as_view()),
     path("labor-shares/count-confirm/", CountShareSave.as_view()),
+    *(path(f'labor-shares/multi-{operation}/',MultiRoleShare.as_view(operation=operation))
+      for operation in ('basis','preview','confirm','history')),
     *(path(f'labor-shares/management-{operation}/',ManagementShare.as_view(operation=operation))
       for operation in ('history','review','confirm'))]

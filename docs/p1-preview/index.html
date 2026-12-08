@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>MBOSS 业务办理样例</title>
+    <link rel="stylesheet" href="tokens.css">
+    <link rel="stylesheet" href="app.css">
+  </head>
+  <body>
+    <header>
+      <strong>MBOSS</strong>
+      <span>开发验收样例</span>
+    </header>
+
+    <div class="layout">
+      <nav aria-label="验收场景">
+        <button data-mode="labor">多岗人工分摊</button>
+        <button data-mode="income">收入与开票看板</button>
+        <button data-mode="cash">回款分析看板</button>
+      </nav>
+
+      <main>
+        <h1></h1>
+
+        <section id="allocation">
+          <h2>月人工分摊</h2>
+          <p>已确认人工 10,000.00 元，含甲项目提成 1,200.00 元、乙项目提成 800.00 元。场控负责甲乙两个项目，内容岗负责乙项目。</p>
+          <form id="labor">
+            <label>
+              场控普通人工（元）
+              <input name="control" type="number" min="0" required step=".01" value="5000.00">
+            </label>
+            <label>
+              内容普通人工（元）
+              <input name="content" type="number" min="0" required step=".01" value="3000.00">
+            </label>
+            <button>核对分摊金额</button>
+          </form>
+          <output id="result" aria-live="polite"></output>
+        </section>
+
+        <div id="finance" hidden>
+          <section>
+            <form id="filter">
+              <label>
+                月份
+                <select name="month">
+                  <option>2026-10</option>
+                  <option>2026-11</option>
+                </select>
+              </label>
+              <label>
+                项目
+                <select name="project">
+                  <option>全部项目</option>
+                  <option>甲项目</option>
+                  <option>乙项目</option>
+                </select>
+              </label>
+              <button>查询</button>
+            </form>
+          </section>
+
+          <div class="kpis" id="kpis"></div>
+          <section>
+            <h2>项目明细</h2>
+            <div class="scroll">
+              <table>
+                <thead id="cols"></thead>
+                <tbody id="records"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <dialog id="source">
+          <h2>项目原单</h2>
+          <div id="lines"></div>
+          <form method="dialog">
+            <button>关闭</button>
+          </form>
+        </dialog>
+      </main>
+    </div>
+    <script src="app.js"></script>
+  </body>
+</html>
