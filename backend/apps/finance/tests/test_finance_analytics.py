@@ -88,6 +88,31 @@ class FinanceAnalysisTests(TestCase):
             self.query("income-invoice", start_month="2023-01").status_code, 400
         )
 
+    def test_overview_compares_same_projects_but_uses_each_event_month(self):
+        """首月部分开票到账、次月补票及退款，各月凭据只进入自己的指标。"""
+        first = self.projects[0]
+        source = self.settlement("FINAL", settlement_amount="1000")
+        self.issue(source, date(2026, 8, 10), "FIRST", "600")
+        self.issue(source, date(2026, 9, 1), "LATER", "400")
+        self.cash(first, "BANK", date(2026, 8, 15), "650")
+        self.cash(first, "REFUND", date(2026, 9, 2), "-50", related="BANK")
+        self.p = self.projects[1]
+        self.settlement("OTHER-FINAL", settlement_amount="800")
+        self.cash(self.p, "OTHER-BANK", date(2026, 8, 15), "300")
+        # 结算与发票可读全公司，到账仅限本部门。所有首页数均限于同一项目交集。
+        self.reader("home_reader", [first.department_id],
+                    company_resources=("finance.reconciliation", "finance.income", "finance.invoice", "pm.project"))
+        report = self.query("overview").json()
+        self.assertEqual([r["project_id"] for r in report["results"]], [first.pk])
+        self.assertEqual(report["totals"], dict(income="1000.00", invoiced="1000.00", cash="650.00", refunds="50.00"))
+        august, september = report["trend"]
+        self.assertEqual((august["invoiced"], september["invoiced"]), ("600.00", "400.00"))
+        self.assertEqual((september["cash"], september["refunds"]), ("0.00", "50.00"))
+        detail = self.query("overview", first.pk, start_month="2026-09").json()
+        self.assertEqual({(r["label"], r["amount"]) for r in detail["results"]},
+                         {("LATER", "400.00"), ("REFUND", "-50.00")})
+        self.assertEqual(self.query("overview", self.p.pk).status_code, 403)
+
     def test_broad_report_scope_intersects_narrow_invoice_scope(self):
         self.reader(
             "cross_scope",
@@ -174,12 +199,20 @@ class FinanceAnalysisTests(TestCase):
         self.reader("only_current", [self.department.pk])
         self.assertEqual(self.query("income-invoice").status_code, 403)
         self.assertEqual(self.query("income-invoice", self.p.pk).status_code, 403)
+        self.assertEqual(self.query("overview").status_code, 403)
         self.reader(
             "hidden_amount",
             [self.department.pk, self.other.pk],
             {"finance.receivable": ["id", "balance", "project_id"]},
         )
         self.assertEqual(self.query("collections").status_code, 403)
+        # 首页只比较现金流入、开票和结款，不借用应收余额字段。
+        self.assertEqual(self.query("overview").status_code, 200)
+        self.reader(
+            "hidden_receipt", [self.department.pk, self.other.pk],
+            {"finance.receipt": ["id", "project_id", "occurred_at", "status_code"]},
+        )
+        self.assertEqual(self.query("overview").status_code, 403)
 
     def test_missing_duplicate_and_same_number_across_months(self):
         a = self.settlement(
@@ -247,6 +280,7 @@ class FinanceAnalysisTests(TestCase):
         )
         self.reader("current_cash", [self.department.pk])
         self.assertEqual(self.query("collections").status_code, 403)
+        self.assertEqual(self.query("overview").status_code, 403)
         self.assertEqual(
             self.client.get(f"/api/finance/receipts/{refund.pk}/").status_code, 403
         )

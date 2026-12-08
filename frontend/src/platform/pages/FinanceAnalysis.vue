@@ -3,15 +3,22 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage, request } from '../api'
-import { collectionMetrics, incomeMetrics, metricLabels, money, type AnalysisKind, type Metric, type Originals, type ProjectAmounts, type Report, type Source } from '../financeAnalysis'
+import { collectionMetrics, incomeMetrics, overviewMetrics, metricLabels, money, type AnalysisKind, type Metric, type Originals, type ProjectAmounts, type Report, type Source } from '../financeAnalysis'
 import FinanceTrend from '../FinanceTrend.vue'
 import { session } from '../session'
 
 const props=defineProps<{kind:AnalysisKind}>()
 const route=useRoute(), router=useRouter()
 const collection=props.kind==='collections'
-const title=collection?'回款分析看板':'收入与开票看板'
-const metrics=collection?collectionMetrics:incomeMetrics
+const overview=props.kind==='overview'
+const title=overview?'款项概览':collection?'回款分析看板':'收入与开票看板'
+const metrics=overview?overviewMetrics:collection?collectionMetrics:incomeMetrics
+const explanations:Partial<Record<Metric,string>>={
+  income:'按实际结款日汇总已确认结算单的最终金额。',
+  invoiced:'客户服务款以开票为准。按票据发生日累计开票、补开和重开，扣除红冲及作废金额。',
+  cash:'按到账日汇总已确认的收款凭据，含尚未核销的款项。',
+}
+const showProjects=ref(!overview)
 const api='/api/finance/analytics/'+props.kind+'/'
 const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date())
 const defaults={start_month:currentMonth,end_month:currentMonth,project_name:'',department_id:'',as_of:''}
@@ -29,7 +36,8 @@ const project=ref<ProjectAmounts>(), docs=ref<Originals>(), docPage=ref(1), docS
 const docBusy=ref(false), docError=ref(''), docForbidden=ref(false)
 let generation=0, docGeneration=0
 const fields=computed(()=>metrics.filter(k=>report.value && Object.hasOwn(report.value.totals,k)))
-const cards=computed(()=>collection ? fields.value.filter(k=>['net_cash','applied','unapplied','balance'].includes(k)) : fields.value)
+const cards=computed(()=>fields.value.filter(k=> overview ? k!=='refunds'
+  : !collection || ['net_cash','applied','unapplied','balance'].includes(k)))
 const trendFields=(keys:Metric[])=>keys.filter(k=>report.value?.trend.some(t=>Object.hasOwn(t,k)))
 const primaryTrend=computed(()=>trendFields(collection?['net_cash','applied']:['income','invoiced']))
 const secondaryTrend=computed(()=>trendFields(collection?['balance','unapplied']:['difference']))
@@ -96,7 +104,7 @@ onBeforeUnmount(()=>{++generation;++docGeneration})
 </script>
 <template>
   <section class="analysis" :aria-label="title">
-    <header class="page-heading"><h1>{{title}}</h1></header>
+    <header class="page-heading"><h2 v-if="overview">{{title}}</h2><h1 v-else>{{title}}</h1></header>
     <form class="data-panel filters" @submit.prevent="search">
       <label>开始月份<input v-model="draft.start_month" type="month" required :aria-invalid="!!filterError"></label>
       <label>结束月份<input v-model="draft.end_month" type="month" required :aria-invalid="!!filterError"></label>
@@ -108,27 +116,29 @@ onBeforeUnmount(()=>{++generation;++docGeneration})
       <p v-if="filterError" role="alert">{{filterError}}</p>
     </form>
     <p v-if="collection" id="analysis-cutoff" class="explain">到账、退款和净核销按所选期间统计。未核销款和应收余额取截至日，留空取所选期末。</p>
-    <p v-else class="explain">经营收入按实际结款月的最终结款额归集。净开票按票据发生月计入，含冲红、作废冲减及重开。</p>
+    <p v-else-if="!overview" class="explain">最终结款额按实际结款月归集。净开票额按票据发生月计入，含冲红、作废冲减及重开。</p>
     <div v-if="loading" class="data-panel loading" role="status"><span>正在读取{{title}}…</span><i v-for="n in 6" :key="n"></i></div>
     <div v-else-if="error" class="data-panel state" role="alert">
       <h2>{{forbidden?'无权访问该看板':'看板加载失败'}}</h2>
-      <p>{{forbidden?'请联系管理员核对项目对账和原单字段授权。':error}}</p>
+      <p>{{forbidden?(overview?'请联系管理员核对项目对账、结算、发票和到账凭据的查看范围及字段权限。':'请联系管理员核对项目对账和原单字段授权。'):error}}</p>
       <a-button @click="load">重新查询</a-button>
     </div>
     <template v-else-if="report">
       <div v-if="!report.count" class="data-panel state"><h2>当前条件下没有可查看的项目</h2><p>请调整月份、部门或项目名称后查询。</p><a-button @click="reset">清空筛选</a-button></div>
       <template v-else>
         <p class="query-status" role="status">{{report.start_month}} 至 {{report.end_month}} · 共 {{report.count}} 个项目<span v-if="collection && report.as_of"> · 余额截至 {{report.as_of}}</span></p>
-        <div class="cards" v-if="cards.length"><div class="data-panel kpi" v-for="k in cards" :key="k" :data-metric="k">
+        <div class="cards" v-if="cards.length"><div class="data-panel kpi" v-for="k in cards" :key="k" :data-metric="k" :class="{'service-payment':overview && k==='invoiced'}">
           <span>{{metricLabels[k]}}（元）</span><strong>{{money(report.totals[k])}}</strong>
+          <template v-if="overview"><p class="metric-basis">{{explanations[k]}}</p><small v-if="k==='cash'">同期退款另计 {{money(report.totals.refunds)}} 元</small></template>
           <small v-if="k==='net_cash' && fields.includes('cash') && fields.includes('refunds')">到账 {{money(report.totals.cash)}} 元，退款 {{money(report.totals.refunds)}} 元</small>
         </div></div>
         <p v-else class="state">当前授权范围没有可显示的汇总金额，请核对财务原单字段权限。</p>
-        <div class="charts" v-if="primaryTrend.length || secondaryTrend.length">
+        <div class="charts" v-if="!overview && (primaryTrend.length || secondaryTrend.length)">
           <FinanceTrend v-if="primaryTrend.length" class="data-panel chart-panel" :title="collection?'到账与核销趋势':'收入与开票趋势'" :rows="report.trend" :metrics="primaryTrend"/>
           <FinanceTrend v-if="secondaryTrend.length" class="data-panel chart-panel" :title="collection?'月末余额走势':'逐月结款与开票差额'" :rows="report.trend" :metrics="secondaryTrend"/>
         </div>
-        <section class="data-panel ledger" aria-label="项目明细"><header><h2>项目明细</h2><span>金额单位　元</span></header>
+        <a-button v-if="overview" class="project-toggle" :aria-expanded="showProjects" @click="showProjects=!showProjects">{{showProjects?'收起项目明细':'按项目核对原单'}}</a-button>
+        <section v-if="showProjects" class="data-panel ledger" aria-label="项目明细"><header><h2>项目明细</h2><span>金额单位　元</span></header>
           <div class="table-scroll" tabindex="0" aria-label="项目明细表，可横向滚动"><table><thead><tr><th>项目名称</th><th v-for="k in fields" :key="k" class="number">{{metricLabels[k]}}</th><th class="actions">操作</th></tr></thead>
             <tbody><tr v-for="row in report.results" :key="row.project_id"><td :title="row.project_name">{{row.project_name||'项目 #'+row.project_id}}</td>
               <td v-for="k in fields" :key="k" class="number">{{Object.hasOwn(row,k)?money(row[k]):'—'}}</td><td class="actions"><a-button type="link" @click="openDetails(row)">查看原单</a-button></td></tr></tbody>

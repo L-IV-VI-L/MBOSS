@@ -13,8 +13,8 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import positive_id
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
-from .services.analytics import Analysis, CASH_METRICS, INCOME_METRICS, income_invoice
-from .services.collection_analytics import collection_report
+from .services.analytics import Analysis, CASH_METRICS, INCOME_METRICS, OVERVIEW_METRICS, income_invoice
+from .services.collection_analytics import collection_report, receipt_flows
 from .services.reconciliation import last_day
 
 
@@ -70,6 +70,13 @@ CASH_FIELDS = {
         "recognized_on",
         "status_code",
     ),
+}
+
+
+OVERVIEW_FIELDS = {
+    **INCOME_FIELDS,
+    REPORT: (*INCOME_FIELDS[REPORT], "month_cash"),
+    "finance.receipt": CASH_FIELDS["finance.receipt"],
 }
 
 
@@ -150,7 +157,12 @@ def visible_projects(policy, query, pk, fields):
 class FinanceAnalysis(ResourceAPIView):
     resource_code = REPORT
     action_map = {"get": "view"}
-    collections = False
+    kind = "income-invoice"
+    reports = {
+        "income-invoice": (INCOME_FIELDS, INCOME_METRICS),
+        "collections": (CASH_FIELDS, CASH_METRICS),
+        "overview": (OVERVIEW_FIELDS, OVERVIEW_METRICS),
+    }
 
     def get(self, request, pk=None):
         params = (
@@ -161,12 +173,12 @@ class FinanceAnalysis(ResourceAPIView):
             "page",
             "page_size",
         )
-        if self.collections:
+        if self.kind == "collections":
             params += ("as_of",)
         validate_query(request, params)
         months = period(request)
         as_of = cutoff(request.query_params.get("as_of"), last_day(months[-1]))
-        fields = CASH_FIELDS if self.collections else INCOME_FIELDS
+        fields, metrics = self.reports[self.kind]
         with report_snapshot():
             projects, departments = visible_projects(
                 self.policy, request.query_params, pk, fields
@@ -193,13 +205,16 @@ class FinanceAnalysis(ResourceAPIView):
                 projects,
                 months,
                 as_of,
-                CASH_METRICS if self.collections else INCOME_METRICS,
+                metrics,
                 pk is not None,
             )
-            if self.collections:
+            if self.kind == "collections":
                 collection_report(report, authorize)
             else:
                 income_invoice(report, authorize)
+                if self.kind == "overview":
+                    # 在同一项目交集和事务快照内读收款，退款独立列示。
+                    receipt_flows(report, authorize, until=report.end)
             totals, trend, by_project = report.result()
             pager = APIPagination()
             pager.allowed_query_params = params

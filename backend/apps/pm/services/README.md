@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[项目异常流程](project_exceptions.py) 校验每个环节的经办角色、版本和重发标识。[来源与候选](exception_sources.py) 分别核对班次、健康灯、验证班次与在岗执行人。
+
 [部门经理确认个人 GSV](duty_gsv.py)按右栏起止读数的最新有效版本计算差额，保留确认和退回记录。
 
 [duty_tasks.py](duty_tasks.py) 从已发布排班和当日有效的本人项目成员关系确定登记人员和归属。[duty_readings.py](duty_readings.py) 在项目锁内完成现场读数、交接双方核对及独立实播核准。[duty_workspace.py](duty_workspace.py) 提供当前任务、跨日未完交接及个人业务月明细。

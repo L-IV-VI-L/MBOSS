@@ -1,4 +1,5 @@
 """项目详情的健康灯历史及提报、复核入口，按项目字段授权和当前成员身份办理。"""
+from django.core.exceptions import ValidationError
 from django.urls import path
 from django.utils import timezone
 from apps.infra.api.pagination import APIPagination
@@ -46,9 +47,15 @@ class HealthPanel(ResourceAPIView):
         if not viewable(states, READ_HISTORY):
             raise PolicyDenied("field")
         history = project.health_requests.select_related("submit_member", "applied_version").order_by("-pk")
-        pagination = APIPagination()
-        page = pagination.paginate_queryset(history, request)
         pending = history.filter(status_code=ProjectHealthRequest.Status.PENDING).first()
+        pagination = APIPagination()
+        pagination.allowed_query_params = (*pagination.allowed_query_params, "health_request_id")
+        value = request.query_params.get("health_request_id")
+        if value is not None:
+            if not value.isascii() or not value.isdigit() or len(value) > 19:
+                raise ValidationError("请选择有效的健康灯原单编号。")
+            history = history.filter(pk=positive_id(int(value)))
+        page = pagination.paginate_queryset(history, request)
         user_id = self.policy.current_user().pk
         today = timezone.localdate()
         roles = actor_memberships(project, user_id, today)

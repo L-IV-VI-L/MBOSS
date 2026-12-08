@@ -3,11 +3,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { request, errorMessage } from './api'
 import { formatDateTime } from '../shared/dateTime'
+import { exceptionMenu, sourceRoute } from './projectExceptions'
+import { session } from './session'
 type Values={seconds:string|null;gmv?:string|null;ad_spend?:string|null;roi?:string|null;hourly_gmv?:string|null}
 type Crew={full_name?:string;host_id?:number;second_host_id?:number;control_id?:number}
 type ShiftRow=Values & {shift_id:number;shift_code:string;state:string;actual_start_at:string|null;actual_end_at:string|null;crew:Crew[]}
-type Report={business_date:string; project_room_id:number; room_name?:string; results:ShiftRow[]; day_total:Values|null}
-const props=defineProps<{shiftId:number}>()
+type Report={business_date:string; project_id?:number; project_room_id:number; room_name?:string; results:ShiftRow[]; day_total:Values|null}
+const props=defineProps<{shiftId:number;hideExceptionLink?:boolean}>()
 defineEmits<{close:[]}>()
 const data=ref<Report>(),error=ref(''),loading=ref(false)
 let revision=0
@@ -50,11 +52,13 @@ onBeforeUnmount(()=>{++revision})
         <h3>全天合计</h3>
         <dl><template v-for="[key,label] in shown" :key="key"><div v-if="key in data.day_total"><dt>{{label}}</dt><dd>{{value(data.day_total,key)}}</dd></div></template></dl>
       </section>
-      <section v-for="row in data.results" :key="row.shift_id" :aria-label="row.shift_code+' 班'">
+      <section v-for="row in data.results" :key="row.shift_id" :data-shift-id="row.shift_id" :aria-label="row.shift_code+' 班'">
         <header><h3>{{row.shift_code}} 班</h3><span>{{row.state}}</span></header>
         <p v-if="row.crew.length">排班人员　{{row.crew.map(crew).join('、')}}</p>
         <p v-if="row.actual_start_at">实播 {{formatDateTime(row.actual_start_at)}} 至 {{row.actual_end_at?formatDateTime(row.actual_end_at):'待核对'}}</p>
         <dl><div v-for="[key,label] in shown" :key="key"><dt>{{label}}</dt><dd>{{value(row,key)}}</dd></div></dl>
+        <router-link v-if="!hideExceptionLink && data.project_id && session.menus.some(item=>item.code===exceptionMenu)"
+          :to="sourceRoute(data.project_id,data.business_date.slice(0,7),'SHIFT',row.shift_id)">跟进项目异常</router-link>
       </section>
     </template>
   </a-drawer>

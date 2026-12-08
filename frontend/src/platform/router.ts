@@ -11,6 +11,7 @@ const businessPages: Record<string, () => Promise<{ default: Component }>> = {
   'finance.company_report.menu.list': () => import('./pages/CompanyReport.vue'),
   'finance.operating_expenses.menu.list': () => import('./pages/MonthlyExpenses.vue'),
   'pm.self_gsv.menu.manage': () => import('./pages/SelfGsvPage.vue'),
+  'pm.project_exception.menu.manage': () => import('./pages/ProjectExceptions.vue'),
   'finance.project_labor.menu.list': () => import('./pages/ProjectLaborReport.vue'),
   'hr.commission_scheme.menu.manage': () => import('./pages/SchemeLibrary.vue'),
   'pm.host_report.menu.manage': () => import('./pages/HostReport.vue'),

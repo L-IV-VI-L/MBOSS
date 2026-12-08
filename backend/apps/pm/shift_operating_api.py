@@ -185,6 +185,14 @@ class ShiftOperatingDay(ResourceAPIView):
         )
         if can_read_room_name(policy, anchor.project_room):
             result.data["room_name"] = anchor.project_room.room.name
+        # 可从日报带入异常单，项目归属须同时获准读直播间关系与项目原单。
+        try:
+            room_fields = policy.read_fields("pm.project_room", "view", anchor.project_room)
+            policy.require_object("pm.project", "view", anchor.project_room.project)
+            if room_fields.get("project_id") == "PLAIN":
+                result.data["project_id"] = anchor.project_room.project_id
+        except PolicyDenied:
+            pass
         result["Cache-Control"] = "private, no-store"
         return result
 

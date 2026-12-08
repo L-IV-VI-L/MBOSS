@@ -14,10 +14,8 @@ from .receivables import _dated, _signed, receivable_payload
 from .reconciliation import last_day
 
 
-def collection_report(report, verify_department):
-    """所有项目批量读同一快照。流量只看所选期间，存量要回放期初和此前的核销。"""
-    cutoffs = sorted({report.as_of, *(last_day(month) for month in report.months)})
-    until = max(cutoffs)
+def receipt_flows(report, verify_department, *, until, include_opening=False):
+    """首页和回款看板共用到账及退款原单。只有计算余额才回放期初凭据。"""
     cash = with_current_settlement_feedback(
         SettlementFeedback.objects.filter(
             project_id__in=report.by_project,
@@ -25,6 +23,8 @@ def collection_report(report, verify_department):
             occurred_at__lte=datetime.combine(until, time.max, ZONE),
         )
     ).order_by("occurred_at", "pk")
+    if not include_opening:
+        cash = cash.filter(occurred_at__gte=datetime.combine(report.start, time.min, ZONE))
     events = []
     # 退款与核销冲回可能跨月，并且可能只有一方已办。每笔到账单独回放，不能跨凭据抵消负余额。
     for item in cash.iterator():
@@ -37,22 +37,10 @@ def collection_report(report, verify_department):
             else item.collection_amount
         )
         signed = -amount if is_refund and amount is not None else amount
-        key = (
-            item.related_financial_record_key
-            if is_refund
-            else item.financial_record_key
-        )
-        events.append(
-            (
-                day,
-                item.project_id,
-                (key or "").casefold(),
-                signed,
-                not is_refund,
-                item.pk,
-                item.financial_record_key,
-            )
-        )
+        if include_opening:
+            key = item.related_financial_record_key if is_refund else item.financial_record_key
+            events.append((day, item.project_id, (key or "").casefold(), signed,
+                           not is_refund, item.pk, item.financial_record_key))
         if report.start <= day <= report.end:
             report.flow(
                 item.project_id, day, "refunds" if is_refund else "cash", amount
@@ -65,6 +53,14 @@ def collection_report(report, verify_department):
                 "finance.receipt",
                 item.pk,
             )
+    return events
+
+
+def collection_report(report, verify_department):
+    """所有项目批量读同一快照。流量只看所选期间，存量要回放期初和此前的核销。"""
+    cutoffs = sorted({report.as_of, *(last_day(month) for month in report.months)})
+    until = max(cutoffs)
+    events = receipt_flows(report, verify_department, until=until, include_opening=True)
 
     debts = Receivable.objects.filter(
         project_id__in=report.by_project, status_code="CONFIRMED"

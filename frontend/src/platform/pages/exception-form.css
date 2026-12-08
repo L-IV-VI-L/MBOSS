@@ -1,0 +1,6 @@
+/* 登记与办理表单共享原生字段的键盘、窄屏和必填校验表现。 */
+.exception-form{display:grid;gap:var(--space-4)}
+.exception-form label{display:grid;gap:var(--space-1);min-width:0}
+.exception-form input,.exception-form select,.exception-form textarea{width:100%;min-width:0;padding:var(--space-2) var(--space-3);font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--el-border-color);border-radius:var(--radius-md)}
+.exception-form input:focus-visible,.exception-form select:focus-visible,.exception-form textarea:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.exception-form textarea{resize:vertical}.exception-form p{margin:0;color:var(--muted)}

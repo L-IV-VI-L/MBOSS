@@ -77,6 +77,7 @@ export const businessResources: Resource[] = [
   entry('pm','attribution','attributions','个人业绩归因','id participant_id session_metric_id personal_gsv personal_ad_spend source_reference revision_no supersedes_id correction_reason status_code','participant_id session_metric_id personal_gsv personal_ad_spend source_reference','personal_gsv personal_ad_spend','登记个人归因'),
   entry('pm','host_report','host-report','主播数据查询','employee_id employee_name department_name project_name employment_type live_hours segment_count',''),
   entry('pm','self_gsv','self-gsv','个人 GSV 登记','business_date project_name room_name role_code',''),
+  entry('pm','project_exception','project-exceptions','项目异常','title project_name month status assignee_label due_on',''),
   entry('pm','revenue_board','revenue-board','项目收入看板','period_month project_name department_name project_status settlement_no recognized_income',''),
   entry('pm','month_metric','monthly-metrics','月度经营指标','period_month project_name department_name project_id revision_no requires_source_review total_gmv total_ad_spend final_gsv implied_refund_rate live_duration_seconds',''),
   entry('pm','month_result','month-results','项目月结','period_month project_id revision_no requires_source_review result_basis_code income_basis_code selected_income_amount business_cost labor_cost management_cost sales_expense total_cost profit_amount',''),

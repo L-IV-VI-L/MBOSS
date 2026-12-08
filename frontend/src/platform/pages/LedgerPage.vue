@@ -1229,6 +1229,11 @@ async function loadLanding() {
   // 从回款看板打开应收原单时沿用当时的截至日。
   if (isReceivable && typeof from.as_of==='string' && /^\d{4}-\d{2}-\d{2}$/.test(from.as_of)) asOf.value=from.as_of
   await load()
+  // 班次日报可按原班次进入，原单接口仍按当前账号核对排班及经营读权。
+  if(props.resource.menu==='pm.shift.menu.manage' && typeof from.operating_shift==='string' &&
+      /^[1-9]\d*$/.test(from.operating_shift) && Number.isSafeInteger(Number(from.operating_shift))){
+    operatingShift.value=Number(from.operating_shift)
+  }
   if (['finance.invoice.menu.list','finance.receipt.menu.list','finance.receivable.menu.list'].includes(props.resource.menu)
       && route.path===props.resource.path && typeof from.view_original==='string' && /^[1-9]\d*$/.test(from.view_original)) {
     const id=Number(from.view_original)

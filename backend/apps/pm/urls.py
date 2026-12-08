@@ -319,6 +319,7 @@ urlpatterns = [
     path("projects/<int:pk>/role-month-basis/",RoleBasis.as_view()),
     path("", include("apps.pm.project_team_api")),
     path("", include("apps.pm.project_health_api")),
+    path("", include("apps.pm.exception_api")),
     path("", include("apps.pm.project_sales_api")),
     path("", include("apps.pm.project_penalty_api")),
     path("", include("apps.pm.brand_statement_api")),

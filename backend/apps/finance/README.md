@@ -2,6 +2,8 @@
 
 [收入与开票、回款分析](analytics_workbench.py) 复用项目月度对账和各原单的查看授权。用 `/api/finance/analytics/income-invoice/` 或 `/api/finance/analytics/collections/` 查询，起止年月参数为 `start_month` 和 `end_month`，回款可另选 `as_of`。列表支持部门、项目名称和分页，项目编号子路径可逐笔查看采用日期、金额及原单。
 
+财务首页使用 `/api/finance/analytics/overview/`，在同一事务快照和同一批授权项目内列出最终结款额、净开票额、实际到账额及单列退款。按实际结款日、票据发生日和到账凭据日期分别归集。项目编号子路径可查看这批金额的原单。
+
 [经营报表科目](expense_mappings.py) 提供财务按凭据主体、生效月查询及维护原科目归类的接口。该入口的权限独立于手录、报销和付款。
 
 [经营费用月报](monthly_expenses.py) 在现有科目和原单权限范围内按月汇总项目、共享及公司费用，并从科目金额显示采用的凭据。[公司经营月报](company_reports.py) 查询月初出表版本，财务可按完整的公司范围核对并重新出表。

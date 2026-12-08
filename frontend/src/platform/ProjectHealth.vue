@@ -4,6 +4,9 @@ import { message } from 'ant-design-vue'
 import { ApiError, errorMessage, request } from './api'
 import { display, healthColors } from './businessResources'
 import HealthLight from './HealthLight.vue'
+import { exceptionMenu, exceptionMonth, sourceRoute } from './projectExceptions'
+import { session } from './session'
+import { useRoute } from 'vue-router'
 
 const props = defineProps<{projectId:number}>()
 const emit = defineEmits<{current:[project:Record<string,unknown>]}>()
@@ -14,6 +17,8 @@ type Panel = {count:number; results:Item[]; pending:Item|null; actions:Action[];
   project:{health_code?:string|null; expected_revision_no?:number}}
 const path = '/api/pm/projects/'+props.projectId+'/health/'
 const size = 5, page = ref(1), data = ref<Panel>()
+const query=useRoute().query
+const original = ref(Number(query.view_project)===props.projectId && /^[1-9]\d*$/.test(String(query.health_request ?? '')) ? Number(query.health_request) : undefined)
 const error = ref(''), formError = ref(''), loading = ref(false), saving = ref(false), denied = ref(false)
 const action = ref<Action>(), color = ref<string>(), note = ref(''), revision = ref<number>(), requestId = ref<number>()
 const labels = {propose_health:'提报健康灯',approve_health:'通过提报',reject_health:'驳回提报'}
@@ -34,7 +39,9 @@ async function refresh(next = page.value) {
   const token=++sequence
   loading.value=true; error.value=''
   try {
-    const panel=await request<Panel>(path+'?page='+next+'&page_size='+size)
+    const parameters=new URLSearchParams({page:String(next),page_size:String(size)})
+    if(original.value)parameters.set('health_request_id',String(original.value))
+    const panel=await request<Panel>(path+'?'+parameters)
     if (token!==sequence) return
     data.value=panel; page.value=next; denied.value=false; emit('current',panel.project)
     if(action.value && (!panel.actions.includes(action.value) || (action.value==='propose_health'
@@ -84,7 +91,8 @@ onBeforeUnmount(()=>{disposed=true; ++sequence; window.removeEventListener('focu
           <a-button v-if="available.includes('reject_health')" @click="start('reject_health')">驳回提报</a-button>
         </a-space>
       </div>
-      <h4>提报记录</h4>
+      <h4>{{original?'健康灯来源记录 #'+original:'提报记录'}}</h4>
+      <a-button v-if="original" type="link" @click="original=undefined;refresh(1)">查看全部提报</a-button>
       <p v-if="!data.count">暂无提报记录。</p>
       <ul v-else><li v-for="row in data.results" :key="row.health_request_id">
         <strong>{{states[row.health_review_status]}}</strong><span v-if="'proposed_health_code' in row"> · {{display('proposed_health_code',row.proposed_health_code)}}</span>
@@ -92,6 +100,8 @@ onBeforeUnmount(()=>{disposed=true; ++sequence; window.removeEventListener('focu
         <div v-if="row.health_review_note">驳回原因 · {{row.health_review_note}}</div>
         <small v-if="row.health_proposed_at">提报于 {{display('health_proposed_at',row.health_proposed_at)}}</small>
         <small v-if="row.health_reviewed_at">复核于 {{display('health_reviewed_at',row.health_reviewed_at)}}</small>
+        <router-link v-if="row.health_proposed_at && session.menus.some(item=>item.code===exceptionMenu)"
+          :to="sourceRoute(projectId,exceptionMonth(row.health_proposed_at),'HEALTH',row.health_request_id)">跟进项目异常</router-link>
       </li></ul>
       <a-pagination v-if="data.count>size" :current="page" :page-size="size" :total="data.count" :show-size-changer="false" size="small" @change="refresh" />
     </template>

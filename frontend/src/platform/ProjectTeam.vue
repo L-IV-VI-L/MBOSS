@@ -30,10 +30,13 @@ const selectedEmployee = ref<number>()
 const customReview=ref<Row>()
 const payReview=ref<{member:Row;plan:Row}>()
 const managementRoles:Record<string,string>={MANAGER:'部门经理',GENERAL_MANAGER:'总经理',DEPUTY_GENERAL_MANAGER:'副总经理'}
-const workLinks=[['pm.monthly_target','查看项目月预算'],['pm.shift','创建排班'],['pm.reading','经营录数与每日审核'],['hr.payroll_run','月底工资初审']]
+const workLinks=[['pm.monthly_target','查看项目月预算'],['pm.shift','创建排班'],['pm.reading','经营录数与每日审核'],['pm.project_exception','查看项目异常'],['hr.payroll_run','月底工资初审']]
 function navigate(code:string){
   const menu=session.menus.find(m=>m.code===code+'.menu.manage')
-  if(menu){emit('close');void router.push({path:menu.path,query:['pm.shift','pm.monthly_target'].includes(code) ? {from_project:String(props.projectId)} : {}})}
+  if(!menu) return
+  const query = code==='pm.project_exception' ? {project_id:String(props.projectId)}
+    : ['pm.shift','pm.monthly_target'].includes(code) ? {from_project:String(props.projectId)} : {}
+  emit('close');void router.push({path:menu.path,query})
 }
 type Mode = 'member'
 type Choice = {value:number; label:string}

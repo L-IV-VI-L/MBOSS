@@ -18,6 +18,7 @@ from .reconciliation import last_day
 
 ZONE = ZoneInfo("Asia/Shanghai")
 INCOME_METRICS = ("income", "invoiced", "difference")
+OVERVIEW_METRICS = ("income", "invoiced", "cash", "refunds")
 CASH_METRICS = ("cash", "refunds", "net_cash", "applied", "unapplied", "balance")
 
 
@@ -83,13 +84,13 @@ class Analysis:
             for key in self.metrics:
                 total[key] = add_amount(total[key], project[key])
         for row in [*all_projects, *self.by_month.values(), total]:
-            if self.metrics == INCOME_METRICS:
+            if "difference" in row:
                 row["difference"] = (
                     money.sub(row["income"], row["invoiced"])
                     if row["income"] is not None and row["invoiced"] is not None
                     else None
                 )
-            else:
+            if "net_cash" in row:
                 row["net_cash"] = (
                     money.sub(row["cash"], row["refunds"])
                     if row["cash"] is not None and row["refunds"] is not None
