@@ -2,7 +2,7 @@
 
 from datetime import date
 from django.utils import timezone
-from .services.identity_demographics import read_demographics
+from .services.identity_demographics import current_verified, read_demographics, verification_row
 
 from django.core.exceptions import ValidationError
 from django.db.models import F
@@ -28,11 +28,12 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from apps.infra.api.pagination import validate_query
 from .declaration import DEPARTMENT_WRITE, EMPLOYEE_REQUIRED, EMPLOYEE_WRITE, POSITION_REQUIRED, POSITION_WRITE
-from .workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, EMPLOYEE_PROFILE
+from .workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, EMPLOYEE_PROFILE, VERIFIED_PROFILE
 from .services.roster_profile import save_roster_profile
 from .services.employee_profiles import read_employee_contacts
 from .workbench_actions import check_roster_manager
-from .models import Position, RecordStatus
+from .models import EmployeeDemographicRevision, Position, RecordStatus
+from apps.infra.services.authorization_audit import record_read
 from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, RosterPositionNames, filter_roster, readable, roster_state_rows
 from .roster_projects import RosterProjects, can_read_projects
 from .roster_project_links import RosterProjectLinks, can_link_projects
@@ -269,6 +270,26 @@ class AssignmentGradeHistory(ResourceAPIView):
         return response
 
 
+class VerificationHistory(ResourceAPIView):
+    """只有本次任用仍为最新、三项敏感字段均可读时，才返回核验版本与材料索引。"""
+    resource_code = "hr.employee"
+    action_map = {"get":"view"}
+
+    @report_snapshot()
+    def get(self, request, pk):
+        row = related(self.policy, self.resource_code, roster_detail_rows(), pk=pk)
+        fields = self.policy.read_fields(self.resource_code, "view", row)
+        if row.employment.employee.latest_employment_id != row.employment_id or not all(fields.get(k) == "PLAIN" for k in VERIFIED_PROFILE):
+            raise PolicyDenied("field")
+        revisions = EmployeeDemographicRevision.objects.select_related("private").filter(
+            private__employee_id=row.employment.employee_id).order_by("-revision_no")
+        pager = APIPagination()
+        result = pager.get_paginated_response([verification_row(item) for item in pager.paginate_queryset(revisions, request)])
+        record_read(actor=request.user, resource=self.resource_code, action="demographics.verification_history", target=row.pk)
+        result["Cache-Control"] = "private, no-store"
+        return result
+
+
 class EmployeeDetail(ResourceAPIView):
     """查看单份任职档案。联系方式按字段延迟解密，证件号码只写不读。"""
     resource_code = "hr.employee"
@@ -293,6 +314,12 @@ class EmployeeDetail(ResourceAPIView):
                 loaders[field] = lambda record, key=field: contacts(job.employee_id)[key]
             values["identity_type_code"] = True
             loaders["identity_type_code"] = lambda record: getattr(getattr(job.employee, "private_record", None), "identity_type_code", None)
+            @lru_cache(maxsize=1)
+            def verified():
+                return current_verified(getattr(job.employee, "private_record", None))
+            for key in ("verified_birth_on","verified_sex"):
+                values[key] = True
+                loaders[key] = lambda record, field=key: verified().get(field)
         # 返聘后查看旧工号须同时有权读取最新任用中的派生字段。
         latest = row
         if job.employee.latest_employment_id != job.pk:
@@ -308,6 +335,8 @@ class EmployeeDetail(ResourceAPIView):
                     values[key] = True
                     loaders[key] = lambda record, field=key: demographics().get(field)
         result = self.policy.project(self.resource_code, "view", row, values, plain_loaders=loaders)
+        if latest is row and all(current_fields.get(k) == "PLAIN" for k in VERIFIED_PROFILE):
+            result["verification_history_for_assignment"] = row.pk
         if "department_id" in result:
             add_roster_department(result, row, roster_department_names(self.policy, [row]))
         if can_read_roster_income(self.policy, row):
@@ -344,6 +373,7 @@ urlpatterns = [
     path("employees/<int:pk>/projects/", RosterProjects.as_view()),
     path("employees/<int:pk>/project-links/", RosterProjectLinks.as_view()),
     path("employees/<int:pk>/grade-history/", AssignmentGradeHistory.as_view()),
+    path("employees/<int:pk>/verification-history/", VerificationHistory.as_view()),
     path("payroll/", ConfirmedPayroll.as_view()),
     path("payroll/<int:pk>/", PayrollDetail.as_view()),
     path("payroll/<int:pk>/income-calendar/", PayrollIncomeCalendar.as_view()),

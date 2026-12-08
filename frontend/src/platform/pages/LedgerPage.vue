@@ -38,7 +38,10 @@ import ScheduleCrew from '../ScheduleCrew.vue'
 import DutyShortcut from './DutyShortcut.vue'
 import { isMainlandMobile } from '../../shared/mobile'
 import { rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFields'
+import RosterVerificationHistory from '../RosterVerificationHistory.vue'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
+import ProfitRanking from './ProfitRanking.vue'
+import BoardProgress from '../BoardProgress.vue'
 import AttendanceFilters from '../AttendanceFilters.vue'
 import FeishuAttendance from '../FeishuAttendance.vue'
 import AttendanceFilePreview from '../AttendanceFilePreview.vue'
@@ -65,6 +68,8 @@ import ShiftOperatingDay from '../ShiftOperatingDay.vue'
 import ShiftReviewDialog from '../ShiftReviewDialog.vue'
 import ShiftReplacement from '../ShiftReplacement.vue'
 import FunnelSourcesPanel from '../../business/FunnelSourcesPanel.vue'
+import MetricScreenshot from '../MetricScreenshot.vue'
+import type { ScreenMetric } from '../api'
 import CumulativeIntervalFields from '../CumulativeIntervalFields.vue'
 import { catalog, type RowAction } from '../rowActions'
 import { formatDateTime } from '../../shared/dateTime'
@@ -279,7 +284,7 @@ const allowed = ref<string[]>([]), createAllowed = ref(false)
 const measurementFields: Record<string,string[]> = {
   'pm.reading.menu.manage':['gmv','ad_spend','gsv'],
   'pm.live_interval.menu.manage':['gmv','ad_spend'],
-  'pm.attribution.menu.manage':['personal_gsv','personal_ad_spend'],
+  'pm.attribution.menu.manage':['personal_gmv','personal_gsv','personal_ad_spend'],
 }
 const canCreate = computed(() => createAllowed.value && props.resource.fields.length > 0 && props.resource.fields.filter(k=>!props.resource.optional.includes(k)).every(k=>allowed.value.includes(k))
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
@@ -357,6 +362,8 @@ const rosterOriginal = ref<Row>({})
 const rosterVisible = computed(() => fields.value.filter(key => {
   if (rosterGroups[1].fields.includes(key)) return (form.value.employment_type_code ?? current.value?.employment_type_code) === 'PROBATION'
   if (rosterGroups[3].fields.includes(key)) return rosterGroups[3].fields.every(k => fields.value.includes(k))
+  if (rosterGroups[4].fields.includes(key)) return form.value.identity_type_code!=='CN_ID'
+    && fields.value.includes('demographic_source_ref') && fields.value.some(k=>['verified_birth_on','verified_sex'].includes(k))
   return true
 }))
 const rosterHeadings = computed(() => Object.fromEntries(rosterGroups.flatMap(group => {
@@ -387,6 +394,11 @@ function updateField(field:string, value:unknown) {
     delete form.value.project_detail
   }
   if (field === 'position_grade_level') personalGradeEdited.value = true
+}
+
+function applyIntervalScreenshot(rows:ScreenMetric[],reference:string){
+  for(const row of rows)if(['gmv','ad_spend'].includes(row.key) && fields.value.includes(row.key))updateField(row.key,row.value)
+  if(fields.value.includes('source_reference') && !form.value.source_reference)updateField('source_reference',reference)
 }
 watch(() => form.value.position_id, (positionId) => {
   personalGradeEdited.value = false
@@ -1068,8 +1080,16 @@ async function submit() {
           if (data[field] === previous) delete data[field]
           else if (!(field in data) && previous != null && previous !== '***') data[field] = null
         }
+        if (data.demographic_source_ref && !['verified_birth_on','verified_sex'].some(k=>Object.hasOwn(data,k))) {
+          // 单独更正材料索引时，只重新确认本人可读、可写且已有值的项目。
+          for (const key of ['verified_birth_on','verified_sex']) {
+            if (visibleFields.value.includes(key) && form.value[key] && form.value[key]!=='***') data[key]=form.value[key]
+          }
+        }
         if (!Object.keys(data).length) { close(); return }
       }
+      if (['verified_birth_on','verified_sex'].some(k=>Object.hasOwn(data,k)) && !String(data.demographic_source_ref||'').trim())
+        throw new Error('请填写核验材料索引，以便回查出生日期或性别的依据。')
       for (const field of ['mobile','emergency_contact_phone']) {
         if (data[field] && !isMainlandMobile(String(data[field]).trim())) {
           throw new Error(fieldLabel(field)+'请填写 11 位中国大陆手机号。')
@@ -1375,6 +1395,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <p v-if="fromPayrollWorkspace" class="pay-context"><router-link :to="payrollReturn">返回部门月度核薪</router-link>
     <span>工资月 {{scopeMonth}} · {{scopeDepartment?'部门 #'+scopeDepartment:'全部授权部门'}}</span></p>
   <router-link v-if="monthWorkspaceSource" :to="monthWorkspaceReturn">返回项目月结工作台 · {{route.query.period_month}}</router-link>
+  <ProfitRanking v-if="resource.menu==='pm.month_result.menu.manage' && !monthWorkspaceSource && !route.query.view_month_result" @original="id=>showDetail({id})"/>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-space wrap>
       <router-link v-if="!monthWorkspaceSource && ['/pm/month-results','/pm/close-reviews'].includes(resource.path)"
@@ -1445,6 +1466,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <ShiftQueryPanel v-if="isShift" :fields="shiftFields" :applied="shiftFilter" @apply="applyShiftFilter" />
     <MetricQueryPanel v-if="isMonthMetric" :fields="metricFields" :rows="rows" :loading="loading" :page-total="metricPageTotal"
       :totals="metricTotals" :report-count="total" @apply="applyMetricFilter" />
+    <BoardProgress v-if="isMonthMetric && !loading && !error" kind="gsv" :filters="metricFilter"/>
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>
@@ -1536,6 +1558,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </a-radio-group>
       </a-form-item>
       <CumulativeIntervalFields v-if="cumulativeMode" v-model="cumulative" :fields="fields" :disabled="saving || prefillBusy" :revision="action==='revise'" />
+      <MetricScreenshot v-if="isLiveInterval && action==='create' && !cumulativeMode && Number(form.session_id)>0"
+        :key="form.session_id" :path="'/api/pm/live-sessions/'+form.session_id+'/interval-screenshot/'" :existing="form" interval @adopt="applyIntervalScreenshot"/>
       <template v-if="openingProject">
         <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
         <p v-if="openingStep===2">保存后可关联直播间人员并排班，角色绩效方案可后补。 <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
@@ -1543,6 +1567,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <p v-if="rosterForm && action==='create'">工号在保存后按部门和岗位自动生成。</p>
       <div class="form-grid" :class="{'opening-fields':openingProject || rosterForm}"><template v-for="field in visibleFields" :key="field">
         <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}</h4>
+        <p v-if="rosterForm && rosterHeadings[field]==='员工档案核验'" class="opening-group">无有效居民身份证时，按 HR 已核验的档案填写有依据的项目，材料索引请填档案编号或存放位置。更正时重新填写索引。</p>
         <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
         <ScheduleReleaseFields v-if="isRelease && field==='date_from'" v-model:first="form.date_from" v-model:last="form.date_to"
@@ -1643,6 +1668,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <dt>{{ detailLabel(field) }}</dt><dd>{{ field==='department_id' ? rosterDepartment(detail) : detailValue(field,detail[field]) }}</dd>
           </template></dl>
         </section>
+        <RosterVerificationHistory v-if="detailOpen && detail.verification_history_for_assignment" :key="'verify-'+detail.verification_history_for_assignment" :assignment="detail.verification_history_for_assignment"/>
         <RosterGradeHistory v-if="detailOpen && detail.grade_history_for_assignment" :key="'grade-'+detail.grade_history_for_assignment" :assignment="detail.grade_history_for_assignment" />
         <RosterWages v-if="detailOpen && detail.wages_for_assignment" :key="detail.wages_for_assignment" :assignment="detail.wages_for_assignment" :employee="detail.full_name || '本次任用'" />
         <PayrollIncomeCalendar v-if="detailOpen && detail.income_calendar" :key="'income-'+detail.income_calendar.assignment_id"

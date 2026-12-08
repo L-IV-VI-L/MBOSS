@@ -16,7 +16,7 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
 from apps.rbac.services.policy import PolicyDenied
 from .models import EmployeePrivate, Position
-from .services.identity_demographics import read_demographics
+from .services.identity_demographics import read_demographics, with_verified_revision
 from .workbench_actions import roster_rows
 from .services.roster_search import dated_project_membership
 
@@ -150,7 +150,7 @@ def business_date(text):
 
 
 def filter_demographics(rows, params, policy):
-    """先取两个任用均获准且满足其余条件的员工，再分批读取加密证件，不保存出生日期。"""
+    """先取两个任用均获准且满足其余条件的员工，再分批读取证件派生资料或已核验的资料。"""
     minimum = params.get("age_min")
     maximum = params.get("age_max")
     sex = params.get("sex")
@@ -172,7 +172,8 @@ def filter_demographics(rows, params, policy):
     latest = scope.filter(roster_rows("current") | roster_rows("left") | roster_rows("pending")).filter(
         employment_id=F("employment__employee__latest_employment_id")
     ).order_by().values("employment__employee_id")
-    records = EmployeePrivate.objects.filter(employee_id__in=eligible, identity_type_code="CN_ID").filter(employee_id__in=latest)
+    records = with_verified_revision(EmployeePrivate.objects.filter(employee_id__in=eligible).filter(employee_id__in=latest))
+    records = records.filter(Q(identity_type_code="CN_ID") | Q(demo_revision_no__isnull=False))
     records = records.only("employee_id", "identity_type_code", "identity_ciphertext", "encryption_key_version")
     record_read(actor=policy.current_user(), resource=RESOURCE, action="roster.demographics.filter")
     matched = []
@@ -181,7 +182,7 @@ def filter_demographics(rows, params, policy):
         derived = read_demographics(private, today)
         if derived is None or (sex is not None and derived["sex"] != sex):
             continue
-        if minimum is not None and not minimum <= derived["age"] <= maximum:
+        if minimum is not None and (derived["age"] is None or not minimum <= derived["age"] <= maximum):
             continue
         matched.append(private.employee_id)
     return rows.filter(employment__employee_id__in=matched)

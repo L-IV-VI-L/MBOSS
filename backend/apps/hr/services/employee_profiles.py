@@ -13,7 +13,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from kit.mobile import is_mainland_mobile
-from .identity_demographics import parse_resident_id
+from .identity_demographics import parse_resident_id, save_verified
 
 from apps.hr.models import EmployeePrivate
 from apps.hr.services.employment import _lock_employee, _record_id
@@ -84,7 +84,8 @@ def read_employee_contacts(employee_id):
 
 @transaction.atomic
 def update_employee_profile(
-    *, employee_id, full_name=None, contacts=None, partial_contacts=False, identity_type_code=None, identity_number=None, actor_id=None,
+    *, employee_id, full_name=None, contacts=None, partial_contacts=False, identity_type_code=None, identity_number=None,
+    verified=None, actor_id=None,
 ):
     """更新选中的员工档案，证件号码仅写入认证密文及带密钥查重摘要。"""
     employee = _lock_employee(employee_id)
@@ -131,4 +132,8 @@ def update_employee_profile(
             if digest and EmployeePrivate.objects.filter(identity_lookup_digest=digest).exclude(employee=employee).exists():
                 raise ValidationError({"identity_number": "该证件已关联其他员工，请核对档案。"}) from error
             raise
+    # 与更换证件、补录资料共用员工锁，避免并发更正覆盖另一字段的来源。
+    new_resident_id = values.get("identity_type_code") == "CN_ID"
+    if verified or new_resident_id:
+        save_verified(employee, verified or {}, actor_id, new_resident_id=new_resident_id)
     return employee

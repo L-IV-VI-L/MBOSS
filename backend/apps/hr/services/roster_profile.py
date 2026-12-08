@@ -7,7 +7,7 @@ from django.db import transaction
 from .employee_profiles import update_employee_profile
 from .employment import _lock_employee, _lock_employment, _position_grade_level, record_probation_plan
 from ..models import Assignment
-from ..workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, PROBATION_PROFILE
+from ..workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, PROBATION_PROFILE, VERIFIED_PROFILE
 
 
 @transaction.atomic
@@ -51,4 +51,4 @@ def save_roster_profile(row, data, actor_id):
             raise ValidationError("登记或更换证件时请同时填写证件类型和号码。")
     update_employee_profile(employee_id=job.employee_id, full_name=data.get("full_name"), contacts=contacts or None, partial_contacts=True,
                             identity_type_code=data.get("identity_type_code"), identity_number=data.get("identity_number"),
-                            actor_id=actor_id)
+                            verified={key:data[key] for key in VERIFIED_PROFILE if key in data}, actor_id=actor_id)

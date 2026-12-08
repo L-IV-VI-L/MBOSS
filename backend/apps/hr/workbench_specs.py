@@ -10,7 +10,9 @@ ASSIGNMENT_PROFILE = ("job_title", "grade_code", "position_grade_level", "manage
 PROBATION_PROFILE = ("probation_months", "probation_ends_on")
 CONTACT_PROFILE = ("mobile", "home_address", "emergency_contact_name", "emergency_contact_phone")
 PRIVATE_PROFILE = (*CONTACT_PROFILE, "identity_type_code", "identity_number")
-EMPLOYEE_PROFILE = (*ASSIGNMENT_PROFILE, *PROBATION_PROFILE, *PRIVATE_PROFILE)
+VERIFIED_PROFILE = ("verified_birth_on", "verified_sex", "demographic_source_ref")
+# 批量导入沿用既有列；依据核验须由经办人在单份档案上确认。
+EMPLOYEE_PROFILE = (*ASSIGNMENT_PROFILE, *PROBATION_PROFILE, *PRIVATE_PROFILE, *VERIFIED_PROFILE)
 
 EMPLOYEE_ACTIONS = {
     "bind_account": (("account_id",), ("expected_account_id",)),

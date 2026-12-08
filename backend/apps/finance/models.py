@@ -1,6 +1,7 @@
 """财务业务单据、报销明细及可按日期回放的核销流水。"""
 
 from django.db import models
+from .statement_models import FinancialStatement
 from django.db.models import F, Q
 
 from apps.infra.model_base import TimestampedModel

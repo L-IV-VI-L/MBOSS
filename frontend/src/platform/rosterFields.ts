@@ -15,12 +15,13 @@ export const rosterGroups = [
   {name:'试用安排', fields:['probation_months','probation_ends_on']},
   {name:'联系方式', fields:['mobile','home_address','emergency_contact_name','emergency_contact_phone']},
   {name:'证件登记', fields:['identity_type_code','identity_number']},
+  {name:'员工档案核验', fields:['verified_birth_on','verified_sex','demographic_source_ref']},
 ]
 export const rosterExtras = [...rosterAdditionalJobFields,...rosterGroups.slice(1).flatMap(group => group.fields)]
 export const rosterDetailGroups = [
   {name:'入职与任职',fields:['full_name','employee_no','hired_on','department_id','position_name','employment_type_code',...rosterAdditionalJobFields]},
   {name:'任用日期',fields:['probation_months','probation_ends_on','regularized_on','left_on','leave_reason']},
-  rosterGroups[2], {name:'证件登记',fields:['identity_type_code','age','sex']},
+  rosterGroups[2], {name:'年龄与性别',fields:['identity_type_code','age','sex','verified_birth_on','verified_sex']},
 ]
 export const rosterLabels = {
   default_grade_level:'默认岗级',
@@ -28,4 +29,5 @@ export const rosterLabels = {
   probation_months:'试用期（月）', probation_ends_on:'预计试用结束日', regularized_on:'实际转正日', leave_reason:'离职原因',
   mobile:'手机号码', home_address:'家庭住址', emergency_contact_name:'紧急联系人', emergency_contact_phone:'紧急联系电话',
   identity_type_code:'证件类型', identity_number:'证件号码', age:'年龄（周岁）', sex:'性别',
+  verified_birth_on:'核验出生日期', verified_sex:'核验性别', demographic_source_ref:'核验材料索引',
 }

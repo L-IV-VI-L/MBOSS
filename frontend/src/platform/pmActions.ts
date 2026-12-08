@@ -30,7 +30,7 @@ const actions: ActionCatalog = {
     revise:{label:'更正区间读数',fields:['gmv','ad_spend','source_reference','correction_reason'],optional:['gmv','ad_spend'],prefill:true},
   },
   'pm.attribution.menu.manage': {
-    revise:{label:'更正个人归因',fields:['session_metric_id','personal_gsv','personal_ad_spend','source_reference','correction_reason'],optional:['personal_gsv','personal_ad_spend'],prefill:true},
+    revise:{label:'更正个人归因',fields:['session_metric_id','personal_gmv','personal_gsv','personal_ad_spend','source_reference','correction_reason'],optional:['personal_gmv','personal_gsv','personal_ad_spend'],prefill:true},
   },
   'pm.client.menu.manage': {
     edit: { label: '编辑客户', fields: ['name', 'short_name'], optional: ['short_name'], prefill: true },

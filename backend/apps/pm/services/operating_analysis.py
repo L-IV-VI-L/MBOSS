@@ -12,7 +12,7 @@ from apps.pm.metrics_models import MetricCapture, PerformanceAttribution, Sessio
 from apps.pm.models import ConfirmationStatus, LiveParticipant, LiveSession, Project
 from apps.pm.services.business_days import scoped_live_sessions
 from apps.pm.services.live_fact_versions import with_current_live_participants, with_current_live_sessions
-from kit.money import div, sum_money
+from kit.money import div, fmt, sum_money
 
 
 CONFIRMED = ConfirmationStatus.CONFIRMED
@@ -269,6 +269,24 @@ def _summarize(subject_id, group):
             issues.append("INCOMPLETE_COVERAGE")
         item.update(issues=issues, blocking_session_count=len(group.blockers))
     return item, active_time
+
+
+def summarize_host_gmv(participants, attributions):
+    """正式主播报表与单项目经营分析共用窗口覆盖、冲突及按精确时段计算小时均的规则。"""
+    group = _Subject("")
+    for segment in participants:
+        group.activities.append({"start_at": segment.joined_at, "end_at": segment.left_at})
+        for record in attributions.get(segment.pk, ()):
+            if not record.current or record.attributed_gmv is None or record.member_id != segment.member_id:
+                group.blockers.append(record.pk)
+                continue
+            metric = record.session_metric
+            group.sources.append({"start_at": metric.interval_start_at, "end_at": metric.interval_end_at,
+                                  "status": "INCLUDED", "amount": record.attributed_gmv})
+    summary, _ = _summarize(participants[0].employee_id, group)
+    complete = summary["status"] == "COMPLETE"
+    return {"personal_gmv": fmt(summary["amount"]) if complete else None,
+            "hourly_gmv": summary["hourly_amount"], "coverage": summary["status"], "hourly_rank": None}
 
 
 @transaction.atomic

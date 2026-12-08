@@ -216,6 +216,60 @@ class WorkbenchMaintenanceTests(TestCase):
 
     @override_settings(MBOSS_PAYROLL_ACTIVE_KEY="test", MBOSS_PAYROLL_KEYS={"test":b64encode(b"x"*32).decode()},
                        MBOSS_HR_IDENTITY_LOOKUP_KEY=b64encode(b"y"*32).decode())
+    def test_verified_roster_source_corrections_history_and_resident_precedence(self):
+        """无证件补录可组合筛选；更正只影响所选字段，按证件替代后旧依据不得重新生效。"""
+        from apps.hr.models import EmployeeDemographicRevision
+        today = timezone.localdate()
+        url = "/api/hr/employees/"
+        base = {"full_name":"核验资料样例","department_id":self.dept.pk,"position_id":self.pos.pk,
+                "hired_on":today.isoformat(),"employment_type_code":"REGULAR"}
+        self.assertEqual(submit(self.client,url,{**base,"verified_sex":"F"}).status_code,400)
+        self.assertFalse(Employment.objects.exists())
+        self.assertEqual(submit(self.client,url,{**base,"verified_sex":"F","demographic_source_ref":"QA档案-01"}).status_code,204)
+        row = Assignment.objects.get()
+        path = f"{url}{row.pk}/"
+        self.assertEqual(self.client.get(url,{"sex":"F"}).json()["count"],1)
+        self.assertEqual(self.client.get(url,{"age_min":"0"}).json()["count"],0)
+        self.assertEqual(self.command("employees",row.pk,"edit",{"verified_birth_on":"1999-01-01","demographic_source_ref":"QA档案-02"}),204)
+        age = today.year-1999
+        query = {"search":"核验资料","age_min":age,"age_max":age,"sex":"F"}
+        self.assertEqual(self.client.get(url,query).json()["count"],1)
+        self.assertEqual(self.command("employees",row.pk,"edit",{"verified_sex":"M","demographic_source_ref":"QA档案-03"}),204)
+        self.assertEqual(self.client.get(url,query).json()["count"],0)
+        self.assertEqual(self.client.get(url,{**query,"sex":"M"}).json()["count"],1)
+        detail = self.client.get(path).json()
+        self.assertEqual((detail["verified_birth_on"],detail["verified_sex"],detail["age"]),("1999-01-01","M",age))
+        history = self.client.get(path+"verification-history/",{"page_size":1,"page":2}).json()
+        self.assertEqual(history["count"],3)
+        self.assertEqual(history["results"][0]["values"],{"verified_birth_on":"1999-01-01"})
+        self.assertEqual(history["results"][0]["actor_id"],self.actor.pk)
+        for revision in EmployeeDemographicRevision.objects.all():
+            self.assertNotIn(b"1999-01-01", bytes(revision.ciphertext))
+            self.assertNotIn("档案".encode(), bytes(revision.ciphertext))
+        reader = User.objects.create_user("verify_age_only",PASSWORD,must_change_password=False)
+        catalog = get_catalog()
+        role = create_role(actor=self.actor,catalog=catalog,code="verified_age",name="核验年龄查询")
+        grants = (GrantRule("hr.employee.action.view","CUSTOM",(self.dept.pk,),
+                            (FieldRule("hr.employee.field.age","PLAIN"),)),)
+        replace_authorizations(actor=self.actor,catalog=catalog,role_id=role.pk,grants=grants,menus=("hr.employee.menu.manage",))
+        assign_role(actor=self.actor,catalog=catalog,role_id=role.pk,user_id=reader.pk)
+        limited = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(limited,username=reader.username).status_code,200)
+        self.assertEqual(limited.get(url,{"age_min":age}).json()["count"],1)
+        self.assertEqual(limited.get(url,{"sex":"M"}).status_code,403)
+        self.assertNotIn("verified_birth_on",limited.get(path).json())
+        self.assertNotIn("verification_history_for_assignment",limited.get(path).json())
+        self.assertEqual(limited.get(path+"verification-history/").status_code,403)
+        self.assertEqual(self.command("employees",row.pk,"edit",{"identity_type_code":"CN_ID","identity_number":"990000200003010024"}),204)
+        self.assertEqual(self.client.get(path).json()["sex"],"F")
+        self.assertIsNone(self.client.get(path).json()["verified_birth_on"])
+        self.assertEqual(self.command("employees",row.pk,"edit",{"verified_sex":"M","demographic_source_ref":"test"}),400)
+        self.assertEqual(self.command("employees",row.pk,"edit",{"identity_type_code":"PASSPORT","identity_number":"QA-123"}),204)
+        self.assertIsNone(self.client.get(path).json()["sex"])
+        self.assertEqual(self.client.get(path+"verification-history/").json()["count"],4)
+
+    @override_settings(MBOSS_PAYROLL_ACTIVE_KEY="test", MBOSS_PAYROLL_KEYS={"test":b64encode(b"x"*32).decode()},
+                       MBOSS_HR_IDENTITY_LOOKUP_KEY=b64encode(b"y"*32).decode())
     def test_resident_id_derivations_queries_and_private_fields(self):
         """只用合成身份证验证入库校验、按周岁与性别取交集，以及旧数据空值。"""
         from unittest.mock import patch

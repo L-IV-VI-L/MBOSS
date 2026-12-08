@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[截图预览](test_operating_ocr.py) 覆盖标签、缺值及原图单位；[场次漏斗](test_session_funnel.py) 核对来源确认和同模板汇总。[项目进度与利润](test_progress_and_profit.py) 覆盖有效目标、上期对标、历史部门与等级、并列排名及字段权限。
+
 [项目异常流程测试](test_project_exceptions.py) 验证角色、真实原单、办理状态、退回重办、重复请求及执行人离任后的权限。
 
 [截图识别测试](test_self_gsv_ocr.py) 验证金额标签、空间位置、单位、本人权限、撤权和识别中的留存版本更换。[识别器测试](test_gsv_ocr_engine.py) 核对本机 OCR 调用和故障处理。
@@ -10,7 +12,7 @@
 
 [test_revenue_board.py](test_revenue_board.py) 核对收入跨页汇总、空月与零额、历史项目字段、更正及来源权限。
 
-[test_operating_scope.py](test_operating_scope.py) 覆盖主播报告及参与段权限交集、重叠与更正、按员工分页、历史项目名称及主播账号解绑。
+[test_operating_scope.py](test_operating_scope.py) 覆盖主播报告及参与段权限交集、重叠与更正、按员工分页、历史项目名称及主播账号解绑。小时均成交用例覆盖跨页并列、零 GMV、缺依据、失效来源、精确秒数和受限账号；试用、实习用例核对材料、版本和归类筛选。
 
 [test_project_penalties.py](test_project_penalties.py) 验算 7,000 元结款预估及零扣罚、旧财务原单、并发更正和历史部门限制。
 
@@ -55,5 +57,6 @@
 - `test_business_preview.py` 核对隔离预览的随机库、回环、CSRF 和请求边界。
 - `business_browser.py` 由 `--business-browser` 或 `--business-preview` 显式启动，使用测试 URL 配置连接已构建的业务页面和实际服务。
 - 从仓库根目录运行 `python scripts/verify_models.py` 执行隔离验证。
+- [外部排名回归](test_external_host_ranks.py) 覆盖整榜预检、原件与重复确认、版本竞争、并列名次、成员截止日、项目范围及下载撤权。
 - [多岗人工测试](test_multirole_shares.py) 核对两岗余额、已计薪提成、实播权重、权限、原单更正及尾差，与浏览器的[隔离样例](multirole_data.py)配套。
 - `test_live_duty.py` 用已发布排班核对一场直播的个人归属、共用交接截图、更正后双方重新核对、跨午夜及临时顶班。`test_duty_ocr.py` 固定罗盘两栏指标名和金额不完整时的识别行为。

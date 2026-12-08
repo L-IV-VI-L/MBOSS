@@ -68,6 +68,11 @@ class LiveWorkbenchTests(TestCase):
         previous = next(r for r in items if r["id"] == original.pk)
         self.assertNotIn("revise", previous["actions"])
         self.assertEqual(next(r for r in items if r["id"] == revision.pk)["correction_reason"], "退款原单")
+        self.post(f"attributions/{revision.pk}/revise/", {"session_metric_id":revision.session_metric_id,
+                  "personal_gmv":"180","correction_reason":"补齐个人成交","source_reference":"成交分配 A"}, "add-personal-gmv")
+        supplemented = PerformanceAttribution.objects.get(supersedes=revision)
+        self.assertEqual(supplemented.attributed_gmv, Decimal("180"))
+        self.assertEqual(supplemented.gsv_source_capture_id, revision.gsv_source_capture_id)
 
     def cumulative_form(self):
         return {

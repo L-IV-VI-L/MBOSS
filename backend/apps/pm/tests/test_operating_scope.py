@@ -189,6 +189,101 @@ class OperatingScopeTests(MonthlyRoiFixtures, TestCase):
         self.assertEqual(manager.get(url, {**params, "employment_type":"INTERN"}).json()["count"], 0)
         self.assertEqual(manager.get(url, {**params, "project_name":outside.project_version.project_name_snapshot}).json()["count"], 0)
 
+    def test_hourly_gmv_ranks_full_scope_before_paging_and_excludes_missing(self):
+        from apps.pm.services.metrics import confirm_performance_attribution
+        from apps.pm.services.workbench_live import register_attribution
+        manager = self.signed("manager")
+        path = "/api/pm/host-report/"
+        filters = {"start_date":"2026-11-03","end_date":"2026-11-05","order":"hourly_gmv","page_size":1}
+        def row(page):
+            result = manager.get(path, {**filters, "page":page})
+            self.assertEqual(result.status_code, 200, result.content)
+            return result.json()["results"][0]
+        first, second = row(1), row(2)
+        self.assertEqual((first["hourly_rank"], first["coverage"], second["hourly_rank"], second["personal_gmv"]),
+                         (1, "COMPLETE", None, None))
+        # 每段采用本人明确登记的 GMV，场次 GMV 和 GSV 均有意填为不同的数值。
+        for old in PerformanceAttribution.objects.filter(status_code="CONFIRMED",live_participant__employee_id__in=(
+                first["employee_id"],second["employee_id"])).select_related("live_participant","session_metric"):
+            amount = "400" if old.live_participant.employee_id == first["employee_id"] else "800"
+            values = {"personal_gmv":amount, "source_reference":"本人逐笔成交原单", "correction_reason":"核对成交分属"}
+            new = register_attribution(old.live_participant,old.session_metric,values,"gmv-rank-"+str(old.pk),self.admin.pk,prior=old)
+            confirm_performance_attribution(new.pk)
+        self.assertEqual([row(p)["hourly_rank"] for p in (1,2)], [1,1])
+        self.assertEqual([row(p)["hourly_gmv"] for p in (1,2)], ["800.00","800.00"])
+        prior=PerformanceAttribution.objects.get(live_participant__employee_id=second["employee_id"],revision_no=2)
+        values={"personal_gmv":"100","source_reference":"本人核对单 C","correction_reason":"更正成交"}
+        confirm_performance_attribution(register_attribution(prior.live_participant,prior.session_metric,values,
+            "gmv-change-rank",self.admin.pk,prior=prior).pk)
+        for person_filter in ({"employee_id":second["employee_id"]},{"employee_name":second["employee_name"]}):
+            tracked = manager.get(path,{**filters,**person_filter}).json()
+            self.assertEqual((tracked["count"],tracked["results"][0]["hourly_rank"]),(1,2))
+        restricted = self.signed("host")
+        self.assertFalse(restricted.get(path, {k:v for k,v in filters.items() if k!="order"}).json()["can_rank"])
+        self.assertEqual(restricted.get(path, filters).status_code, 403)
+        from .operating_scope_data import scope_account
+        pw = scope_account(self.admin,get_catalog(),"rank_hidden_gmv",self.room.project.department,"DEPT",
+                           ("pm.host_report","pm.participant","pm.attribution","pm.live_interval"),hidden=("personal_gmv",))
+        self.assertEqual(sign_in(restricted,"scope_rank_hidden_gmv",pw).status_code,200)
+        self.assertEqual(restricted.get(path,filters).status_code,403)
+        ordinary=restricted.get(path,{k:v for k,v in filters.items() if k!="order"}).json()
+        self.assertFalse(ordinary["can_rank"])
+        self.assertNotIn("hourly_rank",ordinary["results"][0])
+
+    def test_verified_host_work_type_uses_historical_job_and_version(self):
+        from apps.pm.models import HostWorkTypeReview
+        from datetime import date
+        from apps.hr.services.employment import AssignmentDetails, transfer_assignment
+        from apps.hr.models import Employment
+        dept = self.room.project.department
+        second = Employment.objects.get(employee__full_name="经营样例主播乙")
+        transfer_assignment(employment_id=second.pk, effective_on=date(2026,11,4),
+                            assignment=AssignmentDetails(dept.pk,"主播","INTERN"))
+        rights = {"pm.host_report":"view verify_employment","pm.participant":"view","hr.employee":"view"}
+        create_operator(admin=self.admin,catalog=get_catalog(),username="classify_hosts",password=PASSWORD,department=dept,
+                        department_ids=(dept.pk,),rights=rights,menus=("pm.host_report",))
+        client = Client()
+        self.assertEqual(sign_in(client,"classify_hosts",PASSWORD).status_code,200)
+        path = "/api/pm/host-report/"
+        filters = {"start_date":"2026-11-03","end_date":"2026-11-05","employment_group":"PENDING"}
+        result = client.get(path,filters)
+        self.assertEqual(result.status_code,200,result.content)
+        pending = result.json()["results"]
+        self.assertEqual([(r["employee_id"],r["employment_group"]) for r in pending],[(second.employee_id,"待核验")])
+        detail = pending[0]["work_type_evidence"][0]
+        self.assertTrue(detail["can_verify"])
+        verify = path+"participants/"+str(detail["participant"])+"/verify-employment/"
+        data={"employment_group":"PART_TIME","work_type_evidence":"实习用工约定 A","expected_revision_no":0}
+        self.assertEqual(self.signed("manager").post(verify,data,content_type="application/json").status_code,403)
+        self.assertEqual(client.post(verify,data,content_type="application/json").status_code,204)
+        self.assertEqual(client.post(verify,{**data,"employment_group":"FULL_TIME"},content_type="application/json").status_code,400)
+        self.assertEqual(client.get(path,filters).json()["count"],0)
+        checked=client.get(path,{**filters,"employment_group":"PART_TIME"}).json()["results"]
+        self.assertEqual(checked[0]["work_type_evidence"][0]["source"],"实习用工约定 A")
+        self.assertEqual(HostWorkTypeReview.objects.count(),1)
+
+    def test_hourly_uses_exact_seconds_and_requires_every_segment(self):
+        from datetime import timedelta
+        from decimal import Decimal
+        from types import SimpleNamespace
+        from apps.pm.services.operating_analysis import summarize_host_gmv
+        start, end = self.start, self.start+timedelta(seconds=73)
+        segment=SimpleNamespace(pk=1,employee_id=1,member_id=2,joined_at=start,left_at=end)
+        metric=SimpleNamespace(interval_start_at=start,interval_end_at=end)
+        source=SimpleNamespace(pk=9,current=True,member_id=2,attributed_gmv=Decimal("100"),session_metric=metric)
+        self.assertEqual(summarize_host_gmv([segment],{1:[source]})["hourly_gmv"],Decimal("4931.51"))
+        metric.interval_end_at=end-timedelta(seconds=1)
+        self.assertIsNone(summarize_host_gmv([segment],{1:[source]})["hourly_rank"])
+        self.assertEqual(summarize_host_gmv([segment],{1:[source]})["coverage"],"INCOMPLETE")
+        metric.interval_end_at=end
+        source.attributed_gmv=Decimal("0")
+        self.assertEqual(summarize_host_gmv([segment],{1:[source]})["hourly_gmv"],Decimal("0.00"))
+        source.attributed_gmv=Decimal("0.005")
+        self.assertEqual(summarize_host_gmv([segment],{1:[source]})["personal_gmv"],"0.01")
+        self.assertEqual(summarize_host_gmv([segment,segment],{1:[source]})["coverage"],"OVERLAP")
+        source.current=False
+        self.assertIsNone(summarize_host_gmv([segment],{1:[source]})["hourly_gmv"])
+
     def test_host_report_intersects_source_rights_and_clears_after_unbinding(self):
         from .operating_scope_data import scope_account
         url, params = "/api/pm/host-report/", {"start_date":"2026-11-01", "end_date":"2026-11-30"}

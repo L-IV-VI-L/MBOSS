@@ -14,7 +14,7 @@
 
 [收入看板接口](revenue_board_api.py) 在获准的结算范围内查询收入、月均及原单。[看板声明](revenue_board_declaration.py) 沿用确认时部门。
 
-[主播数据查询接口](host_report_api.py) 按开播业务日从当前确认的参播段查询每位主播时长。[报表权限声明](host_report_declaration.py) 定义独立菜单、本人和历史项目部门范围。
+[主播数据查询接口](host_report_api.py) 按开播业务日查询实播时长，按确认的个人 GMV 和完整参播时段计算小时均成交排名。[用工核验](host_work_type.py) 处理试用、实习主播的用工材料与版本。[报表权限声明](host_report_declaration.py) 定义独立菜单、本人和历史项目部门范围。
 
 [project_penalty_api.py](project_penalty_api.py) 提供项目详情里的月度扣罚登记及扣罚前后结款预估。
 
@@ -77,3 +77,9 @@ labor_api.py 发布按完整确认实播时长形成的人工分摊，按目标�
 [multirole_share_api.py](multirole_share_api.py) 办理同人月多岗人工的依据、试算、确认和历史核对。当前成本、提成、去向项目以及更正前的项目范围分别授权。
 
 [close_api.py](close_api.py) 按该月有效项目部门提供月结核对单及确认动作。经办人按来源行核对费用用途，确认后可查冻结的管理费用分类及原单。
+
+[外部排名接口](external_rank_api.py) 支持项目岗位按完整期间查看获准的来源榜单。经办人预检并确认 CSV 或 XLSX 后，正式版本保存来源名称、指标、期间、员工编号、原名次和文件。更正保留历版，可分别授权查看与下载。
+
+[capture_preview_api.py](capture_preview_api.py) 在已确认场次内，按当前岗位可写字段返回区间或漏斗截图候选值。[funnel_api.py](funnel_api.py) 管理逐场来源及月度同口径汇总，两个 UV 模板和分母定义见[场次及跨场操作说明](../../../docs/plans/stability-and-next-iteration.md#pm-screenshot-uv)。
+
+[目标进度接口](board_progress_api.py) 对项目月的实际结款、最终 GSV 和有效月目标分别核验授权，并提供同项目上一等长期间对标。[净利润排名](profit_ranking.py) 按月结冻结版本的项目、部门、等级筛选，以已结月份求和和排名。

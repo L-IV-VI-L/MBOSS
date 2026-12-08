@@ -14,13 +14,16 @@ from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .live_declaration import DEFINITION_LABELS
+from .capture_preview_api import CapturePreview, IntervalPreview
 from .models import LiveSession
 from .services.funnel_sources import (SOURCE_FORMAT, definition_data, funnel_definitions, funnel_sources,
                                      record_funnel_definition, record_funnel_source, source_fields)
 from .services.live_fact_versions import with_current_live_sessions
 from .services.metrics import confirm_metric_capture
+from .services.funnel_templates import TEMPLATES, summarize, templates
+from .services.metrics import with_current_metric_capture
 from .services.operations import _project_lock, _required_text
-from .workbench_params import instant
+from .workbench_params import instant, report_month
 
 
 SESSION = "pm.live_session"
@@ -75,6 +78,7 @@ def source_data(row, actions, *, detail=False):
             "can_correct": editable and "register_funnel" in actions}
     if detail:
         data.update(fields=source_fields(row), captured_at=timezone.localtime(row.captured_at).isoformat(),
+                    funnel_template=row.raw_payload.get("funnel_template"),
                     source_reference=row.source_reference, supersedes_id=row.supersedes_id,
                     correction_reason=row.correction_reason)
     return data
@@ -108,7 +112,7 @@ class Sources(ResourceAPIView):
     def post(self, request, pk):
         validate_query(request)
         data = request.data
-        if not isinstance(data, dict) or not REQUIRED <= data.keys() or data.keys() - REQUIRED - {"supersedes_id", "correction_reason"}:
+        if not isinstance(data, dict) or not REQUIRED <= data.keys() or data.keys() - REQUIRED - {"supersedes_id", "correction_reason","funnel_template"}:
             raise ValidationError("来源字段不完整或无效。")
         with transaction.atomic(), control_transaction():
             context = for_user(request.user)
@@ -167,11 +171,15 @@ class Definitions(ResourceAPIView):
 
     def get(self, request, pk):
         with report_snapshot():
-            session_row(self.policy, pk)
+            session = session_row(self.policy, pk)
             visible = catalog_visible(self.policy)
             pager = APIPagination()
-            rows = pager.paginate_queryset(funnel_definitions() if visible else funnel_definitions().none(), request, self)
+            definitions = funnel_definitions(include_templates=True)
+            rows = pager.paginate_queryset(definitions if visible else definitions.none(), request, self)
             result = pager.get_paginated_response([definition_data(row) for row in rows]).data
+            result["funnel_templates"] = templates() if visible else []
+            result["business_month"] = session.business_date.strftime("%Y-%m") if (session.business_date and
+                self.policy.read_fields(SESSION,"view",session).get("business_date")=="PLAIN") else None
             result["can_define"] = visible and bool(command_projection(self.policy, CATALOG, Ownership(),
                 {"create": (tuple(DEFINITION_LABELS), ())})["actions"])
             return Response(result, headers=HEADERS)
@@ -191,8 +199,43 @@ class Definitions(ResourceAPIView):
             return Response(definition_data(row), status=201, headers=HEADERS)
 
 
+class FunnelReport(ResourceAPIView):
+    """锚定所选实播所在项目，按每场实际归属授权，核对同一模板和自然月。"""
+    resource_code = SESSION
+    action_map = {"get":"view"}
+
+    @report_snapshot()
+    def get(self, request, pk):
+        validate_query(request,("month","template"))
+        anchor = session_row(self.policy,pk)
+        project = anchor.project_room.project
+        for resource,row,field in (("pm.project_room",anchor.project_room,"project_id"),("pm.project",project,"id")):
+            if self.policy.read_fields(resource,"view",row).get(field)!="PLAIN":
+                raise PolicyDenied("field")
+        required = ("project_room_id", "business_date", "status_code", "funnel_source", "id")
+        self.policy.require_query_fields(SESSION,"view",required)
+        month = report_month(request,"month")
+        template = request.query_params.get("template")
+        if template not in TEMPLATES:
+            raise ValidationError("请选择一种 UV 漏斗口径。")
+        query = with_current_live_sessions(LiveSession.objects.select_related("project_version","project_room__project").filter(
+            project_room__project=project,business_date__year=month.year,business_date__month=month.month))
+        sessions = []
+        for session in self.policy.scope(SESSION,"view").filter(query).order_by("business_date","pk").iterator():
+            fields = self.policy.read_fields(SESSION, "view", session)
+            if all(fields.get(key) == "PLAIN" for key in required):
+                sessions.append(session)
+        sources = with_current_metric_capture(funnel_sources(project.pk).filter(session_id__in=[s.pk for s in sessions],
+            scope_code="SESSION",parser_version=SOURCE_FORMAT,raw_payload__funnel_template=template))
+        record_read(actor=request.user,resource=SESSION,action="view",target=anchor.pk)
+        return Response(summarize(template,sessions,sources),headers=HEADERS)
+
+
 base = "live-sessions/<int:pk>/"
 urlpatterns = [
+    path(base+"funnel-report/", FunnelReport.as_view()),
+    path(base+"funnel-screenshot/", CapturePreview.as_view()),
+    path(base+"interval-screenshot/", IntervalPreview.as_view()),
     path(base+"funnel-sources/", Sources.as_view()),
     path(base+"funnel-sources/<int:source_id>/", SourceDetail.as_view()),
     path(base+"funnel-sources/<int:source_id>/confirm/", ConfirmSource.as_view()),

@@ -147,6 +147,18 @@ class EmployeePrivate(HrRecord):
         ]
 
 
+class EmployeeDemographicRevision(HrRecord):
+    """HR 核验资料的加密快照。更正留作新版本，材料索引和人口资料不进入业务日志。"""
+    private = models.ForeignKey(EmployeePrivate, on_delete=models.PROTECT, related_name="demographic_revisions")
+    revision_no = models.PositiveIntegerField()
+    ciphertext = models.BinaryField(editable=False)
+    key_version = models.CharField(max_length=32, editable=False)
+
+    class Meta:
+        db_table = "hr_employee_demographic_revision"
+        constraints = [models.UniqueConstraint(fields=["private", "revision_no"], name="hr_demo_revision_unique")]
+
+
 class Employment(ReviewableRecord):
     """员工一次入职至离职的任用周期，工号在全历史唯一。"""
 

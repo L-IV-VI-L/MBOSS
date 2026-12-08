@@ -17,7 +17,7 @@ from apps.rbac.models import GrantField
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
 from .declaration import (CLIENT_WRITE, MEMBER_WRITE, METRIC_FIELDS, PROJECT_READ, PROJECT_WRITE, READING_FIELDS, READING_MONEY,
-                          READING_WRITE, RESULT_FIELDS, ROOM_WRITE, SHIFT_REQUIRED, SHIFT_WRITE)
+                          READING_WRITE, RESULT_FIELDS, RESULT_HISTORY, ROOM_WRITE, SHIFT_REQUIRED, SHIFT_WRITE)
 from .models import (Client, ConfirmationStatus, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project,
                      ProjectMember, ProjectRoom, Shift)
 from .services.catalog import create_live_room
@@ -302,7 +302,7 @@ class MonthlyMetrics(PMList):
 class MonthResults(PMList):
     resource_code = "pm.month_result"
     action_map = {"get": "view"}
-    read_fields = {key: key for key in RESULT_FIELDS}
+    read_fields = {**{key:key for key in RESULT_FIELDS}, **RESULT_HISTORY}
 
     def queryset(self):
         return _latest_confirmed(MonthResult, ("project_id", "period_month")).select_related("project_version")
@@ -317,6 +317,8 @@ class MonthResults(PMList):
 
 
 urlpatterns = [
+    path("", include("apps.pm.profit_ranking")),
+    path("", include("apps.pm.board_progress_api")),
     path("projects/<int:pk>/role-month-basis/",RoleBasis.as_view()),
     path("", include("apps.pm.project_team_api")),
     path("", include("apps.pm.project_health_api")),
@@ -332,6 +334,7 @@ urlpatterns = [
     path("self-gsv/", include("apps.pm.self_gsv_api")),
     path("", include("apps.pm.funnel_api")),
     path("", include("apps.pm.host_report_api")),
+    path("", include("apps.pm.external_rank_api")),
     path("", include("apps.pm.revenue_board_api")),
     path("", include("apps.pm.shift_operating_api")),
     path("", include("apps.pm.violation_api")),

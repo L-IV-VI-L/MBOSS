@@ -10,11 +10,16 @@ from .commission_settings import CommissionSettings
 from .expense_mappings import ExpenseMappings
 from .monthly_expenses import MonthlyExpenses
 from .company_reports import CompanyReports
+from .statement_api import Statements, StatementCommand, StatementFile
 from .workbench import AllocationPreview, FinanceCommand, PendingApprovalCount, Receipts, Receivables, Reimbursements
 from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOptions, Original, SPECS
 from .workbench import ReimbursementPayableLines
 
 urlpatterns = [
+    path("financial-statements/", Statements.as_view()),
+    path("financial-statements/<int:pk>/publish/", StatementCommand.as_view(action_map={"post":"publish"})),
+    path("financial-statements/<int:pk>/withdraw/", StatementCommand.as_view(action_map={"post":"withdraw"})),
+    path("financial-statements/<int:pk>/file/", StatementFile.as_view()),
     path("analytics/costs/", CostAnalysis.as_view()),
     path("analytics/costs/sources/", CostAnalysis.as_view(sources=True)),
     path("analytics/income-invoice/", FinanceAnalysis.as_view()),

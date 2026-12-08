@@ -33,18 +33,19 @@ def register_interval(session, start, end, values, origin, actor_id, *, prior=No
 
 
 @transaction.atomic
-def register_attribution(participant, metric, values, origin, actor_id, *, prior=None):
-    """按本人区间原单登记 GSV 和消耗，缺失值留空，不从全场金额推算。"""
-    gsv, spend = values.get("personal_gsv"), values.get("personal_ad_spend")
+def register_attribution(participant, metric, values, origin, actor_id, *, prior=None, keep_gsv_source=False):
+    """按本人区间原单登记 GMV、GSV 和消耗，分别保存已知读数。"""
+    gmv, gsv, spend = values.get("personal_gmv"), values.get("personal_gsv"), values.get("personal_ad_spend")
     note = values["source_reference"]
-    if (gsv is None and spend is None) or not isinstance(note, str) or not note.strip():
+    if all(value is None for value in (gmv, gsv, spend)) or not isinstance(note, str) or not note.strip():
         raise ValidationError("请填写个人归因读数及其来源。")
-    reading = None
-    if gsv is not None:
+    reading_id = prior.gsv_source_capture_id if prior and keep_gsv_source else None
+    if gsv is not None and reading_id is None:
         reading = capture(participant.session, metric.interval_start_at, metric.interval_end_at,
                           origin, note, actor_id, participant=participant, gsv=gsv)
+        reading_id = reading.pk
     return record_performance_attribution(
         live_participant_id=participant.pk, session_metric_id=metric.pk, attribution_method_code="MANUAL",
-        gsv_source_capture_id=reading.pk if reading else None, attributed_ad_spend=spend, attribution_note=note,
+        gsv_source_capture_id=reading_id, attributed_gmv=gmv, attributed_ad_spend=spend, attribution_note=note,
         supersedes_id=prior.pk if prior else None, correction_reason=values.get("correction_reason"), actor_id=actor_id,
     )

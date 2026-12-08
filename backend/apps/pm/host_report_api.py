@@ -5,21 +5,37 @@ from django.utils import timezone
 from rest_framework.response import Response
 
 from apps.hr.models import Assignment
+from apps.hr.services.monthly_roi import coverage_attributions
 from apps.hr.roster_filters import integer, readable
 from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.policy import PolicyDenied
 from .host_report_declaration import RESOURCE
-from .services.host_report import attach_jobs, current_hosts, host_rows
+from .host_work_type import GROUPS, REVIEW_FIELDS, VerifyHostWorkType, review_details, with_groups
+from .models import PerformanceAttribution, SessionMetric
+from .services.host_report import attach_jobs, current_hosts, host_rows, ranked_hosts
 from .workbench_params import day
 
 
-OPTIONAL = ("project_name", "department_name", "employee_name", "employment_type")
+OPTIONAL = ("project_name", "department_name", "employee_name", "employment_type", "employment_group")
 SOURCE = "pm.participant"
 
 
 class HostPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "start_date", "end_date", "employee_id", *OPTIONAL)
+    allowed_query_params = (*APIPagination.allowed_query_params, "start_date", "end_date", "employee_id", "order", *OPTIONAL)
+
+
+def can_rank(policy):
+    return (readable(policy, RESOURCE, "personal_gmv", "hourly_gmv", "hourly_rank", "coverage")
+            and readable(policy, "pm.attribution", "participant_id", "session_metric_id", "personal_gmv", "status_code")
+            and readable(policy, "pm.live_interval", "interval_start_at", "interval_end_at", "status_code"))
+
+
+def ranked_sources(policy, facts):
+    metrics = policy.scope("pm.live_interval", "view").filter(SessionMetric.objects.all())
+    records = policy.scope("pm.attribution", "view").filter(PerformanceAttribution.objects.all())
+    return coverage_attributions(records.filter(live_participant_id__in=facts.order_by().values("pk"),
+                                                session_metric_id__in=metrics.order_by().values("pk")))
 
 
 def report_fields(policy):
@@ -30,6 +46,8 @@ def report_fields(policy):
     for field, source in (("employee_name", "full_name"), ("employment_type", "employment_type_code")):
         if field in fields and not readable(policy, "hr.employee", "employee_id", "hired_on", "left_on", "effective_on", source):
             fields.remove(field)
+    if "employment_type" not in fields:
+        fields.discard("employment_group")
     return fields
 
 
@@ -53,6 +71,12 @@ def selected_facts(policy, params, fields):
         if params["employment_type"] not in Assignment.EmploymentType.values:
             raise ValidationError("请选择有效的用工类型。")
         facts = facts.filter(report_employment_type=params["employment_type"])
+    if "employment_group" in fields:
+        facts = with_groups(facts)
+        if "employment_group" in params:
+            if params["employment_group"] not in GROUPS:
+                raise ValidationError("请选择有效的全职、兼职或待核验归类。")
+            facts = facts.filter(report_work_group=params["employment_group"])
     for field, lookup, maximum in (("project_name", "session__project_version__project_name_snapshot", 128),
                                    ("department_name", "session__project_version__department_name_snapshot", 64),
                                    ("employee_name", "report_employee_name", 64)):
@@ -75,15 +99,53 @@ class HostReport(ResourceAPIView):
         fields = report_fields(self.policy)
         facts = selected_facts(self.policy, request.query_params, fields)
         pagination = HostPagination()
-        people = facts.order_by("employee_id").values_list("employee_id", flat=True).distinct()
-        page = pagination.paginate_queryset(people, request)
         shown = fields | ({"segment_count"} if readable(self.policy, RESOURCE, "segment_count") else set())
-        rows = [self.policy.project(RESOURCE, "view", anchor, values)
-                for anchor, values in host_rows(facts.filter(employee_id__in=page), shown)]
+        permitted = can_rank(self.policy)
+        group_authorized = "employment_group" in fields
+        review_authorized = group_authorized and readable(self.policy, RESOURCE, *REVIEW_FIELDS)
+        def group_details(segments):
+            details = {"employment_group":"、".join(GROUPS[code] for code in sorted({s.report_work_group for s in segments}))}
+            if review_authorized:
+                details["_review_segments"] = [s for s in segments if s.report_employment_type in ("PROBATION","INTERN")]
+            return details
+        extra = group_details if group_authorized else None
+        order = request.query_params.get("order", "employee")
+        if order == "hourly_gmv":
+            if not permitted:
+                raise PolicyDenied("field")
+            selected_people = None
+            if "employee_name" in request.query_params or "employee_id" in request.query_params:
+                # 姓名和员工编号只用于定位；先保存可见命中人，再按完整参评范围计算原名次。
+                selected_people = set(facts.order_by().values_list("employee_id", flat=True).distinct())
+                cohort = request.query_params.copy()
+                for key in ("employee_name", "employee_id"):
+                    cohort.pop(key, None)
+                facts = selected_facts(self.policy, cohort, fields)
+            measured = ranked_hosts(facts, shown, ranked_sources(self.policy, facts), extra=extra)
+            if selected_people is not None:
+                measured = [(row, values) for row, values in measured if row.employee_id in selected_people]
+            page_rows = pagination.paginate_queryset(measured, request)
+        elif order == "employee":
+            people = facts.order_by("employee_id").values_list("employee_id", flat=True).distinct()
+            people = pagination.paginate_queryset(people, request)
+            page_rows = host_rows(facts.filter(employee_id__in=people), shown, extra=extra)
+        else:
+            raise ValidationError("请选择有效的报表排序。")
+        rows = []
+        for anchor, values in page_rows:
+            reviews = values.pop("_review_segments", None)
+            if reviews is not None:
+                values["work_type_evidence"] = True
+            item = self.policy.project(RESOURCE, "view", anchor, values)
+            if item.get("work_type_evidence") is True:
+                item["work_type_evidence"] = review_details(self.policy, reviews)
+            rows.append(item)
         response = pagination.get_paginated_response(rows)
         response.data["filter_fields"] = sorted(fields)
+        response.data["can_rank"] = permitted
         response["Cache-Control"] = "private, no-store"
         return response
 
 
-urlpatterns = [path("host-report/", HostReport.as_view())]
+urlpatterns = [path("host-report/", HostReport.as_view()),
+               path("host-report/participants/<int:pk>/verify-employment/", VerifyHostWorkType.as_view())]

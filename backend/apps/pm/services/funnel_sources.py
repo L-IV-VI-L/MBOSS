@@ -13,6 +13,7 @@ from apps.pm.services.metrics import (
     record_metric_capture, with_current_metric_capture, with_current_metric_capture_facts,
 )
 from apps.pm.services.operations import _get, _project_lock, _required_text
+from .funnel_templates import validate_template
 
 
 MAX_FIELDS = 50
@@ -49,9 +50,12 @@ def source_fields(row):
     return fields
 
 
-def funnel_definitions():
+def funnel_definitions(*, include_templates=False):
     """只提供明确记录的定义，固定指标继续使用各自专用字段。"""
-    return MetricDefinition.objects.filter(is_active=True).exclude(metric_code__in=FIXED_READING_CODES).exclude(
+    definitions = MetricDefinition.objects.filter(is_active=True)
+    if not include_templates:
+        definitions = definitions.exclude(metric_code__startswith="mboss_uv_",definition_version="UV1")
+    return definitions.exclude(metric_code__in=FIXED_READING_CODES).exclude(
         definition_text__isnull=True,
     ).exclude(definition_text="").order_by("name", "metric_code", "-id")
 
@@ -127,7 +131,7 @@ def _source_fields(fields):
 @transaction.atomic
 def record_funnel_source(*, project_id, scope_code, source_record_key, source_version_key, source_reference, captured_at,
                          fields, session_id=None, project_room_id=None, business_date=None, source_line_key="ROOT", supersedes_id=None,
-                         correction_reason=None, confirm=False, actor_id=None):
+                         correction_reason=None, confirm=False, actor_id=None, funnel_template=None):
     """以独立时点来源保存原文，追加修订时保持同一业务归属。"""
     if scope_code == MetricCapture.Scope.SESSION:
         valid_scope = session_id is not None and project_room_id is None and business_date is None
@@ -140,6 +144,10 @@ def record_funnel_source(*, project_id, scope_code, source_record_key, source_ve
         raise ValidationError("更正须选择同一来源的前版并填写原因。")
     source_record_key = _required_text(source_record_key, "source_record_key", 128)
     originals, extensions = _source_fields(fields)
+    if funnel_template is not None:
+        if not isinstance(funnel_template,str):
+            raise ValidationError("请选择已有的 UV 漏斗口径。")
+        validate_template(funnel_template,[{**raw,"value":field.get("value")} for raw,field in zip(originals,fields)])
     if supersedes_id is not None:
         _project_lock(project_id)
         previous = _get(MetricCapture.objects.exclude(status_code=ConfirmationStatus.VOID), "supersedes_id",
@@ -151,7 +159,8 @@ def record_funnel_source(*, project_id, scope_code, source_record_key, source_ve
         business_date=business_date, source_system_code=FUNNEL_SOURCE_SYSTEM, source_record_key=source_record_key,
         source_version_key=source_version_key, source_line_key=source_line_key, source_reference=_required_text(source_reference, "source_reference", 255),
         captured_at=captured_at, reading_kind_code=MetricCapture.ReadingKind.SNAPSHOT, parser_version=SOURCE_FORMAT,
-        raw_payload={"fields": originals}, extension_values=extensions, supersedes_id=supersedes_id,
+        raw_payload={"fields": originals, **({"funnel_template":funnel_template} if funnel_template else {})},
+        extension_values=extensions, supersedes_id=supersedes_id,
         correction_reason=correction_reason, actor_id=actor_id,
     )
     return confirm_metric_capture(row.pk, actor_id=actor_id) if confirm else row

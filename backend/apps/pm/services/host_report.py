@@ -1,6 +1,7 @@
 """按确认的参播段和参播当日任职查询主播，同一人跨项目的重叠时段只计一次。"""
 from itertools import groupby
 from operator import attrgetter
+from collections import defaultdict
 
 from django.db.models import Case, OuterRef, Subquery, When
 from apps.hr.models import Assignment
@@ -8,6 +9,7 @@ from apps.hr.services.achievement_sources import with_achievement_history
 from apps.hr.services.project_achievements import live_hours
 from apps.pm.models import LiveParticipant
 from .live_fact_versions import with_current_live_participants
+from .operating_analysis import summarize_host_gmv
 
 
 def current_hosts(start, end):
@@ -30,12 +32,16 @@ def attach_jobs(facts, jobs, fields):
     return facts.annotate(**annotations).select_related(None).select_related("session__project_version")
 
 
-def host_rows(facts, fields):
+def host_rows(facts, fields, sources=None, *, extra=None):
     """按同一稳定员工归并本页全部命中段，日期和项目等条件已经作用于每一笔事实。"""
     for person, group in groupby(facts.order_by("employee_id", "joined_at", "pk").iterator(chunk_size=256),
                                  key=attrgetter("employee_id")):
         segments = list(group)
         values = {"employee_id": person, "live_hours": live_hours(segments)}
+        if sources is not None:
+            values.update(summarize_host_gmv(segments, sources))
+        if extra:
+            values.update(extra(segments))
         if "segment_count" in fields:
             values["segment_count"] = len(segments)
         for field, path in (("project_name", "session.project_version.project_name_snapshot"),
@@ -50,3 +56,23 @@ def host_rows(facts, fields):
                     labels.append("无可见历史任职")
                 values[field] = "、".join(labels)
         yield segments[0], values
+
+
+def ranked_hosts(facts, fields, sources, *, extra=None):
+    """先排完整授权范围，再翻页。按显示到分的小时均密集排名，员工编号稳定区分并列。"""
+    by_participant = defaultdict(list)
+    for record in sources.iterator(chunk_size=256):
+        by_participant[record.live_participant_id].append(record)
+    ranked = sorted(host_rows(facts, fields, by_participant, extra=extra), key=lambda row: (
+        row[1]["hourly_gmv"] is None, -(row[1]["hourly_gmv"] or 0), row[1]["employee_id"]))
+    previous, rank = None, 0
+    for _, values in ranked:
+        amount = values["hourly_gmv"]
+        if amount is None:
+            break
+        if amount != previous:
+            rank += 1
+            previous = amount
+        values["hourly_rank"] = rank
+        values["hourly_gmv"] = format(amount, ".2f")
+    return ranked

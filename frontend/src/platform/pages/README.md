@@ -1,5 +1,7 @@
 # 页面
 
+[财务报表归档](FinancialStatements.vue) 按主体、报表种类和截止日查询。财务可上传 PDF 或 XLSX，查阅有效版及历史版，并按授权发布、下载和撤销原件。
+
 [部门月度核薪](PayrollWorkspace.vue) 在人力首页按部门和工资所属月汇总出勤、工资核算、有效实发和人员成本。[本月办理明细](PayrollWorkspaceRecords.vue) 从所选环节的授权台账显示前五条记录，进入完整台账时带入同一部门和月份。
 
 [项目月结工作区](ProjectMonthWorkspace.vue) 在项目首页按品牌与结算月汇总来源核对、月结试算、确认结果和项目异常。进入原单、返回和刷新均沿用当前选择。具备项目对账权限的岗位还可以查看[同月票款](ProjectMonthFinance.vue)，按同一项目编号核对最终结款、净开票、实际到账和未收余额。
@@ -18,9 +20,9 @@
 
 [公司经营月报](CompanyReport.vue) 按出表版本查看全项目结款收入、成本及公司费用，展开项目和费用可回查原单。[经营费用月报](MonthlyExpenses.vue) 按财务凭据主体、月份和科目查询个人获准查看的费用。
 
-[RevenueBoard.vue](RevenueBoard.vue) 提供按业务月及项目条件查询确认收入和回查结算原单的入口。
+[RevenueBoard.vue](RevenueBoard.vue) 按实际结款月及项目条件查询最终结款，回查结算原单。[BoardProgress.vue](../BoardProgress.vue) 在收入和经营看板显示有效目标、时间和上期对标。[ProfitRanking.vue](ProfitRanking.vue) 在「项目月结」按历史等级汇总已结利润并展示逐月原单。
 
-[HostReport.vue](HostReport.vue) 是「项目管理 → 经营数据与业绩 → 主播数据查询」，按业务日起止查询每人实播总时长并保留翻页条件。
+[HostReport.vue](HostReport.vue) 是「项目管理 → 经营数据与业绩 → 主播数据查询」，按业务日起止查询每人实播总时长和小时均成交排名并保留翻页条件。[用工材料](../HostWorkReview.vue) 支持按历史任职核验试用、实习主播归类。
 
 [直播业绩登记](SelfGsvPage.vue) 复用「个人 GSV 登记」菜单和地址。员工从首页或本人排班详情进入，按项目、直播间、角色选择班次，在[当前班次](DutyWorkspace.vue)办理上播、上下班交接或临时顶班。共享交接只上传一张截图，对方核对后保存到两人时段边界。运营核准对应实播段后，个人台账可追到实际场次、参与段和历版截图。支付指标与待核差额均保留原口径。
 
@@ -44,6 +46,7 @@
 - [AuditPage.vue](AuditPage.vue)：只读审计分页、动作/资源精确匹配和起止时间筛选；查询许可来自后端，不显示原始详情。
 - [FilesPage.vue](FilesPage.vue)：有效文件分页、单文件选择/上传、受控下载与确认撤销；未上传选择有离开确认，文件名及操作许可由后端分别输出。
 - [UnavailablePage.vue](UnavailablePage.vue)：服务故障提示与重新连接。
+- [主播外部排名](HostExternalRankings.vue) 随主播数据查询的项目、期间显示。具备外榜权限的运营可预检来源文件、确认、更正并查看历史。仅获外榜菜单的岗位可从项目管理单独进入。
 
 控件隐藏只影响交互，所有数据请求仍由后端授权。页面不进行薪资计算、不编造业务指标，也不把模型 ID 当成当前登录身份。
 

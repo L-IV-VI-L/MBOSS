@@ -1,5 +1,7 @@
 # 平台前端
 
+[员工核验记录](RosterVerificationHistory.vue) 从员工详情按需读取 HR 核验的出生日期、性别变更、材料索引与经办时间，支持翻页。建档和编辑档案共用一组字段。[花名册分组](rosterFields.ts)
+
 [财务查询导航](financeReportLink.ts) 将已查询的项目名称及起止月份带入对应财务看板和项目月收入台账。目标页仍用自己的授权与金额口径核对条件；原单编号只用于打开指定单据。
 
 [成本分析数据](costAnalysis.ts) 定义按月报版本查询成本、来源及公司可见范围的数据结构，供正式成本分析看板使用。
@@ -127,3 +129,5 @@ payrollProcessingActions.ts 定义工资、成本及分摊的表单与字段标�
 [AttendanceFilePreview.vue](AttendanceFilePreview.vue) 在月度出勤页预览 HR 上传的工作簿，按工号姓名核对当月任职，展示原表逐日结果及折算附件，并可定位台账。
 
 月度出勤使用 LedgerPage 的登记、确认和更正表单。AttendanceAssignment.vue 按所属月选择当时有效的任职。RoiPlanScope.vue 属于历史方案实现。现行方案入口及个人绑定按 C-26 维护。[决策记录](../../../docs/system-planning/03-待确认事项与决策记录.md)
+
+[MetricScreenshot.vue](MetricScreenshot.vue) 供场次经营区间和指标原单共用，支持粘贴、上传、原图比对、人工采用及已有金额核对。[FunnelMonthReport.vue](FunnelMonthReport.vue) 在实播场次的高阶指标面板按项目月、来源模板查看逐场人数、四段转化与原单。

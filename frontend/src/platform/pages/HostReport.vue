@@ -3,21 +3,28 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import type { Page } from '../../shared/types'
 import { errorMessage, request } from '../api'
+import { session } from '../session'
+import HostWorkReview, { type WorkReview } from '../HostWorkReview.vue'
+import HostExternalRankings from './HostExternalRankings.vue'
 
-type OptionalField = 'employee_name'|'department_name'|'project_name'|'employment_type'
+type OptionalField = 'employee_name'|'department_name'|'project_name'|'employment_type'|'employment_group'
 type Row = {employee_id:number; employee_name?:string; department_name?:string; project_name?:string; employment_type?:string;
-  live_hours:string; segment_count?:number}
+  live_hours:string; segment_count?:number; coverage?:string; hourly_rank?:number|null; personal_gmv?:string|null;
+  hourly_gmv?:string|null; employment_group?:string; work_type_evidence?:WorkReview[]}
 function defaults() {
   const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
-  return {start_date:today.slice(0,7)+'-01', end_date:today, host:'', department_name:'', project_name:'', employment_type:''}
+  return {start_date:today.slice(0,7)+'-01', end_date:today, host:'', department_name:'', project_name:'', employment_type:'',employment_group:'',order:'employee'}
 }
 const draft=ref(defaults()), applied=ref(defaults()), rows=ref<Row[]>([]), available=ref<OptionalField[]>([])
 const page=ref(1), total=ref(0), loading=ref(false), error=ref('')
+const canRank=ref(false)
 const types={REGULAR:'正式员工', PROBATION:'试用期', INTERN:'实习生', PART_TIME:'兼职'}
-const labels={employee_id:'员工编号', employee_name:'主播姓名', department_name:'项目所属部门', project_name:'项目',
-  employment_type:'业务日用工类型', segment_count:'参与段数', live_hours:'实播总时长（小时）'}
+const coverage:Record<string,string>={COMPLETE:'归因完整',INCOMPLETE:'缺少有效归因',OVERLAP:'时段重叠'}
+const labels={hourly_rank:'名次',employee_id:'员工编号', employee_name:'主播姓名', hourly_gmv:'小时均成交（元）',personal_gmv:'个人成交（元）',
+  live_hours:'实播总时长（小时）',coverage:'成交依据',department_name:'项目所属部门', project_name:'项目',
+  employment_type:'业务日用工类型',employment_group:'用工归类',segment_count:'参与段数'}
 const columns=computed(()=>Object.entries(labels).filter(([key])=>rows.value.some(r=>Object.hasOwn(r,key)))
-  .map(([key,title])=>({key,title,dataIndex:key,align:key==='live_hours'||key==='segment_count'?'right' as const:'left' as const})))
+  .map(([key,title])=>({key,title,dataIndex:key,align:['hourly_gmv','personal_gmv','live_hours','segment_count','hourly_rank'].includes(key)?'right' as const:'left' as const})))
 let version=0
 async function load(number=1) {
   const token=++version
@@ -30,8 +37,8 @@ async function load(number=1) {
     else query.set('employee_name',host)
   }
   try {
-    const result=await request<Page<Row>&{filter_fields:OptionalField[]}>('/api/pm/host-report/?'+query)
-    if(token===version) {rows.value=result.results; total.value=result.count; page.value=number; available.value=result.filter_fields}
+    const result=await request<Page<Row>&{filter_fields:OptionalField[];can_rank:boolean}>('/api/pm/host-report/?'+query)
+    if(token===version) {rows.value=result.results; total.value=result.count; page.value=number; available.value=result.filter_fields;canRank.value=result.can_rank}
   } catch(reason) {if(token===version) error.value=errorMessage(reason)}
   finally {if(token===version) loading.value=false}
 }
@@ -53,18 +60,31 @@ onBeforeUnmount(()=>{++version})
         <label v-if="available.includes('employment_type')">用工类型<select v-model="draft.employment_type">
           <option value="">全部类型</option><option v-for="(name,code) in types" :key="code" :value="code">{{name}}</option>
         </select></label>
+        <label v-if="available.includes('employment_group')">用工归类<select v-model="draft.employment_group">
+          <option value="">全部归类</option><option value="FULL_TIME">全职</option><option value="PART_TIME">兼职</option><option value="PENDING">待核验</option>
+        </select></label>
+        <label v-if="canRank">统计方式<select v-model="draft.order"><option value="employee">实播时长明细</option><option value="hourly_gmv">小时均成交排名</option></select></label>
         <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
       </form>
-      <p class="basis">按开播业务日查询已确认的主播参与段。同一主播同时参与多段直播，重叠时间只计一次。</p>
+      <p v-if="applied.order==='hourly_gmv'" class="basis">小时均成交 = 已确认个人 GMV ÷ 精确实播小时。归因覆盖全部参播时段且无重叠时入榜，相同金额并列。搜索姓名或员工编号保留榜内名次。</p>
+      <p v-else class="basis">按开播业务日查询已确认的主播参与段。同一主播同时参与多段直播，重叠时间只计一次。</p>
       <a-alert v-if="error" :message="error" role="alert" type="error" show-icon />
       <p v-else-if="loading" role="status">正在查询实播时长…</p>
       <p v-else-if="!rows.length" role="status">所选期间和条件下没有可查看的已确认主播参与段。</p>
       <template v-else>
         <a-table v-table-scroll="'主播时长表格'" :columns="columns" :data-source="rows" :pagination="false"
-          :scroll="{x:'max-content'}" row-key="employee_id" />
+          :scroll="{x:'max-content'}" row-key="employee_id">
+          <template #bodyCell="{column,record,text}">
+            <template v-if="column.key==='coverage'">{{coverage[text]||text}}</template>
+            <template v-else-if="column.key==='employment_group'">{{text}} <HostWorkReview v-if="record.work_type_evidence?.length" :name="record.employee_name||('#'+record.employee_id)" :items="record.work_type_evidence" @saved="load(1)"/></template>
+            <template v-else>{{text??'—'}}</template>
+          </template>
+        </a-table>
         <a-pagination v-if="total>20" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" />
       </template>
     </div>
+    <HostExternalRankings v-if="session.menus.some(entry=>entry.code==='pm.host_external_rank.menu.manage')"
+      :start="applied.start_date" :end="applied.end_date" :project-name="applied.project_name" :host="applied.host"/>
   </section>
 </template>
 <style scoped>

@@ -4,6 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from .external_rank_models import ExternalHostRank
 
 from apps.infra.model_base import TimestampedModel
 
@@ -587,6 +588,22 @@ class MonthlyMetric(ConfirmableRecord):
             models.CheckConstraint(condition=models.Q(revision_no__gt=0), name="pm_metric_positive_rev"),
             models.CheckConstraint(condition=models.Q(live_duration_seconds__gte=0), name="pm_metric_live_duration"),
             confirmation_time_constraint("pm_metric_confirmed_time"),
+        ]
+
+
+class HostWorkTypeReview(ProjectRecord):
+    """按参播当日任职及项目所属部门登记试用、实习主播的全职或兼职依据。"""
+    assignment = models.ForeignKey("hr.Assignment", on_delete=models.PROTECT)
+    department = models.ForeignKey("org.Department", on_delete=models.PROTECT)
+    revision_no = models.PositiveIntegerField()
+    employment_group = models.CharField(max_length=16)
+    evidence = models.CharField(max_length=255)
+
+    class Meta:
+        db_table = "pm_host_work_type_review"
+        constraints = [
+            models.UniqueConstraint(fields=("assignment", "department", "revision_no"), name="pm_host_work_type_version"),
+            models.CheckConstraint(condition=models.Q(employment_group__in=("FULL_TIME", "PART_TIME")), name="pm_host_work_type_choice"),
         ]
 
 

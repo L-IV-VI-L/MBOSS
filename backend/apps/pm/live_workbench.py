@@ -212,7 +212,7 @@ class Attributions(LiveLedger):
     writable_fields = ATTRIBUTION
     required_fields = ("participant_id", "session_metric_id", "source_reference")
     commands = {"confirm": ((), ()), "revise": (("session_metric_id", "source_reference", "correction_reason"),
-                                              ("personal_gsv", "personal_ad_spend"))}
+                                              ("personal_gmv", "personal_gsv", "personal_ad_spend"))}
     confirm = staticmethod(confirm_performance_attribution)
 
     def queryset(self):
@@ -221,7 +221,7 @@ class Attributions(LiveLedger):
 
     def values(self, row):
         return {"participant_id": row.live_participant_id, "session_metric_id": row.session_metric_id,
-                "personal_gsv": row.attributed_gsv, "personal_ad_spend": row.attributed_ad_spend,
+                "personal_gmv": row.attributed_gmv, "personal_gsv": row.attributed_gsv, "personal_ad_spend": row.attributed_ad_spend,
                 "source_reference": row.calculation_snapshot.get("note")}
 
     def metric(self, context, participant, data):
@@ -229,7 +229,7 @@ class Attributions(LiveLedger):
                        pk=positive_id(data["session_metric_id"]))
 
     def can_revise(self, row):
-        return row.attribution_method_code == "MANUAL" and row.attributed_gmv is None
+        return row.attribution_method_code == "MANUAL"
 
     def create(self, context, data):
         participant = related(context, "pm.participant", Participants().queryset(), pk=positive_id(data["participant_id"]))
@@ -243,10 +243,12 @@ class Attributions(LiveLedger):
             raise ValidationError("更正应使用同一经营区间的当前版本。")
         if not self.can_revise(row):
             raise ValidationError("该归因须沿原计算方法更正。")
+        keep_gsv_source = "personal_gsv" not in data
+        data.setdefault("personal_gmv", row.attributed_gmv)
         data.setdefault("personal_gsv", row.attributed_gsv)
         data.setdefault("personal_ad_spend", row.attributed_ad_spend)
         return register_attribution(row.live_participant, metric, data, request_key(self.request, self.resource_code),
-                                    context.current_user().pk, prior=row)
+                                    context.current_user().pk, prior=row, keep_gsv_source=keep_gsv_source)
 
 
 class LiveDetail(ResourceAPIView):

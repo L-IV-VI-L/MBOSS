@@ -22,7 +22,7 @@ from .workbench_specs import ACTION_LABELS, POSITION_ACTIONS, DEPARTMENT_ACTIONS
 DEPARTMENT_WRITE = ("code", "name", "parent_id")
 POSITION_REQUIRED = ("department_id", "code", "name")
 POSITION_WRITE = (*POSITION_REQUIRED, "default_grade_level")
-from .workbench_specs import EMPLOYEE_PROFILE, PRIVATE_PROFILE
+from .workbench_specs import EMPLOYEE_PROFILE, PRIVATE_PROFILE, VERIFIED_PROFILE
 
 EMPLOYEE_REQUIRED = ("full_name", "hired_on", "department_id", "position_id", "employment_type_code")
 EMPLOYEE_WRITE = (*EMPLOYEE_REQUIRED, "employee_no", *EMPLOYEE_PROFILE)
@@ -61,7 +61,7 @@ PAYROLL = replace(_payroll, fields=tuple(
 def roster_resource(resource):
     """受限资料的明文和写入仅向受保护角色开放，明文读取经平台审计。"""
     return replace(resource, fields=tuple(
-        replace(field, is_sensitive=True) if field.key in (*PRIVATE_PROFILE, "age", "sex") else field
+        replace(field, is_sensitive=True) if field.key in (*PRIVATE_PROFILE, *VERIFIED_PROFILE, "age", "sex") else field
         for field in resource.fields
     ))
 
@@ -84,9 +84,10 @@ MODULE = ModuleSpec("hr", "人力资源", (
         "leave_reason":"离职原因", "mobile":"手机号码", "home_address":"家庭住址",
         "emergency_contact_name":"紧急联系人", "emergency_contact_phone":"紧急联系电话",
         "identity_type_code":"证件类型", "identity_number":"证件号码", "age":"年龄（周岁）", "sex":"性别",
+        "verified_birth_on":"核验出生日期", "verified_sex":"核验性别", "demographic_source_ref":"核验材料索引",
     }, department_path="department_id", writable=(*EMPLOYEE_WRITE, "account_id", "expected_account_id", "effective_on", "left_on", "change_reason"),
         extra_actions=(*commands(EMPLOYEE_ACTIONS), ActionSpec("import", "批量导入花名册", allows_write=True)),
-        masked=("full_name", "employee_no", *PRIVATE_PROFILE, "age", "sex"))),
+        masked=("full_name", "employee_no", *PRIVATE_PROFILE, *VERIFIED_PROFILE, "age", "sex"))),
     ATTENDANCE, WAGES, SOCIAL, ROI_PLAN, MONTHLY_ROI, PROJECT_PLAN, SCHEME_RESOURCE, CHOICE_RESOURCE, ACHIEVEMENT,
     MANUAL_ADJUSTMENT, WAGE_ENTRY, RUN, COST, employee_self_scope(PAYROLL),
 ), sort_order=10)

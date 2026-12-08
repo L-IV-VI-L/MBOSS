@@ -6,6 +6,9 @@ import { computed, reactive, ref, watch } from 'vue'
 import './records.css'
 import type { Page } from '../shared/types'
 import { allPages, ApiError, errorMessage, request } from '../platform/api'
+import type { ScreenMetric } from '../platform/api'
+import MetricScreenshot from '../platform/MetricScreenshot.vue'
+import FunnelMonthReport, {type FunnelTemplate} from '../platform/FunnelMonthReport.vue'
 
 type Scope = 'SESSION' | 'ROOM_DAY'
 type ValueKind = 'DECIMAL' | 'INTEGER' | 'TEXT'
@@ -48,6 +51,7 @@ interface SourceSummary {
 }
 
 interface Source extends SourceSummary {
+  funnel_template?:string|null
   project_room_id?: number
   captured_at: string
   source_reference: string
@@ -96,6 +100,7 @@ const columns = [
 
 const records = ref<SourceSummary[]>([])
 const definitions = ref<Definition[]>([])
+const templates=ref<FunnelTemplate[]>([]), businessMonth=ref(''), reportRevision=ref(0)
 const loading = ref(false)
 const busy = ref('')
 const loadError = ref('')
@@ -133,7 +138,7 @@ function sourceDraft() {
   return {
     scope: (props.sessions.length ? 'SESSION' : 'ROOM_DAY') as Scope,
     sessionId: props.fixedSession, roomId: undefined as number | undefined, day: props.today, capturedAt: '',
-    recordKey: '', version: 'V1', reference: '', reason: '', fields: [newField()],
+    recordKey: '', version: 'V1', reference: '', reason: '', template:'', fields: [newField()],
   }
 }
 
@@ -158,13 +163,15 @@ async function reload() {
     if (props.fixedSession) {
       const [sources, catalog] = await Promise.all([
         request<Page<SourceSummary> & {can_register:boolean}>(sourceUrl() + '?page_size=12&page=' + page.value),
-        request<Page<Definition> & {can_define:boolean}>(props.definitionPath + '?page_size=100'),
+        request<Page<Definition> & {can_define:boolean;funnel_templates?:FunnelTemplate[];business_month?:string}>(props.definitionPath + '?page_size=100'),
       ])
       const options = await allPages<Definition>(props.definitionPath, catalog)
       if (generation !== loadGeneration) return
       records.value = sources.results
       total.value = sources.count
       definitions.value = options
+      templates.value=catalog.funnel_templates??[];businessMonth.value=catalog.business_month??''
+      reportRevision.value++
       canRegister.value = sources.can_register
       canDefine.value = catalog.can_define
       return
@@ -178,7 +185,7 @@ async function reload() {
   } catch (failure) {
     if (generation === loadGeneration) {
       loadError.value = errorMessage(failure)
-      records.value = []; definitions.value = []; detail.value = undefined
+      records.value = []; definitions.value = []; templates.value=[]; detail.value = undefined
       if (props.fixedSession) { canRegister.value = false; canDefine.value = false }
     }
   } finally {
@@ -228,7 +235,7 @@ function startSource(previous?: Source) {
     Object.assign(draft, {
       scope: previous.scope_code, sessionId: previous.session_id ?? undefined, roomId: previous.project_room_id,
       day: previous.business_date ?? '', capturedAt: timeInput(previous.captured_at), recordKey: previous.source_record_key,
-      version: '', reference: previous.source_reference, fields: previous.fields.map(newField),
+      version: '', reference: previous.source_reference, template:previous.funnel_template??'', fields: previous.fields.map(newField),
     })
   }
   actionError.value = ''
@@ -306,6 +313,36 @@ function sourceFields() {
   })
 }
 
+function changeTemplate(){
+  const next=templates.value.find(item=>item.key===draft.template)
+  // 可切换未填的模板。已填原值交由用户明确重新映射。
+  if(draft.fields.some(f=>f.rawValue || f.value || (f.rawLabel && !f.definitionId)))return
+  draft.fields=next?next.stages.map(stage=>({...newField(),rawLabel:stage.label,rawUnit:'人',
+    definitionId:definitions.value.find(d=>d.metric_code===stage.code && d.definition_version==='UV1')?.id})):[newField()]
+}
+
+function applyScreenshot(rows:ScreenMetric[],reference:string){
+  const next=templates.value.find(item=>item.key===draft.template)
+  for(const row of rows){
+    const stage=next?.stages.find(s=>s.aliases.includes(row.label) && ['', '人','万人','亿人'].includes(row.unit))
+    const def=stage?definitions.value.find(d=>d.metric_code===stage.code && d.definition_version==='UV1'):undefined
+    const slot=(def && draft.fields.find(f=>f.definitionId===def.id && !f.rawValue && !f.value))
+      || draft.fields.find(f=>!f.rawLabel && !f.definitionId) || newField()
+    if(!draft.fields.includes(slot)){
+      if(draft.fields.length>=maxFields){formError.value='原始行已达 50 条，请核对剩余读数。';break}
+      draft.fields.push(slot)
+    }
+    // 保留识别原数，人工修正后的值才成为标准值；已有原行单独保留以免覆盖。
+    Object.assign(slot,{rawLabel:row.label,rawValue:row.raw,rawUnit:row.unit||(def?'人':''),definitionId:def?.id,value:row.value??''})
+  }
+  if(!draft.reference)draft.reference=reference
+}
+
+async function reportSource(session:number,id:number){
+  try {detail.value=await request<Source>('/api/pm/live-sessions/'+session+'/funnel-sources/'+id+'/')}
+  catch(failure){actionError.value=errorMessage(failure)}
+}
+
 async function saveSource() {
   if (busy.value) return
   formError.value = ''
@@ -332,6 +369,7 @@ async function saveSource() {
     }
     const saved = await request<Source>(props.sourcePath, 'POST', {
       ...scope, source_record_key: draft.recordKey.trim(),
+      ...(props.fixedSession && draft.template?{funnel_template:draft.template}:{}),
       source_version_key: draft.version.trim(), source_reference: draft.reference.trim(), captured_at: props.fixedSession ? capturedAt + '+08:00' : capturedAt,
       ...(correction.value ? { supersedes_id: correction.value.id, correction_reason: draft.reason.trim() } : {}),
       fields: sourceFields(),
@@ -431,6 +469,7 @@ async function confirmSource() {
     </a-table>
   </section>
 
+  <FunnelMonthReport v-if="fixedSession && templates.length && businessMonth" :session="fixedSession" :month="businessMonth" :templates="templates" :revision="reportRevision" @source="reportSource"/>
   <a-modal wrap-class-name="business-dialog" :z-index="1020" :open="editorOpen" :title="correction ? (fixedSession ? '更正指标来源' : '更正漏斗来源') : (fixedSession ? '登记指标来源' : '登记漏斗来源')"
     :width="800" :mask-closable="false" :closable="!busy" :keyboard="!busy && !definitionOpen" ok-text="保存来源"
     :confirm-loading="busy === 'source'" @ok="saveSource" @cancel="!busy && (editorOpen = false)">
@@ -472,6 +511,10 @@ async function confirmSource() {
         <h3>原始行及明确映射</h3>
         <a-button v-if="canDefine" :disabled="!!busy" @click="openDefinition">补登指标定义</a-button>
       </div>
+      <label v-if="fixedSession && templates.length">来源漏斗模板
+        <select v-model="draft.template" aria-label="来源漏斗模板" @change="changeTemplate"><option value="">自定义原表</option>
+          <option v-for="t in templates" :key="t.key" :value="t.key">{{t.name}}</option></select></label>
+      <MetricScreenshot v-if="fixedSession && editorOpen" :path="'/api/pm/live-sessions/'+fixedSession+'/funnel-screenshot/'" @adopt="applyScreenshot"/>
       <p class="muted">按原表顺序录入。尚无明确口径的行可保留待映射。</p>
       <datalist v-if="fixedSession" id="funnel-raw-labels"><option v-for="label in rawLabels" :key="label" :value="label" /></datalist>
       <fieldset v-for="(field, index) in draft.fields" :key="field.key" class="funnel-field">
@@ -543,6 +586,7 @@ async function confirmSource() {
         <a-descriptions-item label="业务范围">{{ scopeSummary(detail) }}</a-descriptions-item>
         <a-descriptions-item label="读取时刻">{{ formatDateTime(detail.captured_at) }}（北京时间）</a-descriptions-item>
         <a-descriptions-item label="来源说明">{{ detail.source_reference }}</a-descriptions-item>
+        <a-descriptions-item v-if="detail.funnel_template" label="漏斗模板">{{templates.find(t=>t.key===detail?.funnel_template)?.name??detail.funnel_template}}</a-descriptions-item>
         <a-descriptions-item v-if="detail.supersedes_id" label="前一版本">记录 #{{ detail.supersedes_id }} · {{ detail.correction_reason }}</a-descriptions-item>
       </a-descriptions>
       <ol class="funnel-history" aria-label="原始行顺序">

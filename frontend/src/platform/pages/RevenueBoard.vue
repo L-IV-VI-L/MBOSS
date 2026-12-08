@@ -5,6 +5,7 @@ import type { TableColumnsType } from 'ant-design-vue'
 import type { Page } from '../../shared/types'
 import { errorMessage, request } from '../api'
 import { display } from '../businessResources'
+import BoardProgress from '../BoardProgress.vue'
 
 type FilterField = 'department_name' | 'project_name' | 'project_status'
 type Row = { id: number; period_month: string; project_id: number; project_name?: string | null
@@ -109,6 +110,7 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence; window.removeEventListener
     <a-alert v-if="error" type="error" :message="error" role="alert" show-icon />
     <p v-else-if="loading" role="status">正在读取已确认结算…</p>
     <template v-else-if="report">
+      <BoardProgress kind="income" :filters="applied" />
       <template v-if="report.summary && report.summary.source_count">
         <dl class="metrics">
           <div><dt>总收入（元）</dt><dd>{{ money(report.summary.total) }}</dd></div>

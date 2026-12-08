@@ -1,6 +1,8 @@
 """正式场次原表核对原值、版本、来源隔离及动作与字段权限。"""
 from datetime import timedelta
+from unittest.mock import patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
@@ -13,6 +15,7 @@ from apps.pm.models import MetricCapture, Project
 from apps.pm.services.funnel_sources import record_funnel_source
 from apps.pm.services.operations import confirm_live_session, record_live_session, revise_live_session
 from apps.rbac.services.registry import get_catalog
+from .test_self_gsv import png
 
 
 @override_settings(PASSWORD_HASHERS=FAST_HASHERS)
@@ -153,3 +156,46 @@ class SessionFunnelTests(TestCase):
         self.post(self.sources, self.raw | {"source_record_key":"再登记"}, 400)
         self.post(f"{self.sources}{row['id']}/confirm/", {}, 400)
         self.assertEqual(self.client.get(f"/api/pm/live-sessions/{replaced.pk}/funnel-sources/").json()["count"], 0)
+
+    def test_uv_templates_from_confirmed_sources_and_conflict(self):
+        catalog=self.client.get(self.catalog,{"page_size":100}).json()
+        named={d["metric_code"]:d for d in catalog["results"]}
+        def fields(template, counts):
+            return [{"raw_label":s["label"],"raw_value":str(v),"raw_unit":"人","value":str(v),
+                     "metric_definition_id":named[s["code"]]["id"]} for s,v in zip(template["stages"],counts)]
+        month=self.session.business_date.strftime("%Y-%m")
+        report=self.base+"funnel-report/"
+        for template in catalog["funnel_templates"]:
+            query={"month":month,"template":template["key"]}
+            payload={**self.raw,"source_record_key":template["key"],"funnel_template":template["key"],
+                     "fields":fields(template,[1000,500,250,100,0])}
+            bad=[*payload["fields"]];bad[0]={**bad[0],"raw_unit":"次"}
+            self.post(self.sources,payload|{"fields":bad},400)
+            saved=self.post(self.sources,payload,201)
+            self.assertEqual(self.client.get(report,query).json()["counts"],[None]*5)
+            self.post(self.sources+str(saved["id"])+"/confirm/",{},200)
+            result=self.client.get(report,query).json()
+            self.assertEqual(result["rates"],["50.00","50.00","40.00","0.00"])
+            self.assertEqual(result["results"][0]["sources"],[saved["id"]])
+            other=self.post(self.sources,payload|{"source_record_key":template["key"]+"-extra"},201)
+            self.post(self.sources+str(other["id"])+"/confirm/",{},200)
+            self.assertEqual(self.client.get(report,query).json()["results"][0]["state"],"CONFLICT")
+        sign_in(self.client,"funnel_outside")
+        self.assertEqual(self.client.get(report,query).status_code,403)
+
+    @patch("apps.pm.capture_preview_api.recognize_lines", return_value=[])
+    def test_screenshot_permissions_and_preview_only(self, recognize):
+        actions = ["interval-screenshot/", "funnel-screenshot/"]
+        def preview(action):
+            image = SimpleUploadedFile("验收.png", png(), content_type="image/png")
+            return self.client.post(self.base+action, {"screenshot":image})
+        before = MetricCapture.objects.count()
+        for action in actions:
+            self.assertEqual(preview(action).status_code,200)
+        self.assertEqual(recognize.call_count,2)
+        self.assertEqual(MetricCapture.objects.count(),before)
+        for username in ("funnel_reader","funnel_hidden","funnel_outside"):
+            sign_in(self.client,username)
+            for action in actions:
+                self.assertEqual(preview(action).status_code,403)
+        self.assertEqual(recognize.call_count,2)

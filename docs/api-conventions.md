@@ -1,5 +1,11 @@
 # 后端 API 规范
 
+## 项目期间看板
+
+`GET /api/pm/monthly-metrics/progress/` 和 `GET /api/pm/revenue-board/progress/` 接受 `period_month`、`end_month` 及原看板的部门、品牌筛选，收入另支持项目状态。单次最多 24 个自然月。实绩、有效目标和项目历史属性分别校验读取权限。返回本期、同项目上一等长期间、逐月指标和缺实绩或缺目标的项目月数。未确认目标及缺依据的实绩不参与达成率。
+
+`GET /api/pm/month-results/ranking/` 另支持 `grade_code`；传 `__ungraded__` 可查未分级。分页仅影响品牌行，期间总额和排名使用相同范围内的全部已确认结果。月结来源待重算时，仅披露已可核金额小计和待核项目数。每个明细的原单链接及历史属性随字段权限裁剪。
+
 ## 直播业绩当班登记与交接
 
 以下路径均以 `/api/pm/self-gsv/duty/` 开头，沿用已登录会话、CSRF 和个人登记的字段权限。
@@ -125,6 +131,16 @@
 ## 主播数据查询
 
 `GET /api/pm/host-report/` 接受 `start_date`、`end_date`（业务日期，含首末日）、`employee_id`、`employee_name`、`department_name`、`project_name`、`employment_type` 和标准分页参数。默认区间为本月一日至今天。项目及部门名称匹配沿用确认场次的项目版本。主播姓名来自具备查看权限的人事档案。用工类型按业务日的 HR 任职编码精确匹配。结果按员工编号分页，每位主播的实播时长取命中参与段时间并集，单位小时、保留两位小数。响应包含 `filter_fields`，未授权的条件在后端拒绝。
+
+- `order=hourly_gmv` 返回 `personal_gmv`、`hourly_gmv`、`hourly_rank`、`coverage`。按当前、确认、范围获准的个人成交原单汇总，除以精确参播小时。参播归因完整且无时段冲突的主播在所选期间、项目、部门、用工范围内按两位小数密集排名，零成交可入榜。姓名或员工编号在排名之后过滤，保留原名次，再分页。缺依据为 `INCOMPLETE`，时段重叠为 `OVERLAP`，金额和排名留空。`can_rank` 需要报表指标、个人归因 GMV 和经营区间相应字段均可明读。登记/更正个人归因时可传 `personal_gmv`；来源依据必填，确认时校验全区间主播归因额。
+- `employment_group` 可取 `FULL_TIME`、`PART_TIME`、`PENDING`、`UNKNOWN`。正式员工及兼职沿用业务日任职。试用与实习按当时任职及项目所属部门查最新具名核验记录；缺记录保留待核。任职缺失、不可见或不唯一保留为未知。用工原始材料和版本只有明读权限齐备时随 `work_type_evidence` 返回。
+- `POST /api/pm/host-report/participants/{id}/verify-employment/` 接受 `employment_group`（全职或兼职）、`work_type_evidence`（1 至 255 字材料索引）和整数 `expected_revision_no`（首次为 0）。除报表核验动作及该动作的写字段权限外，还需可见参播原单和历史任职。后端锁定任职并校验当前版本，追加留存经办人、时间、材料及类别。旧版本提交返回 400，客户端须重新查询。
+
+外部名次的基路径为 `/api/pm/host-external-ranks/`，使用独立资源 `pm.host_external_rank`。
+
+- 列表 GET 传完整的 `start` 和 `end` 以匹配来源统计期间，支持 `project_name`、`history=1` 和标准分页。GET `{id}/` 查看获准的原始名次。GET `{id}/file/` 要求本版次的下载与原件明文权限。
+- GET `options/` 返回可录入的品牌项目、已启用数据来源。附 `project_id`、`start`、`end` 可查该期间匹配的主播编号。
+- POST `preview/` 以 multipart 提交 `project_id`、`source_code`、`metric`、`period_start`、`period_end`、`file` 和可选 `reason`，返回员工及名次、预计版次和预检令牌。POST `confirm/` 重发相同内容并附 `token`，返回 `id`、`revision`、`created`。更正须附依据，文件或版本变化后重新预检。项目、榜单权限与主播关系在确认时复核。
 
 ## 排班列表查询
 
@@ -321,7 +337,8 @@
 - 员工详情返回 `projects_for_assignment` 时，可用该任职编号请求 `GET /api/hr/employees/{任职编号}/projects/`。在职、已离职和待入职任用均按同一规则分页，结果包括项目编号和名称、授权可见的直播间名、角色、本次任用内的实际适用起止日。待入职详情可含入职日之后才生效的已确认安排。项目结束和离职当天计入，成员关系的失效日不计入。
 - 在职员工详情含 `can_link_projects=true` 时，可从 `GET /api/hr/employees/{任职编号}/project-links/` 分页读取当天有效且可新增成员的项目、角色与直播间。`POST` 到同一路径，提交 `links` 数组，每项含 `project_id`、`role_code`，直播间角色另含 `project_room_id`。服务端按目标部门、字段和任用重查并整批提交，成功返回 204，超出同时有效的 10 个品牌上限返回 409。
 
-- 有派生字段查询权时，花名册可按 `age_min`、`age_max`（非负整数周岁，含两端）及 `sex`（`M` 或 `F`）筛选。条件与其他筛选取交集，再计算总数。详情可返回 `age`、`sex`，缺少可校验的居民身份证时为 null。字段不授权时按权限策略省略或脱敏。
+- 有派生字段查询权时，花名册可按 `age_min`、`age_max`（非负整数周岁，含两端）及 `sex`（`M` 或 `F`）筛选。条件与其他筛选取交集，再计算总数。详情的 `age`、`sex` 优先按可校验居民身份证派生，否则分别采用 HR 核验出生日期和性别。缺少对应依据的字段为 null，隐藏或脱敏字段按既有授权裁剪。
+- 建档或编辑档案时提交 `verified_birth_on`、`verified_sex` 中本次已核验的字段，同时填写 `demographic_source_ref`（1–128 字材料索引）。显式 null 表示清除该字段。填入有效居民身份证时曾有的补录值留存为历史。当前任用且三项核验字段获准明文读取时，可从 `GET /api/hr/employees/{任职编号}/verification-history/` 分页回查本版改动、材料索引、经办账号和时间。
 - 登记或更换 `CN_ID` 时检查 18 位结构、实际出生日期及末位校验码，错误返回 400 并回滚登记。护照及其他证件沿用各自登记入口。
 
 ## 已确认工资查询和详情

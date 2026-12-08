@@ -86,6 +86,20 @@ export function invoiceFile(path:string, file?:File):Promise<Response> {
   return send(path,file ? 'POST' : 'GET',file,true)
 }
 
+export async function uploadHostRanks<T>(step:'preview'|'confirm', form:FormData):Promise<T> {
+  const response=await send('/api/pm/host-external-ranks/'+step+'/', 'POST', form, true)
+  return response.json()
+}
+
+/** 财报文件与版本元数据一次提交，重试同一文件沿用原提交凭据。 */
+export async function uploadFinancialStatement(data:FormData,key:string):Promise<void> {
+  await send('/api/finance/financial-statements/','POST',data,true,key)
+}
+
+export function financialStatementFile(id:number):Promise<Response> {
+  return send('/api/finance/financial-statements/'+id+'/file/','GET',undefined,true)
+}
+
 export async function saveSelfGsv(participant:number, form:FormData): Promise<void> {
   await send('/api/pm/self-gsv/'+participant+'/', 'POST', form, true)
 }
@@ -95,6 +109,15 @@ export async function dutyUpload<T>(action:'recognize'|'readings', form:FormData
   const reply=await send('/api/pm/self-gsv/duty/'+action+'/', 'POST', form, true)
   return reply.status===204 ? undefined as T : reply.json()
 }
+
+/** 截图只发往当前场次的业务识别入口，已确认的经营原单由原表单写入。 */
+export async function previewMetricScreenshot(path:string,file:File) {
+  const form=new FormData()
+  form.set('screenshot',file)
+  const reply=await send(path,'POST',form,true)
+  return reply.json() as Promise<{filename:string;sha256:string;rows:ScreenMetric[]}>
+}
+export type ScreenMetric={key:string;label:string;raw:string|null;unit:string;value:string|null}
 
 /** 仅识别本人在该参与段选择的图片。已留存图片由服务端按登记版本定位。 */
 export async function recognizeSelfGsv(participant:number, revision:number, slot:'screenshot'|'screenshot_after', file:File|null): Promise<{candidates:string[]}> {
