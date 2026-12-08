@@ -120,4 +120,6 @@ workspace.spec.ts 新增私有文件真实往返：选择后离开确认、上�
 
 ## 业务页面联验
 
+[工作台二级分组](workspace-nav-groups.spec.ts)与财务看板共用部门范围内的普通只读账号，验证桌面、图标侧栏、窄屏抽屉、键盘操作及打开台账时的菜单定位。[侧栏办理助手](workflow-navigation.ts)只展开目标获授权入口所在的业务分组，供既有岗位用例复用。
+
 [business-browser.mjs](business-browser.mjs) 操作真实项目创建、方案试算确认及员工任用服务。构建和启动命令见[本机业务预览](../README.md#本机业务预览)。验证使用随机 MySQL 库、合成数据和回环 LiveServer，测试结束清理。

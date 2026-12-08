@@ -1,5 +1,6 @@
 /** 在真实隔离工作台办理工资、人员成本及 30/70 项目分摊。输入只取合成业务夹具。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('HR、财务与项目负责人按各自权限签收同月工资、结算和项目利润', async ({ page }, info) => {
   test.setTimeout(150000)
@@ -19,7 +20,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   async function open(system:string, label:string) {
     const group = nav.getByRole('button',{name:system,exact:true})
     if(await group.getAttribute('aria-expanded')==='false') await group.click()
-    await nav.getByRole('link',{name:label,exact:true}).click()
+    await openWorkflowEntry(nav, label)
   }
   const dialog = page.getByRole('dialog')
   async function save() {

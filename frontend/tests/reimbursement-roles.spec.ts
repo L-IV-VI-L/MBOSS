@@ -1,5 +1,6 @@
 /** 七个独立岗位账号从工作台申请报销，提交后复核每行科目、备注和审批快照。 */
 import { expect, test, type Locator } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 type Account = {username:string; password:string; number:string}
 const roles = ['项目经理','运营','部门经理','人力资源经理','行政','副总经理','总经理','只读'] as const
@@ -32,7 +33,7 @@ for (const {title,proxy} of scenarios) {
       const nav = page.getByRole('navigation',{name:'主导航'})
       const finance = nav.getByRole('button',{name:'财务管理',exact:true})
       if (await finance.getAttribute('aria-expanded') === 'false') await finance.click()
-      await nav.getByRole('link',{name:'费用报销',exact:true}).click()
+      await openWorkflowEntry(nav, '费用报销')
       const entry = page.getByRole('button',{name:'填写报销单',exact:true})
       const outside = process.env.MBOSS_E2E_REIM_OUTSIDE!
       const outsideOptions = await page.request.get('/api/finance/reimbursements/applicants/', {

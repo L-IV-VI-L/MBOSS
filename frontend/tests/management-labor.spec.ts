@@ -1,5 +1,6 @@
 /** 普通岗位通过工作台办理跨项目工资和管理层成本，一个项目一笔，保留余额及更正记录。 */
 import { expect,test,type Locator,type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function enter(page: Page,user: string,password: string) {
   await page.goto('/login')
@@ -8,7 +9,7 @@ async function enter(page: Page,user: string,password: string) {
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'项目管理',exact:true}).click()
-  await nav.getByRole('link',{name:'项目人工分摊'}).click()
+  await openWorkflowEntry(nav, '项目人工分摊')
 }
 async function selectMatching(select: Locator, label: RegExp) {
   const option=select.getByRole('option',{name:label})

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function findMonth(page:Page,mobile=false) {
   await page.goto('/login')
@@ -10,7 +11,7 @@ async function findMonth(page:Page,mobile=false) {
   const nav=page.getByRole('navigation',{name:'主导航'})
   const finance=nav.getByRole('button',{name:'财务管理',exact:true})
   if(await finance.getAttribute('aria-expanded')!=='true')await finance.click()
-  await nav.getByRole('link',{name:'公司经营月报',exact:true}).click()
+  await openWorkflowEntry(nav, '公司经营月报')
   await page.getByLabel('经营月份').fill(process.env.MBOSS_E2E_REPORT_MONTH!)
   await page.getByRole('button',{name:'查看月报'}).click()
 }

@@ -1,5 +1,6 @@
 /** 用同部门两个普通账号，从管理员实际绑定开始，核对本人历史工资和解除后的可见范围。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function login(page:Page, username:string, password:string) {
   await page.goto('/login')
@@ -12,8 +13,8 @@ async function openPayroll(page:Page) {
   const nav=page.getByRole('navigation',{name:'主导航'})
   const group=nav.getByRole('button',{name:'人力资源',exact:true})
   if(await group.getAttribute('aria-expanded')==='false') await group.click()
-  await nav.getByRole('link',{name:'工资结果',exact:true}).click()
-  await expect(nav.getByRole('link',{name:'员工花名册'})).toHaveCount(0)
+  await openWorkflowEntry(nav, '工资结果')
+  await expect(nav.getByRole('link',{name:'员工花名册', includeHidden: true })).toHaveCount(0)
 }
 async function accountForm(page:Page, employee:string, action:string) {
   await page.getByLabel('姓名或工号').fill(employee)
@@ -158,7 +159,7 @@ test('薪资经办从花名册按月核对个人收入并打开原工资单',asy
   await login(page,'browser_calendar_reviewer',process.env.MBOSS_E2E_CALENDAR_PASSWORD!)
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  await openWorkflowEntry(nav, '员工花名册')
   const drawer=page.locator('.ant-drawer-content:visible')
   const calendar=drawer.getByRole('region',{name:'按月查询个人收入'})
   async function openPerson(name:string) {

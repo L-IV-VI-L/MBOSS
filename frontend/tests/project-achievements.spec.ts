@@ -1,5 +1,6 @@
 /** 真正的 HR 只读账号按品牌和岗位核对主播排名和两种出勤来源。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('项目人员业绩保留并列跳号、历史岗位及不同人员的出勤单位',async({page})=>{
   test.setTimeout(75000)
@@ -9,7 +10,7 @@ test('项目人员业绩保留并列跳号、历史岗位及不同人员的出�
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'项目人员业绩',exact:true}).click()
+  await openWorkflowEntry(nav, '项目人员业绩')
   const form=page.getByRole('form',{name:'项目人员业绩筛选'})
   await form.getByLabel('业务月份').fill('2026-11')
   await form.getByRole('combobox',{name:'品牌项目',exact:true}).selectOption(process.env.MBOSS_E2E_ACHIEVEMENT_PROJECT!)

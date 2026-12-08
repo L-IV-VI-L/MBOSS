@@ -1,5 +1,6 @@
 /** 普通 HR 通过正式工作台对两人的工资标准和实际社保账单进行导入、复核及回查。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test.beforeEach(async ({page})=>{
   await page.goto('/login')
@@ -8,7 +9,7 @@ test.beforeEach(async ({page})=>{
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  await openWorkflowEntry(nav, '员工花名册')
 })
 
 test('员工详情手工登记、更正并确认所属月社保账单', async ({page})=>{

@@ -1,5 +1,6 @@
 /** 项目关联的部门经理、单部门经办人与跨部门复核人分别登录实际工作台。 */
 import {expect,test,type Page} from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function show(page:Page,user:string){
   await page.goto('/login')
@@ -9,7 +10,7 @@ async function show(page:Page,user:string){
   const nav=page.getByRole('navigation',{name:'主导航'})
   const group=nav.getByRole('button',{name:'项目管理',exact:true})
   if(await group.getAttribute('aria-expanded')!=='true') await group.click()
-  await nav.getByRole('link',{name:'项目档案',exact:true}).click()
+  await openWorkflowEntry(nav, '项目档案')
   await page.getByRole('row').filter({hasText:'转部门联验项目'}).getByRole('button',{name:'查看项目详情'}).click()
   await page.getByRole('tab',{name:'转部门',exact:true}).click()
   return page.getByRole('region',{name:'项目转部门'})

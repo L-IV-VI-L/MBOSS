@@ -1,5 +1,6 @@
 /** 用真实浏览器与真实隔离后端联验，无 mock API；凭证仅来自测试进程环境。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 import { mkdir } from 'node:fs/promises'
 import { formatBeijingDateTime, formatDateTime } from '../src/shared/dateTime'
 
@@ -31,7 +32,7 @@ async function expandSystem(page: Page, name: string) {
 
 async function openEntry(page: Page, system: string, name: string) {
   await expandSystem(page, system)
-  await mainNav(page).getByRole('link', { name, exact: true }).click()
+  await openWorkflowEntry(mainNav(page), name)
 }
 
 /** 从实际分页中选择角色，其他业务新增测试岗位时角色可能落在下一页。 */
@@ -187,6 +188,9 @@ test('桌面分组可键盘开合，折叠侧栏仍能直达业务页', async ({
   await expect(people).toHaveAttribute('aria-expanded', 'false')
   await expect(departments).toBeHidden()
   await people.press('Enter')
+  const organization = nav.getByRole('button', { name: '组织与人员', exact: true })
+  await expect(organization).toHaveAttribute('aria-expanded', 'false')
+  await organization.press('Enter')
   await expect(departments).toBeVisible()
   await projects.click()
   await expect(projects).toHaveAttribute('aria-expanded', 'true')
@@ -202,6 +206,7 @@ test('桌面分组可键盘开合，折叠侧栏仍能直达业务页', async ({
   await page.reload()
   await expect(expand).toBeVisible()
   await people.click()
+  await organization.press('Space')
   await expect(departments).toBeVisible()
   await departments.press('Escape')
   await expect(departments).toBeHidden()
@@ -422,7 +427,7 @@ test('普通委派页面维护元信息和成员，并保留读取与写入边�
   page.on('request', request => { if (request.method() === 'GET') requested.push(new URL(request.url()).pathname) })
   await login(page, 'browser_delegate', delegatePassword)
   await openEntry(page, '平台设置', '受限角色管理')
-  await expect(mainNav(page).getByRole('link', { name: '账号管理', exact: true })).toHaveCount(0)
+  await expect(mainNav(page).getByRole('link', { name: '账号管理', exact: true, includeHidden: true })).toHaveCount(0)
   await page.getByRole('row').filter({ hasText: '委派演示角色' }).getByRole('button', { name: '查看与管理' }).click()
   await expect(page.getByLabel('角色说明', { exact: true })).toBeDisabled()
   await expect(page.getByRole('checkbox', { name: '启用角色' })).toBeDisabled()
@@ -602,7 +607,7 @@ test('未授权账号拒绝公共资源，模块停用后旧页退出并拒绝�
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await expect(page).toHaveURL(/\/$/)
   await expandSystem(page, '平台设置')
-  await expect(mainNav(page).getByRole('link', { name: '安全审计', exact: true })).toHaveCount(0)
+  await expect(mainNav(page).getByRole('link', { name: '安全审计', exact: true, includeHidden: true })).toHaveCount(0)
   expect((await page.request.get('/api/infra/audit/')).status()).toBe(403)
   expect((await page.request.get('/api/infra/dictionaries/')).status()).toBe(403)
   expect((await page.request.get('/api/infra/files/')).status()).toBe(403)
@@ -877,7 +882,7 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
     await openEntry(reader, '人力资源', '组织部门')
     await expect(reader.getByRole('row').filter({hasText:'统一入口联验部'})).toBeVisible()
     await expect(reader.getByRole('button',{name:'新建部门'})).toHaveCount(0)
-    await expect(nav.getByRole('link', { name: '工资结果', exact: true })).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: '工资结果', exact: true, includeHidden: true })).toHaveCount(0)
     for (const name of ['项目管理','财务管理','平台设置']) await expect(nav.getByRole('button',{name,exact:true})).toHaveCount(0)
     // HR 菜单允许经办业务。平台的角色分配、授权配置和委派页分别校验管理身份。
     for (const path of ['/accounts', '/roles', '/delegated-roles']) {

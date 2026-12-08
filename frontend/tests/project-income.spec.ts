@@ -1,5 +1,6 @@
 /** 普通财务账号从项目月份查看目标、实绩、收入及截至月底的核销依据。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('普通财务从项目月结登记基础成本和比例，重开看金额与依据',async({page},info)=>{
   await page.setViewportSize({width:390,height:844})
@@ -44,7 +45,7 @@ test('财务按月份核对项目收入、扣罚和应收原单', async ({ page 
   const nav = page.getByRole('navigation', {name:'主导航'})
   const finance = nav.getByRole('button', {name:'财务管理', exact:true})
   if (await finance.getAttribute('aria-expanded') === 'false') await finance.click()
-  await nav.getByRole('link', {name:'项目月收入台账', exact:true}).click()
+  await openWorkflowEntry(nav, '项目月收入台账')
   await expect(page.getByRole('heading', {name:'项目月收入台账', exact:true})).toBeVisible()
   const month = page.getByLabel('所属月份')
   await month.fill('2026-09')

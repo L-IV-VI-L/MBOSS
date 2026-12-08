@@ -1,5 +1,6 @@
 /** 普通 HR 从工作台读取模拟响应、补核缺卡、确认出勤并回查原始工作日。 */
 import {expect, test, type Page, type Locator} from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function action(page:Page,row:Locator,label:string){
   await expect(row).toBeVisible()
@@ -19,7 +20,7 @@ test('飞书工作日去重、跨夜归属、HR 核对缺卡与更正留痕',asy
   const nav=page.getByRole('navigation',{name:'主导航'})
   const hr=nav.getByRole('button',{name:'人力资源',exact:true})
   if(await hr.getAttribute('aria-expanded')==='false') await hr.click()
-  await nav.getByRole('link',{name:'月度出勤',exact:true}).click()
+  await openWorkflowEntry(nav, '月度出勤')
   async function read(p:Page, text:string){
     await p.getByRole('button',{name:'核对飞书打卡',exact:true}).click()
     const modal=p.getByRole('dialog',{name:'核对飞书打卡'})

@@ -1,5 +1,6 @@
 /** 普通项目人工经办人在工作台核对两个岗位、同项目合并、尾差和更正前后原单。 */
 import {expect,test} from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('多岗普通人工分到两个品牌，保留一分尾差及两版依据',async({page},testInfo)=>{
   const {MBOSS_E2E_MULTI_USER:user,MBOSS_E2E_MULTI_PASSWORD:password,MBOSS_E2E_MULTI_COST_ID:cost,
@@ -11,7 +12,7 @@ test('多岗普通人工分到两个品牌，保留一分尾差及两版依据',
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'项目管理',exact:true}).click()
-  await nav.getByRole('link',{name:'项目人工分摊'}).click()
+  await openWorkflowEntry(nav, '项目人工分摊')
   await page.getByRole('button',{name:'多岗人工分摊',exact:true}).click()
   const form=page.getByRole('dialog')
   await form.getByLabel('已确认人员成本').selectOption(cost)

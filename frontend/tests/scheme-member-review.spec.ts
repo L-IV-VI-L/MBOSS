@@ -1,5 +1,6 @@
 /** HR 从方案库绑定两名同名成员，只有项目菜单的经办人从项目里改选其中一人。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('两个入口以方案号和人员编号核对同名方案与同名成员',async({page,browser},info)=>{
   async function login(tab:Page,who:'hr'|'pm'|'reader'){
@@ -12,7 +13,7 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
   const title='同名联验佣金', brand='绩效绑定联验品牌'
   await login(page,'hr')
   await page.getByRole('button',{name:'人力资源',exact:true}).click()
-  await page.getByRole('link',{name:'绩效方案',exact:true}).click()
+  await openWorkflowEntry(page.getByRole('navigation', {name:'主导航'}), '绩效方案')
   await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   async function create(rate:string,bind:boolean){
     await page.getByRole('button',{name:'新建通用方案'}).click()
@@ -60,7 +61,7 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     const nav=tab.getByRole('navigation',{name:'主导航'})
     await expect(nav.getByRole('button',{name:'人力资源',exact:true})).toHaveCount(0)
     await nav.getByRole('button',{name:'项目管理',exact:true}).click()
-    await nav.getByRole('link',{name:'项目档案',exact:true}).click()
+    await openWorkflowEntry(nav, '项目档案')
     const row=tab.getByRole('row').filter({hasText:brand})
     await row.getByRole('button',{name:'绩效方案',exact:true}).click()
     const drawer=tab.locator('.ant-drawer-content:visible')
@@ -92,7 +93,7 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
   try {
     await login(reader,'reader')
     await reader.getByRole('button',{name:'人力资源',exact:true}).click()
-    await reader.getByRole('link',{name:'绩效方案',exact:true}).click()
+    await openWorkflowEntry(reader.getByRole('navigation', {name:'主导航'}), '绩效方案')
     await reader.getByRole('tab',{name:'通用方案库',exact:true}).click()
     const card=reader.locator('article').filter({hasText:'方案 #'+other+' ·'}).filter({hasText:title})
     await expect(card.getByRole('button',{name:'关联项目',exact:true})).toHaveCount(0)

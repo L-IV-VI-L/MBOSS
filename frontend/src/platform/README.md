@@ -104,7 +104,7 @@
 - [usePage.ts](usePage.ts)：分页加载、错误清空和过期响应隔离。
 - [useResourcePage.ts](useResourcePage.ts)：字典/审计/文件分页及服务端能力提示，重新激活重读、清空旧数据并隔离过期响应。
 - [resourceMenus.ts](resourceMenus.ts)：已接入菜单的固定路由映射，导航与工作台共用。
-- [AppShell.vue](AppShell.vue) 管理桌面侧栏、窄屏导航抽屉、当前位置和账号菜单。[WorkspaceNav.vue](WorkspaceNav.vue) 负责按系统展开授权入口，桌面图标栏和移动导航共用同一份菜单。
+- [AppShell.vue](AppShell.vue) 管理桌面侧栏、窄屏导航抽屉、当前位置和账号菜单。[WorkspaceNav.vue](WorkspaceNav.vue) 按系统列出有权查看的业务分组。各分组可独立展开或收起，进入业务页时会展开当前入口所在的分组。桌面侧栏、图标浮层和移动导航共用这套交互。
 - [RoleEditor.vue](RoleEditor.vue)：角色元信息、保护标记、完整授权、成员及委派。
 - [DelegatedRoleEditor.vue](DelegatedRoleEditor.vue)：普通委派的受限详情、获准元信息及成员维护；未保存确认、逐页读取和撤权清理。
 - [DictionaryEditor.vue](DictionaryEditor.vue)：字典字段授权、稳定编码、未保存确认及状态修改确认；只提交获准字段。

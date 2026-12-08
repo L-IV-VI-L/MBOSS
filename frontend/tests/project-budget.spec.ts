@@ -1,5 +1,6 @@
 /** 普通项目经办人从项目详情填报预算，按日查金额并另建更正版。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('项目下月目标按有效自然日均分，确认和更正后可逐日回查', async ({page}) => {
   await page.goto('/login')
@@ -8,7 +9,7 @@ test('项目下月目标按有效自然日均分，确认和更正后可逐日�
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav = page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'项目管理',exact:true}).click()
-  await nav.getByRole('link',{name:'项目档案',exact:true}).click()
+  await openWorkflowEntry(nav, '项目档案')
   const project = page.getByRole('row').filter({hasText:'工资分摊项目1'})
   await project.getByRole('button',{name:'查看项目详情'}).click()
   await page.getByRole('button',{name:'查看项目月预算'}).click()

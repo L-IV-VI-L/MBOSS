@@ -1,4 +1,5 @@
 import {expect,test,type Locator,type Page} from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function enter(page:Page, role:'ENTRY'|'REVIEW', mobile=false) {
   await page.goto('/login')
@@ -9,7 +10,7 @@ async function enter(page:Page, role:'ENTRY'|'REVIEW', mobile=false) {
   const nav=page.getByRole('navigation',{name:'主导航'})
   const project=nav.getByRole('button',{name:'项目管理',exact:true})
   if (await project.getAttribute('aria-expanded')!=='true') await project.click()
-  await nav.getByRole('link',{name:'排班',exact:true}).click()
+  await openWorkflowEntry(nav, '排班')
 }
 async function action(page:Page,row:Locator,label:string) {
   await expect(row).toBeVisible()
@@ -48,7 +49,7 @@ test('已发布班次更换场控，手机独立核准，重新发布后可分�
     await expect(sheet).toBeHidden()
   } finally {await phone.close()}
   await page.reload()
-  await page.getByRole('navigation',{name:'主导航'}).getByRole('link',{name:'排班发布',exact:true}).click()
+  await openWorkflowEntry(page.getByRole('navigation',{name:'主导航'}), '排班发布')
   const first=page.getByRole('row').filter({hasText:'换班验收初版 '+release})
   await action(page,first,'重新发布')
   const plan=form.locator('label.release-plan').filter({hasText:'换班验收直播间 '+release})

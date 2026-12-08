@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('项目排班打开五班经营日报，逐班及全天 ROI 均显示两位小数', async ({ page }) => {
   await page.goto('/login')
@@ -9,7 +10,7 @@ test('项目排班打开五班经营日报，逐班及全天 ROI 均显示两位
   const module = nav.getByRole('button', { name: '项目管理', exact: true })
   await expect(module).toBeVisible()
   if (await module.getAttribute('aria-expanded') !== 'true') await module.click()
-  await nav.getByRole('link', { name: '排班', exact: true }).click()
+  await openWorkflowEntry(nav, '排班')
   const row = page.locator('tr[data-row-key="'+process.env.MBOSS_E2E_SHIFT_REPORT_E+'"]')
   await expect(row).toBeVisible()
   const report = row.getByRole('button', { name: '班次经营日报' })

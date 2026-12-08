@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function openDepartments(page: Page, username: string, password: string) {
   await page.goto('/login')
@@ -8,7 +9,7 @@ async function openDepartments(page: Page, username: string, password: string) {
   const nav = page.getByRole('navigation', { name: '主导航' })
   const hr = nav.getByRole('button', { name: '人力资源', exact: true })
   if (await hr.getAttribute('aria-expanded') === 'false') await hr.click()
-  await nav.getByRole('link', { name: '组织部门', exact: true }).click()
+  await openWorkflowEntry(nav, '组织部门')
 }
 
 test('HR 在二级部门下建组，管理员调整上级后按新层级回查', async ({ page, browser }, info) => {

@@ -40,7 +40,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_finance_analytics(self):
         """普通财务从两种跨项目看板下钻实际票据和应收原单。"""
-        self.run_workflows(['finance-analytics.spec.ts'])
+        self.run_workflows(['finance-analytics.spec.ts', 'workspace-nav-groups.spec.ts'])
 
     def test_sales_close(self):
         self.run_workflows(['sales-close.spec.ts'])

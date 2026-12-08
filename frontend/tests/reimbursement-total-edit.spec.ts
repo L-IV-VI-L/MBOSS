@@ -1,5 +1,6 @@
 /** 在真实的退回报销上增删行，核对回填、手机合计、保存结果及上轮快照。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('退回报销按当前明细重算，上一轮提交金额保留', async ({page}, info) => {
   await page.goto('/login')
@@ -9,7 +10,7 @@ test('退回报销按当前明细重算，上一轮提交金额保留', async ({
   const nav = page.getByRole('navigation',{name:'主导航'})
   const finance = nav.getByRole('button',{name:'财务管理',exact:true})
   if (await finance.getAttribute('aria-expanded') === 'false') await finance.click()
-  await nav.getByRole('link',{name:'费用报销',exact:true}).click()
+  await openWorkflowEntry(nav, '费用报销')
   const csrf = await (await page.request.get('/api/core/auth/csrf/')).json()
   const headers = {'X-CSRFToken':csrf.csrf_token, Origin:new URL(page.url()).origin}
   const base = '/api/finance/reimbursements/', voucher = 'FIN09-RETURNED-TOTAL'

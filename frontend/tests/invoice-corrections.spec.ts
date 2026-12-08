@@ -1,5 +1,6 @@
 /** 通过正式工作台将超期票据冲红后重开，逐次确认独立票据。 */
 import {expect, test, type Page} from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function choose(page: Page, number: string, label: string) {
   const row = page.getByRole('row').filter({has:page.getByRole('cell',{name:number, exact:true})})
@@ -22,7 +23,7 @@ test('超期原票按凭据冲红及重开，实际票面和历史原票分别�
   const mainNav = page.getByRole('navigation',{name:'主导航'})
   const finance = mainNav.getByRole('button',{name:'财务管理', exact:true})
   if (await finance.getAttribute('aria-expanded') === 'false') await finance.click()
-  await mainNav.getByRole('link',{name:'开票台账', exact:true}).click()
+  await openWorkflowEntry(mainNav, '开票台账')
   const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
   for (const [source, label, number] of [
     ['EDGE-ORIGINAL-30','另办冲红','EDGE-CREDIT-30'], ['EDGE-CREDIT-30','凭红票重开','EDGE-REISSUE-30'],

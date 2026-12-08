@@ -1,5 +1,6 @@
 /** 三个普通账号分别从正式菜单查看班次、本人业绩和部门范围。 */
 import { expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function login(page:Page, name:'control'|'host'|'manager', mobile=false) {
   await page.goto('/login')
@@ -16,7 +17,7 @@ async function login(page:Page, name:'control'|'host'|'manager', mobile=false) {
 
 test('部门经理按部门、项目和历史用工查主播时长，主播仅能查本人', async ({page, browser}) => {
   const nav = await login(page,'manager')
-  await nav.getByRole('link',{name:'主播数据查询',exact:true}).click()
+  await openWorkflowEntry(nav, '主播数据查询')
   const form = page.getByRole('form',{name:'主播时长筛选'})
   await form.getByLabel('开始业务日').fill('2026-11-03')
   await form.getByLabel('结束业务日').fill('2026-11-05')
@@ -36,7 +37,7 @@ test('部门经理按部门、项目和历史用工查主播时长，主播仅�
   try {
     const own = await context.newPage()
     const menu = await login(own,'host',true)
-    await menu.getByRole('link',{name:'主播数据查询',exact:true}).click()
+    await openWorkflowEntry(menu, '主播数据查询')
     const filters = own.getByRole('form',{name:'主播时长筛选'})
     await filters.getByLabel('开始业务日').fill('2026-11-03')
     await filters.getByLabel('结束业务日').fill('2026-11-05')
@@ -53,7 +54,7 @@ test('部门经理按部门、项目和历史用工查主播时长，主播仅�
 
 test('部门经理按项目、业务日期、人员和状态查排班，场控查询本人排班', async ({page, browser}) => {
   const nav = await login(page, 'manager')
-  await nav.getByRole('link', {name:'排班', exact:true}).click()
+  await openWorkflowEntry(nav, '排班')
   const form = page.getByRole('form', {name:'排班筛选'})
   await form.getByLabel('项目名称').fill(process.env.MBOSS_E2E_SCOPE_PROJECT_NAME!)
   await form.getByLabel('排班人员姓名').fill('场控甲')
@@ -89,7 +90,7 @@ test('部门经理按项目、业务日期、人员和状态查排班，场控�
   try {
     const mine = await context.newPage()
     const ownNav = await login(mine, 'control')
-    await ownNav.getByRole('link', {name:'排班', exact:true}).click()
+    await openWorkflowEntry(ownNav, '排班')
     const ownForm = mine.getByRole('form', {name:'排班筛选'})
     await expect(ownForm.getByLabel('排班人员姓名')).toHaveCount(0)
     await ownForm.getByLabel('业务日期', {exact:true}).fill('2026-11-04')
@@ -114,7 +115,7 @@ test('场控查看全部已排场次、主播仅见本人业绩、部门经理�
   }
   try {
     const control=await signed('control')
-    await control.nav.getByRole('link',{name:'实播场次',exact:true}).click()
+    await openWorkflowEntry(control.nav, '实播场次')
     await expect(sessionRow(control.page,'SESSION_A')).toBeVisible()
     await expect(sessionRow(control.page,'SESSION_B')).toBeVisible()
     await expect(sessionRow(control.page,'SESSION_C')).toHaveCount(0)
@@ -122,23 +123,23 @@ test('场控查看全部已排场次、主播仅见本人业绩、部门经理�
     await expect(control.page.getByText('实播场次详情',{exact:true})).toBeVisible()
     await expect(control.page.getByRole('definition').filter({hasText:/^2026-11-04$/})).toBeVisible()
     await control.page.locator('.ant-drawer-close:visible,.ant-modal-close:visible').click()
-    await control.nav.getByRole('link',{name:'场次经营区间',exact:true}).click()
+    await openWorkflowEntry(control.nav, '场次经营区间')
     await expect(control.page.getByRole('row').filter({hasText:'SCOPE-B'})).toContainText('820')
     await expect(control.page.getByRole('row').filter({hasText:'SCOPE-C'})).toHaveCount(0)
     const host=await signed('host')
-    await host.nav.getByRole('link',{name:'个人业绩归因',exact:true}).click()
+    await openWorkflowEntry(host.nav, '个人业绩归因')
     await expect(host.page.locator('tbody')).toContainText('6000')
     await expect(host.page.locator('tbody')).toContainText('12000')
     await expect(host.page.locator('tbody')).not.toContainText('705.000000')
-    await expect(host.nav.getByRole('link',{name:'场次经营区间',exact:true})).toHaveCount(0)
+    await expect(host.nav.getByRole('link',{name:'场次经营区间',exact:true, includeHidden: true })).toHaveCount(0)
     const manager=await signed('manager')
-    await manager.nav.getByRole('link',{name:'实播场次',exact:true}).click()
+    await openWorkflowEntry(manager.nav, '实播场次')
     await expect(sessionRow(manager.page,'ROOT_SESSION')).toBeVisible()
     await expect(sessionRow(manager.page,'SESSION_C')).toBeVisible()
     await expect(sessionRow(manager.page,'OUTSIDE_SESSION')).toHaveCount(0)
     await manager.page.setViewportSize({width:390,height:820})
     await expect(manager.page.getByRole('heading',{name:'实播场次',exact:true})).toBeVisible()
-    await control.nav.getByRole('link',{name:'班次违规',exact:true}).click()
+    await openWorkflowEntry(control.nav, '班次违规')
     const issue=sessionRow(control.page,'ISSUE_A')
     await expect(issue).toBeVisible()
     await expect(sessionRow(control.page,'ISSUE_C')).toHaveCount(0)
@@ -148,7 +149,7 @@ test('场控查看全部已排场次、主播仅见本人业绩、部门经理�
     await expect(control.page.getByRole('term').filter({hasText:'本次违规次数'})).toBeVisible()
     await expect(control.page.getByRole('definition').filter({hasText:/^警告$/})).toBeVisible()
     await expect(control.page.getByText(/等级处置参考.*同一考核点/)).toBeVisible()
-    await expect(host.nav.getByRole('link',{name:'班次违规',exact:true})).toHaveCount(0)
+    await expect(host.nav.getByRole('link',{name:'班次违规',exact:true, includeHidden: true })).toHaveCount(0)
     await manager.page.goto('/pm/violations')
     await expect(manager.page.getByRole('heading',{name:'班次违规',exact:true})).toBeVisible()
     const managerIssue=sessionRow(manager.page,'ISSUE_C')
@@ -173,7 +174,7 @@ test('高阶指标按实播场次录入、映射、确认并回查原表，场�
   const nav = page.getByRole('navigation',{name:'主导航'})
   const module = nav.getByRole('button',{name:'项目管理',exact:true})
   if (await module.getAttribute('aria-expanded') !== 'true') await module.click()
-  await nav.getByRole('link',{name:'实播场次',exact:true}).click()
+  await openWorkflowEntry(nav, '实播场次')
   await page.locator('tr[data-row-key="'+id+'"]').getByRole('button',{name:'高阶指标',exact:true}).click()
   const panel = page.getByRole('region',{name:'漏斗与高阶指标来源'})
   await panel.getByRole('button',{name:'登记指标来源',exact:true}).click()
@@ -223,7 +224,7 @@ test('高阶指标按实播场次录入、映射、确认并回查原表，场�
   try {
     const reader = await ctx.newPage()
     const readerNav = await login(reader,'control')
-    await readerNav.getByRole('link',{name:'实播场次',exact:true}).click()
+    await openWorkflowEntry(readerNav, '实播场次')
     await expect(reader.locator('tr[data-row-key="'+process.env.MBOSS_E2E_SCOPE_SESSION_C+'"]')).toHaveCount(0)
     await reader.locator('tr[data-row-key="'+id+'"]').getByRole('button',{name:'高阶指标'}).click()
     const view = reader.getByRole('region',{name:'漏斗与高阶指标来源'})

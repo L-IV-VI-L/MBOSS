@@ -1,5 +1,6 @@
 /** 普通 HR 从业务菜单补算已离职员工，验证月份、历史岗位和应发金额。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('按工资月选择历史任职并核对已离职员工的试算结果', async ({ page }) => {
   await page.goto('/login')
@@ -8,7 +9,7 @@ test('按工资月选择历史任职并核对已离职员工的试算结果', as
   await page.getByRole('button', {name:'登录', exact:true}).click()
   const nav = page.getByRole('navigation', {name:'主导航'})
   await nav.getByRole('button', {name:'人力资源', exact:true}).click()
-  await nav.getByRole('link', {name:'工资核算', exact:true}).click()
+  await openWorkflowEntry(nav, '工资核算')
   await page.getByRole('button', {name:'试算工资', exact:true}).click()
   const dialog = page.getByRole('dialog')
   const month = dialog.getByLabel('工资所属月', {exact:true})

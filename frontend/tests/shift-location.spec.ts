@@ -1,5 +1,6 @@
 /** 普通排班经办从主导航选项目及直播间，换项目后重新选人并核对保存的班次。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('排班菜单按项目选直播间并清除上一班组', async ({page}, info) => {
   test.setTimeout(90000)
@@ -10,7 +11,7 @@ test('排班菜单按项目选直播间并清除上一班组', async ({page}, in
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航',exact:true})
   await nav.getByRole('button',{name:'项目管理',exact:true}).click()
-  await nav.getByRole('link',{name:'排班',exact:true}).click()
+  await openWorkflowEntry(nav, '排班')
   await page.getByRole('button',{name:'创建排班',exact:true}).click()
   const form=page.locator('.ant-modal:visible')
   const picker=(id:string)=>form.locator('.ant-select').filter({has:form.page().locator('#'+id)})

@@ -1,5 +1,6 @@
 /** 从工资与成本直接查在职薪标，再登记、确认并核对列表合计。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('薪资设置组合查询、确认工资标准并刷新合计',async ({page}) => {
   await page.goto('/login')
@@ -8,8 +9,8 @@ test('薪资设置组合查询、确认工资标准并刷新合计',async ({page
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'薪资设置',exact:true}).click()
-  await expect(nav.getByRole('link',{name:'员工花名册'})).toHaveCount(0)
+  await openWorkflowEntry(nav, '薪资设置')
+  await expect(nav.getByRole('link',{name:'员工花名册', includeHidden: true })).toHaveCount(0)
   const form=page.getByRole('form',{name:'薪资设置筛选'})
   await form.getByLabel('员工姓名').fill('设置联验')
   const scopedNames = page.waitForResponse(res => {

@@ -1,5 +1,6 @@
 /** 实际按登记人、审批人两个会话核对历史绩效追补。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function login(page:Page, name:string, password:string, menu='手工绩效调整') {
   await page.goto('/login')
@@ -7,7 +8,7 @@ async function login(page:Page, name:string, password:string, menu='手工绩效
   await page.getByLabel('密码',{exact:true}).fill(password)
   await page.getByRole('button',{name:'登录',exact:true}).click()
   await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'人力资源',exact:true}).click()
-  await page.getByRole('link',{name:menu,exact:true}).click()
+  await openWorkflowEntry(page.getByRole('navigation', {name:'主导航'}), menu)
 }
 
 async function query(page:Page, button='查询') {
@@ -102,7 +103,7 @@ test('HR 登记绩效调整，次月工资采用补发并查回审核依据',asy
     await hr.reload()
     await run(hr).getByRole('button',{name:'确认实发',exact:true}).click()
     await submit(hr)
-    await hr.getByRole('link',{name:'工资结果',exact:true}).click()
+    await openWorkflowEntry(hr.getByRole('navigation', {name:'主导航'}), '工资结果')
     await hr.getByRole('row').filter({hasText:'调整复核样例'}).getByRole('button',{name:'明细与来源',exact:true}).click()
     const source=hr.getByRole('region',{name:'手工绩效调整依据'})
     await source.locator('summary').click()

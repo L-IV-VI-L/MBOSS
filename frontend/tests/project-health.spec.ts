@@ -1,5 +1,6 @@
 /** 用本项目的负责人和部门经理分别登录，核对驳回、再次提报和正式生效。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function openProject(page:Page, role?:'lead'|'manager') {
   if (role) {
@@ -10,7 +11,7 @@ async function openProject(page:Page, role?:'lead'|'manager') {
     const nav=page.getByRole('navigation',{name:'主导航'})
     const group=nav.getByRole('button',{name:'项目管理',exact:true})
     if(await group.getAttribute('aria-expanded')!=='true') await group.click()
-    await nav.getByRole('link',{name:'项目档案',exact:true}).click()
+    await openWorkflowEntry(nav, '项目档案')
   } else await page.reload()
   const row=page.getByRole('row').filter({hasText:'健康灯复核样例'})
   await row.getByRole('button',{name:'查看项目详情'}).click()

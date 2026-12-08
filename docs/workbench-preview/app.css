@@ -81,18 +81,57 @@ nav {
   margin-top: 16px;
 }
 
-nav button {
-  display: block;
+nav button,nav a {
+  display: flex;
+  align-items: center;
+  padding: var(--space-2) var(--space-3);
   text-align: left;
-  height: 44px;
+  min-height: var(--el-menu-item-height);
   width: 100%;
   border: 0;
-  margin-bottom: 4px;
+  border-radius: var(--radius-md);
+  margin-bottom: var(--space-1);
+  color: var(--el-menu-text-color);
+  text-decoration: none;
 }
 
-nav button[aria-current="page"] {
+nav a:hover,.disclosure:hover {
+  background: var(--el-menu-hover-bg-color);
+}
+
+nav a[aria-current="page"] {
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary-dark-2);
+}
+
+.disclosure {
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: var(--fw-medium);
+}
+
+.disclosure::after {
+  content: '';
+  width: var(--space-2);
+  height: var(--space-2);
+  margin-right: var(--space-1);
+  border-right: 1px solid currentColor;
+  border-bottom: 1px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+.disclosure[aria-expanded="true"]::after {
+  transform: rotate(45deg);
+}
+
+.section-toggle {
+  padding-left: var(--space-5);
+  font-size: var(--el-font-size-small);
+}
+
+.nav-links a {
+  padding-left: var(--space-8);
+  font-size: var(--el-font-size-small);
 }
 
 .frame {
@@ -128,7 +167,7 @@ h2 {
   max-width: none;
 }
 
-.cards button,.card {
+.cards a,.card {
   background: var(--el-bg-color);
   border: 1px solid var(--el-border-color);
   border-radius: var(--radius-card);
@@ -136,18 +175,20 @@ h2 {
   box-shadow: none;
 }
 
-.cards button {
+.cards a {
   text-align: left;
   min-height: 76px;
+  color: inherit;
+  text-decoration: none;
 }
 
-.cards button small {
+.cards a small {
   display: block;
   color: var(--el-text-color-regular);
   margin-bottom: 4px;
 }
 
-.cards button:hover {
+.cards a:hover {
   border-color: var(--el-color-primary);
 }
 
@@ -239,18 +280,13 @@ dialog::backdrop {
     min-height: 0;
     width: 100%;
     padding: 0 12px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
     border-bottom: 1px solid var(--el-border-color);
   }
   nav {
-    display: flex;
     margin: 0;
   }
-  nav button {
-    width: auto;
-    margin: 0;
+  nav button,nav a {
+    min-height: calc(var(--space-10) + var(--space-1));
   }
   .brand {
     height: 52px;

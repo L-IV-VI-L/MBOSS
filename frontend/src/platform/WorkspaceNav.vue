@@ -9,7 +9,14 @@ const props = defineProps<{ compact: boolean; mobile: boolean; currentSystem?: s
 const emit = defineEmits<{ toggleSize: []; dismiss: []; navigate: [] }>()
 const route = useRoute()
 const router = useRouter()
-const groups = computed(() => visibleSystems().map(area => ({ ...area, sections: systemGroups(area.key) })))
+const groups = computed(() => visibleSystems().map(area => ({
+  ...area,
+  sections: systemGroups(area.key).map(section => ({ ...section, id: `nav-${area.key}-${section.name}` })),
+})))
+// 展开状态仅属于当前会话。每个业务分组独立，按系统区分同名标题。
+const expandedSections = ref(new Set<string>())
+const currentSection = computed(() => groups.value.find(group => group.key === props.currentSystem)?.sections
+  .find(section => section.links.some(entry => matchesPage(entry.path)))?.id)
 // 概览正文已经展示所有分组，侧栏留给系统切换；进入具体业务页才展开对应系统。
 const isOverview = () => groups.value.some(group => group.path === route.path)
 const openGroup = ref(isOverview() ? '' : props.currentSystem ?? '')
@@ -21,6 +28,14 @@ let requestedPath = ''
 
 function groupButton(key: string) {
   return navigation.value?.querySelector<HTMLButtonElement>(`[data-system="${key}"]`)
+}
+function matchesPage(path: string) {
+  return route.path === path || route.path.startsWith(path + '/')
+}
+function toggleSection(id: string) {
+  if (expandedSections.value.has(id)) expandedSections.value.delete(id)
+  else expandedSections.value.add(id)
+  if (props.compact) void nextTick(positionFlyout)
 }
 function closeFlyout(restoreFocus = false) {
   const trigger = groupButton(flyout.value)
@@ -68,13 +83,16 @@ function choose(event: MouseEvent, path: string) {
     if (props.compact && flyout.value) openGroup.value = flyout.value
   }
 }
-watch(() => [route.path, props.currentSystem], () => {
+watch([() => route.path, () => props.currentSystem, currentSection], () => {
   closeFlyout()
   // 站内路由会等待后端重验。慢请求返回时，保留用户在等待期间刚刚打开或收起的分组。
   if (isOverview()) openGroup.value = ''
-  else if (props.currentSystem && requestedPath !== route.path) openGroup.value = props.currentSystem
+  else if (props.currentSystem && requestedPath !== route.path) {
+    openGroup.value = props.currentSystem
+    if (currentSection.value) expandedSections.value.add(currentSection.value)
+  }
   requestedPath = ''
-})
+}, {immediate:true})
 const stopObserving = router.afterEach((to, _from, failure) => {
   if (failure && requestedPath === to.path) requestedPath = ''
 })
@@ -83,6 +101,8 @@ watch(() => props.compact, () => closeFlyout())
 watch(groups, areas => {
   if (!areas.some(area => area.key === openGroup.value)) openGroup.value = ''
   if (!areas.some(area => area.key === flyout.value)) closeFlyout()
+  const permitted = new Set(areas.flatMap(area => area.sections.map(section => section.id)))
+  for (const id of expandedSections.value) if (!permitted.has(id)) expandedSections.value.delete(id)
 })
 onMounted(() => {
   document.addEventListener('pointerdown', handleOutside)
@@ -122,11 +142,17 @@ onUnmounted(() => {
       <ul v-if="shown === group.key" :id="'nav-' + group.key" :aria-label="group.name+'功能'" class="nav-children"
         :class="{ 'nav-flyout': compact }" :style="compact ? { top: flyoutTop + 'px' } : undefined">
         <li v-if="compact"><router-link :to="group.path" class="sub-entry" @click="choose($event, group.path)">{{ group.name }}概览</router-link></li>
-        <li v-for="section in group.sections" :key="section.name">
-          <span class="nav-section">{{ section.name }}</span>
-          <router-link v-for="entry in section.links" :key="entry.path" :to="entry.path" class="sub-entry"
-            :class="{ 'is-current': route.path === entry.path || route.path.startsWith(entry.path + '/') }"
-            @click="choose($event, entry.path)">{{ entry.name }}</router-link>
+        <li v-for="section in group.sections" :key="section.id" class="nav-workflow">
+          <button type="button" class="sub-entry nav-section" :class="{ 'contains-current': currentSection === section.id }"
+            :aria-expanded="expandedSections.has(section.id)" :aria-controls="section.id" @click="toggleSection(section.id)">
+            <span>{{ section.name }}</span><UiIcon name="chevron" class="disclosure-chevron" />
+          </button>
+          <ul v-show="expandedSections.has(section.id)" :id="section.id" class="section-links" :aria-label="section.name">
+            <li v-for="entry in section.links" :key="entry.path">
+              <router-link :to="entry.path" class="sub-entry" :class="{ 'is-current': matchesPage(entry.path) }"
+                @click="choose($event, entry.path)">{{ entry.name }}</router-link>
+            </li>
+          </ul>
         </li>
       </ul>
     </div>
@@ -143,6 +169,16 @@ onUnmounted(() => {
 .system-trigger {display:flex;align-items:center;gap:4px}
 .system-entry {flex:1}
 .system-entry + .group-trigger {width:36px;justify-content:center;padding:0}
-.nav-section {display:block;font-weight:600;font-size:12px;padding:12px 10px 4px;color:var(--muted)}
+.nav-section {
+  width:100%;
+  justify-content:space-between;
+  border:0;
+  background:transparent;
+  cursor:pointer;
+  font-weight:var(--fw-medium);
+}
+.nav-section.contains-current {color:var(--primary)}
+.nav-section[aria-expanded="true"] .disclosure-chevron {transform:rotate(90deg)}
+.section-links {list-style:none;margin:0;padding:0 0 0 var(--space-3)}
 @media(max-width:760px){.system-entry + .group-trigger {width:44px}}
 </style>

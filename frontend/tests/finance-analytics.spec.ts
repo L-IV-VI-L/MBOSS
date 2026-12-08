@@ -1,5 +1,6 @@
 /** 普通财务在跨月结算、补票、退款及核销的同一组原单中验证两个看板。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 const code=process.env.MBOSS_E2E_ANALYTICS_CODE!
 const first=process.env.MBOSS_E2E_ANALYTICS_START!
@@ -15,7 +16,7 @@ async function enter(page:Page, title:string, mobile=false) {
   const nav=page.getByRole('navigation',{name:'主导航'})
   const finance=nav.getByRole('button',{name:'财务管理',exact:true})
   if(await finance.getAttribute('aria-expanded')!=='true')await finance.click()
-  await nav.getByRole('link',{name:title,exact:true}).click()
+  await openWorkflowEntry(nav, title)
   await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible()
   await page.getByLabel('开始月份',{exact:true}).fill(first)
   await page.getByLabel('结束月份',{exact:true}).fill(second)

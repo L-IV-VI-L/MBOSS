@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 const code=process.env.MBOSS_E2E_REWARD_CODE!, month=process.env.MBOSS_E2E_REWARD_MONTH!
 async function enter(page:Page, role:'HR'|'FIN', mobile=false){
@@ -10,7 +11,7 @@ async function enter(page:Page, role:'HR'|'FIN', mobile=false){
   if(mobile)await page.getByRole('button',{name:'打开导航'}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:role==='HR'?'人力资源':'财务管理',exact:true}).click()
-  await nav.getByRole('link',{name:role==='HR'?'绩效方案':'结算收入台账',exact:true}).click()
+  await openWorkflowEntry(nav, role==='HR'?'绩效方案':'结算收入台账')
 }
 async function rowAction(page:Page,row:Locator,label:string){
   const button=row.getByRole('button',{name:label,exact:true}), more=row.getByRole('button',{name:/^(更多)?操作$/})

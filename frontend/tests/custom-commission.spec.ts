@@ -1,5 +1,6 @@
 /** 用正式权限账号、编辑界面与试算服务联验，保存重开时按项目和名称回查同一草稿。 */
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test.setTimeout(120000)
 test.beforeEach(({page})=>{page.setDefaultTimeout(12000)})
@@ -17,7 +18,7 @@ async function newRule(page:Page, name:string) {
   if ((page.viewportSize()?.width ?? 1440)<600) await page.getByRole('button',{name:'打开导航'}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'绩效方案',exact:true}).click()
+  await openWorkflowEntry(nav, '绩效方案')
   await chooseProject(page)
   await page.getByLabel('核算月').fill('2026-11')
   await expect(page).toHaveURL(url=>!!url.searchParams.get('project') && url.searchParams.get('month')==='2026-11')

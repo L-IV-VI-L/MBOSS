@@ -1,5 +1,6 @@
 /** 真实 HR 从员工详情办理基本、岗位、考核工资和补贴，核回整月试算。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('登记九项工资标准、确认、换版并按18/20试算', async ({page})=>{
   test.setTimeout(90000)
@@ -9,7 +10,7 @@ test('登记九项工资标准、确认、换版并按18/20试算', async ({page
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  await openWorkflowEntry(nav, '员工花名册')
   const employee=page.getByRole('row').filter({hasText:'分项薪标样本'})
   await employee.getByRole('button',{name:'查看详情'}).click()
   await page.getByRole('button',{name:'查看工资标准'}).click()
@@ -43,7 +44,7 @@ test('登记九项工资标准、确认、换版并按18/20试算', async ({page
   await expect(form.getByText('版本 3 · 已确认 · 2026-12-01 起')).toBeVisible()
   await form.getByRole('button',{name:'关闭',exact:true}).last().click()
   await page.locator('.ant-drawer-content:visible').getByRole('button',{name:/关闭|Close/}).click()
-  await nav.getByRole('link',{name:'工资核算',exact:true}).click()
+  await openWorkflowEntry(nav, '工资核算')
   await page.getByRole('button',{name:'试算工资'}).click()
   const dialog=page.getByRole('dialog')
   await dialog.locator('#business-period_month').fill('2026-11')

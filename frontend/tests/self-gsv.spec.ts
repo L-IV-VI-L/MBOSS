@@ -1,5 +1,6 @@
 /** 使用主播、场控和独立经办人的正式会话验证同场登记与复核。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 const screenshot={
   name:'读数留存.png', mimeType:'image/png',
   buffer:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNocFAAAAIkAOGrWWInAAAAAElFTkSuQmCC','base64'),
@@ -18,7 +19,7 @@ async function enter(page:Page, role:'host'|'control'|'review') {
   const group=nav.getByRole('button',{name:'项目管理',exact:true})
   await expect(group).toBeVisible()
   if(await group.getAttribute('aria-expanded')!=='true') await group.click()
-  await nav.getByRole('link',{name:'个人 GSV 登记',exact:true}).click()
+  await openWorkflowEntry(nav, '个人 GSV 登记')
   await page.getByLabel('业务月份').fill('2026-11')
   await expect(page.getByRole('region',{name:'我的参与时段'})).toBeVisible()
 }

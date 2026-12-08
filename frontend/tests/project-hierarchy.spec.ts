@@ -1,5 +1,6 @@
 /** 用普通业务账号在两个项目间核对分管和按日换任。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('项目经理按项目分管，甲项目换 PM 后乙项目的负责人保持原任', async ({page}) => {
   test.setTimeout(120000)
@@ -10,7 +11,7 @@ test('项目经理按项目分管，甲项目换 PM 后乙项目的负责人保�
   const nav=page.getByRole('navigation', {name:'主导航'})
   const pm=nav.getByRole('button', {name:'项目管理', exact:true})
   if (await pm.getAttribute('aria-expanded')!=='true') await pm.click()
-  await nav.getByRole('link', {name:'项目档案', exact:true}).click()
+  await openWorkflowEntry(nav, '项目档案')
   const row=page.getByRole('row').filter({hasText:'分管甲项目'})
   const people=row.getByRole('button',{name:'项目人员',exact:true})
   const panel=page.getByRole('region',{name:'项目管理关系'})

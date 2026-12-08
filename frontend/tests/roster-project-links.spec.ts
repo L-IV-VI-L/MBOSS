@@ -1,5 +1,6 @@
 /** 普通 HR 从花名册多选两个品牌，分别绑定管理与房间角色，再从正式详情核回。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('HR 按姓名找到员工，批量关联两个不同角色的项目，刷新保留经历', async({page})=>{
   await page.goto('/login')
@@ -8,7 +9,7 @@ test('HR 按姓名找到员工，批量关联两个不同角色的项目，刷�
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  await openWorkflowEntry(nav, '员工花名册')
   const search=page.getByLabel('姓名或工号')
   await search.fill('关联项目')
   await page.getByRole('button',{name:'查询',exact:true}).click()
@@ -43,7 +44,7 @@ test('待入职员工可按首日项目查找并核对之后的项目安排', as
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav = page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  await openWorkflowEntry(nav, '员工花名册')
   const filters = page.getByRole('form',{name:'花名册筛选'})
   const project = filters.getByLabel('项目',{exact:true})
   await filters.getByLabel('任职状态').selectOption('pending')

@@ -1,5 +1,6 @@
 /** 只有 HR 方案菜单的普通账号，创建两份同名方案，用项目备选原单核对选中的那一份。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('HR 保存后直接选择项目，取消关联保留方案，同名方案绑定准确', async ({page}) => {
   await page.goto('/login')
@@ -8,7 +9,7 @@ test('HR 保存后直接选择项目，取消关联保留方案，同名方案�
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'绩效方案',exact:true}).click()
+  await openWorkflowEntry(nav, '绩效方案')
   await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   const title='联验同名个人绩效'
   const create=page.getByRole('dialog',{name:'新建通用方案',exact:true})

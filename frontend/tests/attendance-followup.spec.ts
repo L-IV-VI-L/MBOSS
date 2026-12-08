@@ -1,5 +1,6 @@
 /** 普通 HR 从待补记录录入零出勤，确认后回查两版。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('人力资源按工号查找待补出勤并确认零天记录', async ({ page }, info) => {
   await page.goto('/login')
@@ -9,7 +10,7 @@ test('人力资源按工号查找待补出勤并确认零天记录', async ({ pa
   const nav = page.getByRole('navigation', { name: '主导航', exact: true })
   const hr = nav.getByRole('button', { name: '人力资源', exact: true })
   if (await hr.getAttribute('aria-expanded') === 'false') await hr.click()
-  await nav.getByRole('link', { name: '月度出勤', exact: true }).click()
+  await openWorkflowEntry(nav, '月度出勤')
 
   const filters = page.getByRole('form', { name: '月度出勤筛选' })
   const month = filters.getByLabel('所属月份')

@@ -1,5 +1,6 @@
 /** 普通 HR 通过方案菜单区分两部门的同名岗位，保存后核对原岗位和精确比例。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('HR 在方案内选择跨部门同名岗位并回读佣金比例', async ({page}) => {
   await page.goto('/login')
@@ -8,9 +9,9 @@ test('HR 在方案内选择跨部门同名岗位并回读佣金比例', async ({
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav=page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'绩效方案',exact:true}).click()
+  await openWorkflowEntry(nav, '绩效方案')
   await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
-  await expect(nav.getByRole('link',{name:'岗位',exact:true})).toHaveCount(0)
+  await expect(nav.getByRole('link',{name:'岗位',exact:true, includeHidden: true })).toHaveCount(0)
 
   await page.setViewportSize({width:390,height:844})
   await page.getByRole('button',{name:'新建通用方案',exact:true}).click()

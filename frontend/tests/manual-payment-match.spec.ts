@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function login(page:Page) {
   await page.goto('/login')
@@ -12,7 +13,7 @@ async function navigate(page:Page,section:string,name:string,mobile=false) {
   const nav=page.getByRole('navigation',{name:'主导航'})
   const menu=nav.getByRole('button',{name:section,exact:true})
   if(await menu.getAttribute('aria-expanded')!=='true') await menu.click()
-  await nav.getByRole('link',{name,exact:true}).click()
+  await openWorkflowEntry(nav, name)
   await expect(page.getByRole('heading',{name,exact:true})).toBeVisible()
 }
 async function action(page:Page,row:Locator,label:string) {

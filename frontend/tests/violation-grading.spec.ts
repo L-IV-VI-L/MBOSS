@@ -1,4 +1,5 @@
 import {expect,test,type Page} from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function enter(page:Page,role:'ENTRY'|'REVIEW',phone=false){
   await page.goto('/login')
@@ -9,7 +10,7 @@ async function enter(page:Page,role:'ENTRY'|'REVIEW',phone=false){
   const nav=page.getByRole('navigation',{name:'主导航'})
   const project=nav.getByRole('button',{name:'项目管理',exact:true})
   if(await project.getAttribute('aria-expanded')!=='true')await project.click()
-  await nav.getByRole('link',{name:'班次违规',exact:true}).click()
+  await openWorkflowEntry(nav, '班次违规')
   await expect(page.getByRole('heading',{name:'班次违规',exact:true})).toBeVisible()
 }
 const drawer=(page:Page)=>page.locator('.ant-drawer-content:visible')

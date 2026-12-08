@@ -1,5 +1,6 @@
 /** 部门经理填月合计，财务核对实际来源并用模拟手机回查两张等额凭据。 */
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function signIn(page: Page, role: 'MANAGER' | 'FINANCE') {
   await page.goto('/login')
@@ -14,7 +15,7 @@ async function openMenu(page: Page, name: string, mobile = false) {
   const nav = page.getByRole('navigation',{name:'主导航'})
   const projects = nav.getByRole('button',{name:'项目管理',exact:true})
   if (await projects.getAttribute('aria-expanded') !== 'true') await projects.click()
-  await nav.getByRole('link',{name,exact:true}).click()
+  await openWorkflowEntry(nav, name)
 }
 
 test('经理报一千元，财务按两张各五百元的原单确认项目利润', async ({page,browser,baseURL}) => {

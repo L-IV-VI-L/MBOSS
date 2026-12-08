@@ -1,5 +1,6 @@
 /** 普通 HR 在正式花名册下载模板，定位错行，整批导入并重复核对同一台账。 */
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, testInfo) => {
   await page.goto('/login')
@@ -8,7 +9,7 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, t
   await page.getByRole('button',{name:'登录',exact:true}).click()
   const nav = page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
-  await nav.getByRole('link',{name:'员工花名册',exact:true}).click()
+  await openWorkflowEntry(nav, '员工花名册')
   const form = page.getByRole('dialog')
   async function open() {
     await page.getByRole('button',{name:'批量导入',exact:true}).click()

@@ -1,5 +1,6 @@
 /** 普通财务从工作台导航选择月份，再在模拟手机上更正并回查同一张原单。 */
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function enter(page: Page, mobile = false) {
   await page.goto('/login')
@@ -9,7 +10,7 @@ async function enter(page: Page, mobile = false) {
   if (mobile) await page.getByRole('button',{name:'打开导航'}).click()
   const nav = page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'财务管理',exact:true}).click()
-  await nav.getByRole('link',{name:'财务配置',exact:true}).click()
+  await openWorkflowEntry(nav, '财务配置')
   await expect(page.getByRole('heading',{name:'利润提成成本归属'})).toBeVisible()
 }
 

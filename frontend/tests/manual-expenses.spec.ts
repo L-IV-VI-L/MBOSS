@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 async function login(page:Page, account:string, password:string, mobile=false) {
   await page.goto('/login')
@@ -7,7 +8,7 @@ async function login(page:Page, account:string, password:string, mobile=false) {
   await page.getByRole('button',{name:'登录',exact:true}).click()
   if(mobile) await page.getByRole('button',{name:'打开导航'}).tap()
   await page.getByRole('navigation',{name:'主导航'}).getByRole('button',{name:'财务管理',exact:true}).click()
-  await page.getByRole('link',{name:'经营费用补录',exact:true}).click()
+  await openWorkflowEntry(page.getByRole('navigation', {name:'主导航'}), '经营费用补录')
 }
 
 async function chooseExpenseField(page:Page, field:string, name:string) {

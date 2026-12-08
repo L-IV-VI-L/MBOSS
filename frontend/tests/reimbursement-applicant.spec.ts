@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { openWorkflowEntry } from './workflow-navigation'
 
 test('费用报销按报销日选人并回查登记时的姓名与部门', async ({ page }, info) => {
   test.setTimeout(90_000)
@@ -9,7 +10,7 @@ test('费用报销按报销日选人并回查登记时的姓名与部门', async
   const nav = page.getByRole('navigation', { name: '主导航' })
   const finance = nav.getByRole('button', { name: '财务管理', exact: true })
   if (await finance.getAttribute('aria-expanded') === 'false') await finance.click()
-  await nav.getByRole('link', { name: '费用报销', exact: true }).click()
+  await openWorkflowEntry(nav, '费用报销')
   await page.getByRole('button', { name: '填写报销单', exact: true }).click()
   const form = page.getByRole('dialog')
   const applicant = form.locator('#business-applicant_id')
