@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage, request } from '../api'
+import { onVisibleRefresh, temporaryFailure, updatedTime } from '../refresh'
 import { exceptionApi, exceptionMonth, exceptionStates, sourceTypes, stateColors, type List, type Options, type Project, type SourceType, type State } from '../projectExceptions'
 import ExceptionCreate from './ExceptionCreate.vue'
 import ExceptionDetail from './ExceptionDetail.vue'
@@ -20,6 +21,7 @@ const project = ref<number|undefined>(initialProject), month = ref(initialMonth)
 const applied = ref({project:project.value,month:month.value,status:status.value})
 const page = ref(1), pageSize = 20, result = ref<List>(), projects = ref<Project[]>([])
 const busy = ref(false), error = ref(''), unavailable = ref(false), sourceNotice = ref('')
+const updated=ref(''),warning=ref('')
 const selected = ref<number>()
 const sourceFilter = ref<{type:SourceType;id:number}>()
 const form = ref<{project?:number;month:string;sourceType?:SourceType;sourceId?:number}>()
@@ -31,7 +33,7 @@ const columns=computed(()=>(Object.keys(columnLabels) as (keyof typeof columnLab
 }))
 function canFilter(key:string){return !result.value?.filter_fields || result.value.filter_fields.includes(key)}
 let revision = 0
-async function load(next=1,landing=false){
+async function load(next=1,landing=false,quiet=false){
   const ticket=++revision
   const query=new URLSearchParams({page:String(next),page_size:String(pageSize)})
   const f=applied.value
@@ -39,7 +41,7 @@ async function load(next=1,landing=false){
   if(f.month) query.set('month',f.month)
   if(f.status) query.set('status',f.status)
   if(sourceFilter.value){query.set('source_type',sourceFilter.value.type);query.set('source_id',String(sourceFilter.value.id))}
-  busy.value=true;error.value='';unavailable.value=false
+  busy.value=true;error.value='';warning.value='';unavailable.value=false
   try {
     const [allRows,options]=await Promise.all([request<List>(exceptionApi+'?'+query),request<Options>(exceptionApi+'options/').catch(cause=>{
       if(cause instanceof ApiError && cause.status===403)return {projects:[]}
@@ -56,6 +58,7 @@ async function load(next=1,landing=false){
       sourceFilter.value={type:initialType,id:initialSource}
     }
     result.value=rows;projects.value=options.projects;page.value=next
+    updated.value=updatedTime()
     if(landing && Number(route.query.exception_id)>0){
       selected.value=Number(route.query.exception_id)
     } else if(landing && sourceFilter.value && rows.count){
@@ -67,6 +70,8 @@ async function load(next=1,landing=false){
     }
   }catch(cause){
     if(ticket!==revision) return
+    if(quiet && result.value && temporaryFailure(cause)){warning.value='更新失败，当前显示上次读取的数据。';return}
+    updated.value=''
     result.value=undefined;projects.value=[];error.value=errorMessage(cause)
     unavailable.value=cause instanceof ApiError && cause.status===403
   }finally{if(ticket===revision)busy.value=false}
@@ -94,14 +99,16 @@ function created(id:number,projectId:number,businessMonth:string){
 function openDetail(id:number){selected.value=id;syncLocation(id)}
 function closeDetail(){selected.value=undefined;syncLocation()}
 function cancelCreate(){form.value=undefined;sourceFilter.value=undefined;syncLocation();void load()}
-function focus(){if(!form.value && !selected.value)void load(page.value)}
-onMounted(()=>{void load(1,true);window.addEventListener('focus',focus)})
-onBeforeUnmount(()=>{++revision;window.removeEventListener('focus',focus)})
+function focus(){if(!busy.value && !form.value && !selected.value)void load(page.value,false,true)}
+onVisibleRefresh(focus)
+onMounted(()=>{void load(1,true)})
+onBeforeUnmount(()=>{++revision})
 </script>
 <template>
   <section class="exception-page" aria-label="项目异常">
     <router-link v-if="workspaceProject&&workspaceMonth" :to="{path:'/pm',query:{project_id:String(workspaceProject),period_month:workspaceMonth}}">返回项目月结工作台 · {{workspaceMonth}}</router-link>
     <header class="exception-heading"><h1>项目异常</h1>
+      <a-space><small v-if="updated">上次更新 {{ updated }}</small><a-button :loading="busy" @click="focus">刷新</a-button></a-space>
       <a-button v-if="result?.capabilities.can_create && creatable.length" type="primary" @click="create">登记异常</a-button>
     </header>
     <form class="exception-filters data-panel" @submit.prevent="search">
@@ -113,6 +120,7 @@ onBeforeUnmount(()=>{++revision;window.removeEventListener('focus',focus)})
       <a-space><a-button html-type="submit" :loading="busy">查询</a-button><a-button type="text" @click="clear">重置</a-button></a-space>
     </form>
     <a-alert v-if="sourceNotice" show-icon type="info" :message="sourceNotice"/>
+    <p v-if="warning" role="status">{{warning}}</p>
     <div class="data-panel exception-list">
       <a-skeleton v-if="busy && !result" :paragraph="{rows:5}" aria-label="正在读取项目异常"/>
       <a-result v-else-if="error" :status="unavailable?'403':'warning'" :title="unavailable?'无权查看项目异常':'项目异常加载失败'" :sub-title="error">

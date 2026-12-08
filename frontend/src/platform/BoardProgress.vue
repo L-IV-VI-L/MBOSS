@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from './api'
 import { money } from './financeAnalysis'
+import { temporaryFailure } from './refresh'
 
 type Snapshot = { actual:string|null; target:string|null; completion:string|null; previous:string|null; change:string|null;
   project_months:number; missing_actual:number; missing_target:number }
@@ -18,12 +19,12 @@ const percentage=(value:string|null)=>value===null?'—':value+'%'
 const amount=(value:string|null)=>value===null?'待核对':money(value)+' 元'
 function barWidth(value:string|null){return Math.min(100,Math.max(0,Number(value)))+'%'}
 let sequence=0
-async function refresh(){
+async function refresh(quiet=false){
   const token=++sequence
-  report.value=undefined
+  if (!quiet) report.value=undefined
   error.value=''
   denied.value=false
-  loading.value=true
+  loading.value=!report.value
   const params=new URLSearchParams({period_month:period.value,end_month:end.value})
   for(const [key,value] of Object.entries(props.filters)) if(value) params.set(key,value)
   const resource=props.kind==='income'?'revenue-board':'monthly-metrics'
@@ -31,18 +32,23 @@ async function refresh(){
     const result=await request<Report>('/api/pm/'+resource+'/progress/?'+params)
     if(token===sequence)report.value=result
   } catch(cause) {
-    if(token===sequence){denied.value=cause instanceof ApiError && cause.status===403;error.value=errorMessage(cause)}
+    if(token===sequence){
+      if (!temporaryFailure(cause)) report.value=undefined
+      denied.value=cause instanceof ApiError && cause.status===403
+      error.value=errorMessage(cause)
+    }
   } finally {if(token===sequence) loading.value=false}
 }
-watch(()=>[props.kind,props.filters],refresh,{immediate:true,deep:true})
+watch(()=>[props.kind,props.filters],()=>refresh(),{immediate:true,deep:true})
+defineExpose({recheck:()=>refresh(true)})
 onBeforeUnmount(()=>{sequence++})
 </script>
 <template>
   <section v-if="!denied" class="board-progress" :aria-label="heading">
     <header><h2>{{ heading }}</h2><span>{{ period }}<template v-if="end!==period"> 至 {{ end }}</template><template v-if="!filters.period_month"> · 未选月份时显示本月进度</template></span></header>
     <p v-if="loading" role="status">正在核对月目标和原单…</p>
-    <p v-else-if="error" role="alert">{{error}} <a-button type="link" @click="refresh">重试</a-button></p>
-    <template v-else-if="report">
+    <p v-else-if="error" role="alert">{{error}} <a-button type="link" @click="refresh(true)">重试</a-button></p>
+    <template v-if="report">
       <div class="progress-cards">
         <div><h3>{{unit}}目标达成率</h3><strong>{{percentage(report.completion)}}</strong>
           <div class="track" aria-hidden="true"><i :style="{width:barWidth(report.completion)}"/></div>

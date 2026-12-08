@@ -42,7 +42,7 @@ const displayName = computed(() => session.user?.display_name || session.user?.u
 let approvalTimer: number | undefined
 
 // 登录、路由切换、窗口重新获得焦点和撤权都会通过公共会话重新读取身份。
-watch([() => session.user, canReadReimbursements], () => {
+watch([() => session.user?.id, canReadReimbursements], () => {
   clearApprovalCount()
   if (canReadReimbursements.value) void refreshApprovalCount()
 }, {immediate:true})

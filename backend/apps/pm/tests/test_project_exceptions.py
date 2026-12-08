@@ -9,7 +9,7 @@ from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Assignment, Employee
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.org.models import Department
-from apps.pm.models import (Client as Brand, LiveRoom, Project, ProjectException, ProjectHealthRequest, ProjectMember,
+from apps.pm.models import (Client as Brand, LiveRoom, LiveSession, MonthlyMetric, MonthlyTarget, Project, ProjectException, ProjectHealthRequest, ProjectMember,
                             ProjectRoom, Shift)
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
@@ -46,6 +46,8 @@ class ProjectExceptionTests(TestCase):
                             ("PEER","feedback review")):
             rights = {"pm.project_exception": "view " + extra, "pm.project":"view", "pm.member":"view", "hr.employee":"view",
                       "pm.shift":"view", "pm.project_room":"view"}
+            if role == "PROJECT_LEAD":
+                rights.update({"pm.live_session":"view create","pm.month_metric":"view","pm.monthly_target":"view"})
             user = create_operator(admin=admin, catalog=catalog, username="ex_" + role.lower(),
                 password=PASSWORD, department=dept, department_ids=(dept.pk,), menus=("pm.project_exception",), rights=rights)
             cls.users[role] = user
@@ -100,6 +102,61 @@ class ProjectExceptionTests(TestCase):
         self.assertEqual(detail["events"][2]["verification_shift_id"], self.shift.pk)
         response = self.clients["PROJECT_LEAD"].get(self.base, {"project_id":self.project.pk,"month":self.month,"status":"CLOSED"})
         self.assertEqual(response.json()["count"],1)
+
+    def test_today_work_follows_individual_duties_and_stops_after_close(self):
+        """同一单随分派、反馈和复盘更换岗位，无项目成员身份的同部门读者看不到待办。"""
+        def work(role):
+            response = self.clients[role].get("/api/pm/today-work/", {"sources":"exception"})
+            self.assertEqual(response.status_code,200,response.content)
+            return response.json()["results"]
+        pk = self.post("PROJECT_LEAD", "", self.form)["id"]
+        self.assertEqual(work("MANAGER")[0]["state"], "待分派")
+        self.assertEqual(work("PEER"), [])
+        self.post("PROJECT_LEAD", f"{pk}/assign/", {"revision":1, "assignee_id":self.members["CONTROL"].pk,
+            "due_on":self.shift.business_date.isoformat(), "note":"核实投放"})
+        self.assertEqual(work("CONTROL")[0]["state"], "今日到期")
+        self.assertEqual(work("MANAGER")[0]["id"],pk)
+        ProjectException.objects.filter(pk=pk).update(due_on=self.shift.business_date-timedelta(days=1))
+        self.assertEqual(work("CONTROL")[0]["state"], "已逾期")
+        self.post("CONTROL", f"{pk}/feedback/", {"revision":2, "note":"已调整", "evidence":"已核对"})
+        self.assertEqual(work("CONTROL"), [])
+        self.assertEqual(work("MANAGER")[0]["owner"], "待我复盘")
+        self.post("MANAGER", f"{pk}/review/", {"revision":3, "decision":"CLOSE", "note":"已复盘", "evidence":"核对原单"})
+        self.assertEqual(work("MANAGER"), [])
+
+    def test_today_work_uses_finished_shifts_and_confirmed_goals(self):
+        """已排未播、关联实播、撤销班次与有效目标草稿应区分，缺额不假定为零。"""
+        now = timezone.now()
+        today = timezone.localdate(now)
+        month = today.replace(day=1)
+        path="/api/pm/today-work/"
+        lead=self.clients["PROJECT_LEAD"]
+        shift=self.shift
+        Shift.objects.filter(pk=shift.pk).update(status_code="PUBLISHED", planned_start_at=now-timedelta(hours=2),
+                                                  planned_end_at=now-timedelta(hours=1))
+        def tasks(source):
+            result=lead.get(path,{"sources":source})
+            self.assertEqual(result.status_code,200,result.content)
+            return result.json()["results"]
+        self.assertEqual([(r["id"],r["can_fill"]) for r in tasks("shift")],[(shift.pk,True)])
+        LiveSession.objects.create(planned_shift=shift, project_room=shift.project_room, project_version=shift.project_version,
+            session_key="today-shift", business_date=today, actual_start_at=now-timedelta(hours=2))
+        self.assertEqual(tasks("shift"),[])
+        target=dict(project=self.project, period_month=month, submitted_on=today, original_budget_payload={})
+        MonthlyTarget.objects.create(**target, revision_no=1, target_gsv=1000, status_code="CONFIRMED",confirmed_at=now)
+        MonthlyTarget.objects.create(**target, revision_no=2, target_gsv=1)
+        self.assertEqual(tasks("target"),[])
+        row=MonthlyMetric.objects.create(project=self.project, project_version=shift.project_version, period_month=month,
+            source_system_code="TEST",source_record_key="TODAY",source_version_key="1",source_line_key="GSV",
+            input_manifest={},input_manifest_digest="a"*64,status_code="CONFIRMED",confirmed_at=now,
+            final_gsv=1,gsv_confirmation_note="品牌已核")
+        item=tasks("target")[0]
+        self.assertEqual(item["id"],row.pk)
+        self.assertIn("0.10%",item["title"])
+        self.assertIsNotNone(item["source_at"])
+        self.assertEqual(self.clients["CONTROL"].get(path,{"sources":"target"}).json()["count"],0)
+        MonthlyMetric.objects.filter(pk=row.pk).update(gsv_confirmation_note="")
+        self.assertEqual(tasks("target"),[])
 
     def test_options_health_source_and_revoke(self):
         lead = self.clients["PROJECT_LEAD"]

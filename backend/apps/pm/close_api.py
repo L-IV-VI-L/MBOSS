@@ -16,6 +16,7 @@ from .declaration import RESULT_MONEY
 from .models import ProjectVersion
 from .project_sales_api import month_access as project_sales_month_access
 from .close_source_detail import urlpatterns as source_detail_urls
+from .labor_api import LaborShares
 from .services.close_review import COMPONENTS, ClosingSources, month_versions
 from .services.business_costs import cost_parts, current_metric, register_cost
 from .services.income_plan import month_inputs
@@ -26,6 +27,14 @@ from .services.operations import _project_lock
 
 SPECS = {"close_month":(CLOSE_REQUIRED, CLOSE_OPTIONAL), "register_cost":(COST_ENTRY, ())}
 EVIDENCE = ("period_month", "income_basis", "labor_basis", "expense_basis", "source_digest", "source_issue")
+
+
+def pending_labor_rows(policy, sources):
+    """只读取本品牌本期可采用、且当前经办人可查的项目分摊行。"""
+    view = LaborShares()
+    view.policy = policy
+    eligible = view.queryset().filter(project_id=sources.version.project_id, source__batch_id__in=sources.labor)
+    return view, policy.scope(view.resource_code, "view").filter(eligible)
 
 
 def preview_fields(policy, version):
@@ -73,6 +82,15 @@ class CloseReviews(BusinessListView):
             read_costs if action == "register_cost" else not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
         if detail and states.get("source_issue") == "PLAIN":
             result["has_source_issues"] = bool(sources.issues)
+        if detail and states.get("labor_basis") == "PLAIN" and sources.labor:
+            try:
+                view, rows = pending_labor_rows(self.policy, sources)
+            except PolicyDenied:
+                pass
+            else:
+                result["pending_labor"] = [self.policy.project(view.resource_code, "view", line, {
+                    "id": line.pk, "allocation_batch_id": line.source.batch_id, "allocated_amount": True,
+                }, plain_loaders={"allocated_amount": lambda r: r.allocated_amount}) for line in rows.order_by("pk")]
         if detail and read_costs:
             latest, current = month_inputs(row.project, self.month)
             cost_source = original_month_input(current, includes_cost_entry=True)
@@ -135,6 +153,28 @@ class CloseReviewDetail(CloseReviews):
         return Response(result, headers={"Cache-Control": "private, no-store"})
 
 
+class PendingLaborSource(CloseReviews):
+    """按核对版本重新验证月份、来源和原行的访问权。"""
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request, pk, line_id):
+        validate_query(request, ("period_month",))
+        if "period_month" not in request.query_params:
+            raise ValidationError("请指定核对月份。")
+        version = related(self.policy, self.resource_code, self.queryset(), pk=pk)
+        if self.policy.read_fields(self.resource_code, "view", version).get("labor_basis") != "PLAIN":
+            raise PolicyDenied("field")
+        view, rows = pending_labor_rows(self.policy, ClosingSources(version, self.month))
+        line = rows.filter(pk=line_id).first()
+        if not line or self.policy.read_fields(view.resource_code, "view", line).get("id") != "PLAIN":
+            raise PolicyDenied()
+        view.request = request
+        view.prepare_page([line])
+        record_read(actor=request.user, resource=view.resource_code, action="view", target=line.pk)
+        return Response(view.present(line), headers={"Cache-Control": "private, no-store"})
+
+
 class ClosePreview(ResourceAPIView):
     """经办权允许提交费用分类，结果字段读权决定哪些试算金额可返回。"""
     resource_code = "pm.close_review"
@@ -183,6 +223,7 @@ class CloseCommand(RowCommand):
 
 
 urlpatterns = [path("close-reviews/", CloseReviews.as_view()),
+               path("close-reviews/<int:pk>/labor/<int:line_id>/", PendingLaborSource.as_view()),
                path("close-reviews/<int:pk>/", CloseReviewDetail.as_view()),
                path("close-reviews/<int:pk>/preview/", ClosePreview.as_view()),
                path("close-reviews/<int:pk>/close_month/", CloseCommand.as_view(action_map={"post":"close_month"})),

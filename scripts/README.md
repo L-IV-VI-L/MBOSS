@@ -5,6 +5,7 @@
 ## 内容与使用
 
 - dev.ps1：设置当前 PowerShell 开发环境。
+- [start-acceptance-frontend.ps1](start-acceptance-frontend.ps1) 在 Windows 为 5174 单独构建带版本的静态文件，并代理到已运行的本机 8000 后端。先运行类型检查，成功后切换端口和核验文件哈希。源码继续由开发端口热更新。可用 `-NodeExe` 指定已安装的项目 Node。
 - start-mysql.ps1、stop_mysql.py：本地独立 MySQL 启停。
 - check_environment.py：开发环境检查。
 - [verify_models.py](verify_models.py)：默认在随机独立库运行完整后端测试；`--frontend` 改为显式真实浏览器联验，要求先安装及构建前端。两者均核对本机数据目录、临时授权/建库并在结束后清理，不迁移开发库；使用前阅读脚本、[后端说明](../backend/README.md)和[前端测试说明](../frontend/tests/README.md)。

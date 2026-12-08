@@ -94,7 +94,7 @@ def management_summary(lines):
              "category_total": format(add(*amounts.values()), ".2f")} for category, amounts in sorted(groups.items())]
 
 
-def adopted_project_sources(context, result, lines):
+def adopted_project_sources(context, result, lines, labor_rows=None):
     states = context.read_fields(RESULT, "view", result)
     rows = []
     for line in lines:
@@ -132,6 +132,9 @@ def adopted_project_sources(context, result, lines):
                         data["used_amount"] = project_amount["labor_cost"]
         if data:
             rows.append(data)
+            # 工作台沿用同一次逐字段裁剪，仅在获准查看来源类别时列出本版人工行。
+            if labor_rows is not None and labor and states.get("source_summary") == "PLAIN":
+                labor_rows.append({key: data[key] for key in ("source_version", "used_amount", "open_source") if key in data})
     return rows
 
 

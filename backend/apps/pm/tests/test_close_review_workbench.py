@@ -376,6 +376,14 @@ class CloseReviewWorkbenchTests(TestCase):
         self.assertNotIn("CLOSE-BANK-NOV",other["expense_basis"])
         self.assertFalse(other["income_basis"])
         trace = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
+        adopted_labor = trace["workspace_labor"]
+        self.assertEqual(len(adopted_labor), 1)
+        self.assertEqual(Decimal(str(adopted_labor[0]["used_amount"])), Decimal("360.00"))
+        pending = self.client.get(f"{self.url}{self.version.pk}/", {"period_month": "2026-11"}).json()["pending_labor"]
+        self.assertEqual(pending[0]["allocation_batch_id"], adopted_labor[0]["source_version"])
+        evidence_path = f"{self.url}{self.version.pk}/labor/{pending[0]['id']}/"
+        self.assertEqual(self.client.get(evidence_path, {"period_month":"2026-11"}).status_code, 200)
+        self.assertEqual(self.client.get(evidence_path, {"period_month":"2026-12"}).status_code, 403)
         self.assertIn("CLOSE-BANK-NOV", str(trace["sections"]))
         self.assertNotIn("CLOSE-BANK-DEC", str(trace["sections"]))
         evidence = next(s["rows"] for s in trace["sections"] if s["title"] == "本版采用的来源记录")
@@ -407,6 +415,7 @@ class CloseReviewWorkbenchTests(TestCase):
         limited_detail = self.client.get(f"/api/pm/month-results/{result.pk}/").json()
         adopted = next(s["rows"] for s in limited_detail["sections"] if s["title"] == "本版采用的来源记录")
         self.assertFalse(any("open_source" in r for r in adopted))
+        self.assertTrue(all("open_source" not in r and "used_amount" not in r for r in limited_detail.get("workspace_labor", [])))
         self.assertEqual(self.client.get(f"{self.url}{self.version.pk}/",{"period_month":"2026-11"}).status_code,403)
         self.assertNotIn("used_amount", next(r for r in adopted if "人工分摊" in r["source_summary"]))
         for r in evidence:

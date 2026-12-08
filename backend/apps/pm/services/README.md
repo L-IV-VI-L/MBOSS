@@ -1,5 +1,7 @@
 # 项目管理服务
 
+[客户月报交付](client_deliveries.py) 复核月结、选用的目标与确认 GSV 来源，冻结对客字段，按所选交付版本追加回执。客户异议进入现有分派与复盘流程。
+
 [截图解析](operating_ocr.py) 按 Windows OCR 识别的标签、数值、单位生成待核候选。[漏斗模板](funnel_templates.py) 定义两套独立的五维四率及跨场计算规则。[项目目标进度](board_progress.py) 按可见项目月匹配正式实绩、有效预算及上期，分别处理缺目标和缺实绩。
 
 [项目异常流程](project_exceptions.py) 校验每个环节的经办角色、版本和重发标识。[来源与候选](exception_sources.py) 分别核对班次、健康灯、验证班次与在岗执行人。

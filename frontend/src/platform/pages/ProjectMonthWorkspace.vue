@@ -3,18 +3,21 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { ApiError, errorMessage, request } from '../api'
+import { onVisibleRefresh, temporaryFailure, updatedTime } from '../refresh'
 import { session } from '../session'
 import { exceptionApi, exceptionMenu, exceptionMonth, exceptionPath, exceptionStates, type List } from '../projectExceptions'
 import ProjectMonthClose from '../ProjectMonthClose.vue'
 import ProjectCostEntry from '../ProjectCostEntry.vue'
 import { money } from '../financeAnalysis'
 import ProjectMonthFinance from './ProjectMonthFinance.vue'
+import MonthLaborSources, { type LaborOriginal } from './MonthLaborSources.vue'
+import ClientDeliveryPanel from './ClientDeliveryPanel.vue'
 
 type Option = {review?:number;result?:number;project_id?:number;name?:string}
 type Options = {projects:Option[];available:string[]}
-type Review = {income_basis?:string;labor_basis?:string;expense_basis?:string;source_issue?:string;has_source_issues?:boolean;base_result_id?:number|null;actions:string[]}
+type Review = {income_basis?:string;labor_basis?:string;expense_basis?:string;source_issue?:string;source_digest?:string;has_source_issues?:boolean;base_result_id?:number|null;actions:string[];pending_labor?:LaborOriginal[]}
 type Result = Partial<Record<'selected_income_amount'|'total_cost'|'labor_cost'|'profit_amount',string|null>> & {
-  revision_no?:number; requires_source_review?:boolean; result_basis_code?:string; income_basis_code?:string
+  revision_no?:number; requires_source_review?:boolean; result_basis_code?:string; income_basis_code?:string;workspace_labor?:LaborOriginal[]
 }
 const route=useRoute(),router=useRouter()
 const can=(menu:string)=>session.menus.some(entry=>entry.code===menu)
@@ -29,10 +32,11 @@ const current=computed(()=>options.value.find(p=>keyOf(p)===selectedKey.value))
 const review=ref<Review>(),result=ref<Result>(),issues=ref<List>(),detailBusy=ref(false)
 const reviewError=ref(''),resultError=ref(''),issuesError=ref('')
 const editing=ref<'close'|'cost'>(), optionSeq=ref(0),detailSeq=ref(0)
-const metricLabels={selected_income_amount:'月结采用收入',total_cost:'本月总成本',labor_cost:'项目人工成本',profit_amount:'项目利润'} as const
+const checkedAt=ref(''), refreshWarning=ref(''), checking=ref(false), refreshCount=ref(0)
+const metricLabels={selected_income_amount:'月结采用收入',total_cost:'本月总成本',profit_amount:'项目利润'} as const
 const metrics=computed(()=>Object.entries(metricLabels).flatMap(([key,label])=>{
   const value=result.value?.[key as keyof typeof metricLabels]
-  return value!==undefined && value!=='***' ? [{label,value:value===null?'待复核':money(String(value))}] : []
+  return value!==undefined && value!=='***' ? [{key,label,value:value===null?'待复核':money(String(value))}] : []
 }))
 const status=computed(()=>{
   if(detailBusy.value)return '读取中'
@@ -44,6 +48,15 @@ const status=computed(()=>{
   return '待核对'
 })
 const hasVersion=computed(()=>Number.isSafeInteger(result.value?.revision_no))
+const canClose=computed(()=>!!review.value?.actions.includes('close_month'))
+const needsReview=computed(()=>result.value?.requires_source_review===true)
+const nextStep=computed(()=>{
+  if(result.value && !needsReview.value)return ''
+  if(reviewError.value || resultError.value)return '重新读取月结状态'
+  if(review.value?.has_source_issues)return '项目经办人核对下列来源，再交月结经办人复核'
+  if(needsReview.value)return '月结经办人复核已变更的来源'
+  return canClose.value?'月结经办人核对成本并确认本月结果':'等待月结经办人核对来源'
+})
 const contextQuery=computed(()=>({from_month_workspace:'1',period_month:month.value,...(current.value?.project_id?{project_id:String(current.value.project_id)}:{workspace_ref:selectedKey.value})}))
 const exceptionQuery=computed(()=>({...contextQuery.value,month:month.value}))
 function choose(key:string,newMonth=month.value,replace=false){
@@ -60,9 +73,12 @@ function describe(option:Option){
   const label=labelOf(option)
   return options.value.filter(row=>labelOf(row)===label).length>1 ? label+' · #'+(option.project_id||option.review||option.result):label
 }
-async function loadOptions(){
+// 后台更新相同品牌时保留组件及核对草稿。只有品牌、月份或原单身份变化才重新挂载。
+const recordKey=computed(()=>[month.value,selectedKey.value,current.value?.review,current.value?.result,current.value?.project_id].join('/'))
+async function loadOptions(quiet=false){
   const seq=++optionSeq.value,when=month.value
-  optionsBusy.value=true;optionsError.value='';options.value=[];available.value=[]
+  if(!quiet){optionsBusy.value=true;optionsError.value='';options.value=[];available.value=[];checkedAt.value=''}
+  checking.value=true;refreshWarning.value=''
   try {
     const paths=[...(can(reviewMenu)?['close-reviews']:[]),...(can(resultMenu)?['month-results']:[])]
     let data:Options|undefined
@@ -71,34 +87,51 @@ async function loadOptions(){
       catch(e){if(!(e instanceof ApiError && e.status===403))throw e}
     }
     if(seq!==optionSeq.value)return
-    if(!data?.available.length){optionsError.value='当前账号没有按结算月读取项目的权限。';return}
+    if(!data?.available.length){options.value=[];available.value=[];optionsError.value='当前账号没有按结算月读取项目的权限。';return}
+    optionsError.value=''
+    const previousKey=recordKey.value
     available.value=data.available
     options.value=data.projects.sort((a,b)=>labelOf(a).localeCompare(labelOf(b),'zh-CN')||(a.project_id||a.review||a.result||0)-(b.project_id||b.review||b.result||0))
     if(!selectedKey.value && options.value.length)choose(keyOf(options.value[0]),when,true)
-  }catch(e){if(seq===optionSeq.value)optionsError.value=errorMessage(e)}
-  finally{if(seq===optionSeq.value)optionsBusy.value=false}
+    else if(quiet && current.value && previousKey===recordKey.value){
+      await loadRecord(true)
+      if(seq===optionSeq.value)refreshCount.value++
+    }
+  }catch(e){if(seq===optionSeq.value){
+    if(quiet && temporaryFailure(e) && options.value.length)refreshWarning.value='暂时无法更新，保留上次核对结果。'
+    else {options.value=[];available.value=[];optionsError.value=errorMessage(e)}
+  }}
+  finally{if(seq===optionSeq.value){optionsBusy.value=false;checking.value=false}}
 }
-async function loadRecord(){
+async function loadRecord(quiet=false){
   const seq=++detailSeq.value,active=current.value,when=month.value
-  editing.value=undefined;review.value=undefined;result.value=undefined;issues.value=undefined
+  if(!quiet){editing.value=undefined;review.value=undefined;result.value=undefined;issues.value=undefined;checkedAt.value='';refreshWarning.value=''}
   reviewError.value='';resultError.value='';issuesError.value=''
-  detailBusy.value=!!active
+  detailBusy.value=!!active && !quiet
   if(!active)return
+  if(!active.result)result.value=undefined
+  let complete=true
   // 某一类原单未授权时不影响另外已授权的月结数据；迟到响应不能覆盖后来选择的项目。
   async function read<T>(url:string,show:(data:T)=>void,fail:(message:string)=>void){
     try{const data=await request<T>(url);if(seq===detailSeq.value)show(data)}
-    catch(e){if(seq===detailSeq.value)fail(errorMessage(e))}
+    catch(e){if(seq===detailSeq.value){
+      complete=false
+      if(quiet && temporaryFailure(e))refreshWarning.value='暂时无法更新，保留上次核对结果。'
+      else fail(errorMessage(e))
+    }}
   }
   await Promise.all([
-    active.review && read<Review>('/api/pm/close-reviews/'+active.review+'/?period_month='+when,v=>review.value=v,t=>reviewError.value=t),
-    active.result && read<Result>('/api/pm/month-results/'+active.result+'/',v=>result.value=v,t=>resultError.value=t),
-    active.project_id && can(exceptionMenu) && read<List>(exceptionApi+'?'+new URLSearchParams({project_id:String(active.project_id),month:when,page_size:'3'}),v=>issues.value=v,t=>issuesError.value=t)
+    active.review && read<Review>('/api/pm/close-reviews/'+active.review+'/?period_month='+when,v=>{
+      review.value=v
+      if(editing.value && !v.actions.includes(editing.value==='close'?'close_month':'register_cost'))editing.value=undefined
+    },t=>{review.value=undefined;editing.value=undefined;reviewError.value=t}),
+    active.result && read<Result>('/api/pm/month-results/'+active.result+'/',v=>result.value=v,t=>{result.value=undefined;resultError.value=t}),
+    active.project_id && can(exceptionMenu) && read<List>(exceptionApi+'?'+new URLSearchParams({project_id:String(active.project_id),month:when,page_size:'3'}),v=>issues.value=v,t=>{issues.value=undefined;issuesError.value=t})
   ])
-  if(seq===detailSeq.value)detailBusy.value=false
+  if(seq===detailSeq.value){detailBusy.value=false;if(complete)checkedAt.value=updatedTime()}
 }
 const sources=computed(()=>[
   {label:'最终结款依据',value:review.value?.income_basis,empty:'本月尚无已确认结款'},
-  {label:'项目人工分摊',value:review.value?.labor_basis,empty:'本月尚无有效人工分摊'},
   {label:'项目费用来源',value:review.value?.expense_basis,empty:'本月没有已归集的费用来源'}
 ].filter(row=>row.value!==undefined && row.value!=='***'))
 const stages=computed(()=>{
@@ -111,74 +144,106 @@ const stages=computed(()=>{
   steps.push({label:'项目月结',value:status.value,tone:reviewError.value||resultError.value?'neutral':result.value&&!result.value.requires_source_review?'ready':'current'})
   return steps
 })
-watch(month,loadOptions,{immediate:true})
-watch([current,month],loadRecord,{immediate:true})
+watch(month,()=>loadOptions(),{immediate:true})
+watch(recordKey,(key,previous)=>{
+  // 同一份核对单新增月结结果时，刷新原单与动作，保留经办人正在填写的核对表。
+  const sameReview=!!previous && key.split('/').slice(0,3).join('/')===previous.split('/').slice(0,3).join('/')
+  void loadRecord(sameReview)
+},{immediate:true})
+watch(()=>can(exceptionMenu),allowed=>{if(!allowed){issues.value=undefined;void loadRecord(true)}})
+onVisibleRefresh(()=>{if(!checking.value && !detailBusy.value)void loadOptions(true)})
 onBeforeUnmount(()=>{optionSeq.value++;detailSeq.value++})
 </script>
 <template>
   <section class="monthly-workspace" aria-labelledby="project-workspace-title">
     <header class="workspace-head">
-      <div><h2 id="project-workspace-title">项目月结工作台</h2></div>
+      <div><h1 id="project-workspace-title">项目月结工作台</h1></div>
       <label>品牌项目<select :value="selectedKey" aria-label="月结品牌项目" :disabled="optionsBusy||!options.length" @change="pickProject">
         <option v-if="!current" :value="selectedKey">{{ optionsBusy?'正在读取项目':'请选择品牌项目' }}</option>
         <option v-for="project in options" :key="keyOf(project)" :value="keyOf(project)">{{describe(project)}}</option>
       </select></label>
       <label>结算月<input type="month" aria-label="项目结算月" min="1000-01" max="9998-12" :value="month" @change="pickMonth"></label>
+      <template v-if="current && !detailBusy">
+        <a-tag :color="result && !needsReview?'green':'blue'">{{status}}<template v-if="hasVersion"> · 第 {{result?.revision_no}} 版</template></a-tag>
+        <router-link v-if="result && current.result && (!needsReview || !canClose)" class="primary-link" :to="{path:'/pm/month-results',query:{...contextQuery,workspace_record:String(current.result),view_month_result:String(current.result)}}">查看月结原单</router-link>
+        <a-button v-else-if="canClose" type="primary" @click="editing='close'">{{needsReview?'复核已确认月结':'核对并办理月结'}}</a-button>
+      </template>
     </header>
-    <a-alert v-if="optionsError" type="warning" :message="optionsError" show-icon><template #action><a-button size="small" @click="loadOptions">重试</a-button></template></a-alert>
+    <a-alert v-if="optionsError" type="warning" :message="optionsError" show-icon><template #action><a-button size="small" @click="loadOptions()">重试</a-button></template></a-alert>
     <a-skeleton v-else-if="optionsBusy" :paragraph="{rows:3}" aria-label="正在读取本月品牌"/>
     <a-empty v-else-if="!current" :description="options.length?'所选品牌在本月没有可查看的月结记录，请切换品牌或月份。':'本月没有可查看的品牌项目，可切换结算月。'"/>
     <template v-else>
       <section class="workspace-card" aria-label="项目月结进度">
-        <div class="section-head"><div><h3>{{labelOf(current)}} · {{month}}</h3><p>项目月结进度</p></div>
-          <a-space wrap><a-tag :color="reviewError || resultError ? undefined : result && !result.requires_source_review?'green':'blue'">{{status}}<template v-if="hasVersion"> · 第 {{result?.revision_no}} 版</template></a-tag>
-            <a-button v-if="review?.actions.includes('close_month')" type="primary" @click="editing='close'">{{current.result?'复核已确认月结':'核对并办理月结'}}</a-button>
-            <router-link v-if="result && current.result" :to="{path:'/pm/month-results',query:{...contextQuery,workspace_record:String(current.result),view_month_result:String(current.result)}}">查看月结原单</router-link>
-          </a-space>
-        </div>
+        <div class="section-head"><h3>月结进度与金额</h3><small v-if="checkedAt">上次更新 {{checkedAt}}</small>
+          <a-button size="small" :loading="checking" @click="loadOptions(true)">刷新</a-button></div>
+        <p v-if="refreshWarning" role="status">{{refreshWarning}}</p>
         <a-skeleton v-if="detailBusy" :paragraph="{rows:2}"/>
         <template v-else>
+          <p v-if="nextStep" class="source-state"><strong>下一步</strong>　{{nextStep}}</p>
           <ol class="month-stages" aria-label="项目月结各项进度"><li v-for="step in stages" :key="step.label" :data-tone="step.tone">
             <strong>{{step.label}}</strong><span>{{step.value}}</span></li></ol>
           <p v-if="review?.source_issue && (review.has_source_issues || !result && review.actions.includes('close_month'))" class="source-state"><strong>本月待核</strong> {{ review.source_issue }}</p>
-          <p v-if="reviewError||resultError" role="status">{{ reviewError||resultError }} <a-button size="small" @click="loadRecord">重新读取</a-button></p>
+          <p v-if="reviewError||resultError" role="status">{{ reviewError||resultError }} <a-button size="small" @click="loadRecord(true)">重新读取</a-button></p>
           <p v-else-if="!result && available.includes('pm.month_result')" class="muted">当前可见范围内没有本月已确认的月结原单。</p>
-          <dl v-if="metrics.length" class="metric-grid"><div v-for="item in metrics" :key="item.label"><dt>{{item.label}}（元）</dt><dd>{{item.value}}</dd></div></dl>
+          <dl v-if="metrics.length" class="metric-grid"><div v-for="item in metrics" :key="item.key" :data-amount="item.key"><dt>{{item.label}}（元）</dt><dd>{{item.value}}</dd>
+            <small v-if="item.key==='total_cost' && result?.labor_cost!==undefined && result.labor_cost!=='***'">其中人工 {{money(result.labor_cost)}} 元</small></div></dl>
+          <p v-if="result?.total_cost===undefined && result?.labor_cost!==undefined && result.labor_cost!=='***'">项目人工成本 {{money(result.labor_cost)}} 元</p>
         </template>
       </section>
-      <ProjectMonthFinance v-if="current.project_id && can('finance.reconciliation.menu.list')" :project="current.project_id" :month="month"/>
-      <section v-if="review && (sources.length||review.actions.includes('register_cost'))" class="workspace-card" aria-label="月结办理依据">
+      <ProjectMonthFinance v-if="current.project_id && can('finance.reconciliation.menu.list')" :project="current.project_id" :month="month" :refresh-count="refreshCount"/>
+      <ClientDeliveryPanel v-if="current.project_id && result && can(resultMenu)" :key="current.project_id+'-'+month"
+        :project="current.project_id" :month="month" @disputed="loadRecord(true)"/>
+      <section v-if="review || result?.workspace_labor?.length" class="workspace-card" aria-label="月结办理依据">
         <div class="section-head"><h3>月结办理依据</h3>
-          <router-link :to="{path:'/pm/close-reviews',query:{...contextQuery,workspace_record:String(current.review)}}">查看月结核对单</router-link>
-          <a-button v-if="review.actions.includes('register_cost')" @click="editing='cost'">登记主营成本</a-button></div>
+          <router-link v-if="review && current.review" :to="{path:'/pm/close-reviews',query:{...contextQuery,workspace_record:String(current.review)}}">查看月结核对单</router-link>
+          <a-button v-if="canClose && result && !needsReview" @click="editing='close'">复核已确认月结</a-button>
+          <router-link v-if="needsReview && canClose && current.result" :to="{path:'/pm/month-results',query:{...contextQuery,workspace_record:String(current.result),view_month_result:String(current.result)}}">查看月结原单</router-link>
+          <a-button v-if="review?.actions.includes('register_cost')" @click="editing='cost'">登记主营成本</a-button></div>
         <dl class="basis-list"><div v-for="item in sources" :key="item.label"><dt>{{item.label}}</dt><dd>{{item.value||item.empty}}</dd></div></dl>
+        <MonthLaborSources :key="month+'/'+selectedKey" :month="month" :result-id="result?current.result:undefined" :review-id="current.review"
+          :rows="result?result.workspace_labor:review?.pending_labor" :basis="review?.labor_basis" :refresh-count="refreshCount"/>
       </section>
       <section v-if="issues||issuesError" class="workspace-card" aria-label="本月项目异常">
         <div class="section-head"><h3>本月项目异常<small v-if="issues"> {{issues.count}} 条</small></h3>
           <router-link v-if="issues" :to="{path:exceptionPath,query:exceptionQuery}">查看本月异常</router-link></div>
-        <p v-if="issuesError" role="status">{{issuesError}} <a-button size="small" @click="loadRecord">重新读取</a-button></p>
+        <p v-if="issuesError" role="status">{{issuesError}} <a-button size="small" @click="loadRecord(true)">重新读取</a-button></p>
         <p v-else-if="!issues?.count" class="muted">本项目在该月没有可见的异常记录。</p>
         <div v-else v-for="(item,index) in issues.results" :key="item.id||index" class="issue-row"><span>{{item.title||'项目异常'}}</span><span>{{item.assignee_label}}</span><a-tag v-if="item.status">{{exceptionStates[item.status]}}</a-tag>
           <router-link v-if="item.id" :to="{path:exceptionPath,query:{...exceptionQuery,exception_id:String(item.id)}}">查看详情</router-link></div>
       </section>
     </template>
-    <ProjectMonthClose v-if="editing==='close'&&current?.review" :version="current.review" :month="month" @close="editing=undefined" @saved="loadOptions"/>
-    <ProjectCostEntry v-if="editing==='cost'&&current?.review" :version="current.review" :month="month" @close="editing=undefined" @saved="loadOptions"/>
+    <ProjectMonthClose v-if="editing==='close'&&current?.review" :version="current.review" :month="month" :latest-digest="review?.source_digest" :latest-result="review?.base_result_id" @close="editing=undefined" @saved="loadOptions()"/>
+    <ProjectCostEntry v-if="editing==='cost'&&current?.review" :version="current.review" :month="month" @close="editing=undefined" @saved="loadOptions()"/>
   </section>
 </template>
 <style scoped>
 .monthly-workspace{display:grid;min-width:0;gap:var(--space-4);margin-bottom:var(--space-6)}
 .workspace-head,.section-head,.issue-row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-3)}
 .workspace-head>div,.section-head>:first-child,.issue-row>:first-child{margin-right:auto}
+.primary-link{display:inline-flex;align-items:center;padding:var(--space-2) var(--space-4);border-radius:var(--radius-lg);background:var(--primary);color:var(--surface);font-weight:var(--fw-medium)}
+.primary-link:hover,.primary-link:focus-visible{color:var(--surface);text-decoration:underline}
 .workspace-head label{display:grid;gap:var(--space-1);font-size:var(--el-font-size-small);color:var(--muted)}
 .workspace-head select,.workspace-head input{min-height:2.25rem;max-width:100%;padding:0 var(--space-3);border:1px solid var(--el-border-color);border-radius:var(--radius-md);background:var(--surface);color:var(--ink)}
 .workspace-head select{width:15rem}.workspace-card{padding:var(--space-5);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);min-width:0}
-.monthly-workspace h2,.monthly-workspace h3,.monthly-workspace dl,.monthly-workspace dd,.section-head p{margin:0}
-.monthly-workspace h2{font-size:var(--el-font-size-large)}.monthly-workspace h3{font-size:var(--el-font-size-medium)}.monthly-workspace small,.section-head p,.muted,.metric-grid dt,.basis-list dt{color:var(--muted);font-weight:normal}
+.monthly-workspace h1,.monthly-workspace h3,.monthly-workspace dl,.monthly-workspace dd,.section-head p{margin:0}
+.monthly-workspace h1{font-size:var(--el-font-size-extra-large)}.monthly-workspace h3{font-size:var(--el-font-size-medium)}.monthly-workspace small,.section-head p,.muted,.metric-grid dt,.basis-list dt{color:var(--muted);font-weight:normal}
 .source-state,.metric-grid,.basis-list{margin-top:var(--space-4)!important}.source-state{padding:var(--space-3);background:var(--canvas);border-radius:var(--radius-md)}
 .month-stages{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:var(--space-4);padding:var(--space-4) 0 0;border-top:1px solid var(--line);margin:var(--space-4) 0 0}.month-stages li{display:grid;gap:var(--space-1);padding-inline-start:var(--space-3);border-left:3px solid var(--el-border-color)}.month-stages li[data-tone=ready]{border-color:var(--tone-teal)}.month-stages li[data-tone=current]{border-color:var(--primary)}.month-stages li span{font-size:var(--el-font-size-small);color:var(--muted)}.issue-row a,.section-head a{color:var(--primary)}
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:var(--space-4);border-top:1px solid var(--line);padding-top:var(--space-4)}.metric-grid dd{font-size:var(--el-font-size-extra-large);font-variant-numeric:tabular-nums}
+.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:var(--space-4);border-top:1px solid var(--line);padding-top:var(--space-4)}
+.metric-grid>div{text-align:right;position:relative;padding-inline:var(--space-3)}.metric-grid dd{font-size:var(--font-size-display);font-family:var(--el-font-family-number);font-variant-numeric:tabular-nums}
+.metric-grid [data-amount=profit_amount] dd{color:var(--primary)}
+.metric-grid:has([data-amount=selected_income_amount]):has([data-amount=total_cost]):has([data-amount=profit_amount])>div+div:before{position:absolute;left:0;top:var(--space-4);content:'−';color:var(--muted)}
+.metric-grid:has([data-amount=selected_income_amount]):has([data-amount=total_cost])>[data-amount=profit_amount]:before{content:'='!important}
+@media(max-width:700px){.metric-grid{grid-template-columns:1fr}.metric-grid>div{display:grid;grid-template-columns:1fr auto;align-items:baseline;text-align:left}.metric-grid>div small{grid-column:1/-1;text-align:right}.metric-grid>div:before{display:none}}
 .basis-list>div{display:grid;grid-template-columns:minmax(7rem,13%) 1fr;gap:var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--line)}.basis-list dd{overflow-wrap:anywhere}
 .issue-row{border-top:1px solid var(--line);padding:var(--space-2) 0}.issue-row:first-of-type{margin-top:var(--space-3)}.issue-row>span{overflow-wrap:anywhere}
-@media(max-width:700px){.workspace-head>div{width:100%}.workspace-head label{min-width:0;flex:1}.workspace-head select,.workspace-head input{width:100%}.workspace-card{padding:var(--space-3)}.basis-list>div{grid-template-columns:1fr;gap:var(--space-1)}}
+@media(max-width:700px){
+  .workspace-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(8.5rem,auto);align-items:end}
+  .workspace-head>div{grid-column:1/-1}
+  .workspace-head label{min-width:0}
+  .workspace-head select,.workspace-head input{width:100%;min-width:0;box-sizing:border-box}
+  .workspace-head .ant-tag{grid-column:1;justify-self:start;align-self:center;margin:0}
+  .workspace-head .primary-link,.workspace-head .ant-btn{justify-self:end;white-space:nowrap}
+  .workspace-card{padding:var(--space-3)}.basis-list>div{grid-template-columns:1fr;gap:var(--space-1)}
+}
 </style>

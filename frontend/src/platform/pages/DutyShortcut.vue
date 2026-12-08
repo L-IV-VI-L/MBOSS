@@ -2,6 +2,7 @@
 /** 首页和排班详情的同一办理入口，仅显示后端为当前账号返回的办理范围。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { session } from '../session'
+import { temporaryFailure } from '../refresh'
 import UiIcon from '../../shared/UiIcon.vue'
 import { loadDutyEntry, type DutyEntry } from './liveDuty'
 const props=defineProps<{shiftId?:number; businessDate?:string}>()
@@ -17,7 +18,7 @@ async function load(quiet=false) {
   try {
     const result=await loadDutyEntry(props.shiftId)
     if(token===generation) data.value=result
-  } catch { if(token===generation) data.value=null }
+  } catch (cause) { if(token===generation && (!quiet || !temporaryFailure(cause))) data.value=null }
 }
 watch([()=>props.shiftId,()=>props.businessDate,()=>session.user?.id,hasMenu],()=>{void load()},{immediate:true})
 function refresh() {if(!props.shiftId && !document.hidden && hasMenu.value) void load(true)}

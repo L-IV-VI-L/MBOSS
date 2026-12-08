@@ -5,6 +5,7 @@ import { errorMessage, request } from '../api'
 import { session } from '../session'
 import UiIcon from '../../shared/UiIcon.vue'
 import DutyShortcut from './DutyShortcut.vue'
+import TodayWork from './TodayWork.vue'
 import { systemGroups, visibleSystems, workbenchTasks } from '../resourceMenus'
 const health = ref('正在检查…'), error = ref('')
 const entries = computed(visibleSystems)
@@ -18,6 +19,7 @@ onMounted(async () => {
   <div class="page-heading"><div><h1>你好，{{ session.user?.display_name || session.user?.username }}</h1></div><div class="health-pill" role="status"><span class="status-dot" :class="{ offline: health !== '服务在线' }"></span>{{ health }}</div></div>
   <a-alert v-if="error" :message="error" type="warning" class="form-alert" />
   <DutyShortcut />
+  <TodayWork />
   <section v-if="tasks.length" class="home-work" aria-labelledby="work-heading">
     <div class="section-heading"><h2 id="work-heading">常用功能</h2></div>
     <div class="home-work-list" :data-count="tasks.length">

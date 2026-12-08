@@ -2,6 +2,7 @@
 import { reactive } from 'vue'
 import type { Identity, Menu } from '../shared/types'
 import { ApiError, request } from './api'
+import { temporaryFailure } from './refresh'
 
 export const session = reactive({ user: null as Identity | null, platformControl: false, menus: [] as Menu[], resolved: false })
 let revision = 0
@@ -20,9 +21,12 @@ export function clearSession(): void {
 export async function refreshSession(): Promise<void> {
   if (pending) return pending
   const expected = revision
+  const previousId = session.user?.id
+  let verifiedId: number | undefined
   const task = (async () => {
     try {
       const user = await request<Identity>('/api/core/auth/me/')
+      verifiedId = user.id
       const [capabilities, navigation] = user.must_change_password
         ? [{ platform_control: false }, { menus: [] as Menu[] }]
         : await Promise.all([
@@ -35,7 +39,7 @@ export async function refreshSession(): Promise<void> {
       session.menus = navigation.menus
       session.resolved = true
     } catch (error) {
-      if (expected === revision) clearSession()
+      if (expected === revision && (!temporaryFailure(error) || (verifiedId !== undefined && previousId !== verifiedId))) clearSession()
       if (!(error instanceof ApiError && error.status === 401)) throw error
     }
   })()

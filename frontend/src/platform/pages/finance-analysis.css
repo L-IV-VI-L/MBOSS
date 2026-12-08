@@ -4,6 +4,7 @@
 .metric-basis{margin:var(--space-3) 0 0;color:var(--muted);font-size:var(--el-font-size-small);line-height:1.5}
 .service-payment strong{color:var(--primary)}
 .project-toggle{justify-self:start}
+.drill-link{margin-top:var(--space-2);padding-inline:0}
 .data-panel{background:var(--el-bg-color);border:1px solid var(--el-border-color-light);border-radius:var(--radius-card)}
 .filters{display:flex;flex-wrap:wrap;gap:var(--space-4);align-items:end;padding:var(--space-5)}
 .filters label{display:grid;flex:1 1 9rem;gap:var(--space-2);min-width:0;font-size:var(--el-font-size-small);color:var(--muted)}

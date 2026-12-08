@@ -3,8 +3,9 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { errorMessage, request } from './api'
+import { temporaryFailure } from './refresh'
 
-const props = defineProps<{version:number; month:string}>()
+const props = defineProps<{version:number; month:string;latestDigest?:string;latestResult?:number|null}>()
 const emit = defineEmits<{close:[]; saved:[]}>()
 const uses = {business_expense_ids:'主营成本',management_expense_ids:'管理费用',sales_expense_ids:'销售费用'} as const
 type Use = keyof typeof uses
@@ -18,13 +19,16 @@ type Review = {project_name?:string; period_month:string; income_basis?:string; 
   cost_entry?:{expense_percent:string|null; variable_cost?:string|null; total_cost?:string|null};
   source_digest?:string; base_result_id?:number|null; can_preview_amounts?:boolean; actions:string[]; action_fields?:{close_month?:string[]}}
 const review = ref<Review>(), selected = ref<Record<number,Use>>({})
+const changed=computed(()=>!!review.value && (
+  props.latestDigest!==undefined && props.latestDigest!==review.value.source_digest ||
+  props.latestResult!==undefined && props.latestResult!==review.value.base_result_id))
 const treatment = ref(''), checked = ref(false), reason = ref('')
 const error = ref(''), busy = ref(false), saving = ref(false)
 const writable = computed(()=>review.value?.action_fields?.close_month ?? [])
 const choices = computed(()=>(Object.keys(uses) as Use[]).filter(field=>writable.value.includes(field)))
 const correction = computed(()=>Number.isSafeInteger(review.value?.base_result_id))
 const canCorrect = computed(()=>writable.value.includes('base_result_id') && writable.value.includes('change_reason'))
-const classified = computed(()=>!!review.value?.actions.includes('close_month') && !!review.value.source_digest &&
+const classified = computed(()=>!changed.value && !!review.value?.actions.includes('close_month') && !!review.value.source_digest &&
   !!review.value.expense_lines?.every(row=>choices.value.includes(selected.value[row.id])) && !!treatment.value)
 const ready = computed(()=>classified.value && (!correction.value || (canCorrect.value && !!reason.value.trim())))
 const amounts = ref<Amounts>(), previewing = ref(false)
@@ -41,22 +45,25 @@ const complete = computed(()=>ready.value && checked.value)
 const endpoint = computed(()=>'/api/pm/close-reviews/'+props.version+'/')
 let generation=0
 
-async function read() {
+async function read(preserve=false) {
   const token=++generation
+  const previous=preserve?{...selected.value}:{}
   busy.value=true
   saving.value=false
-  review.value=undefined
-  selected.value={}
+  if(!preserve){review.value=undefined;selected.value={};treatment.value='';reason.value=''}
   checked.value=false
-  treatment.value=''
-  reason.value=''
   error.value=''
   try {
     const result=await request<Review>(endpoint.value+'?'+new URLSearchParams({period_month:props.month}))
     if(token!==generation) return
     review.value=result
-    for(const row of result.expense_lines ?? []) if(row.fixed_field) selected.value[row.id]=row.fixed_field
-  } catch(err) { if(token===generation) error.value=errorMessage(err) }
+    selected.value={}
+    for(const row of result.expense_lines ?? []) {
+      const choice=row.fixed_field || previous[row.id]
+      if(choice && (row.fixed_field || choices.value.includes(choice)))selected.value[row.id]=choice
+    }
+    if(!canCorrect.value)reason.value=''
+  } catch(err) { if(token===generation){error.value=errorMessage(err);if(!temporaryFailure(err))review.value=undefined} }
   finally { if(token===generation) busy.value=false }
 }
 
@@ -104,7 +111,7 @@ async function confirm() {
     }
   } finally { if(token===generation) saving.value=false }
 }
-watch(()=>[props.version,props.month],read,{immediate:true})
+watch(()=>[props.version,props.month],()=>read(),{immediate:true})
 onUnmounted(()=>{++generation; ++previewGeneration})
 </script>
 
@@ -114,8 +121,9 @@ onUnmounted(()=>{++generation; ++previewGeneration})
     :mask-closable="false" :closable="!saving" :keyboard="!saving" @ok="confirm" @cancel="emit('close')">
     <p v-if="busy" role="status">正在读取项目当月来源…</p>
     <a-alert v-if="error" type="error" :message="error" show-icon role="alert">
-      <template #action><a-button size="small" @click="read">重新核对来源</a-button></template>
+      <template #action><a-button size="small" @click="read(true)">重新核对来源</a-button></template>
     </a-alert>
+    <p v-if="changed" role="status">月结依据已更新，当前填写内容已保留。 <a-button size="small" @click="read(true)">查看新版</a-button></p>
     <div v-if="review" class="close-form">
       <h3>{{review.project_name}} · {{month}}</h3>
       <dl class="sources">

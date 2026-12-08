@@ -17,7 +17,7 @@ from .operations import _project_lock, _required_text
 STATUS = ProjectException.Status
 READ_WORK = ("id", "status", "revision", "title", "description", "project_id")
 LINKS = ("project", "shift__project_version", "shift__project_room__project", "health__source_version",
-         "assignee__employee")
+         "receipt__delivery__result__project_version", "assignee__employee")
 
 
 def nullable_verification(data):
@@ -92,6 +92,8 @@ def discover(policy, data, key):
     project = project_for(policy, positive_id(data["project_id"]))
     project = _project_lock(project.pk)
     month = month_value(data["month"])
+    if data["source_type"] not in ("SHIFT", "HEALTH"):
+        raise ValidationError("客户异议须从对应版本的回执登记。")
     source = source_for(policy, project, data["source_type"], positive_id(data["source_id"]))
     if source_date(source).replace(day=1) != month:
         raise ValidationError("异常业务月须与发现原单相符。")
@@ -139,7 +141,7 @@ def transition(policy, pk, action, data, key):
         if not assignee:
             raise PolicyDenied("scope")
         due = day(data["due_on"])
-        if due < source_date(issue.shift or issue.health):
+        if due < source_date(issue.source):
             raise ValidationError("执行期限不能早于发现来源。")
         issue.assignee, issue.due_on, issue.status = assignee[0], due, STATUS.ASSIGNED
         event.update(assignee=issue.assignee, due_on=due)
@@ -150,7 +152,7 @@ def transition(policy, pk, action, data, key):
             now = timezone.now()
             if not can_read(policy, "pm.shift", verified, VERIFICATION_FIELDS):
                 raise PolicyDenied("field")
-            if (not source_date(issue.shift or issue.health) <= verified.business_date <= timezone.localdate(now)
+            if (not source_date(issue.source) <= verified.business_date <= timezone.localdate(now)
                     or verified.planned_start_at > now or verified.status_code == verified.Status.CANCELLED):
                 raise ValidationError("请选择发现来源当天或之后已经开始且有效的验证班次。")
             if not isinstance(evidence, str):

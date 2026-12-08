@@ -15,7 +15,7 @@ from apps.rbac.services.policy import PolicyDenied, for_user
 from .exception_declaration import COMMAND_FIELDS, CREATE_FIELDS, RESOURCE
 from .models import Project, ProjectException
 from .services.exception_sources import (active_members, can_read, member_label, month_value, project_for,
-    selectable_members, source_date, source_for, source_info, sources_for_month, verification_options)
+    selectable_members, source_for, source_info, source_label, source_month, sources_for_month, verification_options)
 from .services.project_exceptions import LINKS, allowed, can_create_in_department, discover, transition
 from .workbench_params import request_key
 
@@ -37,10 +37,10 @@ def project_label(policy, issue):
 
 
 def present(policy, issue):
-    source = issue.shift or issue.health
+    source = issue.source
     info = source_info(policy, issue.project, source)
     data = {"id": issue.pk, "project_id": issue.project_id, "project_name": project_label(policy, issue),
-            "month": issue.month.strftime("%Y-%m"), "source_type": "SHIFT" if issue.shift_id else "HEALTH",
+            "month": issue.month.strftime("%Y-%m"), "source_type": source_label(source)["type"],
             "source_id": source.pk if info else None, "source_label": info["label"] if info else None,
             "title": issue.title, "description": issue.description, "status": issue.status,
             "revision": issue.revision, "due_on": issue.due_on, "assignee_id": issue.assignee_id,
@@ -75,7 +75,7 @@ def event_values(policy, issue, event):
     if event.action == "CREATE" and not can_read(policy, RESOURCE, issue, ("description",)):
         result.pop("note", None)
     if event.action == "CREATE" and (not can_read(policy, RESOURCE, issue, ("source_type", "source_id", "source_label"))
-                                    or not source_info(policy, issue.project, issue.shift or issue.health)):
+                                    or not source_info(policy, issue.project, issue.source)):
         result.pop("evidence", None)
     if ("action" in result and event.action in ("CLOSE", "RETURN")
             and not can_read(policy, RESOURCE, issue, ("decision",))):
@@ -126,9 +126,9 @@ class ExceptionList(ResourceAPIView):
             project = project_for(policy, filters["project_id"])
             kind = request.query_params["source_type"]
             source = source_for(policy, project, kind, query_id(request.query_params["source_id"]))
-            if source_date(source).replace(day=1) != filters["month"]:
+            if source_month(source) != filters["month"]:
                 raise ValidationError("项目原单不在所选月份。")
-            filters["shift_id" if kind == "SHIFT" else "health_id"] = source.pk
+            filters[{"SHIFT": "shift_id", "HEALTH": "health_id", "RECEIPT": "receipt_id"}[kind]] = source.pk
         pager = ExceptionPagination()
         page = pager.paginate_queryset(query.filter(**filters), request)
         response = pager.get_paginated_response([present(policy, issue) for issue in page])

@@ -648,3 +648,4 @@ from apps.pm.transfer_models import ProjectDepartmentTransfer  # noqa: E402,F401
 from apps.pm.self_gsv_models import PersonalGsvEntry, PersonalGsvImage  # noqa: E402,F401
 from apps.pm.duty_models import DutyGsvDecision, DutyPoint, DutyReading, DutyReview, DutyTask  # noqa: E402,F401
 from apps.pm.exception_models import ProjectException, ProjectExceptionEvent  # noqa: E402,F401
+from apps.pm.client_delivery_models import ClientDelivery, ClientReceipt  # noqa: E402,F401

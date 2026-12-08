@@ -12,6 +12,16 @@ export function reportQueryValue(query:LocationQuery, key:string):string {
 }
 
 export function financeReportLink(from:RouteLocationNormalizedLoaded, path:string):RouteLocationRaw {
+  if (path==='/finance' && from.query.from_overview==='1' && ['/finance/income','/finance/invoices','/finance/receipts'].includes(from.path)) {
+    const query:Record<string,string>={}
+    for(const key of ['start_month','end_month','department_id','page','page_size']){
+      const value=reportQueryValue(from.query,key)
+      if(value)query[key]=value
+    }
+    const name=reportQueryValue(from.query,'overview_filter')
+    if(name)query.project_name=name
+    return {path,query}
+  }
   if (!reportPaths.has(from.path) || !reportPaths.has(path)) return path
   if (path === from.path) return from.fullPath
 

@@ -17,6 +17,7 @@ class ProjectException(models.Model):
     month = models.DateField()
     shift = models.ForeignKey("pm.Shift", null=True, on_delete=models.PROTECT)
     health = models.ForeignKey("pm.ProjectHealthRequest", null=True, on_delete=models.PROTECT)
+    receipt = models.OneToOneField("pm.ClientReceipt", null=True, on_delete=models.PROTECT, related_name="issue")
     title = models.CharField(max_length=120)
     description = models.TextField()
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
@@ -28,8 +29,15 @@ class ProjectException(models.Model):
         db_table = "pm_project_exception"
         indexes = [models.Index(fields=("department", "month", "status"), name="pm_exception_dept_month")]
         constraints = [models.CheckConstraint(condition=(
-            models.Q(shift__isnull=False, health__isnull=True) | models.Q(shift__isnull=True, health__isnull=False)
+            models.Q(shift__isnull=False, health__isnull=True, receipt__isnull=True)
+            | models.Q(shift__isnull=True, health__isnull=False, receipt__isnull=True)
+            | models.Q(shift__isnull=True, health__isnull=True, receipt__isnull=False)
         ), name="pm_exception_one_source")]
+
+    @property
+    def source(self):
+        """按数据库单一来源约束取得实际原单。"""
+        return self.shift or self.health or self.receipt
 
 
 class ProjectExceptionEvent(models.Model):

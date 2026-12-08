@@ -8,6 +8,7 @@ import { costLabels, projectBuckets, statusLabels, type CostReport, type CostSou
 import { money } from '../financeAnalysis'
 import FinanceTrend from '../FinanceTrend.vue'
 import { session } from '../session'
+import { narrowed, onVisibleRefresh, temporaryFailure, updatedTime } from '../refresh'
 
 const route = useRoute(), router = useRouter()
 const currentMonth = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai', year:'numeric', month:'2-digit'}).format(new Date())
@@ -29,6 +30,9 @@ const report = ref<CostReport>(), departments = ref<CostReport['departments']>([
 const busy = ref(false), error = ref(''), forbidden = ref(false), invalid = ref('')
 const selection = ref<SourceSelection>(), sources = ref<{count:number; results:CostSource[]}>()
 const sourcePage = ref(1), sourceSize = ref(10), sourceBusy = ref(false), sourceError = ref('')
+const updated = ref(''), warning = ref(''), refreshing = ref(false)
+const sourceUpdate = ref<{count:number; results:CostSource[]}>()
+let sourceVersions = ''
 const api = '/api/finance/analytics/costs/'
 let reportRequest = 0, sourceRequest = 0
 const publishedMonths = computed(() => report.value?.trend.filter(row => row.revision != null).length ?? 0)
@@ -50,16 +54,18 @@ function closeSources() {
   ++sourceRequest
   selection.value = undefined
   sources.value = undefined
+  sourceUpdate.value = undefined
   sourceError.value = ''
   sourceBusy.value = false
 }
-async function load(syncRoute = true) {
+async function load(syncRoute = true, quiet = false) {
   const ticket = ++reportRequest
-  closeSources()
-  busy.value = true
+  if (!quiet) { closeSources(); report.value = undefined; updated.value = '' }
+  refreshing.value = quiet
+  busy.value = !report.value
   error.value = ''
+  warning.value = ''
   forbidden.value = false
-  report.value = undefined
   const params = query()
   params.set('page', String(projectPage.value))
   params.set('page_size', String(projectSize.value))
@@ -70,13 +76,21 @@ async function load(syncRoute = true) {
     if (ticket !== reportRequest) return
     report.value = result
     departments.value = result.departments
+    updated.value = updatedTime()
   } catch (cause) {
     if (ticket !== reportRequest) return
+    if (quiet && report.value && temporaryFailure(cause)) {
+      warning.value = '更新失败，当前显示上次读取的数据。'
+      return
+    }
+    closeSources()
+    report.value = undefined
+    updated.value = ''
     error.value = errorMessage(cause)
     forbidden.value = cause instanceof ApiError && cause.status === 403
     departments.value = []
   } finally {
-    if (ticket === reportRequest) busy.value = false
+    if (ticket === reportRequest) { busy.value = false; refreshing.value = false }
   }
 }
 function search() {
@@ -97,26 +111,36 @@ function pageChanged(number:number, size:number) {
   projectSize.value = size
   void load()
 }
-async function openSources(chosen:SourceSelection, number = 1, size = 10) {
+async function openSources(chosen:SourceSelection, number = 1, size = 10, quiet = false) {
   if (!report.value) return
   const ticket = ++sourceRequest
+  if (!selection.value || selection.value !== chosen) {
+    sourceVersions = report.value.trend.map(row => row.month + ':' + (row.revision ?? 0)).join(',')
+  }
   selection.value = chosen
-  sources.value = undefined
-  sourceBusy.value = true
+  if (!quiet) { sources.value = undefined; sourceUpdate.value = undefined }
+  sourceBusy.value = !sources.value
   sourceError.value = ''
   sourcePage.value = number
   sourceSize.value = size
   const params = query()
   for (const [key, value] of Object.entries(chosen)) if (key !== 'title') params.set(key, String(value))
   // 参与本次对账的每月版本固定下来，翻页期间重出月报也能追到原版。
-  if (!chosen.month) params.set('versions', report.value.trend.map(row => row.month + ':' + (row.revision ?? 0)).join(','))
+  if (!chosen.month) params.set('versions', sourceVersions)
   params.set('page', String(number))
   params.set('page_size', String(size))
   try {
     const result = await request<{count:number; results:CostSource[]}>(api + 'sources/?' + params)
-    if (ticket === sourceRequest) sources.value = result
+    if (ticket !== sourceRequest) return
+    if (!quiet || !sources.value || narrowed(sources.value, result)) {
+      sources.value = result
+      sourceUpdate.value = undefined
+    } else sourceUpdate.value = JSON.stringify(result) === JSON.stringify(sources.value) ? undefined : result
   } catch (cause) {
-    if (ticket === sourceRequest) sourceError.value = errorMessage(cause)
+    if (ticket === sourceRequest) {
+      if (!temporaryFailure(cause)) { sources.value = undefined; sourceUpdate.value = undefined }
+      sourceError.value = errorMessage(cause)
+    }
   } finally {
     if (ticket === sourceRequest) sourceBusy.value = false
   }
@@ -129,14 +153,19 @@ function original(row:CostSource) {
   const resource = businessResources.find(item => item.path === row.link!.path)
   if (resource && session.menus.some(menu => menu.code === resource.menu)) return row.link
 }
-function recheckScope() { if (document.visibilityState === 'visible') void load(false) }
-onMounted(() => { void load(); window.addEventListener('focus', recheckScope) })
-onBeforeUnmount(() => { ++reportRequest; ++sourceRequest; window.removeEventListener('focus', recheckScope) })
+function recheckScope() {
+  if (busy.value || refreshing.value) return
+  if (selection.value) void openSources(selection.value, sourcePage.value, sourceSize.value, true)
+  void load(false, true)
+}
+onVisibleRefresh(recheckScope)
+onMounted(() => { void load() })
+onBeforeUnmount(() => { ++reportRequest; ++sourceRequest })
 </script>
 
 <template>
   <section class="analysis cost-analysis" aria-label="成本分析看板">
-    <header class="page-heading"><h1>成本分析看板</h1></header>
+    <header class="page-heading"><h1>成本分析看板</h1><a-space><small v-if="updated">上次更新 {{updated}}</small><a-button :loading="refreshing" @click="recheckScope">刷新</a-button></a-space></header>
     <form class="data-panel filters" @submit.prevent="search">
       <label>开始月份<input v-model="filters.start_month" type="month" required :aria-invalid="!!invalid"></label>
       <label>结束月份<input v-model="filters.end_month" type="month" required :aria-invalid="!!invalid"></label>
@@ -147,6 +176,7 @@ onBeforeUnmount(() => { ++reportRequest; ++sourceRequest; window.removeEventList
       <p v-if="invalid" role="alert">{{invalid}}</p>
     </form>
 
+    <p v-if="warning" role="status">{{warning}}</p>
     <div v-if="busy" class="data-panel loading" role="status"><span>正在读取月报成本…</span><i v-for="n in 5" :key="n"></i></div>
     <div v-else-if="error" class="data-panel state" role="alert"><h2>{{forbidden ? '无权查看成本分析' : '成本分析加载失败'}}</h2>
       <p>{{forbidden ? '请联系管理员核对项目人工成本报表权限。' : error}}</p><a-button @click="load()">重试</a-button></div>
@@ -212,7 +242,8 @@ onBeforeUnmount(() => { ++reportRequest; ++sourceRequest; window.removeEventList
     <a-drawer :open="!!selection" :width="'min(560px,100vw)'" :title="selection?.title + ' · 成本来源'" @close="closeSources">
       <p v-if="sourceBusy" role="status">正在读取采用的凭据…</p>
       <div v-else-if="sourceError" role="alert"><p>{{sourceError}}</p><a-button @click="sourcePageChanged(sourcePage, sourceSize)">重试</a-button></div>
-      <div v-else-if="sources" class="documents">
+      <p v-if="sourceUpdate" role="status">凭据有更新 <a-button type="link" @click="sources=sourceUpdate; sourceUpdate=undefined">查看新版</a-button></p>
+      <div v-if="sources" class="documents">
         <p v-if="!sources.count">当前范围没有可查看的来源行。</p>
         <template v-else><p>{{applied.start_month}} 至 {{applied.end_month}} · 共 {{sources.count}} 条来源</p>
           <ul><li v-for="(row,index) in sources.results" :key="index">

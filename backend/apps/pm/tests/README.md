@@ -1,5 +1,7 @@
 # 项目管理测试
 
+[客户交付测试](test_client_deliveries.py) 覆盖独立交付版本、异议与确认回执隔离、来源撤权、对客字段白名单、过期版本和重试。
+
 [截图预览](test_operating_ocr.py) 覆盖标签、缺值及原图单位；[场次漏斗](test_session_funnel.py) 核对来源确认和同模板汇总。[项目进度与利润](test_progress_and_profit.py) 覆盖有效目标、上期对标、历史部门与等级、并列排名及字段权限。
 
 [项目异常流程测试](test_project_exceptions.py) 验证角色、真实原单、办理状态、退回重办、重复请求及执行人离任后的权限。

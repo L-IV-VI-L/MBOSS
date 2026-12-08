@@ -3,6 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ApiError, errorMessage } from '../api'
+import { onVisibleRefresh, narrowed } from '../refresh'
 import { displayYuan, intervalLabel, roleNames } from './selfGsv'
 import { defaultDutyTask, gsvStates, loadDuty, readingStatus, type DutyMode, type DutySide, type DutyTask, type DutyWorkspace } from './liveDuty'
 import DutyReadingForm from './DutyReadingForm.vue'
@@ -18,15 +19,30 @@ const active=computed(()=>data.value?.tasks.find(t=>t.key===picked.value))
 const form=ref<{task?:DutyTask;side:DutySide;shared?:boolean}|null>(null), formRef=ref<InstanceType<typeof DutyReadingForm>|null>(null)
 const record=ref<{task:DutyTask;mode:DutyMode;side?:DutySide}|null>(null)
 let generation=0
-async function load(quiet=false) {
-  if (quiet && (form.value || record.value || loading.value || document.hidden)) return
+async function load(quiet=false, checkAccess=false) {
+  if (quiet && (loading.value || document.hidden || (!checkAccess && (form.value || record.value)))) return
   const token=++generation
   if (!quiet) {data.value=null; error.value=''; form.value=null; record.value=null}
   if(!/^\d{4}-\d{2}$/.test(props.month)) return
   if (!quiet) loading.value=true
   try {
     const result=await loadDuty(props.month,shiftFilter.value)
-    if(token!==generation || quiet && (form.value || record.value)) return
+    if(token!==generation) return
+    if (quiet && (form.value || record.value)) {
+      if (!checkAccess) return
+      const task = form.value?.task ?? record.value?.task
+      const candidates = record.value?.mode === 'review' ? result.reviews : record.value?.mode === 'manager'
+        ? result.manager_queue : [...result.tasks,...result.ledger]
+      const available = task && candidates.find(row=>row.key===task.key)
+      const formAllowed = !form.value || (task ? available?.can_write : result.can_register && result.temporary.length>0)
+      const recordAllowed = !record.value || (available && (record.value.mode!=='review' || result.can_review)
+        && (record.value.mode!=='manager' || result.can_confirm_gsv)
+        && (record.value.mode!=='ack' || record.value.side && available[record.value.side]?.can_ack))
+      if (formAllowed && recordAllowed && (!task || !narrowed(task,available))
+        && (task || !narrowed(data.value?.temporary,result.temporary))) return
+      form.value=null; record.value=null
+      notice.value='当前可办理范围已有变化，请按最新记录选择操作。'
+    }
     if(!data.value && !result.can_register && result.can_review) opsOpen.value=true
     data.value=result; error.value=''
     if(!manuallyPicked.value || !result.tasks.some(task=>task.key===picked.value)) {
@@ -36,18 +52,19 @@ async function load(quiet=false) {
   } catch(reason) {
     if(token===generation && (!quiet || reason instanceof ApiError && reason.status===403)) {
       data.value=null
+      form.value=null; record.value=null
       error.value=reason instanceof ApiError && reason.status===403?'当前账号无法办理直播交接。':errorMessage(reason)
     }
   } finally {if(token===generation) loading.value=false}
 }
 watch(()=>[props.month,shiftFilter.value],()=>{manuallyPicked.value=false; void load()},{immediate:true})
 function refreshVisible() {if(data.value) void load(true)}
+onVisibleRefresh(()=>{if(data.value) void load(true,true)})
 let timer:number
 onMounted(()=>{
-  window.addEventListener('focus',refreshVisible)
   timer=window.setInterval(refreshVisible,45000)
 })
-onBeforeUnmount(()=>{generation++; window.removeEventListener('focus',refreshVisible); window.clearInterval(timer)})
+onBeforeUnmount(()=>{generation++; window.clearInterval(timer)})
 defineExpose({canLeave:()=>formRef.value?.canLeave()??true,refresh:load})
 function updated(message:string) {notice.value=message; void load()}
 function begin(task:DutyTask,side:DutySide,shared=false) {record.value=null; form.value={task,side,shared}}

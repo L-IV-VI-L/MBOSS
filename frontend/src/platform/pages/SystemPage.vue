@@ -9,6 +9,7 @@ import UiIcon from '../../shared/UiIcon.vue'
 const FinanceAnalysis = defineAsyncComponent(() => import('./FinanceAnalysis.vue'))
 const PayrollWorkspace = defineAsyncComponent(() => import('./PayrollWorkspace.vue'))
 const ProjectMonthWorkspace = defineAsyncComponent(() => import('./ProjectMonthWorkspace.vue'))
+const TodayWork = defineAsyncComponent(() => import('./TodayWork.vue'))
 const props = defineProps<{ systemKey: string }>()
 const route = useRoute()
 const area = computed(() => systems.find(s => s.key === props.systemKey)!)
@@ -18,10 +19,11 @@ const showAmounts = computed(() => props.systemKey === 'finance'
 const workspace = computed(() => monthlyWorkspace(props.systemKey))
 </script>
 <template>
-  <header class="page-heading"><h1>{{ area.name }}</h1></header>
+  <header v-if="workspace?.path!=='/pm'" class="page-heading"><h1>{{ area.name }}</h1></header>
   <FinanceAnalysis v-if="showAmounts" class="finance-overview" kind="overview" />
   <PayrollWorkspace v-if="workspace?.path==='/hr'" />
   <ProjectMonthWorkspace v-if="workspace?.path==='/pm'" />
+  <TodayWork v-if="systemKey==='pm'" />
   <component :is="workspace ? 'details' : 'div'" :class="{'workspace-directory':workspace}">
     <summary v-if="workspace">全部{{ area.name }}功能</summary>
     <div class="system-directory">

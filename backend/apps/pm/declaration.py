@@ -13,6 +13,7 @@ from .operating_scope import scheduled_view
 from .models import Client, LiveRoom, MetricCapture, MonthlyMetric, MonthResult, Project, ProjectMember, ProjectRoom, RoleMonthBasis, Shift
 from .budget_declaration import BUDGET
 from .exception_declaration import EXCEPTION
+from .client_delivery_declaration import DELIVERY
 from .close_declaration import CLOSE
 from .labor_declaration import LABOR
 from .schedule_release_declaration import RELEASE
@@ -95,4 +96,4 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
                   masked=("total_gmv", "total_ad_spend", "final_gsv", "implied_refund_rate")),
     form_resource("month_result", "项目月结", MonthResult, "/pm/month-results", RESULT_FIELDS,
                   department_path="project_version.department_id", masked=RESULT_MONEY),
-))) + LIVE_RESOURCES + (ROLE_BASIS, LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE, HOST_REPORT, EXTERNAL_RANK, REVENUE_BOARD, SELF_GSV, EXCEPTION), sort_order=20)
+))) + LIVE_RESOURCES + (ROLE_BASIS, LABOR, CLOSE, BUDGET, RELEASE, VIOLATION, VIOLATION_ENTRY, VIOLATION_RULE, HOST_REPORT, EXTERNAL_RANK, REVENUE_BOARD, SELF_GSV, EXCEPTION, DELIVERY), sort_order=20)

@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { TableColumnsType } from 'ant-design-vue'
 import type { Page } from '../../shared/types'
 import { errorMessage, request } from '../api'
+import { onVisibleRefresh, temporaryFailure, updatedTime, visibleSnapshot } from '../refresh'
 import { display } from '../businessResources'
 import BoardProgress from '../BoardProgress.vue'
 
@@ -29,6 +30,9 @@ const latestEnd = computed(() => {
 const report = ref<Report>(), fields = ref<FilterField[]>([]), page = ref(1)
 const loading = ref(false), error = ref('')
 const drawer = ref(false), detail = ref<Record<string, unknown>>(), detailError = ref('')
+const revision = ref<Record<string, unknown>>(), updated = ref(''), warning = ref(''), refreshing = ref(false)
+const progress = ref<InstanceType<typeof BoardProgress>>()
+let openedId: number | undefined
 let sequence = 0, detailSequence = 0
 
 const labels = { project_name: '项目', recognized_income: '最终结款收入（元）', period_month: '实际结款月',
@@ -49,25 +53,45 @@ function money(value: unknown) {
 }
 function closeSource() {
   ++detailSequence
+  openedId = undefined
+  revision.value = undefined
   drawer.value = false
   detail.value = undefined
   detailError.value = ''
 }
-async function openSource(id: number) {
-  closeSource()
-  const token = detailSequence
+async function openSource(id: number, quiet = false) {
+  if (!quiet) closeSource()
+  openedId = id
+  const token = ++detailSequence
   drawer.value = true
   try {
     const result = await request<Record<string, unknown>>('/api/finance/income/' + id + '/')
-    if (token === detailSequence) detail.value = result
-  } catch (cause) { if (token === detailSequence) detailError.value = errorMessage(cause) }
+    if (token !== detailSequence) return
+    detailError.value = ''
+    if (!quiet || !detail.value) {
+      detail.value = result
+      revision.value = undefined
+    } else {
+      detail.value = visibleSnapshot(detail.value,result)
+      revision.value = JSON.stringify(detail.value) === JSON.stringify(result) ? undefined : result
+    }
+  } catch (cause) {
+    if (token !== detailSequence) return
+    if (!temporaryFailure(cause)) { detail.value = undefined; revision.value = undefined }
+    detailError.value = errorMessage(cause)
+  }
 }
-async function load(number = 1) {
+async function load(number = 1, quiet = false) {
   const token = ++sequence
-  closeSource()
-  report.value = undefined
+  if (!quiet) {
+    closeSource()
+    report.value = undefined
+    updated.value = ''
+  }
+  warning.value = ''
   error.value = ''
-  loading.value = true
+  refreshing.value = quiet
+  loading.value = !quiet || !report.value
   const query = new URLSearchParams({ page: String(number), page_size: '20' })
   for (const [key, value] of Object.entries(applied.value)) if (value) query.set(key, value)
   try {
@@ -76,10 +100,19 @@ async function load(number = 1) {
       report.value = result
       fields.value = result.filter_fields
       page.value = number
+      updated.value = updatedTime()
     }
   } catch (cause) {
-    if (token === sequence) error.value = errorMessage(cause)
-  } finally { if (token === sequence) loading.value = false }
+    if (token !== sequence) return
+    if (quiet && report.value && temporaryFailure(cause)) warning.value = '更新失败，当前显示上次读取的数据。'
+    else {
+      report.value = undefined
+      fields.value = []
+      updated.value = ''
+      closeSource()
+      error.value = errorMessage(cause)
+    }
+  } finally { if (token === sequence) { loading.value = false; refreshing.value = false } }
 }
 function submit() {
   applied.value = { ...draft.value }
@@ -89,14 +122,20 @@ function reset() {
   Object.assign(draft.value, { department_name: '', project_name: '', project_status: '' })
   submit()
 }
-function refresh() { load(page.value) }
-onMounted(() => { load(); window.addEventListener('focus', refresh) })
-onBeforeUnmount(() => { ++sequence; ++detailSequence; window.removeEventListener('focus', refresh) })
+function refresh() {
+  if (loading.value || refreshing.value) return
+  if (openedId !== undefined) void openSource(openedId, true)
+  void progress.value?.recheck()
+  void load(page.value, true)
+}
+onVisibleRefresh(refresh)
+onMounted(() => { void load() })
+onBeforeUnmount(() => { ++sequence; ++detailSequence })
 </script>
 
 <template>
   <section aria-labelledby="board-title" class="board">
-    <div class="page-heading"><h1 id="board-title">项目收入看板</h1></div>
+    <div class="page-heading"><h1 id="board-title">项目收入看板</h1><a-space><small v-if="updated">上次更新 {{ updated }}</small><a-button :loading="refreshing" @click="refresh">刷新</a-button></a-space></div>
     <form aria-label="项目收入筛选" @submit.prevent="submit">
       <label>起始结款月<input v-model="draft.period_month" type="month" required /></label>
       <label>结束结款月<input v-model="draft.end_month" type="month" :min="draft.period_month" :max="latestEnd" required /></label>
@@ -107,10 +146,11 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence; window.removeEventListener
       </select></label>
       <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
     </form>
+    <a-alert v-if="warning" type="warning" :message="warning" role="status" show-icon />
     <a-alert v-if="error" type="error" :message="error" role="alert" show-icon />
     <p v-else-if="loading" role="status">正在读取已确认结算…</p>
     <template v-else-if="report">
-      <BoardProgress kind="income" :filters="applied" />
+      <BoardProgress ref="progress" kind="income" :filters="applied" />
       <template v-if="report.summary && report.summary.source_count">
         <dl class="metrics">
           <div><dt>总收入（元）</dt><dd>{{ money(report.summary.total) }}</dd></div>
@@ -132,18 +172,19 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence; window.removeEventListener
             <span v-else>{{ display(column.key, text) }}</span>
           </template>
         </a-table>
-        <a-pagination v-if="report.count > 20" :current="page" :total="report.count" :page-size="20" :show-size-changer="false" @change="load" />
+        <a-pagination v-if="report.count > 20" :current="page" :total="report.count" :page-size="20" :show-size-changer="false" @change="(number: number) => load(number)" />
       </template>
     </template>
     <a-drawer :open="drawer" title="结算原单" width="min(440px, 100vw)" @close="closeSource">
       <a-alert v-if="detailError" role="alert" type="error" :message="detailError" show-icon />
-      <dl v-else-if="detail" class="source">
+      <p v-if="revision" role="status">单据有更新 <a-button type="link" @click="detail=revision; revision=undefined">查看新版</a-button></p>
+      <dl v-if="detail" class="source">
         <template v-for="(name, key) in sourceLabels" :key="key">
           <div v-if="Object.hasOwn(detail, key)"><dt>{{ name }}</dt>
             <dd>{{ key.endsWith('_amount') ? money(detail[key]) : display(key, detail[key]) }}</dd></div>
         </template>
       </dl>
-      <p v-else role="status">正在读取结算原单…</p>
+      <p v-else-if="!detailError" role="status">正在读取结算原单…</p>
     </a-drawer>
   </section>
 </template>

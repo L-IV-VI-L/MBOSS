@@ -361,7 +361,10 @@ class PMDetail(ResourceAPIView):
                         totals = management_summary(lines)
                         if totals:
                             sections.append({"title": "本版管理费用按科目汇总（元）", "rows": totals})
-                    evidence = adopted_project_sources(self.policy, row, lines)
+                    labor_rows = []
+                    evidence = adopted_project_sources(self.policy, row, lines, labor_rows)
+                    if labor_rows:
+                        result["workspace_labor"] = labor_rows
                 else:
                     evidence = [self.policy.project(self.resource_code,"view",row,values) for values in adopted_operating_days(row)]
                     basis = row.input_manifest.get("gsv_basis")

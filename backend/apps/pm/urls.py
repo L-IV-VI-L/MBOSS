@@ -317,6 +317,7 @@ class MonthResults(PMList):
 
 
 urlpatterns = [
+    path("", include("apps.pm.today_api")),
     path("", include("apps.pm.profit_ranking")),
     path("", include("apps.pm.board_progress_api")),
     path("projects/<int:pk>/role-month-basis/",RoleBasis.as_view()),
@@ -336,6 +337,7 @@ urlpatterns = [
     path("", include("apps.pm.host_report_api")),
     path("", include("apps.pm.external_rank_api")),
     path("", include("apps.pm.revenue_board_api")),
+    path("", include("apps.pm.client_delivery_api")),
     path("", include("apps.pm.shift_operating_api")),
     path("", include("apps.pm.violation_api")),
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),

@@ -4,7 +4,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, createProject, errorMessage, request } from '../api'
-import { reportQueryValue } from '../financeReportLink'
+import { narrowed, onVisibleRefresh, temporaryFailure, updatedTime, visibleSnapshot } from '../refresh'
+import { financeReportLink, reportQueryValue } from '../financeReportLink'
 import { monthlyWorkspace } from '../resourceMenus'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
@@ -126,6 +127,8 @@ const canCountShare=ref(false), chooseShareDepartments=ref(false)
 const canManageShare=ref(false)
 const violationEntry=ref(false), violationRules=ref(false)
 const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
+const updated = ref(''), refreshWarning = ref(''), refreshing = ref(false)
+const progress = ref<InstanceType<typeof BoardProgress>>()
 const pageSize = ref(20)
 const periodMonth = ref('')
 const endMonth = ref(''), maxIncomeMonths = ref(0)
@@ -290,6 +293,8 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+const newerFormRow = ref<Row>()
+let formListRow: Row | undefined
 const expenseTotal = computed(() => reimbursementTotal(form.value.lines ?? []))
 // 改正金额后撤下本次提交的旧提示；网络和权限等其他错误仍保留。
 watch(() => isReimbursement && expenseTotal.value.issue, (_, previous) => {
@@ -349,6 +354,8 @@ watch(() => form.value.unit_code, (unit, previous) => {
   }
 })
 const detail = ref<Row>(), detailOpen = ref(false), detailError = ref(''), detailBusy = ref(false)
+const newerDetail = ref<Row>()
+let detailUrl = ''
 const detailIncomeMonth = ref('')
 const choices = ref<Record<string,Choice[]>>({}), choiceBusy = ref(false)
 const prefillBusy = ref(false), prefillFailed = ref(false), original = ref<File>()
@@ -648,7 +655,11 @@ function saveIncomeLocation(params:URLSearchParams) {
 async function load(target = page.value, background = false) {
   target = Math.max(1, target)
   const token = ++generation
+  refreshing.value = background
+  refreshWarning.value = ''
+  const previousCreateFields = allowed.value
   if (!background) {
+    updated.value = ''
     loading.value = true; error.value = ''; rows.value = []; createAllowed.value = false; total.value = 0
   }
   try {
@@ -764,8 +775,33 @@ async function load(target = page.value, background = false) {
     invoiceBasisAllowed.value = result.capabilities?.can_view_project_basis === true
     payrollImports.value = result.capabilities?.payroll_imports ?? []
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
+    updated.value = updatedTime()
+    if (background && action.value && !saving.value) {
+      if (action.value === 'create') {
+        if (!canCreate.value || previousCreateFields.some(field => !allowed.value.includes(field))) close()
+      } else if (formListRow) {
+        const next = rows.value.find(row => ledgerRowKey(row) === ledgerRowKey(formListRow!))
+        if (!next || !next.actions?.includes(action.value) || narrowed(formListRow, next)) {
+          close()
+          message.info('当前单据的可用操作已变更，请重新选择。')
+        } else newerFormRow.value = JSON.stringify(formListRow) === JSON.stringify(next) ? undefined : next
+      }
+    }
   } catch (reason) {
     if (token === generation) {
+      if (background && updated.value && temporaryFailure(reason)) {
+        refreshWarning.value = '更新失败，当前显示上次读取的数据。'
+        return
+      }
+      if (!temporaryFailure(reason)) {
+        dismissDetail()
+        close()
+        canCountShare.value=false; canManageShare.value=false
+        closingProject.value=undefined; costProject.value=undefined; teamProject.value=undefined
+        withdrawal.value=undefined; accountBinding.value=undefined; shiftReview.value=undefined; shiftReplacement.value=undefined
+        operatingShift.value=undefined; funnelSession.value=undefined; pickingProject.value=undefined
+      }
+      updated.value = ''
       error.value = errorMessage(reason)
       if (isManualExpense && reason instanceof ApiError && [401,403].includes(reason.status)) {
         expenseMonthFilter.value=false; canFindVoucher.value=false; voucherNumber.value=''
@@ -811,7 +847,7 @@ async function load(target = page.value, background = false) {
       allowed.value = []; createAllowed.value = false; rows.value = []; total.value = 0
     }
   }
-  finally { if (token === generation) loading.value = false }
+  finally { if (token === generation) { loading.value = false; refreshing.value = false } }
 }
 
 function choiceLabel(r:Row, id:number) {
@@ -876,6 +912,8 @@ async function loadChoices() {
 }
 
 async function open(kind:string, row?:Row) {
+  newerFormRow.value = undefined
+  formListRow = row && rows.value.find(item => item === row || (item.id === row.id && item.actions?.includes(kind)))
   payableLineReady.value = false
   cumulativeMode.value = isLiveInterval && kind === 'revise' && row?.reading_mode === 'CUMULATIVE'
   cumulative.value = emptyCumulative()
@@ -944,7 +982,7 @@ async function open(kind:string, row?:Row) {
   } catch(reason) { if(token===formGeneration) { prefillFailed.value=true; formError.value=errorMessage(reason) } }
   finally { if(token===formGeneration) prefillBusy.value=false }
 }
-function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; rosterOriginal.value = {}; choices.value = {}; shiftProject.value=undefined }
+function close() { ++formGeneration; action.value = ''; current.value = undefined; form.value = {}; rosterOriginal.value = {}; choices.value = {}; shiftProject.value=undefined; formListRow=undefined; newerFormRow.value=undefined }
 
 function openIncomeAllocation(receivable:Row) {
   pickingProject.value = undefined
@@ -1049,7 +1087,7 @@ function payload(keys = fields.value) {
   return data
 }
 async function submit() {
-  if (saving.value || choiceBusy.value || prefillBusy.value || prefillFailed.value || awaitingPreview.value) return
+  if (saving.value || newerFormRow.value || choiceBusy.value || prefillBusy.value || prefillFailed.value || awaitingPreview.value) return
   let data:Row
   try {
     if (openingProject.value && openingStep.value===1) {
@@ -1141,13 +1179,34 @@ function originalResource(row:Row) {
   if (row.source_resource === 'finance.receivable' && !/^\d{4}-\d{2}-\d{2}$/.test(row.as_of ?? '')) return
   return financeOriginals.get(row.source_resource)
 }
-async function loadDetail(url:string) {
+function dismissDetail() {
+  ++detailGeneration
+  detailOpen.value=false
+  detail.value=undefined
+  newerDetail.value=undefined
+  detailUrl=''
+}
+async function loadDetail(url:string, quiet=false) {
   const token=++detailGeneration
-  detail.value=undefined;detailError.value='';detailOpen.value=true;detailBusy.value=true
+  detailUrl=url
+  if (!quiet) { detail.value=undefined; newerDetail.value=undefined }
+  detailError.value='';detailOpen.value=true;detailBusy.value=!detail.value
   try {
     const result=await request<Row>(url)
-    if (detailGeneration===token) detail.value=result
-  } catch (reason) { if (detailGeneration===token) detailError.value=errorMessage(reason) }
+    if (detailGeneration!==token) return
+    if (!quiet || !detail.value) {
+      detail.value=result
+      newerDetail.value=undefined
+    } else {
+      detail.value=visibleSnapshot(detail.value,result)
+      newerDetail.value=JSON.stringify(detail.value)===JSON.stringify(result) ? undefined : result
+    }
+  } catch (reason) {
+    if (detailGeneration===token) {
+      if (!temporaryFailure(reason)) {detail.value=undefined; newerDetail.value=undefined}
+      detailError.value=errorMessage(reason)
+    }
+  }
   finally { if (detailGeneration===token) detailBusy.value=false }
 }
 async function showDetail(row:Row, sourceLine?:number, month=isProjectIncome ? incomeMonthOf(row) : periodMonth.value) {
@@ -1185,7 +1244,7 @@ function tableColumns(entries:Row[]) {
   }
   return [...keys].map(k=>({ key:k,dataIndex:k,title:detailLabel(k) }))
 }
-const internalFields = new Set(['actions','action_fields','action_version','revise_bearers','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments','can_revise_violation'])
+const internalFields = new Set(['actions','action_fields','action_version','revise_bearers','sections','source_title','source_resource','can_allocate','adopted_wages','adopted_performance_adjustments','can_revise_violation','workspace_labor','pending_labor'])
 const detailLabel = (key:string) => {
   if (key==='open_finance_original') return '操作'
   if (financeSource.value) return labels[key] ?? key
@@ -1238,13 +1297,14 @@ function otherLineFields(line:Row) {
   return Object.keys(line).filter(key => !expenseHighlights.includes(key))
 }
 function refreshOnFocus() {
-  if (document.visibilityState!=='visible') return
-  if (detailOpen.value) { ++detailGeneration;detailOpen.value=false;detail.value=undefined }
-  void load()
+  if (loading.value || refreshing.value) return
+  if (detailOpen.value && detailUrl) void loadDetail(detailUrl,true)
+  void progress.value?.recheck()
+  void load(page.value,true)
 }
 function refreshList() {
   if (isReimbursement) void refreshApprovalCount()
-  void load()
+  refreshOnFocus()
 }
 function turnPage(next: number, size: number) {
   if (size !== pageSize.value) { pageSize.value = size; next = 1 }
@@ -1330,6 +1390,22 @@ async function loadLanding() {
   // 从回款看板打开应收原单时沿用当时的截至日。
   if (isReceivable && typeof from.as_of==='string' && /^\d{4}-\d{2}-\d{2}$/.test(from.as_of)) asOf.value=from.as_of
   await load()
+  // 待办只带单号。接收页重新读取原单；实际上下播时间留给经办人核对后填写。
+  const workId = Number(isMonthMetric ? from.view_metric : isShift ? from.view_shift : from.fill_shift)
+  if (route.path===props.resource.path && Number.isSafeInteger(workId) && workId>0) {
+    if (isMonthMetric || isShift) await showDetail({id:workId})
+    else if (props.resource.menu==='pm.live_session.menu.manage' && canCreate.value) {
+      try {
+        const shift=await request<Row>('/api/pm/shifts/'+workId+'/')
+        if (shift.id===workId && shift.status_code==='PUBLISHED' && typeof shift.project_room_id==='number'
+            && typeof shift.business_date==='string' && route.path===props.resource.path &&
+            ['planned_shift_id','project_room_id','business_date'].every(field=>allowed.value.includes(field))) {
+          await open('create')
+          Object.assign(form.value,{planned_shift_id:workId,project_room_id:shift.project_room_id,business_date:shift.business_date})
+        } else error.value='该班次已变化，请核对排班原单。'
+      } catch(reason){error.value=errorMessage(reason)}
+    }
+  }
   // 班次日报可按原班次进入，原单接口仍按当前账号核对排班及经营读权。
   if(props.resource.menu==='pm.shift.menu.manage' && typeof from.operating_shift==='string' &&
       /^[1-9]\d*$/.test(from.operating_shift) && Number.isSafeInteger(Number(from.operating_shift))){
@@ -1387,14 +1463,15 @@ onMounted(()=>{
   panelObserver=new ResizeObserver(([entry])=>{compact.value=entry.contentRect.width<=720})
   if(panel.value) panelObserver.observe(panel.value)
   void loadLanding()
-  window.addEventListener('focus',refreshOnFocus)
 })
-onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration; window.removeEventListener('focus',refreshOnFocus) })
+onVisibleRefresh(refreshOnFocus)
+onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration })
 </script>
 <template>
   <p v-if="fromPayrollWorkspace" class="pay-context"><router-link :to="payrollReturn">返回部门月度核薪</router-link>
     <span>工资月 {{scopeMonth}} · {{scopeDepartment?'部门 #'+scopeDepartment:'全部授权部门'}}</span></p>
   <router-link v-if="monthWorkspaceSource" :to="monthWorkspaceReturn">返回项目月结工作台 · {{route.query.period_month}}</router-link>
+  <router-link v-if="route.query.from_overview==='1' && ['/finance/income','/finance/invoices','/finance/receipts'].includes(route.path)" :to="financeReportLink(route,'/finance')">返回财务款项概览</router-link>
   <ProfitRanking v-if="resource.menu==='pm.month_result.menu.manage' && !monthWorkspaceSource && !route.query.view_month_result" @original="id=>showDetail({id})"/>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-space wrap>
@@ -1418,6 +1495,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <ManagementShares v-if="resource.menu==='pm.labor_share.menu.manage' && canManageShare" @saved="load(1)" />
       <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />
       <a-button v-else-if="canCreate && !pendingOnly" :type="isAttendance && canPreviewAttendanceFile ? 'default' : 'primary'" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
+  <p v-if="refreshWarning" role="status">{{ refreshWarning }}</p>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert">
     <template #action><a-button type="link" @click="refreshList">重新读取</a-button>
       <a-button v-if="isProjectIncome && (hasIncomeFilter || periodMonth || endMonth || asOf)" type="link" @click="resetIncomeQuery">重置台账查询</a-button>
@@ -1436,7 +1514,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </label>
       <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
 
-      <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
+      <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><small v-if="updated">上次更新 {{ updated }}</small><a-button :loading="loading || refreshing" @click="refreshList">刷新</a-button></div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
     <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="fromPayrollWorkspace ? payrollFields.filter(f=>!['period_month','end_month'].includes(f)) : payrollFields" @apply="applyPayrollFilter" />
     <form v-if="isManualAdjustment && adjustmentFields.length" class="ledger-filters adjustment-search"
@@ -1466,7 +1544,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <ShiftQueryPanel v-if="isShift" :fields="shiftFields" :applied="shiftFilter" @apply="applyShiftFilter" />
     <MetricQueryPanel v-if="isMonthMetric" :fields="metricFields" :rows="rows" :loading="loading" :page-total="metricPageTotal"
       :totals="metricTotals" :report-count="total" @apply="applyMetricFilter" />
-    <BoardProgress v-if="isMonthMetric && !loading && !error" kind="gsv" :filters="metricFilter"/>
+    <BoardProgress v-if="isMonthMetric && !loading && !error" ref="progress" kind="gsv" :filters="metricFilter"/>
     <PositionGroups v-if="isPosition" ref="positionGroups" :rows="rows" :names="departmentNames" :loading="loading" :failed="!!error">
       <template #actions="{row}"><LedgerRowActions :buttons="rowButtons(row)" :compact="compact" @select="cmd=>selectAction(cmd,row)" /></template>
     </PositionGroups>
@@ -1513,7 +1591,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
   <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : isRelease ? '确认发布' : '提交'" cancel-text="取消"
-    :confirm-loading="saving" :ok-button-props="{ disabled:choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
+    :confirm-loading="saving" :ok-button-props="{ disabled:!!newerFormRow || choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
+    <p v-if="newerFormRow" role="status">单据有更新，已保留你的输入。<a-popconfirm title="放弃当前输入并查看新版？" ok-text="查看新版" cancel-text="保留输入" @confirm="open(action,newerFormRow)"><a-button type="link">查看新版</a-button></a-popconfirm></p>
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
     <dl v-if="isManualExpense && current && action==='confirm'" class="record-fields" aria-label="待确认费用">
@@ -1644,7 +1723,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <a-button @click="closeCommissionContext">关闭</a-button>
   </a-modal>
   <ProjectTeam v-else-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
-  <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="detailOpen=false">
+  <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="dismissDetail">
+    <p v-if="newerDetail" role="status">单据有更新 <a-button type="link" @click="detail=newerDetail; newerDetail=undefined">查看新版</a-button></p>
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
     <a-button v-if="financeSource" type="link" @click="returnToProjectIncome">返回项目月收入依据</a-button>
     <p v-if="financeSource?.asOf">截至 {{ financeSource.asOf }}</p>

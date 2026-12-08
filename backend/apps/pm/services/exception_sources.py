@@ -12,7 +12,7 @@ from apps.rbac.api.business import related
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
 from ..exception_declaration import COMMAND_FIELDS, RESOURCE
-from ..models import Project, ProjectHealthRequest, ProjectMember, Shift
+from ..models import ClientReceipt, Project, ProjectHealthRequest, ProjectMember, Shift
 
 
 def month_value(value):
@@ -96,6 +96,8 @@ def source_date(source):
 
 
 def source_department(source):
+    if isinstance(source, ClientReceipt):
+        return source.delivery.result.project_version.department_id
     if isinstance(source, ProjectHealthRequest):
         return source.source_version.department_id
     return source.project_version.department_id if source.project_version_id else source.project_room.project.department_id
@@ -104,9 +106,16 @@ def source_department(source):
 def source_label(source):
     if isinstance(source, Shift):
         label, kind = f"{source.business_date} · {source.shift_code} 班 #{source.pk}", "SHIFT"
+    elif isinstance(source, ClientReceipt):
+        label, kind = f"{source.delivery.period_month:%Y-%m} 客户月报 V{source.delivery.revision_no} · 异议 #{source.pk}", "RECEIPT"
     else:
         label, kind = f"{source_date(source)} · {source.get_proposed_code_display()}提报 #{source.pk}", "HEALTH"
     return {"id": source.pk, "type": kind, "label": label, "date": source_date(source)}
+
+
+def source_month(source):
+    """异议可能在次月收到，异常仍归原交付的结算月；分派期限从实际发现日起算。"""
+    return source.delivery.period_month if isinstance(source, ClientReceipt) else source_date(source).replace(day=1)
 
 
 SHIFT_FIELDS = ("id", "project_room_id", "business_date", "shift_code")
@@ -118,6 +127,11 @@ def source_info(policy, project, source):
     if isinstance(source, Shift):
         if (not can_read(policy, "pm.shift", source, SHIFT_FIELDS)
                 or not can_read(policy, "pm.project_room", source.project_room, ("project_id",))):
+            return None
+    elif isinstance(source, ClientReceipt):
+        from .client_deliveries import can_open_report
+        from ..client_delivery_declaration import RESOURCE as DELIVERY
+        if not (can_read(policy, DELIVERY, source.delivery, ("receipt",)) and can_open_report(policy, source.delivery)):
             return None
     else:
         fields = ("health_request_id", "proposed_health_code", "health_proposed_at")
@@ -151,6 +165,9 @@ def source_rows(project, kind):
         return Shift.objects.select_related("project_version", "project_room__project").filter(project_room__project=project)
     if kind == "HEALTH":
         return ProjectHealthRequest.objects.select_related("source_version").filter(project=project)
+    if kind == "RECEIPT":
+        return ClientReceipt.objects.select_related("delivery__result__project_version").filter(
+            delivery__project=project, kind=ClientReceipt.Kind.DISPUTE)
     raise ValidationError("请选择日报班次或健康灯原单。")
 
 
@@ -174,7 +191,7 @@ def sources_for_month(policy, project, month, department_allowed):
 
 
 def verification_options(policy, issue):
-    start = source_date(issue.shift or issue.health)
+    start = source_date(issue.source)
     now = timezone.now()
     shifts = source_rows(issue.project, "SHIFT").filter(
         business_date__range=(start, timezone.localdate(now)), planned_start_at__lte=now
