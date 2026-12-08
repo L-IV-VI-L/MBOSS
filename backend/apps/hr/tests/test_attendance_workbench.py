@@ -46,6 +46,29 @@ class AttendanceWorkbenchTests(TestCase):
         response = submit(self.client, path, fields)
         self.assertEqual(response.status_code, expected, response.content)
 
+    def test_payroll_workspace_uses_frozen_month_and_department(self):
+        """月中调岗留下无唯一归属的出勤；部门汇总、待确认入口、历史原单须同范围。"""
+        transfer_assignment(employment_id=self.job.pk, effective_on=date(2026, 11, 15),
+                            assignment=AssignmentDetails(self.second.pk, "主播", Assignment.EmploymentType.REGULAR))
+        december_job = self.job.assignments.get(department=self.second)
+        for month, job in (("2026-10", self.assignment), ("2026-11", self.assignment), ("2026-12", december_job)):
+            self.post(URL, {**self.form, "assignment_id": job.pk, "period_month": month+"-01", "credited_units": "18"})
+        workspace = "/api/hr/payroll-workspace/attendance/"
+        for month, department, count in (
+            ("2026-10", self.first, 1), ("2026-10", self.second, 0),
+            ("2026-11", self.first, 0), ("2026-11", self.second, 0), ("2026-12", self.second, 1),
+        ):
+            query = {"period_month": month, "workspace_department": department.pk}
+            totals = self.client.get(workspace, query).json()
+            self.assertEqual((totals["count"], totals["pending"]), (count, count))
+            self.assertEqual(self.client.get(URL, {**query, "work_state":"pending_confirmation"}).json()["count"], count)
+        self.assertEqual(self.client.get(workspace, {"period_month":"2026-11"}).json()["count"], 1)
+        self.enter(self.operator(self.first, "workspace-hr"))
+        foreign = {"period_month":"2026-12", "workspace_department":self.second.pk}
+        self.assertEqual(self.client.get(workspace, foreign).status_code, 403)
+        self.assertEqual(self.client.get(URL, foreign).status_code, 403)
+        self.assertEqual(self.client.get("/api/hr/payroll-workspace/results/", {"period_month":"2026-10"}).status_code, 403)
+
     def operator(self, dept, name, read=None):
         return create_operator(admin=self.root, catalog=self.catalog, username=name, password=PASSWORD, department=dept,
             department_ids=(dept.pk,), rights={"hr.employee": "view", RESOURCE: "view create revise confirm"},

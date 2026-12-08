@@ -14,7 +14,7 @@ type Report = {sheet:string; format_name:string; period:string; dates:string[]; 
 type Candidate = {id:number; employee_no?:string; full_name?:string}
 type FileResponse = Report | {sheets:string[]} | {file_error:string}
 const emit = defineEmits<{ ledger:[month:string, number:string] }>()
-defineProps<{ canLookup:boolean }>()
+const props=defineProps<{ canLookup:boolean; scopeMonth?:string; department?:string }>()
 const opened=ref(false), busy=ref(false), matching=ref(false), rosterFailed=ref(false)
 const selected=ref<File>(), sheets=ref<string[]>([]), report=ref<Report>(), detail=ref<EmployeeRow>()
 const search=ref(''), needsReview=ref(false), sourceFilter=ref(''), error=ref('')
@@ -121,7 +121,9 @@ async function loadRoster(period:string, token:number) {
   matching.value=true
   try {
     const path='/api/hr/attendance-months/assignments/'
-    const first=await request<Page<Candidate>>(path+'?'+new URLSearchParams({period_month:period,page_size:'100'}))
+    const query=new URLSearchParams({period_month:period,page_size:'100'})
+    if(props.department)query.set('workspace_department',props.department)
+    const first=await request<Page<Candidate>>(path+'?'+query)
     const rows=await allPages(path,first)
     if (token!==generation) return
     const byNumber=new Map<string,Candidate[]>()
@@ -145,6 +147,7 @@ async function parse(sheet?:string) {
     if (token!==generation) return
     if ('file_error' in result) error.value=result.file_error
     else if ('sheets' in result) sheets.value=result.sheets
+    else if(props.scopeMonth && props.scopeMonth!==result.period)error.value='文件月份为 '+result.period+'，请选择 '+props.scopeMonth+' 的文件，或返回核薪工作区切换工资月。'
     else { report.value=result; void loadRoster(result.period,token) }
   } catch (err) { if (token===generation) error.value=errorMessage(err) }
   finally { if (token===generation) busy.value=false }

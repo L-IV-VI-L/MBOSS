@@ -50,6 +50,35 @@ class CloseReviewWorkbenchTests(TestCase):
         response = submit(self.client,self.command,args)
         self.assertEqual(response.status_code,expected,response.content)
 
+    def test_month_workspace_options_do_not_cross_month_department_or_resource(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.org.models import Department
+        from apps.pm.models import ProjectVersion
+        params = {"period_month": "2026-11"}
+        options = self.url + "workspace-projects/"
+        self._settlement()
+        self.labor("月结工作区人工", "50")
+        self.post({**params, "source_digest": self.preview()["source_digest"], "cost_scope": "CHECKED",
+                   "sales_treatment": "INCLUDE"}, 204)
+        result = MonthResult.objects.get(project=self.project)
+        outside = Department.objects.create(name="其他项目部", code="ws-other")
+        ProjectVersion.objects.filter(pk=self.other_version.pk).update(department=outside)
+        reviewer = create_operator(admin=self.user, catalog=get_catalog(), username="ws_reviewer", password=PASSWORD,
+            department=self.department, department_ids=[self.department.pk], rights={"pm.close_review": "view"},
+            menus={"pm.close_review"}, read_fields={"pm.close_review": {"id", "period_month", "project_name"}})
+        sign_in(self.client, reviewer.username)
+        visible = self.client.get(options, params).json()
+        self.assertEqual(visible["projects"], [{"review": self.version.pk, "name": self.version.project_name_snapshot}])
+        self.assertEqual(self.client.get(options, {"period_month":"2026-10"}).json()["projects"], [])
+        reader = create_operator(admin=self.user, catalog=get_catalog(), username="ws_result", password=PASSWORD,
+            department=self.department, department_ids=[self.department.pk], rights={"pm.month_result":"view"},
+            menus={"pm.month_result"}, read_fields={"pm.month_result":{"id","period_month","project_id"}})
+        sign_in(self.client, reader.username)
+        self.assertEqual(self.client.get(options, params).status_code, 403)
+        only_result = self.client.get("/api/pm/month-results/workspace-projects/", params).json()
+        self.assertEqual(only_result, {"available":["pm.month_result"],
+            "projects":[{"result":result.pk, "project_id":self.project.pk}]})
+
     def test_manager_sales_total_is_reference_and_equal_value_vouchers_are_both_adopted(self):
         from apps.core.tests.workbench_role_fixtures import create_operator
 

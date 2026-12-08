@@ -65,4 +65,6 @@
 [wage_entry_api.py](wage_entry_api.py) 提供员工工资奖扣的登记、确认、更正和试算选单；[wage_entry_declaration.py](wage_entry_declaration.py) 声明原单权限。
 
 正式工资核算与人员月成本由 processing_api.py 提供，试算、确认及修订按工资形成时的任职归属办理。员工本人查询使用单独维护的账号绑定。
+
+[payroll_workspace.py](payroll_workspace.py) 给部门月度核薪提供各环节记录数。出勤、工资核算、有效实发和人员月成本分别使用自己的查看范围与工资所属月；指定部门时按原单历史部门过滤，无唯一归属的记录保留在全部授权范围中。出勤与人员成本还核对经办人可见的员工任职与部门关联。卡片不读取个人金额。四个阶段的路径为 `/api/hr/payroll-workspace/{attendance,runs,results,costs}/`，支持 `period_month` 和可选的 `workspace_department`。工资确认时间和银行发放日期仍取各自原单。
 [pay_period_api.py](pay_period_api.py) 提供工资试算与奖扣登记共用的月份任职分页。业务月候选及工资试算用同一计薪起日规则，两个办理入口分别核验自己的创建权。

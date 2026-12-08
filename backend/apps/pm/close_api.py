@@ -71,6 +71,8 @@ class CloseReviews(BusinessListView):
         read_costs = all(states.get(k) == "PLAIN" for k in COST_ENTRY)
         commands = command_projection(self.policy, self.resource_code, row, SPECS, available=lambda action:
             read_costs if action == "register_cost" else not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
+        if detail and states.get("source_issue") == "PLAIN":
+            result["has_source_issues"] = bool(sources.issues)
         if detail and read_costs:
             latest, current = month_inputs(row.project, self.month)
             cost_source = original_month_input(current, includes_cost_entry=True)

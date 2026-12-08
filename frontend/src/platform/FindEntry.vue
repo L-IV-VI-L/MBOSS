@@ -3,7 +3,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import UiIcon from '../shared/UiIcon.vue'
-import { systemLinks, visibleSystems } from './resourceMenus'
+import { monthlyWorkspace, systemLinks, visibleSystems } from './resourceMenus'
+import { financeReportLink } from './financeReportLink'
 
 const router = useRouter()
 const route = useRoute()
@@ -15,10 +16,12 @@ const opened = ref(false)
 let choosing = false
 const groups = computed(() => {
   const term = query.value.trim().toLocaleLowerCase()
-  return visibleSystems().map(area => ({
-    name: area.name,
-    entries: systemLinks(area.key).filter(entry => (area.name + ' ' + entry.name).toLocaleLowerCase().includes(term)),
-  })).filter(group => group.entries.length)
+  return visibleSystems().map(area => {
+    const workspace = monthlyWorkspace(area.key)
+    const entries = systemLinks(area.key)
+    if (workspace) entries.unshift(workspace)
+    return {name:area.name, entries:entries.filter(entry => (area.name + ' ' + entry.name).toLocaleLowerCase().includes(term))}
+  }).filter(group => group.entries.length)
 })
 function open() {
   if (opened.value) return
@@ -38,7 +41,7 @@ async function choose(path: string, event?: MouseEvent) {
   event?.preventDefault()
   choosing = true
   close()
-  await router.push(path)
+  await router.push(financeReportLink(route,path))
   await nextTick()
   document.querySelector<HTMLElement>('#main-content')?.focus({ preventScroll: true })
 }
@@ -67,7 +70,7 @@ onUnmounted(() => window.removeEventListener('keydown', shortcut))
       <input ref="field" v-model="query" type="search" placeholder="输入系统或功能名称" aria-label="系统或功能名称" @keydown.enter="first">
       <div class="entry-results">
         <div v-for="group in groups" :key="group.name"><h3>{{ group.name }}</h3>
-          <a v-for="entry in group.entries" :key="entry.path" :href="router.resolve(entry.path).href" @click="choose(entry.path,$event)">{{ entry.name }}<UiIcon name="chevron" /></a>
+          <a v-for="entry in group.entries" :key="entry.path" :href="router.resolve(financeReportLink(route,entry.path)).href" @click="choose(entry.path,$event)">{{ entry.name }}<UiIcon name="chevron" /></a>
         </div>
         <p v-if="!groups.length" role="status">{{ query ? '没有匹配的功能，请更换关键词。' : '当前账号暂无可用功能。' }}</p>
       </div>

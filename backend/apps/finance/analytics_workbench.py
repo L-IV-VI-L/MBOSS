@@ -175,10 +175,17 @@ class FinanceAnalysis(ResourceAPIView):
         )
         if self.kind == "collections":
             params += ("as_of",)
+        if pk is not None:
+            params += ("source_metric",)
         validate_query(request, params)
         months = period(request)
         as_of = cutoff(request.query_params.get("as_of"), last_day(months[-1]))
         fields, metrics = self.reports[self.kind]
+        source_metric = request.query_params.get("source_metric")
+        if source_metric is not None and (
+            source_metric not in metrics or source_metric not in ("income", "invoiced", "cash", "balance")
+        ):
+            raise ValidationError("请选择此看板支持的原单口径。")
         with report_snapshot():
             projects, departments = visible_projects(
                 self.policy, request.query_params, pk, fields
@@ -207,6 +214,7 @@ class FinanceAnalysis(ResourceAPIView):
                 as_of,
                 metrics,
                 pk is not None,
+                source_metric=source_metric,
             )
             if self.kind == "collections":
                 collection_report(report, authorize)
@@ -252,7 +260,8 @@ class FinanceAnalysis(ResourceAPIView):
                 )
                 page = pager.paginate_queryset(report.sources, request)
                 values.update(
-                    project_id=pk, project_name=projects[0].name, results=page
+                    # 单项目汇总和原单使用同一来源快照、金额读权及自然月。
+                    project_id=pk, project_name=projects[0].name, totals=by_project[pk], results=page
                 )
             values["count"] = pager.page.paginator.count
             record_read(actor=request.user, resource=REPORT, action="view", target=pk)

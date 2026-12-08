@@ -4,6 +4,8 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { allPages, ApiError, createProject, errorMessage, request } from '../api'
+import { reportQueryValue } from '../financeReportLink'
+import { monthlyWorkspace } from '../resourceMenus'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
 import { adjustmentLabels, wageEntryLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, roomMemberRoles, type Resource } from '../businessResources'
@@ -77,7 +79,27 @@ import type { Page as ApiPage } from '../../shared/types'
 
 const props = defineProps<{ resource:Resource }>()
 const route = useRoute(), router = useRouter()
+const monthWorkspaceSource=computed(()=>['pm.close_review.menu.manage','pm.month_result.menu.manage'].includes(props.resource.menu)
+  && route.query.from_month_workspace==='1')
+const monthWorkspaceReturn=computed(()=>({path:'/pm',query:{period_month:route.query.period_month,
+  project_id:route.query.project_id,workspace_ref:route.query.workspace_ref}}))
 type Row = Record<string, any>
+/** 书签中的品牌、账期、列表记录与抽屉原单须对应同一份当前可见月结依据。 */
+async function selectedMonthRecord():Promise<Row|null> {
+  const {period_month:month,workspace_record:id,project_id:project,workspace_ref:reference,view_month_result:detail}=route.query
+  if(typeof month!=='string' || !/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month)
+    || typeof id!=='string' || !/^[1-9]\d*$/.test(id) || (detail!==undefined && detail!==id))return null
+  type Option={project_id?:number;review?:number;result?:number}
+  const base=props.resource.api, review=props.resource.menu==='pm.close_review.menu.manage'
+  const {projects}=await request<{projects:Option[]}>(base+'workspace-projects/?period_month='+month)
+  // 只见核对或月结编号的岗位，以工作台返回的同一编号匹配，无需额外授予项目档案。
+  const matches=projects.some(option=>{
+    const sameProject=project!==undefined ? typeof project==='string' && String(option.project_id)===project && !!option.project_id
+      : !option.project_id && reference===(option.review?'v'+option.review:'r'+option.result)
+    return sameProject && String(review?option.review:option.result)===id
+  })
+  return matches ? request<Row>(base+id+'/'+(review?'?period_month='+month:'')) : null
+}
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 const incomeStatusLabels = {income_status:'收入确认状态',invoice_status:'开票状态',payment_status:'回款状态'} as const
 type IncomeStatus = keyof typeof incomeStatusLabels
@@ -161,12 +183,24 @@ const isRoom = props.resource.menu === 'pm.room.menu.manage'
 const isWageEntry = props.resource.menu === 'hr.wage_entry.menu.manage'
 const isPayrollRun = props.resource.menu === 'hr.payroll_run.menu.manage'
 const isAttendance = props.resource.menu === 'hr.attendance_month.menu.manage'
+const fromPayrollWorkspace = computed(()=>[isAttendance,isPayrollRun,isPayroll,props.resource.menu==='hr.employee_cost.menu.manage'].some(Boolean)
+  && Object.hasOwn(route.query,'pay_month'))
+const scopeMonth = computed(()=>typeof route.query.pay_month==='string'?route.query.pay_month:'')
+const scopeDepartment = computed(()=>typeof route.query.pay_department==='string'?route.query.pay_department:'')
+const payrollReturn = computed(()=>({path:'/hr',query:{pay_month:scopeMonth.value,pay_department:scopeDepartment.value||undefined}}))
+function applyPayrollContext(params:URLSearchParams){
+  // 人员筛选只在当前工资月和部门内生效，无效深链接不退回全量查询。
+  if(!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(scopeMonth.value)
+    || (route.query.pay_department!==undefined && !/^[1-9]\d*$/.test(scopeDepartment.value)))throw new Error('核薪月份或部门无效，请返回人力资源重新选择。')
+  params.set('period_month',scopeMonth.value)
+  if(scopeDepartment.value)params.set('workspace_department',scopeDepartment.value)
+}
 const feishu=ref<InstanceType<typeof FeishuAttendance>>(), canSyncFeishu=ref(false)
 const canPreviewAttendanceFile=ref(false)
 const attendanceFields = ref<string[]>([])
 const attendanceFilter = ref<Record<string, string>>({})
 function applyAttendanceFilter(values: Record<string, string>) {
-  attendanceFilter.value = values
+  attendanceFilter.value = fromPayrollWorkspace.value ? {...values,period_month:scopeMonth.value} : values
   void load(1)
 }
 const isManualAdjustment = props.resource.menu === 'hr.performance_adjustment.menu.manage'
@@ -580,10 +614,23 @@ function incomePeriodError() {
   }
   if (end && end < start) return '结束月份不能早于所属月份。'
   const index = (month:string) => Number(month.slice(0,4)) * 12 + Number(month.slice(5))
-  if (end && index(end) - index(start) + 1 > maxIncomeMonths.value) {
+  // 从其他看板直接进入时还未收到本岗位的查询上限；首次请求仍由后端校验期间与授权。
+  if (end && incomeOptions.value && index(end) - index(start) + 1 > maxIncomeMonths.value) {
     return '一次最多查询 ' + maxIncomeMonths.value + ' 个月（含首尾月）。'
   }
   return ''
+}
+
+/** 将查询成功的台账条件写回当前历史记录，刷新、返回、侧栏链接都使用同一期间。 */
+function saveIncomeLocation(params:URLSearchParams) {
+  if (route.path !== props.resource.path) return
+  const query = Object.fromEntries(params)
+  delete query.period_month
+  if (periodMonth.value) query.start_month = periodMonth.value
+  if (query.page === '1') delete query.page
+  if (query.page_size === '20') delete query.page_size
+  const location = {path:route.path, query}
+  if (router.resolve(location).fullPath !== route.fullPath) void router.replace(location)
 }
 
 async function load(target = page.value, background = false) {
@@ -615,8 +662,17 @@ async function load(target = page.value, background = false) {
     if (isMonthMetric) for (const [field,value] of Object.entries(metricFilter.value)) query.set(field,value)
     if (isShift) for (const [field,value] of Object.entries(shiftFilter.value)) query.set(field,value)
     if (isAttendance) for (const [key, value] of Object.entries(attendanceFilter.value)) query.set(key, value)
+    if (fromPayrollWorkspace.value) applyPayrollContext(query)
     if (isManualAdjustment) for (const [key, value] of Object.entries(adjustmentFilter.value)) query.set(key, value)
-    const result = await request<Page>(props.resource.api + '?' + query)
+    let result:Page
+    if(monthWorkspaceSource.value){
+      const record=await selectedMonthRecord()
+      if(!record){
+        if(token===generation){rows.value=[];total.value=0;error.value='该原单与所选品牌或结算月不匹配，请返回项目月结工作台重新选择。'}
+        return
+      }
+      result={count:1,results:[record],next:null,previous:null}
+    }else result=await request<Page>(props.resource.api + '?' + query)
     if (token !== generation) return
     violationEntry.value=result.register_violation===true;violationRules.value=result.view_violation_rules===true
     canCountShare.value=result.count_share===true
@@ -656,9 +712,8 @@ async function load(target = page.value, background = false) {
       if ((incomeFilter.value.projectName && !incomeOptions.value?.project_name) || !validDepartment(incomeFilter.value.department)
         || statusKeys.some(key=>incomeFilter.value[key] && !incomeStatuses.value[key]?.[incomeFilter.value[key]])) {
         // 权限或月末项目变化后，避免将更大范围的数据误作原条件的结果。
-        incomeFilter.value = {...emptyIncomeFilter}
         page.value = 1; rows.value = []; total.value = 0
-        error.value = '原筛选条件已不可用，请重新查询或刷新。'
+        error.value = '原筛选条件已不可用，请调整条件或重置台账查询。'
         return
       }
     }
@@ -689,6 +744,7 @@ async function load(target = page.value, background = false) {
       if (isProjectIncome && !periodMonth.value && typeof month === 'string' && /^\d{4}-\d{2}/.test(month)) {
         periodMonth.value = month.slice(0, 7)
       }
+      if (isProjectIncome) saveIncomeLocation(query)
     }
     error.value = ''
     total.value = isPosition ? rows.value.length : result.count; page.value = target
@@ -734,8 +790,8 @@ async function load(target = page.value, background = false) {
       if (isProjectIncome && reason instanceof ApiError && [401,403].includes(reason.status)) {
         incomeOptions.value = undefined
         incomeStatuses.value = {}
-        maxIncomeMonths.value = 0; endMonth.value = ''
-        incomeDraft.value = {...emptyIncomeFilter}; incomeFilter.value = {...emptyIncomeFilter}; page.value = 1
+        // 保留用户查询边界。重新读取仍用原条件，只有显式重置才扩大到默认范围。
+        maxIncomeMonths.value = 0; page.value = 1
       }
       rosterImportAllowed.value = false
       invoiceBasisAllowed.value = false
@@ -776,8 +832,13 @@ async function loadChoices() {
       try {
         // 已被更正的旧凭据也可能保留已确认状态，候选按服务端有效版本查询并沿其分页链接继续读取。
         const allocationReceipts = allocating.value && path===relations.receipt_id
-        const first = path === '/finance/income' || allocationReceipts
+        let first = path === '/finance/income' || allocationReceipts
           ? await request<ApiPage<Row>>(resource.api + '?current=1&page_size=100') : undefined
+        if(fromPayrollWorkspace.value && ['/hr/payroll-runs','/hr/employee-costs'].includes(path)){
+          const query=new URLSearchParams({page_size:'100'})
+          applyPayrollContext(query)
+          first=await request<ApiPage<Row>>(resource.api+'?'+query)
+        }
         const items = await allPages<Row>(resource.api, first)
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
@@ -819,6 +880,7 @@ async function open(kind:string, row?:Row) {
   if (isAttendance && kind === 'create' && attendanceFilter.value.period_month) {
     form.value.period_month = attendanceFilter.value.period_month
   }
+  if(fromPayrollWorkspace.value && kind==='create' && (isAttendance || isPayrollRun))form.value.period_month=scopeMonth.value
   if (openingProject.value) {
     openingStep.value=1
     commissionField.value=commissionKinds.find(k=>fields.value.includes(k)) ?? ''
@@ -1209,6 +1271,10 @@ function searchIncome(clear = false) {
   incomeFilter.value = {...incomeDraft.value}
   void load(1)
 }
+function resetIncomeQuery() {
+  periodMonth.value = ''; endMonth.value = ''; asOf.value = ''
+  searchIncome(true)
+}
 function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
   const value = (event.target as HTMLInputElement).value
   if (isProjectIncome) {
@@ -1226,6 +1292,21 @@ function changeFilter(event: Event, kind: 'period' | 'end' | 'asOf') {
 }
 async function loadLanding() {
   const from = route.query
+  if(monthWorkspaceSource.value)periodMonth.value=String(from.period_month)
+  if(fromPayrollWorkspace.value && isAttendance)attendanceFilter.value={period_month:scopeMonth.value,
+    ...(from.pay_state==='pending_confirmation'?{work_state:'pending_confirmation'}:{})}
+  if (isProjectIncome) {
+    periodMonth.value = reportQueryValue(from, 'start_month') || reportQueryValue(from, 'period_month')
+    const end = reportQueryValue(from, 'end_month')
+    endMonth.value = end === periodMonth.value ? '' : end
+    asOf.value = reportQueryValue(from, 'as_of')
+    const filter = {...emptyIncomeFilter, projectName:reportQueryValue(from, 'project_name'), department:reportQueryValue(from, 'department_id')}
+    for (const key of statusKeys) filter[key] = reportQueryValue(from, key)
+    incomeDraft.value = {...filter}; incomeFilter.value = filter
+    const number = Number(reportQueryValue(from, 'page')), size = Number(reportQueryValue(from, 'page_size'))
+    if (Number.isSafeInteger(number) && number > 0) page.value = number
+    if ([10,20,50,100].includes(size)) pageSize.value = size
+  }
   // 从回款看板打开应收原单时沿用当时的截至日。
   if (isReceivable && typeof from.as_of==='string' && /^\d{4}-\d{2}-\d{2}$/.test(from.as_of)) asOf.value=from.as_of
   await load()
@@ -1252,7 +1333,7 @@ async function loadLanding() {
   if (props.resource.menu==='pm.month_result.menu.manage' && route.path===props.resource.path &&
       typeof from.view_month_result==='string' && /^[1-9]\d*$/.test(from.view_month_result)) {
     const id = Number(from.view_month_result)
-    if (Number.isSafeInteger(id)) await showDetail({id})
+    if (Number.isSafeInteger(id) && (!monthWorkspaceSource.value || (!error.value && rows.value.some(row=>row.id===id)))) await showDetail({id})
   }
   if (isPayroll && route.path === props.resource.path && typeof from.view_payroll==='string' && /^[1-9]\d*$/.test(from.view_payroll)) {
     const id = Number(from.view_payroll)
@@ -1291,11 +1372,20 @@ onMounted(()=>{
 onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; ++detailGeneration; window.removeEventListener('focus',refreshOnFocus) })
 </script>
 <template>
+  <p v-if="fromPayrollWorkspace" class="pay-context"><router-link :to="payrollReturn">返回部门月度核薪</router-link>
+    <span>工资月 {{scopeMonth}} · {{scopeDepartment?'部门 #'+scopeDepartment:'全部授权部门'}}</span></p>
+  <router-link v-if="monthWorkspaceSource" :to="monthWorkspaceReturn">返回项目月结工作台 · {{route.query.period_month}}</router-link>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
-    <a-space wrap><ViolationEntry v-if="violationEntry && !error" @saved="id=>{load(1);showDetail({id})}" />
+    <a-space wrap>
+      <router-link v-if="!monthWorkspaceSource && ['/pm/month-results','/pm/close-reviews'].includes(resource.path)"
+        :to="{path:'/pm',query:{period_month:periodMonth || undefined}}">项目月结工作台</router-link>
+      <router-link v-if="!fromPayrollWorkspace && ['/hr/attendance-months','/hr/payroll-runs','/hr/payroll','/hr/employee-costs'].includes(resource.path) && monthlyWorkspace('hr')"
+        :to="{path:'/hr',query:{pay_month:(isAttendance ? attendanceFilter.period_month : isPayroll ? payrollFilter.period_month : periodMonth) || undefined}}">部门月度核薪</router-link>
+      <ViolationEntry v-if="violationEntry && !error" @saved="id=>{load(1);showDetail({id})}" />
       <ViolationRules v-if="violationRules && !error" />
       <AttendanceFilePreview v-if="isAttendance && canPreviewAttendanceFile && !error"
         :can-lookup="attendanceFields.includes('employee_no') && attendanceFields.includes('period_month')"
+        :scope-month="fromPayrollWorkspace ? scopeMonth : undefined" :department="fromPayrollWorkspace ? scopeDepartment : undefined"
         @ledger="(month,number)=>applyAttendanceFilter({period_month:month,employee_no:number})" />
       <FeishuAttendance v-if="isAttendance" ref="feishu" :can-sync="canSyncFeishu && !error" :initial-month="attendanceFilter.period_month" @saved="load(1)" />
       <RosterImport v-if="isEmployee && rosterImportAllowed" :employee-detail-open="detailOpen"
@@ -1308,14 +1398,16 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <HostShares v-if="resource.menu==='pm.labor_share.menu.manage' && canCreate" @saved="load(1)" @legacy="open('create')" />
       <a-button v-else-if="canCreate && !pendingOnly" :type="isAttendance && canPreviewAttendanceFile ? 'default' : 'primary'" @click="open('create')">{{ resource.createLabel }}</a-button></a-space></div>
   <a-alert v-if="error" :message="error" class="form-alert" type="error" show-icon role="alert">
-    <template #action><a-button type="link" @click="refreshList">重新读取</a-button></template>
+    <template #action><a-button type="link" @click="refreshList">重新读取</a-button>
+      <a-button v-if="isProjectIncome && (hasIncomeFilter || periodMonth || endMonth || asOf)" type="link" @click="resetIncomeQuery">重置台账查询</a-button>
+    </template>
   </a-alert>
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span v-if="!loading && !error" class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
-      <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="attendanceFields" :applied="attendanceFilter" @apply="applyAttendanceFilter" />
-      <label v-if="resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter) && (!isManualExpense || expenseMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
+      <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="fromPayrollWorkspace ? attendanceFields.filter(f=>f!=='period_month') : attendanceFields" :applied="attendanceFilter" @apply="applyAttendanceFilter" />
+      <label v-if="!monthWorkspaceSource && resource.supportsPeriodFilter && !isPayroll && !isAttendance && (!isBudget || budgetMonthFilter) && (!isManualExpense || expenseMonthFilter)">所属月份 <input type="month" :value="periodMonth" @change="changeFilter($event,'period')"></label>
       <label v-if="isManualExpense && canFindVoucher">凭据号 <input v-model="voucherNumber" type="search" maxlength="128" @change="load(1)" @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"></label>
       <label v-if="isProjectIncome && maxIncomeMonths > 0">结束月份
         <input type="month" :value="endMonth" :min="periodMonth || '1000-01'" max="9999-11"
@@ -1325,7 +1417,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
 
       <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><a-button :loading="loading" @click="refreshList">刷新</a-button></div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
-    <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="payrollFields" @apply="applyPayrollFilter" />
+    <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="fromPayrollWorkspace ? payrollFields.filter(f=>!['period_month','end_month'].includes(f)) : payrollFields" @apply="applyPayrollFilter" />
     <form v-if="isManualAdjustment && adjustmentFields.length" class="ledger-filters adjustment-search"
       aria-label="绩效调整筛选" @submit.prevent="searchAdjustments()">
       <label v-if="adjustmentFields.includes('business_month')">绩效归属月 <input v-model="adjustmentDraft.business_month" type="month"></label>
@@ -1467,7 +1559,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :initial="action==='revise' ? current?.adjustment_ids : undefined" :disabled="saving"
           :can-query="session.menus.some(m=>m.code==='hr.wage_entry.menu.manage')" />
         <AttendanceAssignment v-else-if="(isAttendance || isWageEntry || isPayrollRun) && field==='assignment_id' && action==='create'"
-          v-model="form.assignment_id" :month="form.period_month" :kind="isPayrollRun ? 'payroll' : isWageEntry ? 'wage' : 'attendance'" :disabled="saving" />
+          v-model="form.assignment_id" :month="form.period_month" :department="fromPayrollWorkspace ? scopeDepartment : undefined" :kind="isPayrollRun ? 'payroll' : isWageEntry ? 'wage' : 'attendance'" :disabled="saving" />
         <DepartmentParent v-else-if="isDepartment && field==='parent_id'" v-model="form.parent_id"
           :editing-id="current?.id" :initial-parent="current?.parent_id" :disabled="saving || prefillBusy" @ready="departmentParentReady=$event" />
         <ReimbursementApplicant v-else-if="isReimbursement && field==='applicant_id' && action==='create'"
@@ -1494,7 +1586,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
+        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving || (fromPayrollWorkspace && field==='period_month')" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
         <small v-if="isManualExpense && field==='source_reference' && form.bearer_code==='COMPANY'">未选项目，此笔归入公司直接支出。请注明支出原因。</small>
         <InvoiceProjectBasis v-if="isInvoice && action==='create' && field==='business_period_month' && invoiceBasisAllowed && form.project_id && form.business_period_month"
           :project-id="form.project_id" :month="form.business_period_month" />
@@ -1636,6 +1728,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-drawer>
 </template>
 <style scoped>
+.pay-context {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 12px;color:var(--muted);font-size:13px}
 .receipt-line {padding:8px 0;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
 .receipt-line .record-fields {margin:4px 0}
 .receipt-line summary {cursor:pointer;color:var(--primary)}

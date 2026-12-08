@@ -4,6 +4,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import UiIcon from '../shared/UiIcon.vue'
 import { systemGroups, visibleSystems } from './resourceMenus'
+import { financeReportLink } from './financeReportLink'
 
 const props = defineProps<{ compact: boolean; mobile: boolean; currentSystem?: string }>()
 const emit = defineEmits<{ toggleSize: []; dismiss: []; navigate: [] }>()
@@ -131,7 +132,7 @@ onUnmounted(() => {
     <div v-if="groups.length" class="nav-divider"></div>
     <div v-for="group in groups" :key="group.key" class="nav-group">
       <div class="system-trigger">
-        <router-link v-if="!compact" :to="group.path" class="nav-entry system-entry" :class="{ 'is-current': currentSystem === group.key }"
+        <router-link v-if="!compact" :to="financeReportLink(route,group.path)" class="nav-entry system-entry" :class="{ 'is-current': currentSystem === group.key }"
           @click="choose($event, group.path)"><UiIcon :name="group.icon" />{{ group.name }}</router-link>
         <button type="button" class="nav-entry group-trigger" :class="{ 'is-area': currentSystem === group.key }"
           :data-system="group.key" :aria-label="group.name" :title="compact ? group.name : group.name+'功能菜单'"
@@ -141,7 +142,7 @@ onUnmounted(() => {
       </div>
       <ul v-if="shown === group.key" :id="'nav-' + group.key" :aria-label="group.name+'功能'" class="nav-children"
         :class="{ 'nav-flyout': compact }" :style="compact ? { top: flyoutTop + 'px' } : undefined">
-        <li v-if="compact"><router-link :to="group.path" class="sub-entry" @click="choose($event, group.path)">{{ group.name }}概览</router-link></li>
+        <li v-if="compact"><router-link :to="financeReportLink(route,group.path)" class="sub-entry" @click="choose($event, group.path)">{{ group.name }}概览</router-link></li>
         <li v-for="section in group.sections" :key="section.id" class="nav-workflow">
           <button type="button" class="sub-entry nav-section" :class="{ 'contains-current': currentSection === section.id }"
             :aria-expanded="expandedSections.has(section.id)" :aria-controls="section.id" @click="toggleSection(section.id)">
@@ -149,7 +150,7 @@ onUnmounted(() => {
           </button>
           <ul v-show="expandedSections.has(section.id)" :id="section.id" class="section-links" :aria-label="section.name">
             <li v-for="entry in section.links" :key="entry.path">
-              <router-link :to="entry.path" class="sub-entry" :class="{ 'is-current': matchesPage(entry.path) }"
+              <router-link :to="financeReportLink(route,entry.path)" class="sub-entry" :class="{ 'is-current': matchesPage(entry.path) }"
                 @click="choose($event, entry.path)">{{ entry.name }}</router-link>
             </li>
           </ul>

@@ -46,7 +46,7 @@ def receipt_flows(report, verify_department, *, until, include_opening=False):
                 item.project_id, day, "refunds" if is_refund else "cash", amount
             )
             report.source(
-                "退款" if is_refund else "到账",
+                "refunds" if is_refund else "cash", "退款" if is_refund else "到账",
                 item.financial_record_key,
                 day,
                 signed,
@@ -99,7 +99,7 @@ def collection_report(report, verify_department):
         if report.start <= move.effective_on <= report.end:
             report.flow(debt.project_id, move.effective_on, "applied", signed)
             report.source(
-                "核销" if move.kind == "ALLOCATE" else "冲回",
+                "applied", "核销" if move.kind == "ALLOCATE" else "冲回",
                 debt.receivable_no,
                 move.effective_on,
                 signed,
@@ -118,7 +118,7 @@ def collection_report(report, verify_department):
             report.stock(debt.project_id, day, "balance", balance)
             if day == report.as_of:
                 report.source(
-                    "截至日应收余额",
+                    "balance", "截至日应收余额",
                     debt.receivable_no,
                     day,
                     balance,
@@ -164,5 +164,5 @@ def receipt_balances(report, events, cutoffs):
             ):
                 pk, label = source
                 report.source(
-                    "截至日未核销", label, cutoff, value, "finance.receipt", pk
+                    "unapplied", "截至日未核销", label, cutoff, value, "finance.receipt", pk
                 )

@@ -5,7 +5,7 @@ import type { Page } from '../shared/types'
 import { allPages, ApiError, errorMessage, request } from './api'
 import LedgerField from './LedgerField.vue'
 
-const props = defineProps<{ month?:string; disabled?:boolean; kind:'attendance'|'wage'|'payroll' }>()
+const props = defineProps<{ month?:string; department?:string; disabled?:boolean; kind:'attendance'|'wage'|'payroll' }>()
 const sources = {
   attendance: {path:'attendance-months', empty:'该月没有可登记出勤的任职。'},
   wage: {path:'wage-entries', empty:'该月没有可登记工资奖扣的任职。'},
@@ -23,7 +23,9 @@ async function load() {
   loading.value = true
   try {
     const path = '/api/hr/'+sources[props.kind].path+'/assignments/'
-    const first = await request<Page<Choice>>(path+'?'+new URLSearchParams({period_month:props.month,page_size:'100'}))
+    const query=new URLSearchParams({period_month:props.month,page_size:'100'})
+    if(props.department)query.set('workspace_department',props.department)
+    const first = await request<Page<Choice>>(path+'?'+query)
     const rows = await allPages(path, first)
     if (token !== generation) return
     choices.value = rows.map(row => ({value:row.id, label:[
@@ -32,13 +34,13 @@ async function load() {
     ].filter(text=>text && text !== '***').join(' · ')}))
   } catch (error) {
     if (token === generation) {
-      if (error instanceof ApiError && error.status === 403) knownNumber.value = true
+      if (!props.department && error instanceof ApiError && error.status === 403) knownNumber.value = true
       else failure.value = errorMessage(error)
     }
   }
   finally { if (token === generation) loading.value = false }
 }
-watch([() => props.month, () => props.kind],load,{immediate:true})
+watch([() => props.month, () => props.kind, () => props.department],load,{immediate:true})
 </script>
 <template>
   <div>

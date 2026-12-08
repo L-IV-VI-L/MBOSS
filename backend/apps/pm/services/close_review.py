@@ -143,11 +143,15 @@ class ClosingSources:
         return rows
 
     def summary(self):
-        income = [f"#{r.pk} v{r.revision_no} {r.financial_record_key} {r.settlement_amount}" for r in self.income]
+        income = [f"#{r.pk} · 第 {r.revision_no} 版 · {r.financial_record_key} · "
+                  f"{fmt(r.settlement_amount) + ' 元' if r.settlement_amount is not None else '金额待核'}" for r in self.income]
         expense = [f"#{f.row.pk} v{f.row.revision_no} {f.row.source_record_key} 行 {f.row.source_line_key} "
                    f"{f.amount} {f.reference}" + (f" 分摊 #{f.share_id}" if f.share_id else "") for f in self.expenses]
         if self.finance:
-            expense.append(f"月度财务输入 #{self.finance.pk} v{self.finance.revision_no}，主营 {self.finance.base_cost}，销售 {self.finance.sales_expense}")
+            def amount(value):
+                return fmt(value) + " 元" if value is not None else "未登记"
+            expense.append(f"月度财务输入 #{self.finance.pk} · 第 {self.finance.revision_no} 版，"
+                           f"主营 {amount(self.finance.base_cost)}，销售 {amount(self.finance.sales_expense)}")
         result = {"id":self.version.pk, "project_name":self.version.project_name_snapshot, "period_month":self.month,
                   "income_basis":"；".join(income), "labor_basis":"、".join([*(f"#{pk}" for pk in self.labor),
                       *(f"利润提成归属单 #{pk}" for pk in self.commission_ids)]),

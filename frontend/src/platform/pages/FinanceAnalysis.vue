@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage, request } from '../api'
-import { collectionMetrics, incomeMetrics, overviewMetrics, metricLabels, money, type AnalysisKind, type Metric, type Originals, type ProjectAmounts, type Report, type Source } from '../financeAnalysis'
+import { collectionMetrics, incomeMetrics, overviewMetrics, metricLabels, money, financeOriginal, type AnalysisKind, type Metric, type Originals, type ProjectAmounts, type Report, type Source } from '../financeAnalysis'
 import FinanceTrend from '../FinanceTrend.vue'
 import { session } from '../session'
 
@@ -24,7 +24,8 @@ const currentMonth=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',yea
 const defaults={start_month:currentMonth,end_month:currentMonth,project_name:'',department_id:'',as_of:''}
 type Filters=typeof defaults
 const queryValue=(key:string)=>typeof route.query[key]==='string'?String(route.query[key]):''
-const restored:Filters={...defaults,start_month:queryValue('start_month')||currentMonth,end_month:queryValue('end_month')||currentMonth,
+const restoredStart=queryValue('start_month')||currentMonth
+const restored:Filters={...defaults,start_month:restoredStart,end_month:queryValue('end_month')||restoredStart,
   project_name:queryValue('project_name'),department_id:queryValue('department_id'),as_of:collection?queryValue('as_of'):''}
 const draft=reactive({...restored}), applied=ref({...restored})
 const page=ref(Math.max(1,Number.parseInt(queryValue('page'))||1))
@@ -41,16 +42,8 @@ const cards=computed(()=>fields.value.filter(k=> overview ? k!=='refunds'
 const trendFields=(keys:Metric[])=>keys.filter(k=>report.value?.trend.some(t=>Object.hasOwn(t,k)))
 const primaryTrend=computed(()=>trendFields(collection?['net_cash','applied']:['income','invoiced']))
 const secondaryTrend=computed(()=>trendFields(collection?['balance','unapplied']:['difference']))
-const ledgerRoutes:Record<string,string>={'finance.income':'/finance/income','finance.invoice':'/finance/invoices',
-  'finance.receipt':'/finance/receipts','finance.receivable':'/finance/receivables'}
 function original(row:Source) {
-  const path=ledgerRoutes[row.source_resource]
-  if (!path || !Number.isSafeInteger(row.source_id) || row.source_id<=0 ||
-      !session.menus.some(m=>m.code===row.source_resource+'.menu.list')) return undefined
-  const query:Record<string,string>={}
-  query[row.source_resource==='finance.income'?'view_settlement':'view_original']=String(row.source_id)
-  if(row.source_resource==='finance.receivable' && report.value?.as_of)query.as_of=report.value.as_of
-  return {path,query}
+  return financeOriginal(row,code=>session.menus.some(m=>m.code===code),report.value?.as_of)
 }
 function params(filter:Filters,current:number,size:number) {
   const q=new URLSearchParams({page:String(current),page_size:String(size)})

@@ -20,6 +20,7 @@ from .feishu_attendance_api import FeishuAttendance, FeishuEvidence, readable as
 from .services.feishu_attendance import SYSTEM as FEISHU_SOURCE
 from .models import Assignment, RecordStatus
 from .roster_filters import readable
+from .payroll_workspace import filter_context, selected_department
 from .services.attendance import confirm_attendance_month
 from .services.attendance_ownership import covered_department, month_department
 from .services.attendance_workbench import enrolled_in_month, record_workbench_attendance
@@ -40,7 +41,7 @@ def reviewable(context, row):
 
 
 class AttendancePagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "period_month")
+    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "workspace_department")
 
 
 # 候选任职接口仍只接受月份。待补条件涉及的每个字段均须在出勤查询范围明文可见。
@@ -53,7 +54,7 @@ LIST_FILTERS = {
 
 
 class AttendanceListPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, *LIST_FILTERS)
+    allowed_query_params = (*APIPagination.allowed_query_params, *LIST_FILTERS, "workspace_department")
 
 
 def query_month(value):
@@ -84,10 +85,17 @@ class AttendanceAssignments(ResourceAPIView):
         candidates = candidates.select_related("employment").prefetch_related(Prefetch(
             "employment__assignments", queryset=history.only("employment_id", "valid_from", "valid_to", "department_id"),
             to_attr="month_spans"))
+        selected = None
+        if "workspace_department" in request.query_params:
+            context.require_query_fields("hr.employee", "view", ("department_id",))
+            selected = selected_department(context, request.query_params["workspace_department"])
+            candidates = candidates.filter(department_id=selected)
         ids, allowed = [], {}
         for assignment in candidates.order_by("pk").iterator(chunk_size=200):
             spans = ((span.valid_from, span.valid_to, span.department_id) for span in assignment.employment.month_spans)
             dept = covered_department(assignment.employment, month, last, spans)
+            if selected is not None and dept != selected:
+                continue
             if dept not in allowed:
                 try:
                     context.require_object(RESOURCE, "view", Ownership(department_id=dept))
@@ -150,6 +158,8 @@ class AttendanceList(BusinessListView):
                 records = records.filter(status_code=RecordStatus.DRAFT, credited_units__isnull=False)
             else:
                 raise ValidationError("请选择有效的出勤办理进度。")
+        if "workspace_department" in params:
+            records = filter_context(self.policy, RESOURCE, records, {"workspace_department": params["workspace_department"]})
         return records
 
     def present(self, row):

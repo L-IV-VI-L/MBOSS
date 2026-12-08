@@ -16,8 +16,9 @@ const [year, month] = currentMonth.split('-').map(Number)
 const previousMonth = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7)
 const defaults = {start_month:previousMonth, end_month:previousMonth, department_id:'', project_name:''}
 const queryValue = (key:string) => typeof route.query[key] === 'string' ? String(route.query[key]) : ''
+const restoredStart = queryValue('start_month') || previousMonth
 const saved = {
-  start_month:queryValue('start_month') || previousMonth, end_month:queryValue('end_month') || previousMonth,
+  start_month:restoredStart, end_month:queryValue('end_month') || restoredStart,
   department_id:queryValue('department_id'), project_name:queryValue('project_name'),
 }
 const filters = reactive({...saved}), applied = ref({...saved})

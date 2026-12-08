@@ -7,7 +7,17 @@ export type Trend = Amounts & {period_month:string}
 export type Report = {count:number;results:ProjectAmounts[];totals:Amounts;trend:Trend[];
   departments:{id:number;name:string}[];as_of?:string;start_month:string;end_month:string}
 export type Source = {kind:string;label:string;on:string;amount:string|null;source_resource:string;source_id:number}
-export type Originals = {project_name:string;project_id:number;count:number;results:Source[]}
+export type Originals = {project_name:string;project_id:number;count:number;results:Source[];as_of?:string}
+const originalPaths:Record<string,string>={'finance.income':'/finance/income','finance.invoice':'/finance/invoices',
+  'finance.receipt':'/finance/receipts','finance.receivable':'/finance/receivables'}
+/** 报表和项目月结的原单均沿用获准财务菜单，不以卡片可见代替原单读取授权。 */
+export function financeOriginal(row:Source,can:(code:string)=>boolean,asOf?:string){
+  const path=originalPaths[row.source_resource]
+  if(!path||!Number.isSafeInteger(row.source_id)||row.source_id<=0||!can(row.source_resource+'.menu.list'))return undefined
+  const query:Record<string,string>={[row.source_resource==='finance.income'?'view_settlement':'view_original']:String(row.source_id)}
+  if(row.source_resource==='finance.receivable'&&asOf)query.as_of=asOf
+  return {path,query}
+}
 export const metricLabels:Record<Metric,string> = {
   income:'最终结款额',invoiced:'净开票额',difference:'结款减净开票',cash:'实际到账额',refunds:'退款额',
   net_cash:'净到账',applied:'净核销',unapplied:'截至日未核销',balance:'截至日应收余额',

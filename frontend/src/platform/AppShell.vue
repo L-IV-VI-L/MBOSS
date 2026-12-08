@@ -8,6 +8,7 @@ import UiIcon from '../shared/UiIcon.vue'
 import WorkspaceNav from './WorkspaceNav.vue'
 import FindEntry from './FindEntry.vue'
 import { systemLinks, visibleSystems } from './resourceMenus'
+import { financeReportLink } from './financeReportLink'
 import { approvalInbox, approvalSummary, canReadReimbursements, clearApprovalCount, refreshApprovalCount } from './reimbursementApprovals'
 
 const route = useRoute()
@@ -143,7 +144,7 @@ onUnmounted(() => {
           </button>
           <div class="breadcrumbs" aria-label="当前位置">
             <template v-if="route.path !== '/'"><router-link to="/">工作台</router-link><UiIcon name="chevron" /></template>
-            <template v-if="activeArea && route.path !== activeArea.path"><router-link :to="activeArea.path">{{ activeArea.name }}</router-link><UiIcon name="chevron" /></template>
+            <template v-if="activeArea && route.path !== activeArea.path"><router-link :to="financeReportLink(route,activeArea.path)">{{ activeArea.name }}</router-link><UiIcon name="chevron" /></template>
             <strong aria-current="page">{{ route.meta.title }}</strong>
           </div>
         </div>

@@ -34,7 +34,7 @@ def display(amount):
 class Analysis:
     """项目、月份、总体均来自同一批明细。未选原单时不保留明细行。"""
 
-    def __init__(self, projects, months, as_of, metrics, detail):
+    def __init__(self, projects, months, as_of, metrics, detail, source_metric=None):
         self.projects = projects
         self.months = months
         self.start = months[0]
@@ -42,6 +42,7 @@ class Analysis:
         self.as_of = as_of
         self.metrics = metrics
         self.detail = detail
+        self.source_metric = source_metric
         self.sources = []
         self.by_project = {p.pk: dict.fromkeys(metrics, money.ZERO) for p in projects}
         self.by_month = {month: dict.fromkeys(metrics, money.ZERO) for month in months}
@@ -63,18 +64,23 @@ class Analysis:
             row = self.by_month[month]
             row[metric] = add_amount(row[metric], amount)
 
-    def source(self, kind, label, on, amount, resource, source_id):
-        if self.detail:
-            self.sources.append(
-                dict(
-                    kind=kind,
-                    label=label,
-                    on=on.isoformat(),
-                    amount=display(amount),
-                    source_id=source_id,
-                    source_resource=resource,
-                )
+    def source(self, metric, kind, label, on, amount, resource, source_id):
+        if not self.detail:
+            return
+        # 余额按截至日汇总；同期间内已生效的核销和冲回列为核对依据。
+        supports_balance = self.source_metric == "balance" and metric == "applied" and on <= self.as_of
+        if self.source_metric and self.source_metric != metric and not supports_balance:
+            return
+        self.sources.append(
+            dict(
+                kind=kind,
+                label=label,
+                on=on.isoformat(),
+                amount=display(amount),
+                source_id=source_id,
+                source_resource=resource,
             )
+        )
 
     def result(self):
         """差额采用各自期间原单。总计及趋势不把任何缺失项目折为零。"""
@@ -141,7 +147,7 @@ def income_invoice(report, verify_department):
         value = item.settlement_amount if item.number_count == 1 else None
         report.flow(item.project_id, day, "income", value)
         report.source(
-            "最终结款", item.financial_record_key, day, value, "finance.income", item.pk
+            "income", "最终结款", item.financial_record_key, day, value, "finance.income", item.pk
         )
 
     newer = Invoice.objects.filter(
@@ -182,7 +188,7 @@ def income_invoice(report, verify_department):
             )
             report.flow(item.project_id, item.issued_on, "invoiced", value)
             report.source(
-                labels.get(item.exception_kind, "开票"),
+                "invoiced", labels.get(item.exception_kind, "开票"),
                 item.invoice_no,
                 item.issued_on,
                 value,
@@ -202,7 +208,7 @@ def income_invoice(report, verify_department):
             )
             report.flow(item.project_id, item.cancellation_on, "invoiced", value)
             report.source(
-                "作废冲减",
+                "invoiced", "作废冲减",
                 item.invoice_no,
                 item.cancellation_on,
                 value,

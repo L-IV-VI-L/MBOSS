@@ -24,7 +24,7 @@ JOB_KEYS = tuple(key for keys in JOB_FIELDS.values() for key in keys)
 
 
 class PayrollPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "end_month", "project_id", *SNAPSHOTS, *JOB_KEYS)
+    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "end_month", "project_id", "workspace_department", *SNAPSHOTS, *JOB_KEYS)
 
 
 def query_fields(policy):
@@ -93,7 +93,7 @@ def project_payroll(rows, project_value, policy):
 
 def filter_payroll(rows, params, policy, allowed):
     """先按可见工资版本及快照缩小范围，再在采用的任职段上取交集，最后分页。"""
-    fields = set(params) - set(APIPagination.allowed_query_params)
+    fields = set(params) - set(APIPagination.allowed_query_params) - {"workspace_department"}
     if fields - allowed:
         raise PolicyDenied("field")
     if "end_month" in fields and "period_month" not in fields:
@@ -109,6 +109,9 @@ def filter_payroll(rows, params, policy, allowed):
             rows = rows.filter(**{snapshot + "__icontains": _text(params[field])})
     if "project_id" in fields:
         rows = project_payroll(rows, params["project_id"], policy)
+    if "workspace_department" in params:
+        from .payroll_workspace import filter_context
+        rows = filter_context(policy, PAY, rows, {"workspace_department": params["workspace_department"]})
     if fields.intersection(JOB_KEYS):
         rows = filter_inclusive_range(rows, params, "grade_min", "grade_max", "position_grade_level_snapshot", integer)
         jobs = policy.scope(HR, "view").filter(Assignment.objects.filter(pk__in=rows.order_by().values("assignment_id")))

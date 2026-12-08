@@ -1,30 +1,44 @@
 <script setup lang="ts">
 /** 系统首页直接展示获准功能，按日常工作顺序分组。 */
 import { computed, defineAsyncComponent } from 'vue'
-import { systemGroups, systems } from '../resourceMenus'
+import { useRoute } from 'vue-router'
+import { financeReportLink } from '../financeReportLink'
+import { monthlyWorkspace, systemGroups, systems } from '../resourceMenus'
 import { session } from '../session'
 import UiIcon from '../../shared/UiIcon.vue'
 const FinanceAnalysis = defineAsyncComponent(() => import('./FinanceAnalysis.vue'))
+const PayrollWorkspace = defineAsyncComponent(() => import('./PayrollWorkspace.vue'))
+const ProjectMonthWorkspace = defineAsyncComponent(() => import('./ProjectMonthWorkspace.vue'))
 const props = defineProps<{ systemKey: string }>()
+const route = useRoute()
 const area = computed(() => systems.find(s => s.key === props.systemKey)!)
 const groups = computed(() => systemGroups(props.systemKey))
 const showAmounts = computed(() => props.systemKey === 'finance'
   && session.menus.some(menu => menu.code === 'finance.reconciliation.menu.list'))
+const workspace = computed(() => monthlyWorkspace(props.systemKey))
 </script>
 <template>
   <header class="page-heading"><h1>{{ area.name }}</h1></header>
   <FinanceAnalysis v-if="showAmounts" class="finance-overview" kind="overview" />
-  <div class="system-directory">
-    <section v-for="group in groups" :key="group.name" class="panel workflow" :aria-label="group.name">
-      <h2>{{ group.name }}</h2>
-      <router-link v-for="entry in group.links" :key="entry.path" :to="entry.path">
-        {{ entry.name }}<UiIcon name="chevron" />
-      </router-link>
-    </section>
-  </div>
+  <PayrollWorkspace v-if="workspace?.path==='/hr'" />
+  <ProjectMonthWorkspace v-if="workspace?.path==='/pm'" />
+  <component :is="workspace ? 'details' : 'div'" :class="{'workspace-directory':workspace}">
+    <summary v-if="workspace">全部{{ area.name }}功能</summary>
+    <div class="system-directory">
+      <section v-for="group in groups" :key="group.name" class="panel workflow" :aria-label="group.name">
+        <h2>{{ group.name }}</h2>
+        <router-link v-for="entry in group.links" :key="entry.path" :to="financeReportLink(route,entry.path)">
+          {{ entry.name }}<UiIcon name="chevron" />
+        </router-link>
+      </section>
+    </div>
+  </component>
 </template>
 <style scoped>
 .finance-overview {margin-bottom:var(--space-6)}
+.workspace-directory {margin-top:var(--space-6)}
+.workspace-directory > summary {width:fit-content;cursor:pointer;color:var(--primary);padding:var(--space-2) 0}
+.workspace-directory[open] > summary {margin-bottom:var(--space-3)}
 .system-directory {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%, 288px),1fr));gap:16px}
 .workflow {padding:16px}
 .workflow h2 {font-size:17px;margin:0 0 8px;padding:0 8px 12px;border-bottom:1px solid var(--line)}

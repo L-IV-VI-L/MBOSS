@@ -2,6 +2,7 @@
 from apps.infra.api.pagination import report_snapshot, validate_query
 from apps.rbac.api.base import ResourceAPIView
 from .attendance_api import AttendancePagination, query_month
+from .payroll_workspace import selected_department
 from .services.payroll_processing import payroll_assignments
 
 
@@ -18,6 +19,9 @@ class PayPeriodAssignments(ResourceAPIView):
         departments = self.policy.departments_with_access(self.resource_code, "create", writable_fields=self.required_fields)
         candidates = self.policy.scope("hr.employee", "view").filter(payroll_assignments(month)).filter(
             department_id__in=departments).order_by("pk")
+        if "workspace_department" in request.query_params:
+            self.policy.require_query_fields("hr.employee", "view", ("department_id",))
+            candidates = candidates.filter(department_id=selected_department(self.policy, request.query_params["workspace_department"]))
         pagination = AttendancePagination()
         page = pagination.paginate_queryset(candidates, request)
         response = pagination.get_paginated_response([self.policy.project("hr.employee", "view", row, {

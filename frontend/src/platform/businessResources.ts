@@ -184,6 +184,9 @@ export const relations: Record<string,string> = {
 export const healthColors: Record<string,string> = { GREEN:'绿灯 · 正常', YELLOW:'黄灯 · 数据异常', RED:'红灯 · 严重异常或亏损' }
 const monthlyRate = new Intl.NumberFormat('zh-CN', { style:'percent', maximumFractionDigits:6 })
 export function display(key: string, value: unknown) {
+  // 月结结果与详情展示中文业务口径，保留后端版本标识用于原单回查。
+  if (key === 'result_basis_code' && typeof value === 'string') return ({ESTIMATE:'暂估',CONFIRMED:'确认来源',INCOMPLETE:'待补全'} as Record<string,string>)[value] ?? value
+  if (key === 'income_basis_code' && typeof value === 'string') return ({ESTIMATED:'预估收入',RECOGNIZED:'确认收入',UNRESOLVED:'待核实'} as Record<string,string>)[value] ?? value
   if (key === 'implied_refund_rate') {
     if (value === '***') return value
     // 传输使用八位小数比例，显示时移为百分数，零退款与缺少依据分别展示。

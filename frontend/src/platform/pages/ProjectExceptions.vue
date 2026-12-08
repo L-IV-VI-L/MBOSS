@@ -9,6 +9,8 @@ import ExceptionDetail from './ExceptionDetail.vue'
 
 const route = useRoute(),router=useRouter()
 const initialProject = Number(route.query.project_id) || undefined
+const workspaceProject = route.query.from_month_workspace==='1' ? Number(route.query.workspace_project_id||route.query.project_id) : undefined
+const workspaceMonth = route.query.from_month_workspace==='1' && typeof route.query.period_month==='string' ? route.query.period_month : undefined
 const initialMonth = typeof route.query.month === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(route.query.month) ? route.query.month : ''
 const initialType = typeof route.query.source_type === 'string' && Object.hasOwn(sourceTypes,route.query.source_type) ? route.query.source_type as SourceType : undefined
 const initialSource = Number(route.query.source_id) || undefined
@@ -71,7 +73,7 @@ async function load(next=1,landing=false){
 }
 function syncLocation(id?:number){
   const f=applied.value
-  void router.replace({path:route.path,query:{project_id:f.project?String(f.project):undefined,
+  void router.replace({path:route.path,query:{...(workspaceProject&&workspaceMonth?{from_month_workspace:'1',workspace_project_id:String(workspaceProject),period_month:workspaceMonth}:{}),project_id:f.project?String(f.project):undefined,
     month:f.month||undefined,status:f.status,source_type:sourceFilter.value?.type,source_id:sourceFilter.value?String(sourceFilter.value.id):undefined,
     exception_id:id?String(id):undefined}})
 }
@@ -98,6 +100,7 @@ onBeforeUnmount(()=>{++revision;window.removeEventListener('focus',focus)})
 </script>
 <template>
   <section class="exception-page" aria-label="项目异常">
+    <router-link v-if="workspaceProject&&workspaceMonth" :to="{path:'/pm',query:{project_id:String(workspaceProject),period_month:workspaceMonth}}">返回项目月结工作台 · {{workspaceMonth}}</router-link>
     <header class="exception-heading"><h1>项目异常</h1>
       <a-button v-if="result?.capabilities.can_create && creatable.length" type="primary" @click="create">登记异常</a-button>
     </header>

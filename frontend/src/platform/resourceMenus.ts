@@ -43,6 +43,17 @@ export function systemLinks(key: string) {
 export function visibleSystems() {
   return systems.filter(system => systemLinks(system.key).length > 0)
 }
+/** 月度办理沿用现有业务菜单；只查本人工资和只做排班的账号仍用其原入口。 */
+export function monthlyWorkspace(key:string) {
+  if (key === 'pm' && session.menus.some(menu =>
+    ['pm.close_review.menu.manage', 'pm.month_result.menu.manage'].includes(menu.code))) {
+    return {path:'/pm', name:'项目月结工作台', icon:'departments'}
+  }
+  if (key === 'hr' && session.menus.some(menu =>
+    ['hr.attendance_month.menu.manage', 'hr.payroll_run.menu.manage', 'hr.employee_cost.menu.manage'].includes(menu.code))) {
+    return {path:'/hr', name:'部门月度核薪', icon:'accounts'}
+  }
+}
 
 /** 组内次序按业务办理顺序排列，未授权功能和空组由本次会话过滤。 */
 const workflows: Record<string, {name:string; paths:string[]}[]> = {

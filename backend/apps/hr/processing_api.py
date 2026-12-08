@@ -4,6 +4,7 @@ from functools import cache
 from django.core.exceptions import ValidationError
 from django.urls import path
 
+from apps.infra.api.pagination import APIPagination
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
@@ -11,6 +12,7 @@ from .employee_cost_models import EmployeeMonthCost
 from .models import Assignment, RecordStatus
 from .pay_period_api import PayPeriodAssignments
 from .payroll_models import PayrollRecord
+from .payroll_workspace import ATTENDANCE, COST, PAY, RUN, PayrollWorkspaceStage, filter_context
 from .processing_declaration import COST_CREATE, RUN_COMMANDS, RUN_CREATE
 from .services.employee_costs import confirm_employee_month_cost, get_employee_month_cost_amount, prepare_employee_month_cost
 from .services.payroll import confirm_payroll_gross, confirm_payroll_net, payroll_amounts, tax_feedback_amount
@@ -27,13 +29,19 @@ def runs():
         "employment", "employee", "batch", "assignment")
 
 
+class WorkspacePagination(APIPagination):
+    """从工资月工作区进入台账时，部门按原单的历史归属过滤。"""
+    allowed_query_params = (*APIPagination.allowed_query_params, "period_month", "workspace_department")
+
+
 class PayrollRuns(BusinessListView):
     resource_code = "hr.payroll_run"
     writable_fields = RUN_CREATE
     required_fields = ("assignment_id", "period_month")
+    pagination_class = WorkspacePagination
 
     def queryset(self):
-        return runs()
+        return filter_context(self.policy, self.resource_code, runs(), self.request.query_params)
 
     def present(self, row):
         # 明文获准后才解密；采用编号和记录日期也由各自字段独立裁剪。
@@ -136,9 +144,11 @@ class EmployeeCosts(BusinessListView):
     resource_code = "hr.employee_cost"
     writable_fields = COST_CREATE
     required_fields = ("payroll_record_ids", "social_input_id")
+    pagination_class = WorkspacePagination
 
     def queryset(self):
-        return EmployeeMonthCost.objects.select_related("employee")
+        return filter_context(self.policy, self.resource_code, EmployeeMonthCost.objects.select_related("employee"),
+                              self.request.query_params)
 
     def present(self, row):
         values = {"id": row.pk, "period_month": row.period_month, "revision_no": row.revision_no,
@@ -187,6 +197,10 @@ class CostCommand(RowCommand):
 
 
 urlpatterns = [
+    path("payroll-workspace/attendance/", PayrollWorkspaceStage.as_view(resource_code=ATTENDANCE)),
+    path("payroll-workspace/runs/", PayrollWorkspaceStage.as_view(resource_code=RUN)),
+    path("payroll-workspace/results/", PayrollWorkspaceStage.as_view(resource_code=PAY)),
+    path("payroll-workspace/costs/", PayrollWorkspaceStage.as_view(resource_code=COST)),
     path("payroll-runs/", PayrollRuns.as_view()),
     path("payroll-runs/assignments/", PayrollAssignments.as_view()),
     path("employee-costs/", EmployeeCosts.as_view()),

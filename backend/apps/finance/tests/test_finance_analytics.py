@@ -111,6 +111,13 @@ class FinanceAnalysisTests(TestCase):
         detail = self.query("overview", first.pk, start_month="2026-09").json()
         self.assertEqual({(r["label"], r["amount"]) for r in detail["results"]},
                          {("LATER", "400.00"), ("REFUND", "-50.00")})
+        for metric, label, count in (("income", "FINAL", 1), ("cash", "BANK", 1), ("invoiced", "LATER", 2)):
+            sources = self.query("overview", first.pk, source_metric=metric, page_size=1).json()
+            self.assertEqual((sources["count"], sources["results"][0]["label"]), (count, label))
+            self.assertEqual(sources["totals"], report["totals"])
+        next_invoice = self.query("overview", first.pk, source_metric="invoiced", page=2, page_size=1).json()
+        self.assertEqual(next_invoice["results"][0]["label"], "FIRST")
+        self.assertEqual(self.query("overview", first.pk, source_metric="balance").status_code, 400)
         self.assertEqual(self.query("overview", self.p.pk).status_code, 403)
 
     def test_broad_report_scope_intersects_narrow_invoice_scope(self):
@@ -178,6 +185,9 @@ class FinanceAnalysisTests(TestCase):
             {r["kind"] for r in detail["results"]},
             {"到账", "退款", "核销", "冲回", "截至日未核销", "截至日应收余额"},
         )
+        balances = self.query("collections", self.p.pk, source_metric="balance", as_of="2026-08-31").json()
+        self.assertEqual({r["kind"] for r in balances["results"]}, {"核销", "截至日应收余额"})
+        self.assertEqual(balances["totals"]["balance"], "700.00")
         original = self.client.get(f"/api/finance/receipts/{refund.pk}/")
         self.assertEqual(original.status_code, 200)
         self.assertEqual(

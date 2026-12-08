@@ -23,6 +23,7 @@ from .models import (Client, ConfirmationStatus, LiveRoom, MetricCapture, Monthl
 from .services.catalog import create_live_room
 from .services.metrics import confirm_metric_capture, record_metric_capture
 from .close_api import urlpatterns as close_urls
+from .month_workspace import urlpatterns as month_workspace_urls
 from .labor_api import urlpatterns as labor_urls
 from .services.month_results import _latest_confirmed, month_result_review_payload, month_result_source_reviews
 from .services.monthly_metric_totals import filtered_metric_totals
@@ -350,3 +351,4 @@ urlpatterns += command_routes((("clients", Clients), ("rooms", Rooms), ("project
 urlpatterns += labor_urls
 
 urlpatterns += close_urls
+urlpatterns += month_workspace_urls
