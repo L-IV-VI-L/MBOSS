@@ -1,7 +1,7 @@
 """统一工作台财务资源，按应收或到账的项目部门、报销单据部门授权。"""
 
 from django.db.models import Q
-from apps.finance.models import CompanyOperatingReport, Receivable, Reimbursement
+from apps.finance.models import BankEntry, CompanyOperatingReport, Receivable, Reimbursement
 from apps.finance.commands import RULES
 from .manual_expense_declaration import MANUAL_EXPENSE
 from .expense_mapping_declaration import EXPENSE_MAPPING
@@ -26,6 +26,8 @@ EXPENSE_CREATE = ("company_name", "department_id", "applicant_id", "reimbursemen
 LINE_KEYS = ("category_code", "subcategory_code", "amount", "project_id", "description", "invoice_count", "remark",
              "month_reimbursement_total", "month_budget", "used_budget")
 LABELS = {
+    "account_ref": "收款账户", "bank_reference": "银行流水号", "payer": "付款方", "claims": "认领明细",
+    "claimed": "已认领金额", "remaining": "待认领金额",
     "project_id": "品牌项目", "receivable_no": "应收单号", "amount": "金额", "balance": "未核销余额",
     "settlement_feedback_id": "关联结算版本",
     "age_days": "账龄天数", "overdue_days": "逾期天数", "aging_bucket": "逾期区间",
@@ -57,7 +59,7 @@ def _mask(value):
 
 def _resource(key, name, model, writable, readonly, actions, path):
     """来源和应收使用同一项目归属，报销按单据上保存的部门归属。"""
-    if model is Reimbursement:
+    if model in (Reimbursement, BankEntry):
         ownership = lambda row: Ownership(department_id=row.department_id)
         departments = lambda ids: Q(department_id__in=ids)
     else:
@@ -81,8 +83,15 @@ def _resource(key, name, model, writable, readonly, actions, path):
 
 
 CONFIRM = ActionSpec("confirm", "确认", state_rule="按原单状态与当前有效版本确认")
+from .daily_declaration import APPLICATION, COLLECTION, PAYABLE, CASH
 MODULE = ModuleSpec("finance", "财务管理", (
+    APPLICATION, COLLECTION, PAYABLE, CASH,
     MANUAL_EXPENSE, SETTINGS, EXPENSE_MAPPING,
+    _resource("bank_entry", "银行流水认领", BankEntry,
+              ("department_id", "account_ref", "bank_reference", "payer", "occurred_at", "amount", "project_id"),
+              ("claimed", "remaining", "claims"), (ActionSpec("claim", "按品牌认领", allows_write=True,
+                  state_rule="银行原流水有待认领金额，核销时应收已确认且两边余额足够"),),
+              "/finance/bank-entries"),
     with_list_menu(form_resource("company_report","公司经营月报",CompanyOperatingReport,"/finance/company-reports",
         {"id":"月报编号","period_month":"经营月份","revision_no":"出表版本","summary":"全公司经营额",
          "sources":"全项目原单","reason":"出表依据"},writable=("period_month","reason"))),

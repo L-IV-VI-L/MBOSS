@@ -77,9 +77,10 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
     {name:'工资与成本', paths:['wage-settings','wage-entries','payroll-runs','payroll','employee-costs']},
   ],
   finance: [
-    {name:'结算与开票', paths:['income','invoices']},
-    {name:'应收与回款', paths:['receivables','receipts']},
-    {name:'费用与报销', paths:['reimbursements','manual-expenses']},
+    {name:'结算与开票', paths:['income','invoice-applications','invoices']},
+    {name:'应收与回款', paths:['bank-entries','receivables','collection-follow','receipts']},
+    {name:'费用与报销', paths:['payment-queue','reimbursements','manual-expenses']},
+    {name:'资金核对', paths:['cash-days']},
     {name:'收入与对账', paths:['project-income','reconciliation','income-invoice-analysis','collections-analysis']},
     {name:'经营报表', paths:['company-reports','cost-analysis','operating-expenses','project-labor']},
     {name:'财报管理', paths:['financial-statements']},

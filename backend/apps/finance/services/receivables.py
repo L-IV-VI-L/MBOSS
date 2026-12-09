@@ -342,6 +342,8 @@ def check_cash_feedback_confirmation(record):
     _verify_cash_identity(record)
     if record.revision_no <= 1:
         return
+    if SettlementFeedback.objects.filter(feedback_key=record.feedback_key, bankclaim__isnull=False).exists():
+        raise ValidationError("银行认领凭据须保留原流水对应的金额。")
     if record.feedback_kind_code == SettlementFeedback.Kind.COLLECTION:
         if _net(ReceivableAllocation.objects.filter(receipt__feedback_key=record.feedback_key)) > money.ZERO:
             raise ValidationError("到账仍有有效核销，请先处理原核销再确认更正。")
@@ -379,7 +381,8 @@ def _status(row, as_of):
     if row.status_code == ConfirmationStatus.CONFIRMED and start <= as_of:
         balance = money.add(row.corrected_principal or row.amount, row.reversed_on, money.sub(money.ZERO, row.allocated_on))
         age_days = (as_of - row.recognized_on).days
-        overdue_days = max(0, (as_of - row.due_on).days)
+        # 当前逾期只针对截至日仍欠的款项。冲回后从原到期日重新判断。
+        overdue_days = max(0, (as_of - row.due_on).days) if balance else 0
         bucket = "SETTLED" if not balance else BUCKETS[sum(overdue_days > v for v in (0, 30, 60, 90))]
     return {"balance": money.fmt(balance) if balance is not None else None,
             "age_days": age_days, "overdue_days": overdue_days, "aging_bucket": bucket}

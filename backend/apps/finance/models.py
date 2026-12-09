@@ -1,6 +1,8 @@
 """财务业务单据、报销明细及可按日期回放的核销流水。"""
 
 from django.db import models
+from .bank_models import BankEntry, BankClaim
+from .daily_models import CashDay, CashDebit, CollectionTouch, InvoiceApplication, InvoiceHandover, PaymentPlan
 from .statement_models import FinancialStatement
 from django.db.models import F, Q
 

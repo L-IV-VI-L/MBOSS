@@ -40,6 +40,8 @@ def allowed_state(resource, code, row, actor):
                 created_by_id=actor.pk,
             ).exists()
     if resource == "finance.receipt" and code in ("edit", "confirm", "void_draft", "revise"):
+        if row.source_system_code == "BANK_CLAIM":
+            return False
         later = SettlementFeedback.objects.filter(feedback_key=row.feedback_key, revision_no__gt=row.revision_no)
         return not (later.exclude(status_code="VOID") if code == "revise" else later).exists()
     return True

@@ -1254,6 +1254,7 @@ const detailLabel = (key:string) => {
   return sourceLabels?.[key] ?? actions.detail?.labels?.[key] ?? fieldLabel(key)
 }
 function detailValue(key:string,value:unknown) {
+  if (key==='overdue_days' && detail.value?.aging_bucket==='SETTLED' && value===0) return '已结清'
   if(value && typeof value==='object') return JSON.stringify(value,null,2)
   if (financeSource.value) return display(key,value)
   return displayedValue(key,value)
@@ -1579,6 +1580,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           {{ reimbursementParty(record, column.key) }}
         </span>
         <span v-else-if="resource.menu==='pm.labor_share.menu.manage' && (column.key==='numerator' || column.key==='denominator')" class="ledger-cell">{{ laborWeight(record[column.key],record.method_code) }}</span>
+        <span v-else-if="column.key==='overdue_days' && record.aging_bucket==='SETTLED' && record.overdue_days===0" class="ledger-cell">已结清</span>
         <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 10" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="pageSize" :show-size-changer="!compact" :page-size-options="['10','20','50','100']" @change="turnPage" /></div>
@@ -1731,6 +1733,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
       <DutyShortcut v-if="isShift && detailOpen && Number.isSafeInteger(detail.id)" :shift-id="detail.id" :business-date="detail.business_date" />
+      <router-link v-if="detail.bank_origin && session.menus.some(m=>m.code==='finance.bank_entry.menu.list')"
+        :to="{path:'/finance/bank-entries',query:{entry:detail.bank_origin.id}}">查看银行原流水 · {{detail.bank_origin.bank_reference}}</router-link>
       <section v-if="detail.cash_invoice" aria-label="按结算单对票款">
         <h3>按结算单对票款</h3>
         <p>截至月末待匹配到结算的净到账 {{detail.cash_invoice.unmatched_cash}} 元，独立发票净额 {{detail.cash_invoice.independent_invoiced}} 元，未关联结算的应收余额 {{detail.cash_invoice.unlinked_balance}} 元。本月实际退款 {{detail.cash_invoice.month_refunds}} 元。</p>
