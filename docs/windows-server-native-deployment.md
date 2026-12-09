@@ -4,6 +4,8 @@
 
 > **状态：部署手册草案，尚未完成正式服务器验收。** 仓库已有生产发布包、Waitress 启动预检和本机 Windows 隔离演练；本项目尚未在 Windows Server 上验证 IIS/ARR、Windows 服务自启、正式证书、服务器 ACL、异机备份和生产恢复。不要把下面的准备步骤当成已上线或已验收。
 
+Windows 本机的 Caddy 原生安装已实际验证新库初始化、可信 HTTPS 登录、首次改密和服务重启。跨机步骤与 Linux 容器验收见[双部署指南](deploy-on-another-computer.md)。
+
 本机隔离演练步骤见[本机部署与恢复演练](local-deployment.md)；开发机的 Python、Node 与锁文件基线见[本地开发说明](local-development.md)和[开发基线](development-baseline.md)。
 
 ## 1. 运行结构

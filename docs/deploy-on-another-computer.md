@@ -7,6 +7,8 @@
 | Windows 电脑原生运行，需要个人 GSV 截图中文识别 | 64 位 Python 3.13、MySQL 8.4、Caddy 2，按需安装 Windows 简体中文 OCR。直接接收发布包时目标机无需 Node。已有 IIS 的服务器也可用 [Windows Server 手册](windows-server-native-deployment.md)。 |
 | Windows Docker Desktop（Linux 容器）或 Linux Docker Engine | Docker Compose v2.20+ 或当前 Compose 插件、能拉取镜像和依赖。首次生成配置的命令使用 Python 3，也提供纯 Docker 命令。Linux 容器内个人 GSV 截图使用手工填写，Windows OCR 不可用。 |
 
+工具下载可从官方入口进入。[Python for Windows](https://www.python.org/downloads/windows/) · [MySQL Community Server](https://dev.mysql.com/downloads/mysql/) · [Caddy](https://caddyserver.com/download) · [Docker 安装](https://docs.docker.com/get-started/get-docker/)
+
 ## 一、Docker Compose
 
 1. 在受信任电脑检出 GitHub main 或选定提交。先运行 `docker info` 和 `docker compose version`，确认引擎就绪。在仅管理员可读写的目录生成配置。以下使用仓库中已被 Git 忽略的 `.env.docker.local`，它含数据库密码和加密密钥。用已有配置升级时直接跳过生成。
@@ -105,10 +107,49 @@ caddy run --config "$Release\deploy\Caddyfile" --adapter caddyfile
 
 默认以当前 Windows 用户运行时，公开根证书位于 `$env:APPDATA\Caddy\pki\authorities\local\root.crt`。仅导入自己实例的公开根，服务账户运行时用该账户的数据目录。浏览器打开 https://localhost:8443 并登录。需长期运行时，将上面两个前台命令分别交给 Windows 服务托管器，并配置相同环境、服务账户、自动启动及失败重启。数据库使用其自身 Windows 服务。IIS、正式证书和开机验收见 [Windows Server 原生部署](windows-server-native-deployment.md)。
 
+### Windows 无人值守启动（可选）
+
+已有 IIS 的主机只需托管后端。采用 Caddy 的主机需分别托管后端和前置入口。以下为 WinSW 2.x 的配置示例，路径与「Windows 原生」示例一致。先通过前台验收，再安装服务。
+
+1. 将经校验的 WinSW x64 程序放进包外的受限目录，例如 `C:\MBOSS\services`，各复制一份为 `MbossApi.exe` 和 `MbossWeb.exe`。由管理员在同一目录建立同名 XML。服务身份需对程序、发布包及 Python 环境有读取和执行权限；对宿主日志、各自的运行目录有写权限。下面后端示例使用 Windows 内置 LocalService，数据库连接身份仍为应用专用账号。
+2. `MbossApi.xml` 示例。请先创建并授权 `C:\MBOSS\shared\service-logs`，并允许服务身份读取受保护配置。
+
+```xml
+<service>
+  <id>MbossApi</id><name>MBOSS API</name>
+  <executable>C:\MBOSS\shared\venv-v1\Scripts\python.exe</executable>
+  <arguments>-B "C:\MBOSS\releases\v1\deploy\native.py" --config "C:\MBOSS\shared\.env.native.local" serve</arguments>
+  <serviceaccount><domain>NT AUTHORITY</domain><user>LocalService</user></serviceaccount>
+  <startmode>Automatic</startmode><onfailure action="restart" delay="15 sec"/>
+  <logpath>C:\MBOSS\shared\service-logs</logpath><log mode="roll"/>
+</service>
+```
+
+3. `MbossWeb.xml` 可沿用相同结构，将 id 和 name 分别改为 `MbossWeb` 和 `MBOSS HTTPS`，executable 指向已安装的 `caddy.exe` 绝对路径，arguments 设为 `run --config "C:\MBOSS\releases\v1\deploy\Caddyfile" --adapter caddyfile`。在 service 节点内加入以下环境设置。Caddy 在该 APPDATA 目录下持久化证书；首次切换服务身份，核验并导入新服务实际使用的公开根证书。
+
+```xml
+<env name="MBOSS_HOST" value="localhost"/>
+<env name="MBOSS_WEB_ROOT" value="C:/MBOSS/releases/v1/web"/>
+<env name="MBOSS_TLS_PORT" value="8443"/>
+<env name="MBOSS_LISTEN" value="127.0.0.1"/>
+<env name="APPDATA" value="C:\MBOSS\shared\caddy-data"/>
+```
+
+4. 停止两个前台进程。管理员在服务目录执行 `.\MbossApi.exe install`、`.\MbossWeb.exe install`、`.\MbossApi.exe start`、`.\MbossWeb.exe start`。核对 `Get-Service MbossApi,MbossWeb`，重启目标电脑后再从浏览器登录。升级时停服务，在 XML 内同时切换发布目录和对应虚拟环境。目标服务器的账户 ACL、公司证书和开机自启需现场核验。[WinSW 配置说明](https://github.com/winsw/winsw/blob/v2.12.0/doc/xmlConfigFile.md)
+
 ## 三、验收、升级与搬迁
 
+- `check --deploy` 可能提示 HSTS 子域和 preload（W005、W021）。示例域名保留这两项由正式域名负责人决定。其他警告需逐项核对。
 - 打开首页和一个站内深链接，刷新后应仍显示页面。访问 `/api/infra/health/` 应返回 JSON。登录后完成首次改密，在「平台设置 → 角色与权限」核对中文系统、功能、操作和字段，用一个业务账号确认其数据范围。
 - 使用助手的本地手册随包提供。业务账号由管理员在角色中明确开通。外部模型默认关闭。如获准使用，可在受保护配置中设置 `MBOSS_ASSISTANT_DEEPSEEK=1` 和服务端 `DEEPSEEK_API_KEY`，手册 AI 还需 `MBOSS_ASSISTANT_MANUAL_AI=1` 及角色授权。更改后重启原生进程或重新创建 API 容器。
 - 在新库登记一笔验收记录，重启后核对记录和附件。日常健康检查仅验证进程，登录和权限才会检验数据库与会话。
 - 升级前停应用及其他写入者，备份 MySQL 逻辑数据、同一时点的 runtime 私有文件、原配置及历代加密密钥。Docker 自签入口还需单独保管 CA 卷。保护备份与密钥并在隔离机器恢复核对。将相同配置交给新版本，审阅并应用迁移、同步权限目录，再启动前后端。已有管理员跳过首次初始化。
 - 新电脑接手已有账套时，用同一份备份恢复数据库和文件，再装配旧密钥。原生和 Docker 可共用逻辑备份格式，数据库连接地址和运行目录按目标方式设置。初始化新库不会复制 5174 的员工、客户、凭证或账号。正式恢复和回退要按数据库迁移的兼容性决定，详见[运维检查清单](windows-server-native-deployment.md#9-发布升级与回退)。
+
+## 本版实测范围
+
+| 环境 | 验收结果 |
+| --- | --- |
+| Windows 本机原生、全新 Python 3.13 虚拟环境、隔离 MySQL 8.4.13、Caddy 2.11.9 | 从空库迁移、发布权限目录、初始化管理员、受信任 HTTPS 登录、首次改密及重启 Waitress 后用新密码登录均通过。 |
+| 独立 Ubuntu 24.04、Linux 容器 | 从仓库构建镜像、初始化全新 MySQL 卷、通过 HTTPS 首次登录改密、停止并重新启动数据库和应用后用新密码登录均通过。[验收日志](https://github.com/L-IV-VI-L/MBOSS/actions/runs/48268099173) |
+| 目标电脑 | 现场核验正式证书、服务账号和 ACL、开机自启、备份恢复。已有数据迁移需另行核对账套和附件。 |

@@ -3,7 +3,7 @@
 `manual.md` 是用户手册和索引的同源文件。新增章节用稳定的 `<!-- kb:article-slug -->` 标记，需真实站内路由。请求阶段先检查涉及的所有实际菜单和动作，再检索；维护操作说明另行保存，不进这个知识库。会话只对本人开放；提交问题创建独立反馈记录，维护队列不自动带出聊天历史。支持新建→处理中→已解决。默认不发角色授权，不启动外部模型。
 
 - 接入依照仓库开发约定、模块接入指南、API 与权限契约。使用原有身份、CSRF、范围、字段与审计；助手权限独立；正式发布默认只给受保护的超级工作台角色本人问答和反馈，维护队列独立授权。
-- 依赖：复用 MBOSS Vue 3 / Ant Design 与 Django/MySQL 基线，不修改锁。先在隔离库应用迁移和 `sync_modules` 检查，只有在隔离环境才运行 `sync_modules --apply`。然后用正式平台管理入口明确启用助手、授予菜单和动作字段。问答 `assistant.conversation` 的 view/ask 都只支持 SELF；view 给 title/question/answer/citations 明文，ask 给 question 写权。反馈提交给 create SELF 和 description/category 写权；本人 view SELF 和约定字段；维护员另给 review/resolve，状态写权只给经办人。
+- 依赖：复用 MBOSS Vue 3 / Ant Design 与 Django/MySQL 基线，不修改锁。开发验收先在隔离库应用迁移和同步目录。新机或正式升级时，由维护人员按[部署指南](../../../docs/deploy-on-another-computer.md)确认目标数据库后运行 `sync_modules --apply`。然后用正式平台管理入口明确启用助手、授予菜单和动作字段。问答 `assistant.conversation` 的 view/ask 都只支持 SELF；view 给 title/question/answer/citations 明文，ask 给 question 写权。反馈提交给 create SELF 和 description/category 写权；本人 view SELF 和约定字段；维护员另给 review/resolve，状态写权只给经办人。
 - 会话归属登录者。重开时校验每一章的版本和权限，支持本人确认删除和按期限预览、清理。保留期由公司确定，具体命令见[管理命令](management/README.md)。维护员只能查看员工主动提交的反馈。
 - 手册问答和寒暄在本地处理。通用聊天仅在用户明确选择并发送时调用官方 `deepseek-flash`，只传本条非敏感消息，不传历史、账号、权限、手册或业务数据。常见业务和敏感内容由后端阻止发送；提示用户不填写公司数据或个人资料。模型无系统访问或执行工具。
 - `DEEPSEEK_API_KEY` 由服务端注入，`MBOSS_ASSISTANT_DEEPSEEK=1` 启用。密钥缺失、网络错误或模型无有效回答时，通用模式提示重试，不保存答复。本机 5174 的专用文件仅适用于本地开发实例。

@@ -1,6 +1,6 @@
 # MBOSS 部署目录
 
-此目录维护发布、生产进程和离线维护工具。当前验证范围是本机 Windows 隔离演练；没有安装 IIS、注册系统服务或部署公司服务器。
+此目录维护发布、生产进程和离线维护工具。Docker Compose 已在[全新 Linux 主机](https://github.com/L-IV-VI-L/MBOSS/actions/runs/48268099173)通过完整安装、首次登录改密和重启验证。Windows Server 的 IIS 和系统服务自启仍需在目标机验收。
 
 [双部署操作指南](../docs/deploy-on-another-computer.md)涵盖配置生成器 configure.py、原生启动入口 native.py、Caddyfile 和仓库根目录的 Compose 服务。
 
