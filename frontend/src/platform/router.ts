@@ -43,6 +43,7 @@ export const router = createRouter({
         props: item.kind === 'costs' ? {} : {kind:item.kind}, meta: {title:item.name, menu:item.menu} })),
       { path:'pm/project-performance', redirect:'/pm/projects' },
       { path:'hr/project-plans', redirect:'/hr/performance-schemes' },
+      { path: 'assistant', component: () => import('./pages/AssistantPage.vue'), meta: { title: '使用助手', menu: 'assistant.conversation.menu.use' } },
       { path: 'password', component: () => import('./pages/PasswordPage.vue'), meta: { title: '修改密码' } },
       { path: 'accounts', component: () => import('./pages/AccountsPage.vue'), meta: { title: '账号管理', control: true } },
       { path: 'roles', component: () => import('./pages/RolesPage.vue'), meta: { title: '角色与权限', control: true } },

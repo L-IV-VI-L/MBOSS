@@ -47,15 +47,20 @@ def reconcile_workbench(catalog, *, publish, enable):
     permissions = {p.code: p for p in Permission.objects.select_related("resource")}
     menus, grants = set(), set()
     for code, spec in catalog.resources.items():
-        if code.split(".")[0] not in BUSINESS_MODULES and code != "infra.audit":
+        # 超级工作台只自动开通助手本人操作，不自动授予客服队列或跨账号会话权限。
+        own_assistant = code in {"assistant.conversation", "assistant.feedback"}
+        if not own_assistant and code.split(".")[0] not in BUSINESS_MODULES and code != "infra.audit":
             continue
-        if "ALL" not in spec.scopes:
-            raise CatalogConflict("全权业务角色要求已发布资源显式支持 ALL。")
+        scope = Grant.Scope.SELF if own_assistant else Grant.Scope.ALL
+        if scope not in spec.scopes:
+            raise CatalogConflict("工作台角色要求资源显式支持指定授权范围。")
         for menu in spec.menus:
             menus.add(permissions[f"{code}.menu.{menu.key}"].pk)
         for action in spec.actions:
+            if own_assistant and action.key not in {"view", "ask", "create"}:
+                continue
             action_permission = permissions[f"{code}.action.{action.key}"]
-            grant, _ = Grant.objects.get_or_create(role=role, permission=action_permission, scope=Grant.Scope.ALL)
+            grant, _ = Grant.objects.get_or_create(role=role, permission=action_permission, scope=scope)
             grants.add(grant.pk)
             existing = {f.permission_id: f for f in grant.fields.all()}
             field_permissions = set()
@@ -80,7 +85,8 @@ def reconcile_workbench(catalog, *, publish, enable):
     present = set(members.values_list("user_id", flat=True))
     UserRole.objects.bulk_create([UserRole(role=role, user_id=pk) for pk in sorted(expected - present)])
     if enable:
-        for module in Module.objects.filter(code__in=BUSINESS_MODULES | {"infra"}, enabled=False):
+        enabled_codes = BUSINESS_MODULES | ({"infra", "assistant"} & catalog.modules.keys())
+        for module in Module.objects.filter(code__in=enabled_codes, enabled=False):
             module.enabled = True
             module.save(update_fields=["enabled", "updated_at"])
             AuditLog.objects.create(actor_label="management:publish_workbench", action="module.set_enabled",

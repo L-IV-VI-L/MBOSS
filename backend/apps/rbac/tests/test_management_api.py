@@ -249,9 +249,15 @@ class ManagementAPITests(TestCase):
     def test_catalog_and_member_outputs_do_not_expand_internal_fields(self):
         self.enable_manager()
         modules = self.client.get("/api/rbac/modules/").json()["results"]
-        self.assertEqual([row["code"] for row in modules], ["finance", "hr", "infra", "pm", "rbac"])
+        self.assertEqual([row["code"] for row in modules], sorted(self.catalog.modules))
         permissions = self.client.get("/api/rbac/permissions/").json()["results"]
         self.assertTrue(permissions)
+        for item in permissions:
+            resource = self.catalog.resources[item["resource"]]
+            self.assertEqual(item["resource_name"], resource.name)
+            self.assertEqual(item["module_name"], self.catalog.modules[item["module"]].name)
+            self.assertIsInstance(item["allows_write"], bool)
+            self.assertIsInstance(item["has_masker"], bool)
         self.assertNotIn("definition", str(permissions))
         self.assertNotIn("adapter", str(permissions))
         response = self.client.get(f"/api/rbac/roles/{self.manager.pk}/members/")

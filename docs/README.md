@@ -2,6 +2,8 @@
 
 项目全貌和开发约定从仓库根目录的 [README.md](../README.md) 与 [AGENTS.md](../AGENTS.md) 了解。这里按主题索引 MBOSS 的现行规范、业务规划、实施证据和历史资料。
 
+[在其他电脑原生或 Docker 部署](deploy-on-another-computer.md) 提供两条独立安装路径。
+
 ## 开发前读什么
 
 12 月 8 日的[两个月验收账本](plans/two-month-cost-acceptance.md)从 HR 建档、出勤和工资一直核到项目月结、公司经营月报与成本分析看板。多岗人工分摊及两个票款看板另有[办理口径](plans/multi-role-and-finance-boards.md)与[离线样例](p1-preview/README.md)。
@@ -98,3 +100,8 @@
 - [历史交接资料](handoff/README.md)保留早期需求、业务、数据库和架构设计，供追溯。
 - [早期角色权限设计](role-permission-design.md)记录场景与设计背景。现行规则从统一权限契约进入。
 - [出勤表来源备注](attendance-source-note.md)记录原始样表位置和整理状态。[工资资料来源](system-planning/05-薪资核算规则.md)记录工资原件与嵌入表格。
+
+
+## 使用助手
+
+[助手模块](../backend/apps/assistant/README.md) 说明接入、手册版本、权限与验收边界。

@@ -1,0 +1,12 @@
+name: Verify Docker deployment
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  fresh-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: 全新安装、HTTPS 登录与重启
+        run: python3 deploy/tests/compose_smoke.py

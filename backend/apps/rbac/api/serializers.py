@@ -114,7 +114,22 @@ class ModuleOutput(serializers.ModelSerializer):
 class PermissionOutput(serializers.ModelSerializer):
     """目录只显示动作可选的范围，不暴露适配器及其查询条件。"""
     resource = serializers.CharField(source="resource.code")
+    resource_name = serializers.CharField(source="resource.name")
+    module = serializers.CharField(source="resource.module.code")
+    module_name = serializers.CharField(source="resource.module.name")
+    allows_write = serializers.SerializerMethodField()
+    has_masker = serializers.SerializerMethodField()
     allowed_scopes = serializers.SerializerMethodField()
+
+    def get_allows_write(self, obj):
+        """分别标明操作是否支持写入、字段是否可写，供授权表单组合显示。"""
+        definition = obj.resource.definition or {}
+        if obj.kind == "ACTION":
+            return bool(definition.get("actions", {}).get(obj.key, {}).get("allows_write"))
+        return obj.kind == "FIELD" and bool(definition.get("fields", {}).get(obj.key, {}).get("writable"))
+
+    def get_has_masker(self, obj):
+        return obj.kind == "FIELD" and bool((obj.resource.definition or {}).get("fields", {}).get(obj.key, {}).get("has_masker"))
 
     def get_allowed_scopes(self, obj):
         definition = obj.resource.definition or {}
@@ -127,4 +142,5 @@ class PermissionOutput(serializers.ModelSerializer):
 
     class Meta:
         model = Permission
-        fields = ("code", "resource", "kind", "key", "name", "is_sensitive", "path", "parent_id", "sort_order", "allowed_scopes")
+        fields = ("code", "resource", "resource_name", "module", "module_name", "kind", "key", "name",
+                  "is_sensitive", "path", "parent_id", "sort_order", "allowed_scopes", "allows_write", "has_masker")

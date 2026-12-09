@@ -1,0 +1,21 @@
+{
+	# 此入口仅发布 HTTPS。企业域名可另配正式证书。
+	auto_https disable_redirects
+	skip_install_trust
+	admin off
+}
+
+https://{$MBOSS_HOST:localhost}:{$MBOSS_TLS_PORT:443} {
+	bind {$MBOSS_LISTEN:0.0.0.0}
+	tls internal
+	encode zstd gzip
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy 127.0.0.1:{$MBOSS_API_PORT:8001}
+	}
+	handle {
+		root * "{$MBOSS_WEB_ROOT:/srv/mboss}"
+		try_files {path} /index.html
+		file_server
+	}
+}

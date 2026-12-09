@@ -50,3 +50,6 @@ Desktop.ini
 
 # Local runtime data (uploads, exports, logs, database, backups)
 /var/
+
+# 本机导出的 HTTPS 公开根证书
+.cache-mboss-root.crt

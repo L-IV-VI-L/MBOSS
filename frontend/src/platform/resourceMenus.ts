@@ -9,6 +9,7 @@ export const systems = [
   { key: 'platform', name: '平台设置', icon: 'roles', path: '/platform' },
 ]
 export const resourceMenus = [
+  { code: 'assistant.conversation.menu.use', path: '/assistant', name: '使用助手', icon: 'modules' },
   { code: 'infra.file.menu.manage', path: '/files', name: '私有文件', icon: 'modules' },
   { code: 'rbac.role.menu.delegated', path: '/delegated-roles', name: '受限角色管理', icon: 'roles' },
   { code: 'infra.dictionary.menu.manage', path: '/dictionaries', name: '数据字典', icon: 'modules' },

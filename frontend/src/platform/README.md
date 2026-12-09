@@ -131,3 +131,7 @@ payrollProcessingActions.ts 定义工资、成本及分摊的表单与字段标�
 月度出勤使用 LedgerPage 的登记、确认和更正表单。AttendanceAssignment.vue 按所属月选择当时有效的任职。RoiPlanScope.vue 属于历史方案实现。现行方案入口及个人绑定按 C-26 维护。[决策记录](../../../docs/system-planning/03-待确认事项与决策记录.md)
 
 [MetricScreenshot.vue](MetricScreenshot.vue) 供场次经营区间和指标原单共用，支持粘贴、上传、原图比对、人工采用及已有金额核对。[FunnelMonthReport.vue](FunnelMonthReport.vue) 在实播场次的高阶指标面板按项目月、来源模板查看逐场人数、四段转化与原单。
+
+[角色编辑](RoleEditor.vue)和[账号分配角色](AccountRoles.vue)使用[发布目录中的中文名称](permissionCatalog.ts)。账号分配中的[权限明细](RolePermissionPreview.vue)按需读取所选角色的已保存配置，分别展示菜单、操作、数据范围和受控字段。
+
+- `pages/AssistantPage.vue`：使用助手、手册引用和受权的问题反馈。

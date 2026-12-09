@@ -97,4 +97,4 @@ def modules(*, actor):
 def permissions(*, actor):
     """只读已发布的权限目录；关闭模块的配置仍可由超级控制面维护。"""
     current_superuser(actor)
-    return Permission.objects.select_related("resource").order_by("code")
+    return Permission.objects.select_related("resource__module").order_by("code")

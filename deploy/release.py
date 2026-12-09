@@ -14,6 +14,9 @@ import sys
 # 在包内执行 --verify 也不能先向包内写入导入缓存。
 sys.dont_write_bytecode = True
 
+ASSISTANT_ENTRY = 'backend/apps/assistant/services/conversations.py'
+ASSISTANT_MANUAL = 'backend/apps/assistant/manual.md'
+
 try:
     from .runtime import safe_directory
 except ImportError:
@@ -36,7 +39,10 @@ def source_files(root):
                 continue
             # Windows 本机识别依赖这一份随代码发布的脚本，按完整路径纳入清单。
             ocr_worker = relative.as_posix() == 'backend/apps/pm/services/gsv_ocr_engine.ps1'
-            if path.is_file() and (ocr_worker or path.suffix == '.py' or path.name in {'README.md', 'requirements.txt', 'requirements.lock.txt'}):
+            # 使用助手在运行时直接读取同源手册，只放行这一份 Markdown。
+            assistant_manual = relative.as_posix() == ASSISTANT_MANUAL
+            if path.is_file() and (ocr_worker or assistant_manual or path.suffix == '.py'
+                                   or path.name in {'README.md', 'requirements.txt', 'requirements.lock.txt'}):
                 if path.name.startswith('test_'):
                     continue
                 yield path, relative
@@ -49,7 +55,15 @@ def source_files(root):
     for name in ('package.json', 'package-lock.json'):
         yield root / 'frontend' / name, Path('frontend') / name
     # 随包携带本机/生产入口说明，不把业务调研或历史交接资料混入发布包。
-    yield root / 'docs/local-deployment.md', Path('docs/local-deployment.md')
+    for guide in ('local-deployment.md', 'windows-server-native-deployment.md', 'deploy-on-another-computer.md'):
+        yield root / 'docs' / guide, Path('docs') / guide
+    yield root / 'deploy/Caddyfile', Path('deploy/Caddyfile')
+
+
+def require_runtime_files(paths):
+    """发布携带问答服务时，手册是运行资源，不允许用自洽但缺文件的清单蒙混。"""
+    if ASSISTANT_ENTRY in paths and ASSISTANT_MANUAL not in paths:
+        raise ValueError('发布包含使用助手却没有运行手册。')
 
 
 def verify_release(folder):
@@ -67,6 +81,7 @@ def verify_release(folder):
             actual[path.relative_to(folder).as_posix()] = digest(path)
     if actual != expected or 'backend/manage.py' not in actual or 'web/index.html' not in actual:
         raise ValueError('发布目录清单不匹配。')
+    require_runtime_files(actual)
     return manifest
 
 
@@ -76,6 +91,7 @@ def package(root, output):
     if output.exists() or not (root / 'frontend/dist/index.html').is_file():
         raise ValueError('目标已存在或前端尚未构建。')
     candidates = list(source_files(root))
+    require_runtime_files({relative.as_posix() for _, relative in candidates})
     for source, _ in candidates:
         for part in (source, *source.parents):
             if part.is_symlink() or part.is_junction():
@@ -104,7 +120,10 @@ def main():
         verify_release(args.verify.absolute())
     else:
         root = Path(__file__).resolve().parents[1]
-        node = root / '.tools/node-v24.22.2-win-x64/node.exe'
+        local_node = root / '.tools/node-v24.22.2-win-x64/node.exe'
+        node = str(local_node) if local_node.is_file() else shutil.which('node')
+        if not node or subprocess.check_output([node, '--version'], text=True).strip() != 'v24.22.2':
+            raise RuntimeError('请将 Node 24.22.2 加入 PATH，再构建发布包。')
         # 直接调用同一 Node 下的入口，无需解析系统全局 npm 或改变版本。
         for entry, extra in (('vue-tsc/bin/vue-tsc.js', ['--noEmit']), ('vite/bin/vite.js', ['build'])):
             subprocess.run([str(node), str(root / 'frontend/node_modules' / entry), *extra], cwd=root / 'frontend', check=True)

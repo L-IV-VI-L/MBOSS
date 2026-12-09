@@ -12,3 +12,8 @@
 - [hr/](hr/README.md)：人员、任用、任职及绩效方案。
 
 业务规则放在各应用的 services/，API 负责输入校验、调用服务与返回；平台层不依赖后续业务模块。
+
+
+## 使用助手
+
+[assistant](assistant/README.md) 提供本地手册、个人问答及独立反馈队列。

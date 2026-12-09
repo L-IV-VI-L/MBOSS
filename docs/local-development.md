@@ -115,3 +115,6 @@ uv pip sync backend/requirements.lock.txt --python backend/.venv/Scripts/python.
 - 后端依赖：安装时强制验证锁定文件中的 SHA-256。
 
 早期环境验证：环境检查、目标 Python 3.13 下金额工具 29 项测试、数据库启停与连接已通过。2026-11-09 后续按用户要求通过 Django migration 初始化本机开发库，未执行归档建表 SQL；受控 admin 初始化、真实 HTTP 登录、强制改密标志与退出已核对。
+
+
+本机 5174 助手的专用密钥文件为 `%LOCALAPPDATA%/MBOSS/5174-assistant.env`，只填 `DEEPSEEK_API_KEY=`。本机服务以 `MBOSS_ASSISTANT_LOCAL_KEY_FILE` 指定该文件，运行时读取；留空时本地手册仍可用。生产只向后端注入服务端环境变量，不采用此本机路径。

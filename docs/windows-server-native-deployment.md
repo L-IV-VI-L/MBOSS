@@ -1,6 +1,6 @@
 # Windows Server 原生部署操作手册
 
-更新：2026-12-07。部署根目录按 `E:\MBOSS` 编写，适用于 Windows Server 上的非容器部署。本文按当前仓库的发布包和生产启动器整理，供实施和验收使用。
+更新：2026-12-09。部署根目录按 `E:\MBOSS` 编写，适用于 Windows Server 上的非容器部署。本文按当前仓库的发布包和生产启动器整理，供实施和验收使用。
 
 > **状态：部署手册草案，尚未完成正式服务器验收。** 仓库已有生产发布包、Waitress 启动预检和本机 Windows 隔离演练；本项目尚未在 Windows Server 上验证 IIS/ARR、Windows 服务自启、正式证书、服务器 ACL、异机备份和生产恢复。不要把下面的准备步骤当成已上线或已验收。
 
@@ -48,11 +48,11 @@ Waitress 只监听 `127.0.0.1:8001`，不直接供局域网或公网访问。员
 | 文件和数据库备份 | 本机快照演练已通过；正式服务器恢复未验收 | 先定义数据库与私有文件的成对备份、异机加密保管、保留周期和恢复演练 |
 | 截图 OCR | 使用 Windows 本机简体中文 OCR | 确认所选 Windows Server 可用中文 OCR，并确认服务账户可访问语言资源 |
 
-目前仓库没有 `Dockerfile`、Compose 配置或云端部署流水线。本文描述原生部署准备，不代表 Docker 或云平台部署已配置。
+在 Windows 电脑使用 Caddy 原生运行或改用 Linux 容器，请参阅[双部署安装指南](deploy-on-another-computer.md)。仓库提供 Dockerfile、Compose 和 HTTPS 入口。
 
 ## 3. 构建和传送发布包
 
-发布包必须从可信 Windows 构建机上的仓库根目录生成。当前 `deploy/release.py` 会调用仓库内固定位置的 Node：`<仓库>\.tools\node-v24.22.2-win-x64\node.exe`，并要求已按锁准备 `frontend\node_modules`。这一步不在生产服务器上做。
+发布包必须从可信 Windows 构建机上的仓库根目录生成。当前 `deploy/release.py` 使用 PATH 中的 Node 24.22.2，优先选择仓库内固定位置的 Node：`<仓库>\.tools\node-v24.22.2-win-x64\node.exe`，并要求已按锁准备 `frontend\node_modules`。这一步不在生产服务器上做。
 
 构建机按[本地开发说明](local-development.md)安装工具，并在 `frontend\` 执行 `npm ci` 准备锁定依赖。发布脚本会运行 Vue 类型检查和 Vite 生产构建，再打包。
 
@@ -105,7 +105,7 @@ py -3.13 -m venv $Venv
 - `MBOSS_PAYROLL_ACTIVE_KEY`、`MBOSS_PAYROLL_KEYS`：工资等加密数据的活动版本和版本密钥映射。
 - `MBOSS_HR_IDENTITY_LOOKUP_KEY`：身份证件查重使用的独立密钥。
 
-密钥在首次写入相关数据前配置，并纳入受限、加密、异机备份。恢复旧数据时必须保留对应版本密钥；换 key 需要单独迁移计划。不要把真实值写入 `.env`、命令行参数、PowerShell 历史、服务安装脚本、部署包或 Git。仓库尚未指定正式的 Windows 密钥注入工具，需在上线前选定并验收。
+密钥在首次写入相关数据前配置，并纳入受限、加密、异机备份。恢复旧数据时必须保留对应版本密钥；换 key 需要单独迁移计划。不要把真实值写入 `.env`、命令行参数、PowerShell 历史、服务安装脚本、部署包或 Git。可使用包内 `deploy/configure.py` 和 `deploy/native.py --config` 显式载入受保护配置。部署时落实目录 ACL，见[跨机安装指引](deploy-on-another-computer.md)。
 
 ## 6. 首次初始化正式数据库
 

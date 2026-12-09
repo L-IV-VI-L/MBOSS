@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from deploy.release import package, verify_release
+from deploy.release import ASSISTANT_ENTRY, ASSISTANT_MANUAL, package, verify_release
 from deploy.runtime import runtime_lease, safe_directory
 from deploy.snapshot import create_snapshot, restore_rehearsal, verify_snapshot
 from deploy.serve import verify_versions
@@ -24,6 +24,8 @@ class DeploymentToolTests(unittest.TestCase):
             (self.source / name).write_text('fixture', encoding='utf-8')
         (self.source / 'backend/.env').write_text('PRIVATE', encoding='utf-8')
         (self.source / 'docs/local-deployment.md').write_text('local rehearsal guide', encoding='utf-8')
+        for name in ('docs/windows-server-native-deployment.md', 'docs/deploy-on-another-computer.md', 'deploy/Caddyfile'):
+            (self.source / name).write_text('fixture', encoding='utf-8')
         self.output = self.root / 'release'
 
     def test_release_excludes_secrets_tests_and_environment(self):
@@ -50,6 +52,28 @@ class DeploymentToolTests(unittest.TestCase):
         files = verify_release(self.output)['files']
         self.assertIn('backend/apps/pm/services/gsv_ocr_engine.ps1', files)
         self.assertNotIn('backend/apps/pm/services/local-debug.ps1', files)
+
+    def test_assistant_release_requires_only_exact_runtime_manual(self):
+        entry = self.source / ASSISTANT_ENTRY
+        entry.parent.mkdir(parents=True)
+        entry.write_text("# 模拟问答服务", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "没有运行手册"):
+            package(self.source, self.output)
+        self.assertFalse(self.output.exists())
+        manual = self.source / ASSISTANT_MANUAL
+        manual.write_text("## 模拟手册", encoding="utf-8")
+        manual.with_name("private-notes.md").write_text("模拟内部笔记", encoding="utf-8")
+        package(self.source, self.output)
+        manifest = verify_release(self.output)
+        self.assertEqual(manifest["files"][ASSISTANT_MANUAL], sha256(manual.read_bytes()).hexdigest())
+        self.assertNotIn("backend/apps/assistant/private-notes.md", manifest["files"])
+
+        # 验证器不能接受可自洽但没有手册的旧清单。
+        (self.output / ASSISTANT_MANUAL).unlink()
+        del manifest["files"][ASSISTANT_MANUAL]
+        (self.output / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "没有运行手册"):
+            verify_release(self.output)
 
     def test_release_extra_file_and_overwrite_are_rejected(self):
         package(self.source, self.output)

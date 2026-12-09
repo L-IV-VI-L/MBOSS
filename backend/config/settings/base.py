@@ -23,6 +23,7 @@ INSTALLED_APPS = [
     "apps.hr.apps.HrConfig",
     "apps.pm.apps.PmConfig",
     "apps.finance.apps.FinanceConfig",
+    "apps.assistant",
 ]
 # 仅启用自定义身份认证后端，框架权限不作为业务授权来源。
 AUTH_USER_MODEL = "core.User"
@@ -31,6 +32,7 @@ AUTHENTICATION_BACKENDS = ["apps.core.authentication.AccountBackend"]
 MBOSS_MODULE_DECLARATIONS = (
     "apps.rbac.declaration.MODULE", "apps.infra.declaration.MODULE",
     "apps.hr.declaration.MODULE", "apps.pm.declaration.MODULE", "apps.finance.declaration.MODULE",
+    "apps.assistant.declaration.MODULE",
 )
 MIDDLEWARE = [
     # 最外层统一 API 错误，包含匿名 CSRF 和开发模式路由失败；不影响非 API 页面。

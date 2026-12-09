@@ -547,3 +547,13 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 `GET/POST /api/hr/scheme-bindings/<项目主键>/` 使用 hr.scheme_choice 的项目部门范围。POST 提交 scheme_id、audience。PROJECT 只登记备选，PERSON 另传 employee_id，ALL 为当前成员逐人设置。个人在同项目的选择唯一。GET 返回授权的 options、choices 和 write_fields。写入在事务内核验来源方案和目标范围。新方案当前不产生工资金额。
 
 GET 还返回 `members`（去重的可办理人员或已获准读取的绑定人员）与 `all_members_snapshot`。姓名和当前任用工号按花名册授权提供。完整名单可办理时，工作台把快照作为 `member_snapshot` 随 ALL 提交。服务端在项目锁内复核，人员集合变化返回 409；既有 API 调用可继续不传。项目列表与详情根据 `scheme_binding_link` 提示可查看关联方案。
+
+
+## 使用助手
+
+/api/assistant/ 复用同源会话及 CSRF。POST ask/、feedback/ 需 Idempotency-Key；问答、手册、反馈队列分权。
+
+
+使用助手的 ask/ 可显式传入 channel=general，省略时按本地手册处理。通用模式只传本轮问题，不携带历史。供应商无有效结果时返回 503，不保存答复。
+
+使用助手的 ask/ 手册模式支持布尔选项 manual_ai（省略为关闭），且必须服务端启用才允许发送经权限校验的本轮问题与摘录；结果 mode=rag 表示通过证据校验的模型答复，不代表模型有业务操作权限。

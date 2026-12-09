@@ -1,0 +1,87 @@
+name: mboss
+
+x-api: &api
+  image: ${COMPOSE_PROJECT_NAME:-mboss}-api:local
+  build:
+    context: .
+    target: api
+  environment:
+    DJANGO_ALLOWED_HOSTS: ${MBOSS_HOST:?请先生成配置}
+    DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
+    DB_NAME: ${DB_NAME:?}
+    DB_USER: ${DB_USER:?}
+    DB_PASSWORD: ${DB_PASSWORD:?}
+    DB_HOST: db
+    DB_PORT: "3306"
+    MBOSS_RUNTIME_ROOT: /var/lib/mboss
+    MBOSS_PAYROLL_ACTIVE_KEY: ${MBOSS_PAYROLL_ACTIVE_KEY:?}
+    MBOSS_PAYROLL_KEYS: ${MBOSS_PAYROLL_KEYS:?}
+    MBOSS_HR_IDENTITY_LOOKUP_KEY: ${MBOSS_HR_IDENTITY_LOOKUP_KEY:?}
+    MBOSS_ASSISTANT_DEEPSEEK: ${MBOSS_ASSISTANT_DEEPSEEK:-0}
+    MBOSS_ASSISTANT_MANUAL_AI: ${MBOSS_ASSISTANT_MANUAL_AI:-0}
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+  volumes:
+    - runtime:/var/lib/mboss
+
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_NAME:?}
+      MYSQL_USER: ${DB_USER:?}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+    volumes:
+      - database:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u \"$$MYSQL_USER\" \"$$MYSQL_DATABASE\" -se 'SELECT 1'"]
+      interval: 5s
+      timeout: 4s
+      retries: 36
+      start_period: 30s
+
+  web:
+    build:
+      context: .
+      target: web
+    restart: unless-stopped
+    environment:
+      MBOSS_HOST: ${MBOSS_HOST:?}
+    ports:
+      - "${MBOSS_BIND:-127.0.0.1}:${MBOSS_HTTPS_PORT:-8443}:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+
+  api:
+    <<: *api
+    # 与前置 HTTPS 服务共用回环；数据库和 Waitress 均无宿主机映射端口。
+    network_mode: service:web
+    depends_on:
+      web:
+        condition: service_started
+        restart: true
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request as u; u.urlopen(u.Request('http://127.0.0.1:8001/api/infra/health/',headers={'Host':os.environ['DJANGO_ALLOWED_HOSTS']}),timeout=3).read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  manage:
+    <<: *api
+    profiles: [maintenance]
+    entrypoint: ["python", "-B", "backend/manage.py"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  database:
+  runtime:
+  caddy_data:
+  caddy_config:
