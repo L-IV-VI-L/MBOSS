@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../../shared/decimal'
 /** 汇总、原单都按当前筛选和授权重新读取；过期的请求不能重新显示旧金额。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { TableColumnsType } from 'ant-design-vue'
@@ -48,8 +49,7 @@ const columns = computed<TableColumnsType<Row>>(() => [
 ])
 
 function money(value: unknown) {
-  if (value == null) return '待核对'
-  return String(value).replace(/\B(?=(\d{3})+\.)/g, ',')
+  return formatDecimal(value, { grouping: true, empty: '待核对' })
 }
 function closeSource() {
   ++detailSequence
@@ -166,7 +166,7 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence })
           row-key="id" :scroll="{x:'max-content'}">
           <template #bodyCell="{ column, record, text }">
             <a-button v-if="column.key === 'action'" type="link" @click="openSource(record.id)">查看结算</a-button>
-            <span v-else-if="column.key === 'project_name'">{{ text || ('项目 #' + record.project_id) }}</span>
+            <span v-else-if="column.key === 'project_name'">{{ text || (record.project_id ? '项目编号 ' + record.project_id : '—') }}</span>
             <span v-else-if="column.key === 'project_status'">{{ text === 'ONGOING' ? '存续' : display('status_code', text) }}</span>
             <span v-else-if="column.key === 'recognized_income'">{{ text === undefined ? '—' : money(text) }}</span>
             <span v-else>{{ display(column.key, text) }}</span>

@@ -148,7 +148,7 @@ function moveTab(event:KeyboardEvent) {
       <article v-for="s in rows" :key="s.id">
         <div><h2>{{ s.plan_name || '通用方案' }}</h2>
           <p><span v-if="Number.isSafeInteger(s.id)">方案 #{{ s.id }} · </span>{{ bases[s.basis] || '—' }} · {{ s.rule && typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
-          <p>{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p>
+          <p :title="ruleText(s,true)">{{ ruleText(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p>
         </div>
         <div class="scheme-actions">
           <a-button v-if="canReview && s.id && s.plan_name" type="link" @click="reviewing=s">查看已关联项目</a-button>
@@ -186,7 +186,7 @@ function moveTab(event:KeyboardEvent) {
     </fieldset>
   </a-modal>
   <a-modal :open="!!binding" :title="'关联项目 · '+(binding?.plan_name || '')" :footer="null" @cancel="closeBinding">
-    <p v-if="binding" class="binding-rule">方案 #{{ binding.id }} · {{ bases[binding.basis] }} · {{ ruleText(binding) }}</p>
+    <p v-if="binding" class="binding-rule" :title="ruleText(binding,true)">方案 #{{ binding.id }} · {{ bases[binding.basis] }} · {{ ruleText(binding) }}</p>
     <a-alert v-if="dialogError" type="error" :message="dialogError" role="alert"/>
     <label class="project-select">项目<select aria-label="项目" v-model="projectId" :disabled="loadingProjects || !projects.length"><option :value="undefined" disabled>选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}{{ duplicateNames.has(p.name) ? ' · '+(p.project_code || '#'+p.id) : '' }}</option></select></label>
     <p v-if="loadingProjects" role="status">正在读取项目…</p><p v-else-if="!projects.length && !dialogError">当前没有可关联的项目。已保存的方案可以稍后关联。</p>

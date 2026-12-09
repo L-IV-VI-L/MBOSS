@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 经营看板展示月度项目结果及按实播业务日核对的主播、直播间数据。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
@@ -371,14 +372,14 @@ function closeDetail() {
     <div v-if="overviewSummary.returned_count" class="overview-summary-grid">
       <section v-for="card in overviewCards" :key="card.code" class="overview-summary-card" :aria-label="`汇总 ${card.label}`">
         <h3>{{ card.label }}</h3>
-        <div v-if="card.amount !== null" class="overview-summary-value"><strong>{{ card.amount }}</strong> <span class="muted">元</span></div>
+        <div v-if="card.amount !== null" class="overview-summary-value"><strong>{{ formatDecimal(card.amount) }}</strong> <span class="muted">元</span></div>
         <p class="muted">{{ card.amountLabel }}</p>
         <p class="muted">已确认 {{ card.facts.confirmed_count }} · 缺失 {{ card.facts.missing_count }} · 待复核 {{ card.facts.stale_count }}</p>
         <p v-if="card.facts.zero_count" class="muted">其中确认零值 {{ card.facts.zero_count }}</p>
       </section>
       <section v-if="completion" class="overview-summary-card" aria-label="汇总 GSV 完成率">
         <h3>GSV 完成率</h3>
-        <div v-if="completion.value !== null" class="overview-summary-value"><strong>{{ completion.value }}%</strong></div>
+        <div v-if="completion.value !== null" class="overview-summary-value"><strong>{{ formatDecimal(completion.value) }}%</strong></div>
         <p v-else class="muted">{{ completionStatus }}</p>
         <p class="muted">可计算 {{ completion.eligible_count }} · 目标缺失 {{ completion.target_missing_count }} · 目标为零 {{ completion.target_zero_count }}</p>
         <p class="muted">GSV 缺失 {{ completion.actual_missing_count }}<template v-if="completion.target_invalid_count"> · 目标待核对 {{ completion.target_invalid_count }}</template></p>
@@ -404,13 +405,13 @@ function closeDetail() {
           <span v-else class="muted">未标记</span>
         </template>
         <template v-else-if="column.key === 'gmv'">
-          <span :class="{ muted: record.gmv === null }">{{ record.gmv ?? gmvStatus[record.gmv_status as GmvValue['gmv_status']] }}</span>
+          <span :class="{ muted: record.gmv === null }">{{ formatDecimal(record.gmv, { empty: gmvStatus[record.gmv_status as GmvValue['gmv_status']] }) }}</span>
           <div v-if="record.gmv_source"><a-button type="link" size="small" @click="openGmvSource(record)">查看 GMV 来源</a-button></div>
         </template>
-        <span v-else-if="column.key === 'progress'">{{ record.gsv_progress === null ? '待确认' : record.gsv_progress + '%' }}</span>
+        <span v-else-if="column.key === 'progress'">{{ record.gsv_progress === null ? '待确认' : formatDecimal(record.gsv_progress) + '%' }}</span>
         <span v-else-if="overviewNeedsReview(record, column.key)" class="muted">待复核</span>
         <template v-else>
-          <span>{{ text ?? '待确认' }}</span><br v-if="text !== null" />
+          <span>{{ formatDecimal(text, { empty: '待确认' }) }}</span><br v-if="text !== null" />
           <span v-if="text !== null" class="muted">V{{ column.key === 'gsv' ? record.metric_revision : column.key === 'gsv_target' ? record.target_revision : record.result_revision }}</span>
         </template>
       </template>
@@ -511,7 +512,7 @@ function closeDetail() {
           <template v-else-if="column.key === 'amount' && dimension === 'ROOM'">
             <span v-if="record.amount === null" class="muted">暂无确认金额</span>
             <template v-else>
-              <span>{{ record.amount }}</span>
+              <span>{{ formatDecimal(record.amount) }}</span>
               <div v-if="record.status !== 'COMPLETE'" class="muted">已确认小计</div>
             </template>
           </template>
@@ -519,6 +520,7 @@ function closeDetail() {
             {{ dimension === 'ROOM' ? '未计算' : record.status === 'OVERLAP' ? '时段重叠待核对' : '覆盖待补齐' }}
           </span>
           <a-button v-else-if="column.key === 'source'" type="link" @click="showDetail(record)">查看来源</a-button>
+          <span v-else-if="column.key === 'amount' || column.key === 'hourly'">{{ formatDecimal(text) }}</span>
           <span v-else>{{ text ?? '—' }}</span>
         </template>
       </a-table>
@@ -541,7 +543,7 @@ function closeDetail() {
                 <li v-for="issue in roomIssues(detail.item)" :key="issue">{{ issue }}</li>
               </ul>
               <p v-if="detail.item.amount === null" class="muted">暂无确认金额</p>
-              <p v-else-if="detail.item.status !== 'COMPLETE'">已确认小计 {{ metric }} {{ detail.item.amount }} 元</p>
+              <p v-else-if="detail.item.status !== 'COMPLETE'">已确认小计 {{ metric }} {{ formatDecimal(detail.item.amount) }} 元</p>
             </section>
             <section v-if="detail.blockers?.length" aria-label="待核对场次">
               <h2 class="analysis-detail-heading">待核对场次</h2>
@@ -577,7 +579,7 @@ function closeDetail() {
           </p>
           <ul v-else class="business-list analysis-evidence">
             <li v-for="source in visibleSources" :key="source.attribution_id ?? source.metric_id">
-              <strong>{{ sourceStatus[source.status] }}</strong><span v-if="source.amount !== null"> · {{ metric }} {{ source.amount }} 元</span>
+              <strong>{{ sourceStatus[source.status] }}</strong><span v-if="source.amount !== null"> · {{ metric }} {{ formatDecimal(source.amount) }} 元</span>
               <div>{{ formatDateTime(source.start_at) }} 至 {{ formatDateTime(source.end_at) }}</div>
               <div class="muted">实播 #{{ source.session_id }} · 经营区间 #{{ source.metric_id }} V{{ source.metric_revision }}<template v-if="source.attribution_id"> · 归因 #{{ source.attribution_id }} V{{ source.attribution_revision }}</template></div>
               <div class="muted" v-if="source.baseline_capture">基线读数 {{ sourceReference(source.baseline_capture) }}</div>

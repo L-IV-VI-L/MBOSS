@@ -1194,3 +1194,98 @@ h1 {
     padding: 12px 16px;
   }
 }
+
+/* 复用 MBOSS B 端令牌；不改变业务状态、账款口径、权限与布局断点。 */
+.workspace-nav .is-current,
+.compact-shell .group-trigger.is-area {
+  position: relative;
+  background: var(--primary-soft);
+  color: var(--el-color-primary-dark-2);
+}
+.workspace-nav .is-current::before,
+.compact-shell .group-trigger.is-area::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: var(--space-2);
+  width: var(--radius-bar);
+  background: var(--primary);
+  border-radius: var(--radius-bar);
+  pointer-events: none;
+}
+.workspace-nav .group-trigger.is-area, .workspace-nav .nav-section-trigger.is-area {
+  color: var(--el-color-primary-dark-2);
+}
+.main-content > .page-heading { margin-bottom: var(--space-4); }
+.main-content .page-heading p, .main-content .cell-secondary { line-height: var(--line-height-loose); }
+.main-content .page-heading h1 { margin-bottom: var(--space-2); }
+.main-content .page-heading h1:only-child { margin-bottom: 0; }
+.main-content .page-heading h1:has(+ p) { margin-bottom: var(--space-1); }
+
+.home-task, .quick-card, .system-directory .workflow { min-width: 0; }
+.home-task:hover, .home-task:focus-visible,
+.quick-card:hover, .quick-card:focus-visible,
+.system-directory .workflow a:hover, .system-directory .workflow a:focus-visible {
+  background: var(--el-fill-color-lighter);
+  color: var(--el-color-primary-dark-2);
+}
+.system-directory .workflow { margin-bottom: 0; }
+.system-directory .workflow h2 {
+  color: var(--ink);
+  font-size: var(--el-font-size-medium);
+  line-height: var(--line-height-base);
+}
+.system-directory .workflow a + a { border-top: 1px solid var(--el-border-color-extra-light); }
+.workspace-directory > summary { color: var(--el-color-primary-dark-2); }
+
+.table-panel .table-toolbar {
+  padding: var(--space-4) var(--space-5);
+  gap: var(--space-3);
+}
+.table-panel .table-toolbar h2 { font-size: var(--el-font-size-medium); }
+.table-panel .count-badge {
+  background: var(--el-fill-color-light);
+  border-radius: var(--radius-xs);
+}
+.main-content .ant-table-placeholder td,
+.main-content .ant-empty-description { color: var(--muted); }
+.main-content .ant-table-placeholder td { padding-block: var(--space-6); }
+.main-content .ant-table-tbody > tr:not(.ant-table-placeholder):hover > td {
+  background: var(--el-table-row-hover-bg-color);
+}
+.main-content .ant-table-thead > tr > th {
+  background: var(--el-table-header-bg-color);
+  color: var(--el-table-header-text-color);
+  font-weight: var(--fw-medium);
+}
+.main-content .ant-table-thead > tr > th::before { display: none; }
+.main-content .pagination { padding: var(--space-4) var(--space-5); }
+
+.main-content .finance-overview .amount-summary .amount-strip {
+  background: transparent;
+  gap: var(--space-2);
+  overflow: visible;
+}
+.main-content .finance-overview .amount-summary .amount-strip .amount-tile {
+  background: var(--el-fill-color-lighter);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--radius-md);
+}
+.main-content .finance-overview .amount-summary .amount-strip .amount-tile .amount-number strong {
+  color: var(--ink);
+}
+.main-content .amount-tile h3 { color: var(--ink); }
+.main-content .amount-link { text-decoration-thickness: from-font; }
+.main-content .amount-link .ui-icon,
+.main-content .workflow a .ui-icon { flex: none; }
+.main-content .finance-overview .amount-summary .amount-strip .amount-tile:focus-within {
+  border-color: var(--primary);
+}
+
+@media (max-width: 760px) {
+  .main-content > .page-heading { gap: var(--space-3); }
+  .main-content .table-panel .table-toolbar, .main-content .pagination {
+    padding-inline: var(--space-3);
+  }
+  .main-content .finance-overview .amount-summary .amount-tile { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); }
+}

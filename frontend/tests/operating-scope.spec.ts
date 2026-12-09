@@ -130,7 +130,7 @@ test('场控查看全部已排场次、主播仅见本人业绩、部门经理�
     await openWorkflowEntry(host.nav, '个人业绩归因')
     await expect(host.page.locator('tbody')).toContainText('6000')
     await expect(host.page.locator('tbody')).toContainText('12000')
-    await expect(host.page.locator('tbody')).not.toContainText('705.000000')
+    await expect(host.page.locator('tbody')).not.toContainText('705.00')
     await expect(host.nav.getByRole('link',{name:'场次经营区间',exact:true, includeHidden: true })).toHaveCount(0)
     const manager=await signed('manager')
     await openWorkflowEntry(manager.nav, '实播场次')

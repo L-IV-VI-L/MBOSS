@@ -1,4 +1,5 @@
 """正式财务结算台账。写入及确认在项目归属、动作和字段权限内完成。"""
+from apps.pm.business_identity import business_context
 from django.core.exceptions import ValidationError
 from django.urls import path
 from rest_framework.response import Response
@@ -60,6 +61,7 @@ class IncomeLedger(ResourceAPIView):
             results.append(self.present(row, row.pk in invoice_sources and departments[scope]))
         return results
 
+    @business_context
     def get(self, request, pk=None):
         rows = self.policy.scope(self.resource_code, "view").filter(self.queryset())
         if pk is not None:

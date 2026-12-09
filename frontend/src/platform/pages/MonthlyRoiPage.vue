@@ -3,6 +3,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { allPages, errorMessage, request } from '../api'
 import { formatDateTime } from '../../shared/dateTime'
+import { formatDecimal as amount } from '../../shared/decimal'
 defineOptions({ inheritAttrs:false })
 
 type Member = { id: number; employee_name?: string; room_name?: string; role_name?: string }
@@ -30,10 +31,6 @@ const canConfirm = computed(() => report.value?.actions?.includes('confirm') ===
   && (!report.value.history?.input_id || reason.value.trim().length > 0))
 const status = computed(() => report.value?.status ? names[report.value.status] || report.value.status : '')
 const query = () => new URLSearchParams({ period_month:month.value, employment_id:String(jobId.value), member_plan_id:String(planId.value) })
-function amount(value: string | null | undefined) {
-  if (value == null || value === '***') return value ?? '—'
-  return value.includes('.') ? value.replace(/0+$/, '').replace(/\.$/, '') : value
-}
 async function loadChoices() {
   const version = ++lookupVersion
   ++reviewVersion

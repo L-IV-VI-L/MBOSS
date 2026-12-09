@@ -22,7 +22,7 @@ async function enter(page:Page, title:string, mobile=false) {
   await page.getByLabel('结束月份',{exact:true}).fill(second)
   await page.getByLabel('项目名称',{exact:true}).fill(code)
   await page.getByRole('button',{name:'查询',exact:true}).click()
-  await expect(page.locator('.query-status')).toContainText('共 2 个项目')
+  await expect(page.locator('p[role="status"].query-status')).toContainText('共 2 个项目')
 }
 const card=(page:Page,key:string)=>page.locator('[data-metric="'+key+'"] strong')
 const drawer=(page:Page)=>page.locator('.ant-drawer-content:visible')

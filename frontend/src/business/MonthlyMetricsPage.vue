@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 登记由业务核对的项目月度经营事实，并查看确认版本。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -209,7 +210,7 @@ onMounted(async () => {
         <template v-else-if="record.is_current && (record.requires_no_live_review || record.requires_live_review) && rollupValueKeys.includes(column.key)">
           <span class="muted">待复核</span>
         </template>
-        <template v-else-if="amountKeys.includes(column.key)">{{ text ?? '—' }}</template>
+        <template v-else-if="amountKeys.includes(column.key)">{{ formatDecimal(text) }}</template>
         <template v-else-if="column.key === 'status'">
           <a-tag :color="record.is_current ? 'green' : undefined">{{ record.is_current ? '当前已确认' : statuses[record.status_code] }}</a-tag>
           <div v-if="record.requires_no_live_review" class="metric-review-state">
@@ -278,11 +279,11 @@ onMounted(async () => {
       <dt>经营版本</dt><dd>第 {{ detail.revision_no }} 版</dd>
       <dt>项目归属版本</dt><dd>第 {{ detail.project_revision_no }} 版</dd>
       <template v-if="detail.is_rollup">
-        <dt>房间实播时长（秒）</dt><dd>{{ detail.live_duration_seconds }}</dd>
-        <dt>GMV</dt><dd>{{ detail.total_gmv ?? '待核对' }}</dd>
-        <dt>投放消耗</dt><dd>{{ detail.total_ad_spend ?? '待核对' }}</dd>
+        <dt>房间实播时长（秒）</dt><dd>{{ formatDecimal(detail.live_duration_seconds) }}</dd>
+        <dt>GMV</dt><dd>{{ formatDecimal(detail.total_gmv, { empty: '待核对' }) }}</dd>
+        <dt>投放消耗</dt><dd>{{ formatDecimal(detail.total_ad_spend, { empty: '待核对' }) }}</dd>
       </template>
-      <dt>最终 GSV</dt><dd>{{ detail.final_gsv ?? '未录入' }}</dd>
+      <dt>最终 GSV</dt><dd>{{ formatDecimal(detail.final_gsv, { empty: '未录入' }) }}</dd>
       <dt>GSV 确认来源</dt><dd>{{ detail.gsv_confirmation_note ?? '未录入' }}</dd>
       <dt>凭证或来源说明</dt><dd>{{ detail.source_reference ?? '未录入' }}</dd>
       <dt>来源编号</dt><dd>{{ detail.source_record_key }} · {{ detail.source_version_key }}</dd>

@@ -1,4 +1,5 @@
 """正式开票台账入口。列表、签认、原件访问分别使用本次请求的单据及字段授权。"""
+from apps.pm.business_identity import business_context
 from hashlib import sha256
 from urllib.parse import unquote
 from django.conf import settings
@@ -83,6 +84,7 @@ class InvoiceRows(ResourceAPIView):
     resource_code=RESOURCE
     action_map={"get":"view","post":"create"}
 
+    @business_context
     def get(self,request,pk=None):
         rows=scoped(self.policy).order_by("-pk")
         if pk is not None:

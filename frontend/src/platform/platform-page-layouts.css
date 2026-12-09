@@ -1,0 +1,31 @@
+/* 平台设置：按账号授权、组织配置、审计分组找管理入口，名称为主、箭头为辅。 */
+#main-content[data-page="/platform"] .workflow { padding:var(--space-3); }
+#main-content[data-page="/platform"] .workflow h2 { background:var(--el-fill-color-light);padding:var(--space-2) var(--space-3);border:0;border-radius:var(--radius-md);font-size:var(--el-font-size-base); }
+#main-content[data-page="/platform"] .workflow a { min-height:var(--el-component-size-large); }
+
+/* 账号管理：搜索账号后先核对身份和状态，账户名为主、补充标识为辅。 */
+#main-content[data-page="/accounts"] .account-search { min-width:min(100%,15rem); }
+#main-content[data-page="/accounts"] .ant-table-tbody td:first-child { font-weight:var(--fw-medium); }
+#main-content[data-page="/accounts"] .cell-secondary { font-weight:var(--fw-regular);color:var(--muted); }
+#main-content[data-page="/accounts"] .table-toolbar { align-items:center; }
+
+/* 角色与权限：先区分角色名称与保护级别，再办理授权，操作保持在同一行。 */
+#main-content[data-page="/roles"] .ant-table-tbody td:nth-child(2) { background:var(--el-fill-color-light); }
+#main-content[data-page="/roles"] .ant-table-tbody td:first-child { font-weight:var(--fw-medium); }
+#main-content[data-page="/roles"] .table-toolbar h2 { font-size:var(--el-font-size-medium); }
+
+/* 部门管理：名称与上级部门是组织维护的关键，编码用于复核。 */
+#main-content[data-page="/departments"] .ant-table-tbody td:nth-child(3) { background:var(--el-fill-color-light); }
+#main-content[data-page="/departments"] .ant-table-tbody td:first-child { font-weight:var(--fw-medium); }
+#main-content[data-page="/departments"] .ant-table-tbody td:nth-child(2) { font-variant-numeric:tabular-nums;color:var(--muted); }
+
+/* 模块管理：模块名称、启停状态和模块操作组成单元，模块入口清晰可辨。 */
+#main-content[data-page="/modules"] .module-grid { align-items:start;gap:var(--space-3); }
+#main-content[data-page="/modules"] .module-card .module-top { align-items:center;gap:var(--space-2); }
+#main-content[data-page="/modules"] .module-card .module-icon { color:var(--el-color-primary-dark-2);background:var(--el-color-primary-light-9); }
+#main-content[data-page="/modules"] .module-card .muted { font-size:var(--el-font-size-small); }
+
+/* 安全审计：按发生时间、发起人、操作与目标追溯；过滤条件与事件结果分区。 */
+#main-content[data-page="/audit"] .form-grid { background:var(--el-fill-color-light);padding:var(--space-3);border-radius:var(--radius-md); }
+#main-content[data-page="/audit"] .ant-table-tbody td:first-child { font-variant-numeric:tabular-nums;white-space:nowrap; }
+#main-content[data-page="/audit"] .table-toolbar { border-bottom:1px solid var(--line); }

@@ -58,6 +58,11 @@ class LiveWorkbenchTests(TestCase):
         sources = PerformanceAttribution.objects.filter(live_participant=person, status_code="CONFIRMED")
         self.assertEqual(sum(x.attributed_gsv for x in sources) / sum(x.attributed_ad_spend for x in sources), Decimal("2.25"))
         original = sources.order_by("pk").first()
+        detail = self.client.get(f"/api/pm/attributions/{original.pk}/").json()
+        self.assertEqual(detail["object_context"]["room_name"], self.room.room.name)
+        options = self.client.get("/api/pm/live-intervals/attribution-options/",
+            {"session": session.pk, "original": original.pk}).json()["results"]
+        self.assertEqual([row["id"] for row in options], [original.session_metric_id])
         self.post(f"attributions/{original.pk}/revise/", {"session_metric_id": original.session_metric_id,
                   "personal_gsv": "5800", "correction_reason": "退款原单", "source_reference": "更正回执"}, "correction")
         revision = PerformanceAttribution.objects.get(supersedes=original)

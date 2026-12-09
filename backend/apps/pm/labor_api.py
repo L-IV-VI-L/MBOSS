@@ -3,6 +3,8 @@ from django.db.models import Exists, OuterRef
 from django.urls import path
 
 from apps.rbac.api.business import BusinessListView
+from apps.hr.adopted_documents import SourceDocuments, cost_documents, doc, project_source
+from apps.hr.services.employee_costs import get_employee_month_cost_amount
 from apps.rbac.services.policy import PolicyDenied
 from .allocation_models import LaborAllocation, LaborAllocationBatch
 from .labor_declaration import COUNT_WRITE, LABOR_WRITE, MANAGEMENT_WRITE
@@ -88,7 +90,28 @@ class LaborShares(BusinessListView):
 
 
 
+class LaborDocuments(SourceDocuments, LaborShares):
+    source_fields = ("cost_id", "allocation_batch_id", "payroll_versions", "social_versions")
+
+    @staticmethod
+    def documents(policy, row, field):
+        cost, batch = row.source.employee_month_cost, row.source.batch
+        if field == "allocation_batch_id":
+            values = project_source(policy, "pm.labor_share", row, {"period_month": batch.period_month,
+                "revision_no": batch.revision_no, "allocated_amount": row.allocated_amount})
+            return [doc("项目人工分摊", values)]
+        values = project_source(policy, "hr.employee_cost", cost, {"period_month": cost.period_month,
+            "revision_no": cost.revision_no, "cost_amount": True}, {"cost_amount": get_employee_month_cost_amount})
+        if field == "cost_id":
+            return [doc("人员月成本", values)] if values else []
+        source = "payroll_record_ids" if field == "payroll_versions" else "social_input_id"
+        if policy.read_fields("hr.employee_cost", "view", cost).get(source) != "PLAIN":
+            return []
+        return cost_documents(policy, cost, field)
+
+
 urlpatterns = [path("labor-shares/", LaborShares.as_view()),
+    path("labor-shares/<int:pk>/sources/<slug:field>/", LaborDocuments.as_view()),
     path("labor-shares/live-review/", LiveShareReview.as_view()),
     path("labor-shares/live-confirm/", LiveShareSave.as_view()),
     path("labor-shares/count-review/", CountShareReview.as_view()),

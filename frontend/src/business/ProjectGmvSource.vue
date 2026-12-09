@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 按选中的确认月报版本查看 GMV 依据。 */
 import { ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
@@ -41,7 +42,7 @@ watch(() => props.selection, load, { immediate: true })
       <p><strong>{{ selection.label }}</strong></p>
       <dl class="business-grid gmv-source-fields">
         <div><dt>月报版本</dt><dd>V{{ selection.gmv_source.revision_no }} · #{{ selection.gmv_source.id }}</dd></div>
-        <div><dt>GMV 状态</dt><dd>{{ selection.gmv === null ? gmvStatus[selection.gmv_status] : selection.gmv + ' 元' }}</dd></div>
+        <div><dt>GMV 状态</dt><dd>{{ selection.gmv === null ? gmvStatus[selection.gmv_status] : formatDecimal(selection.gmv) + ' 元' }}</dd></div>
         <div><dt>来源记录</dt><dd>{{ selection.gmv_source.source_record_key }} · {{ selection.gmv_source.source_version_key }}</dd></div>
         <div><dt>来源行</dt><dd>{{ selection.gmv_source.source_line_key }}</dd></div>
       </dl>

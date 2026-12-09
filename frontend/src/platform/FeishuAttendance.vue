@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 打卡按飞书工作日分组，HR 核对每天的计薪天数后生成月出勤草稿。 */
 import { computed, ref, watch } from 'vue'
+import {formatDecimal} from '../shared/decimal'
 import { message } from 'ant-design-vue'
 import AttendanceAssignment from './AttendanceAssignment.vue'
 import {errorMessage, request} from './api'
@@ -118,14 +119,14 @@ function display(clock:Clock){
             <strong>结果 {{entry.result_id}}</strong><div v-for="(s,index) in entry.segments" :key="index">
               <p>上班 {{display(s.in)}}</p><p>下班 {{display(s.out)}}</p>
             </div></div></details>
-          <p v-if="historical">计薪 {{day.units}} 天<span v-if="day.reason"> · {{day.reason}}</span></p>
+          <p v-if="historical">计薪 {{formatDecimal(day.units)}} 天<span v-if="day.reason"> · {{day.reason}}</span></p>
           <div v-else class="decision"><label>计薪天数<input :value="decisions[day.day].units" @input="decisions[day.day].units=inputText($event)" type="number" min="0" max="1" step=".001" required :disabled="saving" /></label>
             <label>核对说明<input v-model="decisions[day.day].reason" :required="needsNote(day)" maxlength="255" :disabled="saving" /></label></div>
         </article>
         <div v-if="!historical" class="confirm">
           <label>本月应出勤天数<input :value="required" @input="required=inputText($event)" type="number" min="0" max="31" step=".001" required :disabled="saving" /></label>
           <label v-if="preview.base_id && !sameReview">更正出勤 #{{preview.base_id}} 的依据<input v-model="changeReason" maxlength="255" required :disabled="saving" /></label>
-          <p>本次实际计薪出勤合计 <strong>{{total}}</strong> 天</p>
+          <p>本次实际计薪出勤合计 <strong>{{formatDecimal(total)}}</strong> 天</p>
           <a-button html-type="submit" type="primary" :loading="saving">{{sameReview?'沿用出勤 #'+preview.base_id:'保存待确认出勤'}}</a-button>
         </div>
       </form>

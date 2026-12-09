@@ -87,6 +87,11 @@ class ManualPaymentMatchTests(TestCase):
         sign_in(self.client,self.admin.username,PASSWORD)
         linked_a = self.match_and_confirm(a,cash)
         linked_b = self.match_and_confirm(b,cash)
+        report = self.client.get("/api/finance/operating-expenses/", {"period_month":"2026-09"}).json()
+        payment = next(row for row in report["results"] if row["kind"] == "reimbursement" and row["source_id"] == cash.pk)
+        self.assertCountEqual(payment["linked_manuals"], [
+            {"id":record.pk,"voucher":record.voucher_no,"line":1,"revision":record.revision_no,"amount":amount}
+            for record,amount in ((linked_a,"20.00"),(linked_b,"30.00"))])
         for project, expected in ((first,"20"),(second,"30")):
             facts = ClosingSources(month_versions(self.month).get(project=project),self.month).expenses
             self.assertEqual([Decimal(item.amount) for item in facts],[Decimal(expected)])

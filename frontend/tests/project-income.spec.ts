@@ -57,7 +57,7 @@ test('财务按月份核对项目收入、扣罚和应收原单', async ({ page 
     await expect(project.getByRole('cell').nth(index)).toHaveText(expected)
   }
   for (const [label, expected] of Object.entries({
-    序号:'1', 部门:'品牌财务一部', 项目名称:'青禾品牌', '规划 GSV':'10,000.00', '实际 GSV':'9,250.125',
+    序号:'1', 部门:'品牌财务一部', 项目名称:'青禾品牌', '规划 GSV':'10,000.00', '实际 GSV':'9,250.13',
     规划结款:'8,000.00', 实际结款:'7,100.00', 当月扣罚:'60.50', 确认收入:'7,100.00', 收入状态:'已确认',
   })) await value(label, expected)
   const payment = project.getByRole('cell').filter({has:page.getByText('已回款',{exact:true})})

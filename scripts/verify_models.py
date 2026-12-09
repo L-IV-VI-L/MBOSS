@@ -41,6 +41,8 @@ labels = [
     'apps.hr.tests',
     'apps.pm.tests',
     'apps.finance.tests',
+    'apps.assistant.tests.test_knowledge',
+    'apps.assistant.tests.test_mysql_roles',
 ]
 if frontend_mode:
     labels = ['apps.core.tests.frontend_browser']
@@ -55,6 +57,8 @@ admin = json.loads((root / 'var/mysql/admin.json').read_text(encoding='utf-8'))
 test_name = 'mboss_model_test_' + secrets.token_hex(6)
 assert re.fullmatch(r'mboss_model_test_[a-f0-9]{12}', test_name)
 environment = os.environ.copy()
+# 模型、浏览器及部署演练一律禁止读取或使用真实的外部模型密钥。
+environment['MBOSS_ASSISTANT_DEEPSEEK'] = '0'
 environment['MBOSS_BROWSER_PREVIEW'] = '1' if options.frontend_preview else '0'
 environment['MBOSS_BUSINESS_VISIBLE'] = '1' if options.business_preview else '0'
 # 随机库中的薪资仅用本次夹具密钥，和开发或生产密钥分离。

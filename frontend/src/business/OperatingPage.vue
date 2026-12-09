@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 按实播场次联动参与人、来源读数、经营区间和个人归因。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -1086,7 +1087,7 @@ onMounted(initialize)
                 {{ record.label }} <span v-if="record.revision_no > 1" class="muted">· V{{ record.revision_no }}</span>
                 <div v-if="record.correction_reason" class="muted">{{ record.correction_reason }}</div>
               </template>
-              <span v-else-if="column.key === 'gmv' || column.key === 'gsv'" class="operating-money">{{ text ?? '—' }}</span>
+              <span v-else-if="column.key === 'gmv' || column.key === 'gsv'" class="operating-money">{{ formatDecimal(text) }}</span>
               <div v-else-if="column.key === 'actions'" class="business-actions">
                 <a-button v-if="record.can_confirm" type="link" size="small"
                   :disabled="saving || loading" @click="openConfirmation(section.key, record)">确认记录</a-button>
@@ -1423,9 +1424,9 @@ onMounted(initialize)
             </span>
           </div>
           <div v-if="row.mapped_values" class="muted operating-money import-amounts" aria-label="映射金额（元）">
-            <span>GMV {{ row.mapped_values.gmv ?? '—' }}</span>
-            <span>GSV {{ row.mapped_values.gsv ?? '—' }}</span>
-            <span>投放消耗 {{ row.mapped_values.ad_spend ?? '—' }}</span>
+            <span>GMV {{ formatDecimal(row.mapped_values.gmv) }}</span>
+            <span>GSV {{ formatDecimal(row.mapped_values.gsv) }}</span>
+            <span>投放消耗 {{ formatDecimal(row.mapped_values.ad_spend) }}</span>
             <span>（元）</span>
           </div>
           <div v-for="(issue, index) in row.errors" :key="index" class="import-issue">

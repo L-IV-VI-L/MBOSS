@@ -9,6 +9,7 @@ from apps.rbac.api.business import BusinessListView, check_target, positive_id, 
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from .employee_cost_models import EmployeeMonthCost
+from .adopted_documents import SourceDocuments, cost_documents, payroll_documents
 from .models import Assignment, RecordStatus
 from .pay_period_api import PayPeriodAssignments
 from .payroll_models import PayrollRecord
@@ -43,6 +44,21 @@ class PayrollRuns(BusinessListView):
     def queryset(self):
         return filter_context(self.policy, self.resource_code, runs(), self.request.query_params)
 
+    def prepare_page(self, rows):
+        from .attendance_models import AttendanceMonth
+        keys = {r.attendance_month_id for r in rows if r.attendance_month_id and
+                self.policy.read_fields(self.resource_code, "view", r).get("attendance_id") == "PLAIN"}
+        self.attendance_versions = {}
+        if keys:
+            try:
+                allowed = self.policy.scope(ATTENDANCE, "view").filter(AttendanceMonth.objects.filter(pk__in=keys))
+                for source in allowed:
+                    version = self.policy.project(ATTENDANCE, "view", source, {"revision_no": source.revision_no})
+                    if type(version.get("revision_no")) is int:
+                        self.attendance_versions[source.pk] = version["revision_no"]
+            except PolicyDenied:
+                pass
+
     def present(self, row):
         # 明文获准后才解密；采用编号和记录日期也由各自字段独立裁剪。
         values = {
@@ -75,6 +91,9 @@ class PayrollRuns(BusinessListView):
         })
         # 只用已获明文的状态决定按钮，隐藏字段不能借操作可用性被推断。
         states = self.policy.read_fields(self.resource_code, "view", row)
+        version = getattr(self, "attendance_versions", {}).get(detail.get("attendance_id"))
+        if version is not None:
+            detail["source_revisions"] = {"attendance_id": version}
         def available(action):
             if action == "revise":
                 return states.get("batch_code") == "PLAIN" and row.batch.batch_code.startswith("WB-")
@@ -185,6 +204,16 @@ class EmployeeCosts(BusinessListView):
                                            correction_reason=data.get("change_reason"), actor_id=context.current_user().pk)
 
 
+class PayrollSources(SourceDocuments, PayrollRuns):
+    source_fields = ("attendance_id", "wage_sources", "performance_ids", "adjustment_ids", "social_input_id", "tax_input_id")
+    documents = staticmethod(payroll_documents)
+
+
+class EmployeeCostSources(SourceDocuments, EmployeeCosts):
+    source_fields = ("payroll_record_ids", "social_input_id")
+    documents = staticmethod(cost_documents)
+
+
 class CostCommand(RowCommand):
     resource_code = "hr.employee_cost"
     specs = COST_COMMANDS
@@ -197,6 +226,8 @@ class CostCommand(RowCommand):
 
 
 urlpatterns = [
+    path("payroll-runs/<int:pk>/sources/<slug:field>/", PayrollSources.as_view()),
+    path("employee-costs/<int:pk>/sources/<slug:field>/", EmployeeCostSources.as_view()),
     path("payroll-workspace/attendance/", PayrollWorkspaceStage.as_view(resource_code=ATTENDANCE)),
     path("payroll-workspace/runs/", PayrollWorkspaceStage.as_view(resource_code=RUN)),
     path("payroll-workspace/results/", PayrollWorkspaceStage.as_view(resource_code=PAY)),

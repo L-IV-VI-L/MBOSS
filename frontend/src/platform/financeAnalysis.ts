@@ -1,4 +1,5 @@
 /** 两种财务看板共用的服务端数据和固定的图例；计算金额始终取后端结果。 */
+import { formatDecimal } from '../shared/decimal'
 export type AnalysisKind = 'income-invoice' | 'collections' | 'overview'
 export type Metric = 'income'|'invoiced'|'difference'|'cash'|'refunds'|'net_cash'|'applied'|'unapplied'|'balance'|'labor'|'direct'|'shared'
 export type Amounts = Partial<Record<Metric,string|null>>
@@ -33,8 +34,5 @@ export const incomeMetrics:Metric[]=['income','invoiced','difference']
 export const overviewMetrics:Metric[]=['income','invoiced','cash','refunds']
 export const collectionMetrics:Metric[]=['cash','refunds','net_cash','applied','unapplied','balance']
 export function money(value:string|null|undefined) {
-  if(value==null)return '待核'
-  if(value==='***')return value
-  const [whole,fraction]=value.split('.')
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction===undefined?'':'.'+fraction)
+  return formatDecimal(value, { grouping: true, empty: '待核' })
 }

@@ -70,7 +70,7 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     await expect(scheme.locator('optgroup[label="本项目已关联"] option')).toContainText([title+' · #'+first])
     await expect(scheme.locator('optgroup[label="其他可选方案"] option').filter({hasText:title+' · #'+other})).toHaveCount(1)
     await scheme.selectOption({label:title+' · #'+other})
-    await expect(drawer.locator('.rule')).toContainText('方案 #'+other+' · GSV · 第 1 名 2.5%')
+    await expect(drawer.locator('.rule')).toContainText('方案 #'+other+' · GSV · 第 1 名 2.50%')
     await drawer.getByLabel('关联范围').selectOption('PERSON')
     await drawer.getByRole('combobox',{name:'项目人员',exact:true}).selectOption({label:names[1]})
     await expect(drawer).toContainText('当前个人方案为「'+title+' · #'+first+'」')

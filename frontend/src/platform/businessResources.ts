@@ -3,6 +3,7 @@ import { rosterExtras, rosterLabels } from './rosterFields'
 import { closeReviewLabels } from './closeReviewActions'
 import { payrollProcessingLabels } from './payrollProcessingActions'
 import { formatDateTime } from '../shared/dateTime'
+import { formatDecimal } from '../shared/decimal'
 
 export interface Resource {
   system: string; name: string; menu: string; path: string; api: string; columns: string[]; fields: string[]
@@ -190,7 +191,14 @@ export const relations: Record<string,string> = {
   project_room_id:'/pm/project-rooms',receipt_id:'/finance/receipts',
 }
 export const healthColors: Record<string,string> = { GREEN:'绿灯 · 正常', YELLOW:'黄灯 · 数据异常', RED:'红灯 · 严重异常或亏损' }
-const monthlyRate = new Intl.NumberFormat('zh-CN', { style:'percent', maximumFractionDigits:6 })
+const monthlyRate = new Intl.NumberFormat('zh-CN', { style:'percent', minimumFractionDigits:2, maximumFractionDigits:2 })
+const decimalMeasures = new Set([
+  'target_settlement','planned_settlement','actual_settlement','recognized_income','base_service_fee',
+  'month_income','month_invoiced','month_cash','month_applied','received_unbilled','sales_expense',
+  'month_reimbursement_total','month_budget','used_budget','category_total','employee_month_gross','employee_month_net',
+  'required_units','credited_units','rest_units','live_hours','sample_spend','expected',
+  'commission_rate','performance_share','host_share_percent','second_host_share_percent','labor_percent',
+])
 export function display(key: string, value: unknown) {
   // 月结结果与详情展示中文业务口径，保留后端版本标识用于原单回查。
   if (key === 'result_basis_code' && typeof value === 'string') return ({ESTIMATE:'暂估',CONFIRMED:'确认来源',INCOMPLETE:'待补全'} as Record<string,string>)[value] ?? value
@@ -212,6 +220,7 @@ export function display(key: string, value: unknown) {
   if (key.endsWith('_month') && typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) return value.slice(0, 7)
   if ((key === 'requires_source_review' || key === 'needs_review') && typeof value === 'boolean') return value ? '待复核' : '有效'
   if (typeof value === 'boolean') return value ? '有效' : '停用'
+  if (/(?:^|_)(?:amount|balance|gmv|gsv|roi|ad_spend|cost)$/.test(key) || decimalMeasures.has(key)) return formatDecimal(value)
   if (['status_code','kind','from_state','to_state'].includes(key)) {
     const names: Record<string,string> = { DRAFT:'草稿',PUBLISHED:'已发布',CONFIRMED:'已确认',SUPERSEDED:'已有后续版本',INCOMPLETE:'待补齐',VOID:'已作废',ONGOING:'进行中',ENDED:'已结束',ALLOCATE:'核销',REVERSE:'冲回' }
     const states:Record<string,string>={ACTIVE:'启用',INACTIVE:'停用',DEPARTMENT:'待部门经理审批',LEADER:'待分管领导审批',FINANCE:'待财务审批',

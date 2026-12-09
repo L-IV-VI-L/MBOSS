@@ -8,6 +8,8 @@ import { displayYuan, intervalLabel, roleNames } from './selfGsv'
 import { defaultDutyTask, gsvStates, loadDuty, readingStatus, type DutyMode, type DutySide, type DutyTask, type DutyWorkspace } from './liveDuty'
 import DutyReadingForm from './DutyReadingForm.vue'
 import DutyRecord from './DutyRecord.vue'
+import DutyQueueRow from './DutyQueueRow.vue'
+import UiIcon from '../../shared/UiIcon.vue'
 const props=defineProps<{month:string}>()
 const route=useRoute(), data=ref<DutyWorkspace|null>(null), loading=ref(false), error=ref(''), notice=ref('')
 const picked=ref(''), opsOpen=ref(false), manuallyPicked=ref(false)
@@ -90,12 +92,13 @@ function actionLabel(task:DutyTask,side:DutySide) {
 <template>
   <div class="live-workspace">
     <nav class="section-nav" aria-label="直播登记快捷定位">
-      <a href="#duty-current">当前班次</a><a href="#duty-month">我的月度台账</a>
+      <a href="#duty-current">当前班次</a>
       <a v-if="data?.can_review" href="#duty-ops" @click="opsOpen=true">运营核准</a>
       <a v-if="data?.can_confirm_gsv" href="#duty-manager">部门经理确认</a>
+      <a href="#duty-month">我的月度台账</a>
     </nav>
     <p v-if="notice" role="status" class="notice">{{notice}}</p>
-    <section id="duty-current" class="current" aria-label="当前班次">
+    <section id="duty-current" class="current" :class="{'idle-shift':data && !data.tasks.length && !loading && !error}" aria-label="当前班次">
       <header class="section-head"><h2>当前班次</h2>
         <a-button v-if="data?.can_register && data.temporary.length" @click="form={side:'start'}">临时顶班登记</a-button>
       </header>
@@ -128,29 +131,24 @@ function actionLabel(task:DutyTask,side:DutySide) {
         <p v-else-if="!data.tasks.length" class="quiet" role="status">{{shiftFilter?'未找到可办理的本人班次，请核对来源排班。':'当前没有本人已发布班次或未完成的交接。'}}<template v-if="data.temporary.length">实际来顶班时，可先从「临时顶班登记」留证。</template></p>
       </template>
     </section>
-    <section v-if="data?.can_review" id="duty-ops" aria-label="运营核准" class="ops">
-      <button class="ops-toggle" type="button" :aria-expanded="opsOpen" @click="opsOpen=!opsOpen">
-        运营核准 <span>{{data.reviews.length}} 段待核</span><span aria-hidden="true">{{opsOpen?'−':'＋'}}</span>
+    <div v-if="data && (data.can_review || data.can_confirm_gsv)" class="duty-queues">
+    <section v-if="data.can_review" id="duty-ops" aria-label="运营核准" class="ops">
+      <button class="ops-toggle" type="button" :aria-expanded="opsOpen" aria-controls="duty-review-queue" @click="opsOpen=!opsOpen">
+        运营核准 <span class="queue-count" :class="{'has-items':data.reviews.length}">{{data.reviews.length}} 段待核</span><UiIcon name="chevron" />
       </button>
-      <template v-if="opsOpen">
-        <div v-for="task in data.reviews" :key="task.key" class="ledger-row">
-          <div><strong>{{task.employee_name}} · {{roleNames[task.role_code]}}</strong><small>{{task.business_date}} · {{task.project_name}} · {{task.room_name}}</small>
-          <small v-if="task.issue">{{task.issue}}</small></div>
-          <a-button @click="detail(task,'review')">核准实际参与段</a-button>
-        </div><p v-if="!data.reviews.length" class="quiet">本月暂无待核准记录。</p>
-      </template>
+      <div id="duty-review-queue"><template v-if="opsOpen">
+        <DutyQueueRow v-for="task in data.reviews" :key="task.key" :task="task" @open="detail(task,'review')"/>
+        <p v-if="!data.reviews.length" class="quiet">本月暂无待核准记录。</p>
+      </template></div>
     </section>
-    <section v-if="data?.can_confirm_gsv" id="duty-manager" aria-label="部门经理确认" class="current">
-      <header class="section-head"><h2>部门经理确认</h2><span>{{data.manager_queue.length}} 段待办</span></header>
-      <div v-for="task in data.manager_queue" :key="task.key" class="ledger-row">
-        <div><strong>{{task.employee_name}} · {{roleNames[task.role_code]}}</strong><small>{{task.business_date}} · {{task.project_name}} · {{task.room_name}}</small></div>
-        <span class="money">{{displayYuan(task.gsv?.amount)}} 元</span>
-        <a-button @click="detail(task,'manager')">核对个人 GSV</a-button>
-      </div>
+    <section v-if="data.can_confirm_gsv" id="duty-manager" aria-label="部门经理确认" class="manager-queue">
+      <header class="section-head"><h2>部门经理确认</h2><span class="queue-count" :class="{'has-items':data.manager_queue.length}">{{data.manager_queue.length}} 段待办</span></header>
+      <DutyQueueRow v-for="task in data.manager_queue" :key="task.key" :task="task" manager @open="detail(task,'manager')"/>
       <p v-if="!data.manager_queue.length" class="quiet">本月没有待确认的右栏读数。</p>
     </section>
+    </div>
     <section id="duty-month" aria-label="我的月度台账" class="month-ledger">
-      <header class="section-head"><h2>我的月度台账</h2><slot name="month" /></header>
+      <header class="section-head"><h2>我的月度台账</h2></header>
       <section v-if="data?.can_register || data?.ledger.length" class="pay-ledger" aria-label="支付读数台账">
         <h3>支付读数 · 待核时段差额</h3>
         <p class="ledger-note">右栏差额由部门经理确认后计入个人 GSV。本月交接已确认 <strong>{{displayYuan(data.confirmed_duty_gsv)}} 元</strong>。</p>
@@ -170,18 +168,48 @@ function actionLabel(task:DutyTask,side:DutySide) {
   </div>
 </template>
 <style scoped>
-.live-workspace,.month-ledger{min-width:0;display:grid;gap:14px}.section-nav,.section-head,.shift-title,.actions,.reading-summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.section-nav{gap:20px;border-bottom:1px solid var(--line)}.section-nav a{color:var(--primary);padding:8px 0;font-weight:550}
-.current,.pay-ledger,.ops{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:10px}
-.section-head{justify-content:space-between}.section-head h2,.shift-title h3,.pay-ledger h3{margin:0;font-size:1.08rem}
-.current>.section-head,.pay-ledger>h3{padding:15px 18px 10px}.current>.section-head{border-bottom:1px solid var(--line);padding-bottom:14px}
-.active-shift,.picker{padding:14px 18px}.active-shift{display:grid;gap:9px}.shift-title h3{font-size:1.2rem}.active-shift p,.quiet,.notice,.ledger-note,.error{margin:0}
-.active-shift p,.reading-summary,.ledger-note,.quiet,.ledger-row small,.ops-toggle span{color:var(--muted)}.quiet,.notice,.error{padding:14px 18px}
-.error,.issue{color:#925023}.notice{color:var(--success);border:1px solid var(--line);border-radius:8px;background:var(--surface)}
-.state{color:var(--primary);background:var(--primary-soft);font-size:.83rem;border-radius:5px;padding:2px 7px}
-.actions{margin-top:3px}.actions .ant-btn{min-height:36px}.picker{display:grid;gap:5px}.picker select{width:100%;font:inherit;padding:8px;border-radius:6px;border:1px solid #a6b2c3;background:var(--surface)}
-.ops-toggle{display:flex;align-items:center;gap:10px;text-align:left;padding:12px 18px;background:none;border:0;width:100%;cursor:pointer;font-weight:600}.ops-toggle span:last-child{margin-left:auto}
-.month-ledger{margin-top:6px}.ledger-note{padding:0 18px 12px;font-size:.88rem}
-.ledger-row{padding:12px 18px;border-top:1px solid var(--line);display:flex;align-items:center;gap:12px}.ledger-row>div{min-width:0;flex:1}.ledger-row small{display:block}.money,.reading-summary{font-variant-numeric:tabular-nums}
-@media(max-width:640px){.current>.section-head,.active-shift,.picker,.ledger-row{padding:12px}.actions .ant-btn,.section-nav a{min-height:42px}.ledger-row{flex-wrap:wrap}.ledger-row>div{min-width:min(100%,160px)}}
+.live-workspace, .month-ledger { display:grid; min-width:0; gap:var(--space-3); }
+.live-workspace section[id] { scroll-margin-top:5rem; }
+.section-nav, .section-head, .shift-title, .actions, .reading-summary { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2); }
+.section-nav { gap:var(--space-1); padding:0 0 var(--space-2); border-bottom:1px solid var(--line); }
+.section-nav a { padding:var(--space-2) var(--space-3); border-radius:var(--radius-md); color:var(--muted); font-size:var(--el-font-size-base); }
+.section-nav a:hover, .section-nav a:focus-visible { background:var(--primary-soft); color:var(--el-color-primary-dark-2); }
+.current, .duty-queues, .month-ledger { min-width:0; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card); }
+.section-head, .shift-title { justify-content:space-between; }
+.section-head h2, .ops-toggle, .shift-title h3, .pay-ledger h3 { margin:0; font-size:var(--el-font-size-medium); font-weight:var(--fw-medium); }
+.current>.section-head, .manager-queue>.section-head, .ops-toggle { padding:var(--space-3) var(--space-4); }
+.current>.section-head { border-bottom:1px solid var(--line); }
+.idle-shift { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2) var(--space-4); padding:var(--space-3) var(--space-4); }
+.idle-shift>.section-head, .idle-shift>.quiet { padding:0; border:0; }
+.active-shift, .picker { display:grid; gap:var(--space-2); padding:var(--space-3) var(--space-4); }
+.active-shift p, .quiet, .notice, .ledger-note, .error { margin:0; }
+.active-shift p, .reading-summary, .ledger-note, .quiet, .ledger-row small { color:var(--muted); }
+.quiet, .notice, .error { padding:var(--space-3) var(--space-4); font-size:var(--el-font-size-small); }
+.error, .issue { color:var(--el-color-warning-text); }
+.notice { color:var(--el-color-success-text); background:var(--tone-teal-bg); border-radius:var(--radius-md); }
+.state { color:var(--el-color-primary-dark-2); background:var(--primary-soft); font-size:var(--el-font-size-small); border-radius:var(--radius-sm); padding:0 var(--space-2); }
+.actions .ant-btn { min-height:var(--el-component-size-large); }
+.picker select { width:100%; min-width:0; font:inherit; padding:var(--space-2); border-radius:var(--radius-md); border:1px solid var(--el-border-color-dark); background:var(--surface); }
+.duty-queues { overflow:hidden; container-type:inline-size; }
+.duty-queues>section+section { border-top:1px solid var(--line); }
+.ops-toggle, .manager-queue>.section-head { display:flex; align-items:center; justify-content:flex-start; gap:var(--space-2); background:var(--el-fill-color-lighter); }
+.ops-toggle { width:100%; border:0; text-align:left; color:var(--ink); font-family:inherit; cursor:pointer; }
+.ops-toggle:focus-visible { outline:2px solid var(--primary); outline-offset:-2px; }
+.ops-toggle>.ui-icon { width:1em; height:1em; margin-inline-start:auto; color:var(--muted); }
+.ops-toggle[aria-expanded=true]>.ui-icon { transform:rotate(90deg); }
+.queue-count { padding:0 var(--space-2); border-radius:var(--radius-pill); font-size:var(--el-font-size-extra-small); font-weight:var(--fw-regular); color:var(--muted); background:var(--el-fill-color); }
+.queue-count.has-items { color:var(--tone-amber-fg); background:var(--tone-amber-bg); }
+.manager-queue .queue-count.has-items { color:var(--tone-blue-fg); background:var(--tone-blue-bg); }
+.month-ledger { padding:var(--space-4); }
+.pay-ledger>h3 { padding:var(--space-2) 0; }
+.ledger-note { padding-bottom:var(--space-2); font-size:var(--el-font-size-small); }
+.pay-ledger .ledger-row { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-3); padding:var(--space-3) 0; border-top:1px solid var(--line); }
+.pay-ledger .ledger-row>div { flex:1; min-width:min(100%,10rem); }
+.pay-ledger .ledger-row small { display:block; overflow-wrap:anywhere; }
+.money, .reading-summary { font-variant-numeric:tabular-nums; }
+@media(max-width:640px){
+  .section-nav { gap:0; justify-content:space-between; }
+  .section-nav a { padding:var(--space-2) var(--space-1); font-size:var(--el-font-size-small); }
+  .active-shift, .picker, .month-ledger { padding:var(--space-3); }
+}
 </style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 核对各业务日实播及无实播确认后登记月度经营汇总草稿。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, nextTick, ref } from 'vue'
@@ -85,7 +86,7 @@ const columns = [
   { key: 'evidence', title: '操作', width: 100 },
 ]
 const gsvOptions = computed(() => rollup.value?.gsv_options.map(source => ({
-  value: source.id, label: `第 ${source.revision_no} 版 · GSV ${source.final_gsv}`,
+  value: source.id, label: `第 ${source.revision_no} 版 · GSV ${formatDecimal(source.final_gsv)}`,
 })) ?? [])
 const chosenGsv = computed(() => rollup.value?.gsv_options.find(source => source.id === gsvId.value))
 const gsvSelectionRequired = computed(() => !!gsvOptions.value.length || !!rollup.value?.current_gsv_requires_review)
@@ -325,9 +326,9 @@ async function save() {
           无记录 {{ unrecordedDays }} 天，已确认无实播 {{ rollup.confirmed_no_live_days ?? 0 }} 天。
         </p>
         <dl class="business-grid rollup-totals">
-          <div><dt>房间实播时长（秒）</dt><dd>{{ rollup.live_duration_seconds ?? '待核对' }}</dd></div>
-          <div><dt>GMV（元）</dt><dd>{{ rollup.total_gmv ?? '待核对' }}</dd></div>
-          <div><dt>投放消耗（元）</dt><dd>{{ rollup.total_ad_spend ?? '待核对' }}</dd></div>
+          <div><dt>房间实播时长（秒）</dt><dd>{{ formatDecimal(rollup.live_duration_seconds, { empty: '待核对' }) }}</dd></div>
+          <div><dt>GMV（元）</dt><dd>{{ formatDecimal(rollup.total_gmv, { empty: '待核对' }) }}</dd></div>
+          <div><dt>投放消耗（元）</dt><dd>{{ formatDecimal(rollup.total_ad_spend, { empty: '待核对' }) }}</dd></div>
         </dl>
         <ul v-if="rollup.issues.length" class="rollup-issues" aria-label="汇总待核事项">
           <li v-for="issue in rollup.issues" :key="issue">{{ issues[issue] }}</li>
@@ -366,7 +367,7 @@ async function save() {
             :pagination="false" :locale="{ emptyText: '所选月份暂无可核对的业务日。' }">
             <template #bodyCell="{ column, record, text }">
               <span v-if="['gmv', 'spend', 'seconds'].includes(column.key)">
-                {{ text ?? (dayState(record) === 'EMPTY' ? '—' : '待核对') }}
+                {{ formatDecimal(text, { empty: dayState(record) === 'EMPTY' ? '—' : '待核对' }) }}
               </span>
               <template v-else-if="column.key === 'status'">
                 <a-tag v-if="dayState(record) === 'NO_LIVE'" color="success">已确认无实播</a-tag>

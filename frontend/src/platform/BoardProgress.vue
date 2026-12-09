@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from './api'
 import { money } from './financeAnalysis'
@@ -15,7 +16,7 @@ const period=computed(()=>props.filters.period_month || currentMonth)
 const end=computed(()=>props.filters.end_month || period.value)
 const unit=computed(()=>props.kind==='income'?'最终结款':'GSV')
 const heading=computed(()=>props.kind==='income'?'收入进度':'经营进度')
-const percentage=(value:string|null)=>value===null?'—':value+'%'
+const percentage=(value:string|null)=>value===null?'—':formatDecimal(value)+'%'
 const amount=(value:string|null)=>value===null?'待核对':money(value)+' 元'
 function barWidth(value:string|null){return Math.min(100,Math.max(0,Number(value)))+'%'}
 let sequence=0

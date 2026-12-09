@@ -1,0 +1,4 @@
+/* 工作台：今日待办先于快捷入口；常用操作归入一个面板，保留系统分区和账户入口。 */
+#main-content[data-page="/"] .today-work header { align-items:flex-start; }
+#main-content[data-page="/"] .duty-shortcut { max-width:none; }
+#main-content[data-page="/"] .home-aside .identity-panel { box-shadow:none; }

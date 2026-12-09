@@ -79,7 +79,7 @@ test('运营经办人从实播、参与段和区间原单确认个人归因',asy
   const room=(await records('project-rooms')).find(r=>r.project_id===brand.id)!
   const member=(await records('members')).find(r=>r.project_room_id===room.id && r.role_code==='HOST')!
   const start='2027-01-12T09:00:00', end='2027-01-12T10:00:00'
-  async function create(route:string,label:string,selects:Record<string,RegExp>,fields:Record<string,string>, marker:string) {
+  async function create(route:string,label:string,selects:Record<string,string>,fields:Record<string,string>, marker:string) {
     await page.goto('/pm/'+route)
     await page.getByRole('button',{name:label,exact:true}).click()
     for(const [key,choice] of Object.entries(selects)) await choose(page,key,choice)
@@ -90,17 +90,31 @@ test('运营经办人从实播、参与段和区间原单确认个人归因',asy
     await save(page)
     await expect(row).toContainText('已确认')
   }
-  await create('live-sessions','登记实播场次',{project_room_id:new RegExp('绑定 #'+room.id+'$')},
+  await create('live-sessions','登记实播场次',{project_room_id:room.object_context.room_code},
     {business_date:'2027-01-12',actual_start_at:start,actual_end_at:end},'2027-01-12')
   const session=(await records('live-sessions')).find(r=>r.business_date==='2027-01-12')!
-  await create('participants','登记参与段',{session_id:new RegExp('^#'+session.id+' ·'),member_id:new RegExp('成员 #'+member.id+'$')},
+  await create('participants','登记参与段',{session_id:'2027-01-12 09:00:00',member_id:member.object_context.employee_no},
     {joined_at:start,left_at:end,performance_share:'1'},'2027-01-12')
   const participant=(await records('participants')).find(r=>r.session_id===session.id)!
-  await create('live-intervals','登记区间读数',{session_id:new RegExp('^#'+session.id+' ·')},
+  await create('live-intervals','登记区间读数',{session_id:'2027-01-12 09:00:00'},
     {interval_start_at:start,interval_end_at:end,gmv:'6000',ad_spend:'2000',source_reference:'EDGE-INTERVAL-JAN'},'EDGE-INTERVAL-JAN')
   const metric=(await records('live-intervals')).find(r=>r.session_id===session.id)!
-  await create('attributions','登记个人归因',{participant_id:new RegExp('^#'+participant.id+' ·'),session_metric_id:new RegExp('^#'+metric.id+' ·')},
-    {personal_gsv:'6000',personal_ad_spend:'2000',source_reference:'EDGE-PERSON-JAN'},'EDGE-PERSON-JAN')
+  await page.goto('/pm/attributions')
+  await page.getByRole('button',{name:'登记个人归因',exact:true}).click()
+  const form=page.getByRole('dialog')
+  await form.getByLabel('业务日期',{exact:true}).fill('2027-01-12')
+  await form.getByLabel('实播场次',{exact:true}).selectOption(String(session.id))
+  await form.getByLabel('实播参与段',{exact:true}).selectOption(String(participant.id))
+  await form.getByLabel('场次经营区间',{exact:true}).selectOption(String(metric.id))
+  for(const [key,value] of Object.entries({personal_gsv:'6000',personal_ad_spend:'2000',source_reference:'EDGE-PERSON-JAN'}))
+    await form.locator('#business-'+key).fill(value)
+  await save(page)
+  const original=(await records('attributions')).find(r=>r.source_reference==='EDGE-PERSON-JAN')!
+  const line=page.locator('tr[data-row-key="'+original.id+'"]')
+  await expect(line).toContainText(member.object_context.employee_name)
+  await line.getByRole('button',{name:'确认',exact:true}).click()
+  await save(page)
+  await expect(line).toContainText('已确认')
 })
 
 test('录入同一序列的首末累计读数，确认区间并保留更正依据', async ({ page }) => {
@@ -114,7 +128,7 @@ test('录入同一序列的首末累计读数，确认区间并保留更正依�
   const form=page.getByRole('dialog')
   await page.goto('/pm/live-sessions')
   await page.getByRole('button',{name:'登记实播场次',exact:true}).click()
-  await choose(page,'project_room_id',new RegExp('绑定 #'+room.id+'$'))
+  await choose(page,'project_room_id',room.object_context.room_code)
   await form.locator('#business-business_date').fill('2027-01-13')
   await form.locator('#business-actual_start_at').fill(start)
   await form.locator('#business-actual_end_at').fill(end)
@@ -122,10 +136,9 @@ test('录入同一序列的首末累计读数，确认区间并保留更正依�
   const live=page.getByRole('row').filter({hasText:'2027-01-13'})
   await live.getByRole('button',{name:'确认',exact:true}).click()
   await save(page)
-  const sessionId=await live.getAttribute('data-row-key')
   await page.goto('/pm/live-intervals')
   await page.getByRole('button',{name:'登记区间读数',exact:true}).click()
-  await choose(page,'session_id',new RegExp('^#'+sessionId+' ·'))
+  await choose(page,'session_id','2027-01-13 12:00:00')
   await form.getByText('用累计读数算差额',{exact:true}).click()
   await form.locator('#business-interval_start_at').fill(start)
   await form.locator('#business-interval_end_at').fill(end)
@@ -144,7 +157,7 @@ test('录入同一序列的首末累计读数，确认区间并保留更正依�
   await original.getByRole('button',{name:'查看详情',exact:true}).click()
   const details=page.locator('.ant-drawer:visible')
   await expect(details.getByRole('heading',{name:'累计读数依据'})).toBeVisible()
-  await expect(details).toContainText('22345.600000')
+  await expect(details).toContainText('10000.00 → 22345.60')
   await details.locator('.ant-drawer-close').click()
   await original.getByRole('button',{name:'更正区间读数',exact:true}).click()
   await expect(form.getByLabel('成交金额期末（元）')).toHaveValue('22345.600000')

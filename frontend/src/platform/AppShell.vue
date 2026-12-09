@@ -168,13 +168,14 @@ onUnmounted(() => {
           </div>
         </div>
       </header>
-      <main id="main-content" ref="main" class="main-content" tabindex="-1">
+      <main id="main-content" ref="main" class="main-content" :data-page="route.path" tabindex="-1">
         <a-alert v-if="error" :message="error" type="error" show-icon closable @close="error = ''" />
         <router-view :key="route.path" />
       </main>
     </div>
   </div>
 </template>
+<style src="./page-layouts.css"></style>
 
 <style scoped>
 .approval-reminder {

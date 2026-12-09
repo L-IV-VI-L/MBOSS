@@ -40,6 +40,6 @@ test('HR 在方案内选择跨部门同名岗位并回读佣金比例', async ({
   const row=page.getByRole('article').filter({has:page.getByRole('heading',{name:title,exact:true})})
   await expect(row).toContainText('净结款')
   await expect(row).toContainText('#'+id+' · 浏览器分摊部门 · 联验同名主播 · SCHEME-HOST')
-  await expect(row).toContainText('4.5000%')
+  await expect(row).toContainText('4.50%')
   await expect(row).not.toContainText('浏览器计薪部门')
 })

@@ -5,11 +5,13 @@ import { useRoute, useRouter } from 'vue-router'
 import type { Page } from '../../shared/types'
 import { errorMessage, request } from '../api'
 import { session } from '../session'
+import { formatDecimal } from '../../shared/decimal'
 
+type ManualReference = {id:number;voucher:string;line:number;revision:number;amount:string}
 type Detail = {
   kind:'manual'|'reimbursement';source_id:number;original_id:number;entity:string;voucher:string;line:number
   item_code:string|null;item_label:string;bearer:string;original_amount:string;used_amount:string|null;status:string;issues:string[]
-  mapping_id:number|null;linked_manual_ids:number[]
+  mapping_id:number|null;linked_manuals:ManualReference[]
 }
 type Summary = {known_total:string|null;confirmed_count:number;pending_count:number
   items:{code:string;group:string;name:string;amount:string}[];bearers:{name:string;amount:string}[]}
@@ -66,39 +68,51 @@ onBeforeUnmount(()=>{++queryId})
       <label>凭据主体<input v-model="entity" maxlength="128" placeholder="留空查询全部可见主体"></label>
       <button class="primary" type="submit">查询费用</button>
     </form>
-    <p v-if="busy" role="status">正在核对费用原单…</p>
+    <p v-if="busy && !report" class="report-state data-panel" role="status">正在核对费用原单…</p>
     <p v-if="error" role="alert">{{error}} <button type="button" @click="load()">重试</button></p>
-    <template v-if="report && !busy">
-      <section class="data-panel report-panel" aria-label="当月费用小计">
-        <header><h2>{{report.period_month}} 已归集费用</h2><strong>{{report.summary.known_total ?? '—'}} <small>元</small></strong></header>
-        <p>已归集 {{report.summary.confirmed_count}} 笔，待核 {{report.summary.pending_count}} 笔。合计按有权查看的原单计算。</p>
+    <template v-if="report">
+      <section class="data-panel report-panel" aria-label="当月费用小计" :aria-busy="busy">
+        <div class="overview"><div class="total"><h2>{{report.period_month}} 已归集费用</h2>
+          <strong>{{formatDecimal(report.summary.known_total)}} <small>元</small></strong>
+          <p>已归集 {{report.summary.confirmed_count}} 笔，待核 {{report.summary.pending_count}} 笔。</p></div>
         <dl v-if="report.summary.bearers.length"><div v-for="group in report.summary.bearers" :key="group.name"><dt>{{group.name}}</dt><dd>{{group.amount}} 元</dd></div></dl>
-        <ul v-if="report.summary.items.length" class="categories"><li v-for="item in report.summary.items" :key="item.code">
+        </div>
+        <ul v-if="report.summary.items.length" class="categories" aria-label="按费用科目筛选"><li v-for="item in report.summary.items" :key="item.code">
           <button type="button" :aria-pressed="selected===item.code" @click="choose(item.code)">
             <span>{{[...new Set([item.group,item.name])].join(' · ')}}</span><b>{{item.amount}} 元</b>
           </button>
         </li></ul>
       </section>
-      <section class="data-panel report-panel" aria-label="费用来源明细">
+      <section class="data-panel report-panel" aria-label="费用来源明细" :aria-busy="busy">
         <header><h2>费用来源 <small>{{report.count}} 笔</small></h2><div class="actions">
           <button type="button" :aria-pressed="!status && !selected" @click="choose('')">全部原单</button>
           <button type="button" :aria-pressed="status==='pending'" @click="choose('','pending')">只看待核</button>
         </div></header>
+        <div v-if="report.results.length" class="source-columns source-head" aria-hidden="true">
+          <span>凭据 / 主体</span><span>费用科目 / 承担方</span><span class="amount-heading">归集金额</span><span>关联原单</span>
+        </div>
         <ol v-if="report.results.length" class="sources">
           <li v-for="row in report.results" :key="row.kind+'-'+row.source_id">
-            <div><strong>{{row.voucher || '缺少凭据号'}} · 第 {{row.line}} 行</strong>
-              <p>{{row.entity || '主体待核'}} · {{row.bearer}}</p>
-              <p>{{row.item_label}}<template v-if="row.mapping_id">（配置 #{{row.mapping_id}}）</template></p>
+            <div class="identity"><strong>{{row.voucher || '凭据号待核'}}</strong>
+              <p>{{row.entity || '主体待核'}} · 第 {{row.line}} 行</p>
+            </div>
+            <div class="classification"><span>{{row.item_label}}</span>
+              <p>{{row.bearer}}<template v-if="row.mapping_id"> · 按科目配置归类</template></p>
               <p v-if="row.issues.length" class="pending">待核 · {{row.issues.join('、')}}</p>
             </div>
-            <div class="value"><b>{{row.used_amount==null?'待核':row.used_amount+' 元'}}</b>
+            <div class="value"><b :class="{pending:row.used_amount==null}">{{row.used_amount==null?'待核':formatDecimal(row.used_amount)+' 元'}}</b>
               <small v-if="row.used_amount==null">原单 {{row.original_amount}} 元</small>
-              <router-link v-if="originalLink(row.kind,row.original_id)" :to="originalLink(row.kind,row.original_id)!">
-                {{row.kind==='manual'?'手录':'报销'}}原单 #{{row.original_id}}
-              </router-link>
-              <template v-for="id in row.linked_manual_ids" :key="id">
-                <router-link v-if="originalLink('manual',id)" :to="originalLink('manual',id)!">对应手录 #{{id}}</router-link>
-              </template>
+            </div>
+            <div class="references">
+              <router-link v-if="originalLink(row.kind,row.original_id)" :to="originalLink(row.kind,row.original_id)!">查看{{row.kind==='manual'?'手录':'报销'}}原单</router-link>
+              <span v-else>{{row.kind==='manual'?'手录费用':'报销付款'}}</span>
+              <details v-if="row.linked_manuals?.length && originalLink('manual',row.linked_manuals[0].id)">
+                <summary>关联手录（{{row.linked_manuals.length}} 笔）</summary>
+                <ul><li v-for="manual in row.linked_manuals" :key="manual.id">
+                  <router-link :to="originalLink('manual',manual.id)!">{{manual.voucher || '凭据号待核'}} · 第 {{manual.line}} 行</router-link>
+                  <small>{{formatDecimal(manual.amount)}} 元 · 第 {{manual.revision}} 版</small>
+                </li></ul>
+              </details>
             </div>
           </li>
         </ol>
@@ -109,15 +123,63 @@ onBeforeUnmount(()=>{++queryId})
   </section>
 </template>
 <style scoped>
-.expense-report{display:grid;gap:16px;max-width:1080px;min-width:0}.filters,.report-panel{padding:18px}
-.filters,.actions,.report-panel header,.report-panel dl{display:flex;align-items:end;flex-wrap:wrap;gap:12px}
-.filters label,.value{display:grid;gap:5px}.filters input,.expense-report button{font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:6px;min-height:36px;padding:5px 10px}
-.expense-report button{cursor:pointer}.expense-report .primary{background:var(--primary);color:#fff}.report-panel{display:grid;gap:12px}
-.report-panel h2,.report-panel p,.report-panel dl,.report-panel dd{margin:0}.report-panel h2{font-size:17px}.report-panel header{align-items:center;justify-content:space-between}
-.report-panel header>strong{font-size:24px}.report-panel dl{gap:20px}.report-panel small,.report-panel p,.report-panel dt{color:var(--muted);font-size:14px}
-.categories,.sources{list-style:none;padding:0;margin:0}.categories{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:8px}
-.categories button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}.expense-report [aria-pressed=true]{color:var(--primary);border-color:var(--primary)}
-.sources li{padding:12px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:14px;overflow-wrap:anywhere}
-.value{align-content:start;text-align:right}.value b,.categories b,.report-panel dd{font-variant-numeric:tabular-nums}.report-panel .pending{color:var(--warning,#865214)}
-@media(max-width:700px){.filters{display:grid;grid-template-columns:1fr}.filters input,.expense-report button{min-height:44px}.filters label{min-width:0}.sources li{display:grid;gap:6px}.value{justify-items:start;text-align:left}.value a{padding:6px 0}.categories{grid-template-columns:1fr}}
+/* 按内容区宽度切换，侧栏展开和浏览器放大时同样适用。 */
+.expense-report { container-type:inline-size; display:grid; width:100%; min-width:0; gap:var(--space-4) }
+.expense-report h1,.report-panel :is(h2,p,dl,dd,ul,ol) { margin:0 }
+.data-panel { min-width:0; padding:var(--space-5); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card) }
+.filters,.actions,.report-panel header { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-3) }
+.filters { align-items:end }
+.filters label { display:grid; gap:var(--space-1); color:var(--muted); font-size:var(--el-font-size-small) }
+.filters input,.expense-report button { font:inherit; color:var(--ink); background:var(--surface); border:1px solid var(--el-text-color-secondary); border-radius:var(--radius-lg); padding:var(--space-1) var(--space-3); min-height:var(--el-component-size-large) }
+.filters input { width:100%; min-width:0; font-size:var(--el-font-size-base) }
+.expense-report button { cursor:pointer }
+.expense-report button:hover,.expense-report [aria-pressed=true] { color:var(--primary); border-color:var(--primary); background:var(--primary-soft) }
+.expense-report .primary { background:var(--primary); color:var(--surface); border-color:var(--primary) }
+.report-panel { display:grid; align-content:start; gap:var(--space-4) }
+.report-panel header { justify-content:space-between }
+.report-panel h2 { font-size:var(--el-font-size-medium) }
+.report-panel :is(small,p,dt) { color:var(--muted); font-size:var(--el-font-size-small) }
+.overview { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-5) var(--space-8) }
+.total { flex:1 1 12rem }
+.total strong { display:block; font-size:var(--font-size-display); line-height:var(--line-height-base) }
+.overview dl { flex:3 1 28rem; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:var(--space-3) }
+.overview dl div { padding-inline-start:var(--space-4); border-inline-start:1px solid var(--line) }
+.overview dd { font-size:var(--el-font-size-medium) }
+.categories,.sources,.references ul { list-style:none; padding:0 }
+.categories { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:var(--space-2) }
+.categories button { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); width:100%; height:100%; border-color:var(--line); text-align:left }
+.report-panel :is(.value,.categories b,dd,.total strong) { font-variant-numeric:tabular-nums }
+.sources,.source-head { grid-column:1/-1 }
+.sources>li,.source-head { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1.15fr) minmax(7rem,.65fr) minmax(0,1.05fr); align-items:start; column-gap:var(--space-5); padding:var(--space-3) var(--space-4) }
+.source-head { color:var(--muted); font-size:var(--el-font-size-small); border-radius:var(--radius-md); background:var(--canvas); margin-bottom:calc(-1 * var(--space-4)) }
+.sources>li { overflow-wrap:anywhere; line-height:1.5; border-bottom:1px solid var(--line) }
+.sources>li:last-child { border:0 }
+.value,.references,.references li { display:grid; align-content:start; gap:var(--space-1) }
+.references { justify-items:start }
+.references a,.references summary { color:var(--el-color-info-text); cursor:pointer }
+.references a:hover,.references summary:hover { text-decoration:underline }
+.references summary:focus-visible { outline:2px solid var(--primary) }
+.references ul { display:grid; gap:var(--space-2); margin-top:var(--space-2) }
+.references small { display:block }
+.amount-heading,.value { text-align:end }
+.report-panel .pending { color:var(--tone-amber-fg) }
+.report-panel :deep(.ant-pagination) { justify-self:end; max-width:100% }
+@container (max-width: 52rem) {
+  .source-head { display:none }
+  .sources>li { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"identity value" "classification classification" "references references"; row-gap:var(--space-2); padding-inline:0 }
+  .identity { grid-area:identity }
+  .classification { grid-area:classification }
+  .value { grid-area:value }
+  .references { grid-area:references; display:flex; flex-wrap:wrap; align-items:start; column-gap:var(--space-4) }
+  .references a,.references summary { display:inline-block; padding-block:var(--space-1) }
+  .references summary { display:list-item }
+}
+@container (max-width: 34rem) {
+  .data-panel { padding:var(--space-4) }
+  .filters { display:grid; grid-template-columns:minmax(0,1fr) }
+  .filters input,.expense-report button,.references a,.references summary { min-height:44px }
+  .overview dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .categories { grid-template-columns:minmax(0,1fr) }
+  .references a,.references summary { align-content:center }
+}
 </style>

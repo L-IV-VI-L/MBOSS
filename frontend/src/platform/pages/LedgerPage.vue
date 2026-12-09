@@ -10,6 +10,7 @@ import { monthlyWorkspace } from '../resourceMenus'
 import { session } from '../session'
 import { approvalSummary, refreshApprovalCount, reimbursementMenu } from '../reimbursementApprovals'
 import { adjustmentLabels, wageEntryLabels, budgetLabels, businessResources, commandFields, commandNames, display, labels, lineFields, relations, roiPlanRoles, roomMemberRoles, type Resource } from '../businessResources'
+import ledgerLayouts from '../ledgerLayouts.json'
 import ManualPerformanceResult from '../ManualPerformanceResult.vue'
 import LedgerField from '../LedgerField.vue'
 import RentRooms from '../RentRooms.vue'
@@ -79,6 +80,11 @@ import MultiRoleShares from '../MultiRoleShares.vue'
 import ManagementShares from '../ManagementShares.vue'
 import HostShares from '../HostShares.vue'
 import { laborWeight } from '../payrollProcessingActions'
+import { formatDecimal } from '../../shared/decimal'
+import {businessOption,identityValue,intervalText,locationText,personText} from '../objectIdentity'
+import AdoptedSource from '../AdoptedSource.vue'
+import {amountSources,sourceTitle} from '../adoptedFields'
+import AttributionSources from '../AttributionSources.vue'
 import { uploadInvoiceOriginal, openInvoiceOriginal } from '../invoiceOriginal'
 import { invoiceLabels } from '../invoiceActions'
 import type { Page as ApiPage } from '../../shared/types'
@@ -248,6 +254,7 @@ const budgetProject = computed(() => {
   return isBudget && Number.isSafeInteger(id) && id > 0 ? id : undefined
 })
 const isLiveInterval = props.resource.menu === 'pm.live_interval.menu.manage'
+const isAttribution = props.resource.menu === 'pm.attribution.menu.manage'
 const cumulativeMode = ref(false)
 function emptyCumulative() {
   return { series:'', since:'', gmv:{opening:'',closing:''}, ad_spend:{opening:'',closing:''} }
@@ -492,11 +499,8 @@ const projectIncomeLabels:Record<string,string> = {
 const projectIncomeAmounts = new Set(['planned_gsv','actual_gsv','planned_settlement','actual_settlement',
   'penalty_amount','recognized_income','received_amount','remaining_amount','effective_invoice_amount','remaining_invoice_amount','independent_invoice_amount'])
 function displayedValue(key:string, value:unknown) {
-  const text = display(key, value)
-  if (!isProjectIncome || !projectIncomeAmounts.has(key) || !/^-?\d+(?:\.\d+)?$/.test(text)) return text
-  // 直接格式化后端十进制文本，不经浮点数，保留分以下有意义的精度。
-  const [integer, fraction = ''] = text.split('.')
-  return integer.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + fraction.replace(/0+$/, '').padEnd(2, '0')
+  if (isProjectIncome && projectIncomeAmounts.has(key)) return formatDecimal(value, {grouping:true})
+  return display(key, value)
 }
 // 直播间编号和状态是短值。给这两列保留稳定比例，名称使用其余空间并可换行。
 const roomColumnWidths:Record<string,string> = {room_code:'21%',is_active:'17%'}
@@ -506,8 +510,8 @@ function reimbursementParty(row: Row, key: 'department_id' | 'applicant_id') {
 }
 function namedParty(row: Row, key: string, name: unknown) {
   const id = row[key]
-  if (typeof name === 'string' && name && name !== '***') return Number.isSafeInteger(id) ? name + ' · #' + id : name
-  return Number.isSafeInteger(id) ? '#' + id : displayedValue(key, id ?? name)
+  if (typeof name === 'string' && name && name !== '***') return name
+  return Number.isSafeInteger(id) ? '编号 ' + id : displayedValue(key, id ?? name)
 }
 function visibleColumn(key:string) {
   if (isReimbursement && (key==='department_id' || key==='applicant_id')) {
@@ -521,13 +525,33 @@ function visibleColumn(key:string) {
   return rows.value.some(row=>Object.hasOwn(row,key))
 }
 const listedFields = computed(() => {
+  if (props.resource.path==='/pm/labor-shares') return props.resource.columns.filter(k=>!['project_id','revision_no','cost_version'].includes(k))
+  if (isAttribution) return ['participant_id','venue','session_metric_id','personal_gmv','personal_gsv','personal_ad_spend','status_code']
   if(isProjectIncome && endMonth.value) return ['period_month', ...props.resource.columns]
   if(isPayroll && payrollFilter.value.project_id) return [...props.resource.columns,'employee_month_gross','employee_month_net']
   return props.resource.columns
 })
-const columns = computed(() => listedFields.value.filter(visibleColumn).map(k=>({
-  title:fieldLabel(k),
-  dataIndex:k, key:k, width:isRoom ? roomColumnWidths[k] : undefined,
+const identityTitles:Record<string,string>={participant_id:'员工 / 当班角色',venue:'品牌 / 直播间',session_metric_id:'业务日期 / 经营区间',project_room_id:'品牌 / 直播间',planned_shift_id:'来源排班',settlement_feedback_id:'关联结算单'}
+// 每本台账独立指定业务首列。始终从当前可见列里选择，完整视图保留原有字段。
+const pageLayouts: Partial<Record<string, { list:string; first:string[]; phone?:string[]; wide?:string[] }>> = ledgerLayouts
+const pageLayout = computed(() => pageLayouts[props.resource.path])
+const readableKeys = computed(() => listedFields.value.filter(k=>k==='venue'?rows.value.some(r=>locationText(r)):visibleColumn(k)))
+const priorityKeys = computed(() => pageLayout.value?.first.filter(k=>readableKeys.value.includes(k)) ?? [])
+const chooseAll = ref<boolean>()
+const phoneKeys = computed(() => pageLayout.value?.phone?.filter(k=>readableKeys.value.includes(k)) ?? [])
+const hasPhoneView = computed(() => compact.value && phoneKeys.value.length > 0)
+const canChooseColumns = computed(() => hasPhoneView.value || (priorityKeys.value.length > 0 && readableKeys.value.length > priorityKeys.value.length && readableKeys.value.length > 6 && !(isAttribution && compact.value)))
+const allShown = computed(() => !canChooseColumns.value || (chooseAll.value ?? !compact.value))
+const phoneView = computed(() => hasPhoneView.value && !allShown.value)
+const orderedKeys = computed(() => allShown.value
+  ? [...priorityKeys.value, ...readableKeys.value.filter(k=>!priorityKeys.value.includes(k))]
+  : phoneView.value ? phoneKeys.value : priorityKeys.value)
+function listColumnTitle(k:string) {
+  return sourceTitle(props.resource.path,k) ?? ((isAttribution || ['project_room_id','planned_shift_id','settlement_feedback_id'].includes(k) ? identityTitles[k] : undefined) ?? fieldLabel(k))
+}
+const columns = computed(() => orderedKeys.value.map(k=>({
+  title:listColumnTitle(k), customCell:()=>({'data-label':listColumnTitle(k)}),
+  dataIndex:k, key:k, className:'field-'+k+(pageLayout.value?.wide?.includes(k)?' full-field':''), width:isRoom ? roomColumnWidths[k] : undefined,
   align:(/(?:^|_)(?:amount|balance|cost|gmv|gsv|total)$/.test(k) || ['month_cash','month_income','month_invoiced','month_applied','received_unbilled'].includes(k))
     || (isMonthMetric && ['total_gmv','total_ad_spend','final_gsv','implied_refund_rate'].includes(k))
     || (isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k))
@@ -876,7 +900,7 @@ async function loadChoices() {
       const resource = businessResources.find(r=>r.path === path)
       const expenseChoice = isManualExpense && ((path===relations.project_id && expenseTargets.value.some(code=>['PROJECT','ROOMS'].includes(code)))
         || (path===relations.department_id && expenseTargets.value.includes('DEPARTMENT')))
-      if (!resource || (!expenseChoice && !session.menus.some(m=>m.code === resource.menu))) return
+        if (!resource || (isAttribution && ['/pm/participants','/pm/live-intervals'].includes(path)) || (!expenseChoice && !session.menus.some(m=>m.code === resource.menu))) return
       try {
         // 已被更正的旧凭据也可能保留已确认状态，候选按服务端有效版本查询并沿其分页链接继续读取。
         const allocationReceipts = allocating.value && path===relations.receipt_id
@@ -900,7 +924,7 @@ async function loadChoices() {
           if (isReimbursement && path===relations.department_id && row.is_active === false) return []
           const defaultGrade = path === relations.position_id && (Number.isInteger(row.default_grade_level) || row.default_grade_level === null)
             ? row.default_grade_level : undefined
-          seen.add(id); return [{ value:id, label:choiceLabel(row,id), department:row.department_id, defaultGrade }]
+          seen.add(id); return [{ value:id, label:businessOption(path,row) ?? choiceLabel(row,id), department:row.department_id, defaultGrade }]
         })
       } catch (reason) { if (!(reason instanceof ApiError && reason.status === 403)) throw reason }
     }))
@@ -1276,6 +1300,7 @@ const detailItems = computed(() => {
       else keys.delete(party+'_id')
     }
   }
+  if(isAttribution) for(const field of ['id','participant_id','session_metric_id','source_reference','revision_no','supersedes_id']) keys.delete(field)
   return [...keys].map(key => {
     if (isManualExpense && (key === 'department_id' || key === 'project_id')) {
       const nameKey = key === 'department_id' ? 'department_name' : 'project_name'
@@ -1285,7 +1310,7 @@ const detailItems = computed(() => {
       const label = key === 'department_id' ? '登记时的部门' : '登记时的报销人'
       return { key, label, value: reimbursementParty(record, key) }
     }
-    return { key, label: detailLabel(key), value: detailValue(key, record[key]) }
+    return { key, label: detailLabel(key), value: identityValue(record,key) ?? detailValue(key, record[key]) }
   })
 })
 const detailTables = computed(()=> {
@@ -1502,8 +1527,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <a-button v-if="isProjectIncome && (hasIncomeFilter || periodMonth || endMonth || asOf)" type="link" @click="resetIncomeQuery">重置台账查询</a-button>
     </template>
   </a-alert>
-  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录' }} <span v-if="!loading && !error" class="count-badge">{{ total }}</span></h2>
+  <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : pageLayout?.list ?? (isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录') }} <span v-if="!loading && !error" class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
+      <a-button v-if="canChooseColumns" size="small" :aria-pressed="!allShown" @click="chooseAll=!allShown">{{allShown?'仅看关键字段':'显示全部字段'}}</a-button>
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
       <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="fromPayrollWorkspace ? attendanceFields.filter(f=>f!=='period_month') : attendanceFields" :applied="attendanceFilter" @apply="applyAttendanceFilter" />
@@ -1554,13 +1580,30 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <div v-for="line in 8" :key="line" aria-hidden="true"><i></i><i></i><i></i></div>
     </div>
     <p v-else-if="isShift && !loading && !error && !rows.length && Object.keys(shiftFilter).length" class="shift-query-empty" role="status">没有符合条件的排班</p>
+    <div v-else-if="isAttribution && compact && rows.length" class="attribution-cards">
+      <article v-for="r in rows" :key="r.id"><strong v-if="Object.hasOwn(r,'participant_id')">{{personText(r) || '人员信息受限'}}</strong>
+        <small v-if="r.object_context?.employee_name">姓名取现名</small>
+        <p v-if="locationText(r)">{{locationText(r)}}</p><p v-if="Object.hasOwn(r,'session_metric_id')">{{intervalText(r)}}</p>
+        <dl><template v-for="k in ['personal_gmv','personal_gsv','personal_ad_spend']" :key="k"><div v-if="Object.hasOwn(r,k)"><dt>{{fieldLabel(k)}}</dt><dd>{{formatDecimal(r[k])}}</dd></div></template></dl>
+        <span>{{display('status_code',r.status_code)}}</span><LedgerRowActions :buttons="rowButtons(r)" :compact="compact" @select="cmd=>selectAction(cmd,r)" />
+      </article>
+    </div>
     <a-table v-else v-table-scroll="resource.name+'表格'" :columns="tableColumnsWithActions"
-      :class="{'room-table':isRoom}" :table-layout="isRoom ? 'auto' : undefined"
+        :class="{'room-table':isRoom,'identity-table':isAttribution,'phone-records':phoneView}" :table-layout="isRoom ? 'auto' : undefined"
       :data-source="rows" :pagination="false" :row-key="ledgerRowKey" :loading="loading"
       :locale="{emptyText}"
-      :scroll="{x:isRoom ? '100%' : 'max-content'}">
+      :scroll="{x:isRoom || isAttribution ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
+        <AdoptedSource v-else-if="sourceTitle(resource.path,column.key)" :path="resource.path" :field="column.key" :row="record"/>
+        <details v-else-if="amountSources(resource.path,column.key,record).length" class="amount-sources">
+          <summary :aria-label="fieldLabel(column.key)+' '+displayedValue(column.key,record[column.key])+'，核对来源'">{{displayedValue(column.key,record[column.key])}}</summary>
+          <AdoptedSource v-for="k in amountSources(resource.path,column.key,record)" :key="k" :path="resource.path" :field="k" :row="record"/>
+        </details>
+        <span v-else-if="isAttribution && column.key==='venue'">{{locationText(record) || '场次归属待核'}}</span>
+        <router-link v-else-if="column.key==='settlement_feedback_id' && record.object_context?.settlement?.id && session.menus.some(m=>m.code==='finance.income.menu.list')"
+          :to="{path:'/finance/income',query:{view_settlement:record.object_context.settlement.id}}">{{identityValue(record,column.key)}}</router-link>
+        <span v-else-if="identityValue(record,column.key)!==undefined">{{identityValue(record,column.key)}}<small v-if="['participant_id','employee_id'].includes(column.key) && record.object_context?.employee_name" class="name-origin">现名</small></span>
         <div v-else-if="isProject && column.key==='name' && Number.isSafeInteger(record.id)" class="project-cell">
           <button type="button" class="project-name" @click="openProject(record.id,'overview')">{{ displayedValue('name',record.name) }}</button>
           <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="record.scheme_binding_link" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
@@ -1619,20 +1662,23 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </template>
     </dl>
     <p v-if="isInvoice && current && (action==='confirm' || action==='update') && comparableAmount(current.suggested_gross_amount) !== null">
-      <template v-if="current.settlement_no">结算原单 {{ current.settlement_no }} · </template>建议开票金额 {{ current.suggested_gross_amount }} 元
-      <template v-if="action==='confirm' && comparableAmount(current.gross_amount) !== null"> · 本次价税合计 {{ current.gross_amount }} 元</template>
+      <template v-if="current.settlement_no">结算原单 {{ current.settlement_no }} · </template>建议开票金额 {{ formatDecimal(current.suggested_gross_amount) }} 元
+      <template v-if="action==='confirm' && comparableAmount(current.gross_amount) !== null"> · 本次价税合计 {{ formatDecimal(current.gross_amount) }} 元</template>
     </p>
     <p v-if="isInvoice && current?.settlement_feedback_id && (action==='confirm' || action==='update') && current.revision_no===1">
       如果结算原单已更正，请作废这张草稿后从新结算版本登记。
     </p>
     <p v-if="activeSpec?.confirm">{{ activeSpec.confirm }}</p>
-    <p v-if="isManualAdjustment && action==='confirm' && current">{{current.employee_name}} · {{current.business_month}} · 原绩效 {{current.original_amount}} 元 · 本次增减 {{current.amount}} 元<br />{{current.reason}}</p>
+    <p v-if="isManualAdjustment && action==='confirm' && current">{{current.employee_name}} · {{current.business_month}} · 原绩效 {{formatDecimal(current.original_amount)}} 元 · 本次增减 {{formatDecimal(current.amount)}} 元<br />{{current.reason}}</p>
     <p v-if="isWageEntry && (action==='create' || action==='revise')">奖励和扣罚都填写正数，系统按类型计入工资。同一员工的每笔奖扣使用独立原单行号。</p>
-    <p v-if="isWageEntry && action==='confirm' && current">{{current.employee_name}} · {{current.period_month}} · {{display('entry_kind',current.entry_kind)}} {{current.entry_amount}} 元<br />{{current.source_record_key}} · {{current.reason}}</p>
+    <p v-if="isWageEntry && action==='confirm' && current">{{current.employee_name}} · {{current.period_month}} · {{display('entry_kind',current.entry_kind)}} {{formatDecimal(current.entry_amount)}} 元<br />{{current.source_record_key}} · {{current.reason}}</p>
     <p v-if="isManualAdjustment && action==='create'">增加填正数，扣减填负数。保存后由另一名审批人确认。</p>
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
     <a-form layout="vertical" @submit.prevent="submit">
+      <AttributionSources v-if="isAttribution && (action==='create' || action==='revise') && fields.includes('session_metric_id')"
+        :key="key" :original="action==='revise'?current:undefined" :disabled="saving || prefillBusy"
+        v-model:participant="form.participant_id" v-model:metric="form.session_metric_id"/>
       <a-form-item v-if="isLiveInterval && action==='create'" label="读数方式">
         <a-radio-group v-model:value="cumulativeMode" :disabled="saving">
           <a-radio-button :value="false">直接填区间金额</a-radio-button><a-radio-button :value="true">用累计读数算差额</a-radio-button>
@@ -1692,7 +1738,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="!(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving || (fromPayrollWorkspace && field==='period_month')" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
+        <LedgerField v-else-if="!(isAttribution && ['participant_id','session_metric_id'].includes(field)) && !(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving || (fromPayrollWorkspace && field==='period_month')" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
         <small v-if="isManualExpense && field==='source_reference' && form.bearer_code==='COMPANY'">未选项目，此笔归入公司直接支出。请注明支出原因。</small>
         <InvoiceProjectBasis v-if="isInvoice && action==='create' && field==='business_period_month' && invoiceBasisAllowed && form.project_id && form.business_period_month"
           :project-id="form.project_id" :month="form.business_period_month" />
@@ -1732,6 +1778,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <p v-if="financeSource?.asOf">截至 {{ financeSource.asOf }}</p>
     <p v-if="isReceivable">截至{{ asOf || '今天' }}</p>
     <a-alert v-if="detailError" :message="detailError" type="error" show-icon /><a-spin :spinning="detailBusy"><template v-if="detail">
+      <section v-if="isAttribution"><strong v-if="Object.hasOwn(detail,'participant_id')">{{personText(detail,true) || '人员信息受限'}}</strong><p>{{locationText(detail,true)}} {{intervalText(detail)}}</p>
+        <details><summary>来源与版本</summary><dl class="record-fields"><template v-for="k in ['id','participant_id','session_metric_id','source_reference','revision_no','supersedes_id']" :key="k"><template v-if="Object.hasOwn(detail,k)"><dt>{{fieldLabel(k)}}</dt><dd>{{display(k,detail[k])}}</dd></template></template></dl></details>
+      </section>
       <DutyShortcut v-if="isShift && detailOpen && Number.isSafeInteger(detail.id)" :shift-id="detail.id" :business-date="detail.business_date" />
       <router-link v-if="detail.bank_origin && session.menus.some(m=>m.code==='finance.bank_entry.menu.list')"
         :to="{path:'/finance/bank-entries',query:{entry:detail.bank_origin.id}}">查看银行原流水 · {{detail.bank_origin.bank_reference}}</router-link>
@@ -1761,7 +1810,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <RosterProjects v-if="detailOpen && detail.projects_for_assignment" :key="detail.projects_for_assignment"
           :assignment="detail.projects_for_assignment" :can-link="detail.can_link_projects" />
       </template>
-      <dl v-else class="record-fields"><template v-for="item in detailItems" :key="item.key"><dt>{{ item.label }}</dt><dd>{{ item.value }}</dd></template></dl>
+      <dl v-else class="record-fields"><template v-for="item in detailItems" :key="item.key"><dt>{{ item.label }}</dt><dd><AdoptedSource v-if="sourceTitle(resource.path,item.key)" :path="resource.path" :field="item.key" :row="detail"/><template v-else>{{ item.value }}</template></dd></template></dl>
       <RentRooms v-if="Array.isArray(detail.rent_rooms)" :model-value="detail.rent_rooms" readonly />
       <InvoiceProjectBasis v-if="isInvoice && detailOpen && invoiceBasisAllowed && Number.isSafeInteger(detail.project_id) && detail.business_period_month"
         :key="detail.id" :project-id="detail.project_id" :month="detail.business_period_month" />
@@ -1776,7 +1825,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <p>{{detail.cumulative.series}} · 累计起点 {{formatDateTime(detail.cumulative.since)}}</p>
         <dl class="record-fields">
           <template v-for="name in ['gmv','ad_spend']" :key="name">
-            <template v-if="detail.cumulative[name]"><dt>{{name==='gmv'?'成交金额':'投放金额'}}（期初 → 期末）</dt><dd>{{detail.cumulative[name].opening}} → {{detail.cumulative[name].closing}}</dd></template>
+            <template v-if="detail.cumulative[name]"><dt>{{name==='gmv'?'成交金额':'投放金额'}}（期初 → 期末）</dt><dd>{{formatDecimal(detail.cumulative[name].opening)}} → {{formatDecimal(detail.cumulative[name].closing)}}</dd></template>
           </template>
         </dl>
       </section>
@@ -1838,6 +1887,28 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-drawer>
 </template>
 <style scoped>
+/* 每个已配置的手机页面按本页 phone 与 wide 编排字段。原单元格保留操作、来源与授权裁剪。 */
+.compact-ledger .phone-records :deep(.ant-table-content) { max-height:none; overflow:visible!important; }
+.phone-records :deep(table) { display:block; min-width:0!important; width:100%!important; }
+.phone-records :deep(colgroup) { display:none; }
+.phone-records :deep(thead) { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+.phone-records :deep(tbody) { display:block; }
+.phone-records :deep(tr.ant-table-row) { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:var(--space-2) var(--space-3); padding:var(--space-3); border-top:1px solid var(--line); }
+.phone-records :deep(tr.ant-table-row>td.ant-table-cell) { display:block; position:static!important; min-width:0; width:auto!important; padding:0; border:0; box-shadow:none; white-space:normal; overflow-wrap:anywhere; }
+.phone-records :deep(td[data-label]::before) { display:block; content:attr(data-label); margin-bottom:2px; color:var(--muted); font-size:var(--el-font-size-extra-small); font-weight:var(--fw-regular); }
+.phone-records :deep(.full-field),.phone-records :deep(.ledger-operation) { grid-column:1/-1; }
+.phone-records :deep(.ant-table-measure-row),.phone-records :deep(.ant-table-cell-fix-right-first::after) { display:none; }
+.phone-records :deep(.ledger-operation .row-actions) { justify-content:flex-end; }
+.phone-records .ledger-cell { max-inline-size:100%; }
+.identity-table :deep(.ant-table-cell){white-space:normal;overflow-wrap:anywhere}
+.name-origin{margin-inline-start:.35rem;color:var(--text-muted,#627087);font-size:.75rem;white-space:nowrap}
+.amount-sources summary{color:var(--el-color-primary,#165dff);cursor:pointer;font-variant-numeric:tabular-nums}
+.amount-sources[open]{text-align:start}
+.attribution-cards article{padding:var(--space-4);border-top:1px solid var(--line);overflow-wrap:anywhere}
+.attribution-cards article p{margin:var(--space-1) 0;color:var(--muted)}
+.attribution-cards dl{display:grid;gap:var(--space-1);margin:var(--space-3) 0}
+.attribution-cards dl div{display:flex;justify-content:space-between;gap:var(--space-3)}
+.attribution-cards dd{margin:0;font-variant-numeric:tabular-nums}
 .pay-context {display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 12px;color:var(--muted);font-size:13px}
 .receipt-line {padding:8px 0;border-block-start:1px solid var(--line);overflow-wrap:anywhere}
 .receipt-line .record-fields {margin:4px 0}

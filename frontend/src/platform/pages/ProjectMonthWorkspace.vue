@@ -12,6 +12,7 @@ import { money } from '../financeAnalysis'
 import ProjectMonthFinance from './ProjectMonthFinance.vue'
 import MonthLaborSources, { type LaborOriginal } from './MonthLaborSources.vue'
 import ClientDeliveryPanel from './ClientDeliveryPanel.vue'
+import UiIcon from '../../shared/UiIcon.vue'
 
 type Option = {review?:number;result?:number;project_id?:number;name?:string}
 type Options = {projects:Option[];available:string[]}
@@ -25,7 +26,7 @@ const reviewMenu='pm.close_review.menu.manage', resultMenu='pm.month_result.menu
 const monthPattern=/^\d{4}-(0[1-9]|1[0-2])$/
 const month=computed(()=>typeof route.query.period_month==='string' && monthPattern.test(route.query.period_month) ? route.query.period_month : exceptionMonth())
 const keyOf=(o:Option)=>o.project_id?'p'+o.project_id:o.review?'v'+o.review:'r'+o.result
-const labelOf=(o:Option)=>o.name || (o.project_id?'项目 #'+o.project_id:o.review?'项目核对单 #'+o.review:'月结原单 #'+o.result)
+const labelOf=(o:Option)=>o.name || (o.project_id?'项目编号 '+o.project_id:o.review?'核对单编号 '+o.review:'月结单编号 '+o.result)
 const selectedKey=computed(()=>typeof route.query.project_id==='string'?'p'+route.query.project_id:String(route.query.workspace_ref||''))
 const options=ref<Option[]>([]),optionsBusy=ref(false),optionsError=ref(''),available=ref<string[]>([])
 const current=computed(()=>options.value.find(p=>keyOf(p)===selectedKey.value))
@@ -36,8 +37,9 @@ const checkedAt=ref(''), refreshWarning=ref(''), checking=ref(false), refreshCou
 const metricLabels={selected_income_amount:'月结采用收入',total_cost:'本月总成本',profit_amount:'项目利润'} as const
 const metrics=computed(()=>Object.entries(metricLabels).flatMap(([key,label])=>{
   const value=result.value?.[key as keyof typeof metricLabels]
-  return value!==undefined && value!=='***' ? [{key,label,value:value===null?'待复核':money(String(value))}] : []
+  return value!==undefined && value!=='***' ? [{key,label,amount:value,formatted:value===null?'待复核':money(value)}] : []
 }))
+const showEquation=computed(()=>metrics.value.length===3 && metrics.value.every(item=>item.amount!==null))
 const status=computed(()=>{
   if(detailBusy.value)return '读取中'
   if(reviewError.value || resultError.value)return '状态待读取'
@@ -71,7 +73,7 @@ function pickProject(event:Event){choose((event.target as HTMLSelectElement).val
 function pickMonth(event:Event){const input=event.target as HTMLInputElement;if(monthPattern.test(input.value))choose(selectedKey.value,input.value);else input.value=month.value}
 function describe(option:Option){
   const label=labelOf(option)
-  return options.value.filter(row=>labelOf(row)===label).length>1 ? label+' · #'+(option.project_id||option.review||option.result):label
+  return options.value.filter(row=>labelOf(row)===label).length>1 ? label+'（编号 '+(option.project_id||option.review||option.result)+'）':label
 }
 // 后台更新相同品牌时保留组件及核对草稿。只有品牌、月份或原单身份变化才重新挂载。
 const recordKey=computed(()=>[month.value,selectedKey.value,current.value?.review,current.value?.result,current.value?.project_id].join('/'))
@@ -173,21 +175,34 @@ onBeforeUnmount(()=>{optionSeq.value++;detailSeq.value++})
     <a-skeleton v-else-if="optionsBusy" :paragraph="{rows:3}" aria-label="正在读取本月品牌"/>
     <a-empty v-else-if="!current" :description="options.length?'所选品牌在本月没有可查看的月结记录，请切换品牌或月份。':'本月没有可查看的品牌项目，可切换结算月。'"/>
     <template v-else>
-      <section class="workspace-card" aria-label="项目月结进度">
-        <div class="section-head"><h3>月结进度与金额</h3><small v-if="checkedAt">上次更新 {{checkedAt}}</small>
-          <a-button size="small" :loading="checking" @click="loadOptions(true)">刷新</a-button></div>
+      <section class="workspace-card settlement-summary" aria-label="项目月结进度">
+        <div class="section-head"><h3>月结进度与金额</h3>
+          <div class="summary-tools"><small v-if="checkedAt">上次更新 {{checkedAt}}</small>
+            <a-button size="small" :loading="checking" @click="loadOptions(true)">刷新</a-button></div>
+        </div>
         <p v-if="refreshWarning" role="status">{{refreshWarning}}</p>
         <a-skeleton v-if="detailBusy" :paragraph="{rows:2}"/>
         <template v-else>
           <p v-if="nextStep" class="source-state"><strong>下一步</strong>　{{nextStep}}</p>
-          <ol class="month-stages" aria-label="项目月结各项进度"><li v-for="step in stages" :key="step.label" :data-tone="step.tone">
-            <strong>{{step.label}}</strong><span>{{step.value}}</span></li></ol>
           <p v-if="review?.source_issue && (review.has_source_issues || !result && review.actions.includes('close_month'))" class="source-state"><strong>本月待核</strong> {{ review.source_issue }}</p>
           <p v-if="reviewError||resultError" role="status">{{ reviewError||resultError }} <a-button size="small" @click="loadRecord(true)">重新读取</a-button></p>
           <p v-else-if="!result && available.includes('pm.month_result')" class="muted">当前可见范围内没有本月已确认的月结原单。</p>
-          <dl v-if="metrics.length" class="metric-grid"><div v-for="item in metrics" :key="item.key" :data-amount="item.key"><dt>{{item.label}}（元）</dt><dd>{{item.value}}</dd>
-            <small v-if="item.key==='total_cost' && result?.labor_cost!==undefined && result.labor_cost!=='***'">其中人工 {{money(result.labor_cost)}} 元</small></div></dl>
+          <dl v-if="metrics.length" class="metric-grid" aria-label="项目月结金额">
+            <div v-for="item in metrics" :key="item.key" :data-amount="item.key"
+              :class="{'is-loss':item.key==='profit_amount' && Number(item.amount)<0}">
+              <dt><span v-if="showEquation && item.key!=='selected_income_amount'" class="equation-symbol" aria-hidden="true">{{item.key==='total_cost'?'−':'='}}</span>{{item.label}}</dt>
+              <dd><span class="metric-value" :class="{'pending-value':item.amount===null}">{{item.formatted}}</span><span v-if="item.amount!==null" class="metric-unit">元</span>
+                <small v-if="item.key==='total_cost' && result?.labor_cost!==undefined && result.labor_cost!=='***'" class="cost-note">其中人工 {{money(result.labor_cost)}}<template v-if="result.labor_cost!==null"> 元</template></small>
+              </dd>
+            </div>
+          </dl>
           <p v-if="result?.total_cost===undefined && result?.labor_cost!==undefined && result.labor_cost!=='***'">项目人工成本 {{money(result.labor_cost)}} 元</p>
+          <ol class="month-stages" aria-label="项目月结各项进度">
+            <li v-for="step in stages" :key="step.label" :data-tone="step.tone">
+              <span class="stage-mark" aria-hidden="true"><UiIcon v-if="step.tone==='ready'" name="check"/></span>
+              <strong>{{step.label}}</strong><span class="stage-state">{{step.value}}</span>
+            </li>
+          </ol>
         </template>
       </section>
       <ProjectMonthFinance v-if="current.project_id && can('finance.reconciliation.menu.list')" :project="current.project_id" :month="month" :refresh-count="refreshCount"/>
@@ -227,14 +242,100 @@ onBeforeUnmount(()=>{optionSeq.value++;detailSeq.value++})
 .workspace-head select{width:15rem}.workspace-card{padding:var(--space-5);background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-card);min-width:0}
 .monthly-workspace h1,.monthly-workspace h3,.monthly-workspace dl,.monthly-workspace dd,.section-head p{margin:0}
 .monthly-workspace h1{font-size:var(--el-font-size-extra-large)}.monthly-workspace h3{font-size:var(--el-font-size-medium)}.monthly-workspace small,.section-head p,.muted,.metric-grid dt,.basis-list dt{color:var(--muted);font-weight:normal}
-.source-state,.metric-grid,.basis-list{margin-top:var(--space-4)!important}.source-state{padding:var(--space-3);background:var(--canvas);border-radius:var(--radius-md)}
-.month-stages{list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:var(--space-4);padding:var(--space-4) 0 0;border-top:1px solid var(--line);margin:var(--space-4) 0 0}.month-stages li{display:grid;gap:var(--space-1);padding-inline-start:var(--space-3);border-left:3px solid var(--el-border-color)}.month-stages li[data-tone=ready]{border-color:var(--tone-teal)}.month-stages li[data-tone=current]{border-color:var(--primary)}.month-stages li span{font-size:var(--el-font-size-small);color:var(--muted)}.issue-row a,.section-head a{color:var(--primary)}
-.metric-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));gap:var(--space-4);border-top:1px solid var(--line);padding-top:var(--space-4)}
-.metric-grid>div{text-align:right;position:relative;padding-inline:var(--space-3)}.metric-grid dd{font-size:var(--font-size-display);font-family:var(--el-font-family-number);font-variant-numeric:tabular-nums}
-.metric-grid [data-amount=profit_amount] dd{color:var(--primary)}
-.metric-grid:has([data-amount=selected_income_amount]):has([data-amount=total_cost]):has([data-amount=profit_amount])>div+div:before{position:absolute;left:0;top:var(--space-4);content:'−';color:var(--muted)}
-.metric-grid:has([data-amount=selected_income_amount]):has([data-amount=total_cost])>[data-amount=profit_amount]:before{content:'='!important}
-@media(max-width:700px){.metric-grid{grid-template-columns:1fr}.metric-grid>div{display:grid;grid-template-columns:1fr auto;align-items:baseline;text-align:left}.metric-grid>div small{grid-column:1/-1;text-align:right}.metric-grid>div:before{display:none}}
+.source-state,.basis-list{margin-top:var(--space-4)!important}.source-state{padding:var(--space-3);background:var(--canvas);border-radius:var(--radius-md)}
+.issue-row a,.section-head a{color:var(--primary)}
+.settlement-summary { container-type: inline-size; }
+.summary-tools { display: flex; align-items: center; gap: var(--space-3); }
+.summary-tools small { font-size: var(--el-font-size-extra-small); font-variant-numeric: tabular-nums; }
+.settlement-summary .metric-grid {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  margin-top: var(--space-4);
+  overflow: hidden;
+  background: var(--el-fill-color-light);
+  border-radius: var(--radius-lg);
+}
+.metric-grid > div { position: relative; min-width: 0; padding: var(--space-4) var(--space-6); }
+.metric-grid > div + div { border-inline-start: 1px solid var(--line); }
+.metric-grid dt { font-size: var(--el-font-size-small); }
+.metric-grid dd { margin-top: var(--space-1); overflow-wrap: anywhere; }
+.metric-value {
+  color: var(--ink);
+  font: var(--fw-medium) var(--font-size-display)/var(--line-height-base) var(--el-font-family);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--letter-spacing-tight);
+}
+.metric-value.pending-value { font-size: var(--el-font-size-medium); letter-spacing: normal; }
+.metric-unit { margin-inline-start: var(--space-1); color: var(--muted); font-size: var(--el-font-size-extra-small); }
+.cost-note { display: block; font-size: var(--el-font-size-extra-small); font-variant-numeric: tabular-nums; }
+.metric-grid [data-amount=profit_amount] { background: var(--el-color-primary-light-9); }
+.metric-grid [data-amount=profit_amount] .metric-value { color: var(--el-color-primary-dark-2); }
+.metric-grid .is-loss[data-amount] { background: var(--tone-red-bg); }
+.metric-grid .is-loss[data-amount] .metric-value { color: var(--tone-red-fg); }
+.equation-symbol {
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  line-height: var(--line-height-none);
+}
+.month-stages {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+  padding: 0;
+  margin: var(--space-5) 0 0;
+  list-style: none;
+}
+.month-stages li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-2);
+  row-gap: var(--space-1);
+}
+.month-stages strong { display: flex; align-items: center; gap: var(--space-3); font-weight: var(--fw-medium); }
+.month-stages li:not(:last-child) strong::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
+.stage-state { grid-column: 2; color: var(--muted); font-size: var(--el-font-size-extra-small); }
+.stage-mark {
+  display: grid;
+  place-items: center;
+  width: var(--space-5);
+  height: var(--space-5);
+  box-sizing: border-box;
+  border: 1px solid var(--el-border-color-dark);
+  border-radius: var(--radius-pill);
+}
+.stage-mark .ui-icon { width: var(--space-3); height: var(--space-3); stroke-width: 2; }
+[data-tone=ready] .stage-mark { border-color: transparent; background: var(--tone-teal-bg); color: var(--tone-teal-fg); }
+[data-tone=current] .stage-mark { border-color: var(--primary); color: var(--primary); }
+[data-tone=current] .stage-mark::after { content: ''; width: var(--space-2); height: var(--space-2); background: currentColor; border-radius: inherit; }
+@container (max-width: 38rem) {
+  .settlement-summary .metric-grid { grid-auto-flow: row; }
+  .metric-grid > div {
+    display: grid;
+    grid-template-columns: minmax(6em, auto) minmax(0, 1fr);
+    align-items: baseline;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+  }
+  .metric-grid > div + div { border-inline-start: 0; border-top: 1px solid var(--line); }
+  .metric-grid dd { margin-top: 0; text-align: right; }
+  .metric-value { font-size: var(--el-font-size-extra-large); }
+  .equation-symbol { display: none; }
+  .month-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-flow: row; }
+  .month-stages li strong::after { display: none; }
+  .summary-tools { gap: var(--space-2); }
+}
 .basis-list>div{display:grid;grid-template-columns:minmax(7rem,13%) 1fr;gap:var(--space-3);padding:var(--space-2) 0;border-top:1px solid var(--line)}.basis-list dd{overflow-wrap:anywhere}
 .issue-row{border-top:1px solid var(--line);padding:var(--space-2) 0}.issue-row:first-of-type{margin-top:var(--space-3)}.issue-row>span{overflow-wrap:anywhere}
 @media(max-width:700px){

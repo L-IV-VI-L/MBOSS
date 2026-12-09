@@ -27,8 +27,15 @@ test('四个工作区的授权入口逐页打开，桌面与手机可达', async
   await page.getByRole('button',{name:'查找功能',exact:true}).click()
   const finder = page.getByRole('dialog',{name:'查找功能'})
   const links = await finder.getByRole('link').evaluateAll(nodes => nodes.map(node => (node as HTMLAnchorElement).pathname))
-  const expected = businessResources.filter(row => menus.has(row.menu)).map(row => row.path)
-  expect(links).toEqual(expect.arrayContaining([...expected,'/accounts','/roles','/departments','/modules']))
+  const combinedHostReport = menus.has('pm.host_report.menu.manage') && menus.has('pm.host_external_rank.menu.manage')
+  const expected = businessResources.filter(row => menus.has(row.menu)
+    && !(combinedHostReport && row.path === '/pm/host-external-ranks')).map(row => row.path)
+  const required = [...expected,'/accounts','/roles','/departments','/modules']
+  expect(required.filter(path => !links.includes(path))).toEqual([])
+  if (combinedHostReport) {
+    expect(links).toContain('/pm/host-report')
+    expect(links).not.toContain('/pm/host-external-ranks')
+  }
   expect(new Set(links).size).toBe(links.length)
   await finder.getByRole('searchbox').fill('月度出勤')
   await finder.getByRole('searchbox').dispatchEvent('keydown',{key:'Enter',isComposing:true})
@@ -86,7 +93,24 @@ test('日常岗位与受委派管理员只看到各自已获准的入口', async
       await page.getByRole('button',{name:'查找功能'}).click()
       const finder = page.getByRole('dialog',{name:'查找功能'})
       const links = await finder.getByRole('link').evaluateAll(nodes=>nodes.map(n=>(n as HTMLAnchorElement).pathname))
-      expect(links.every(p=>allowed.has(p))).toBe(true)
+      const codes = new Set(menuData.menus.map((menu: {code:string}) => menu.code))
+      const derived = [
+        {paths:['/hr'], menus:['hr.attendance_month.menu.manage','hr.payroll_run.menu.manage','hr.employee_cost.menu.manage']},
+        {paths:['/pm'], menus:['pm.close_review.menu.manage','pm.month_result.menu.manage']},
+        {paths:['/finance/income-invoice-analysis','/finance/collections-analysis'], menus:['finance.reconciliation.menu.list']},
+        {paths:['/finance/cost-analysis'], menus:['finance.project_labor.menu.list']},
+      ]
+      for (const group of derived) {
+        for (const entry of group.paths) {
+          if (group.menus.some(code => codes.has(code))) {
+            allowed.add(entry)
+            expect(links,user).toContain(entry)
+          } else {
+            expect(links,user).not.toContain(entry)
+          }
+        }
+      }
+      expect(links.filter(link => !allowed.has(link)),user).toEqual([])
       expect(links).toContain(path)
       expect(links).not.toContain('/accounts')
       await finder.locator('a[href="'+path+'"]').click()

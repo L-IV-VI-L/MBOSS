@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 主播月人工先核对各项目的实播时长和金额，零实播由经办人选择去向。 */
 import { computed, ref } from 'vue'
 import { allPages, ApiError, errorMessage, request } from './api'
@@ -24,11 +25,11 @@ const ready = computed(() => !!review.value && (!manual.value || !!decision.valu
 
 function duration(value: string) {
   // 接口保留参与段的小数秒；小时仅作阅读，分摊始终用服务端原始时长。
-  const seconds = Number(value)
-  if (!seconds) return '0 小时'
-  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60)
-  const rest = Number((seconds % 60).toFixed(6))
-  return [hours && hours+' 小时', minutes && minutes+' 分', rest && rest+' 秒'].filter(Boolean).join(' ')
+  const hundredths = Math.round(Number(formatDecimal(value)) * 100)
+  if (!hundredths) return '0 小时'
+  const hours = Math.floor(hundredths / 360000), minutes = Math.floor(hundredths % 360000 / 6000)
+  const rest = hundredths % 6000 / 100
+  return [hours && hours+' 小时', minutes && minutes+' 分', rest && formatDecimal(rest)+' 秒'].filter(Boolean).join(' ')
 }
 function lineAmount(line: ProjectLine) {
   if (manual.value) return decision.value === 'ALLOCATE' ? review.value?.cost_amount : decision.value === 'DEFER' ? '0.00' : undefined
@@ -82,7 +83,7 @@ async function confirmShare() {
     <form v-if="!review" class="host-form" @submit.prevent="preview">
       <label>已确认人员成本<select v-model="costId" required :disabled="busy">
         <option disabled :value="undefined">请选择人员和月份</option>
-        <option v-for="c in costs" :key="c.id" :value="c.id">{{c.employee_name && c.employee_name !== '***' ? c.employee_name : '成本单'}} · {{c.period_month?.slice(0,7)}} · {{c.cost_amount}} 元 · #{{c.id}}</option>
+        <option v-for="c in costs" :key="c.id" :value="c.id">{{c.employee_name && c.employee_name !== '***' ? c.employee_name : '成本单'}} · {{c.period_month?.slice(0,7)}} · {{formatDecimal(c.cost_amount)}} 元 · #{{c.id}}</option>
       </select></label>
       <p v-if="!busy && !costs.length && !error">当前没有可核对金额的已确认成本单。</p>
       <div class="actions"><a-button v-if="allowLegacy" :disabled="busy" @click="open=false; emit('legacy')">凭成本单号办理</a-button>
@@ -90,7 +91,7 @@ async function confirmShare() {
     </form>
     <form v-else class="host-form" @submit.prevent="confirmShare">
       <p><strong>{{chosen?.employee_name && chosen.employee_name !== '***' ? chosen.employee_name : '成本单 #'+costId}}</strong> · {{review.period_month}}</p>
-      <div class="summary"><span>人员成本 <strong>{{review.cost_amount}} 元</strong></span><span>已确认实播 {{duration(review.total_seconds)}}</span></div>
+      <div class="summary"><span>人员成本 <strong>{{formatDecimal(review.cost_amount)}} 元</strong></span><span>已确认实播 {{duration(review.total_seconds)}}</span></div>
       <p v-if="review.prior_revision">当前为第 {{review.prior_revision}} 版{{review.prior_decision==='DEFER' ? '（待分摊）' : review.prior_decision==='ALLOCATE' ? '（全额计入项目）' : ''}}，本次确认将生成更正版本。</p>
       <p v-if="review.prior_reason">上次核对原因：{{review.prior_reason}}</p>
       <template v-if="manual">
@@ -101,10 +102,10 @@ async function confirmShare() {
         </fieldset>
       </template>
       <table><caption>项目承担明细</caption><thead><tr><th>项目</th><th>实播时长</th><th>承担金额（元）</th></tr></thead>
-        <tbody><tr v-for="p in review.projects" :key="p.id"><th scope="row">{{p.name}}</th><td>{{duration(p.seconds)}}</td><td>{{lineAmount(p) ?? '待决定'}}</td></tr></tbody>
+        <tbody><tr v-for="p in review.projects" :key="p.id"><th scope="row">{{p.name}}</th><td>{{duration(p.seconds)}}</td><td>{{formatDecimal(lineAmount(p), { empty: '待决定' })}}</td></tr></tbody>
       </table>
-      <p v-if="decision==='DEFER'">待分摊金额 {{review.cost_amount}} 元</p>
-      <label v-if="tail !== 0n">舍入尾差 {{review.remainder}} 元，由哪个项目承担<select v-model="remainderProject" required :disabled="busy">
+      <p v-if="decision==='DEFER'">待分摊金额 {{formatDecimal(review.cost_amount)}} 元</p>
+      <label v-if="tail !== 0n">舍入尾差 {{formatDecimal(review.remainder)}} 元，由哪个项目承担<select v-model="remainderProject" required :disabled="busy">
         <option disabled :value="undefined">请选择项目</option>
         <option v-for="p in review.projects" :key="p.id" :value="p.id" :disabled="!canTakeTail(p)">{{p.name}}</option>
       </select></label>

@@ -1,3 +1,4 @@
+import { formatDecimal } from '../../shared/decimal'
 import { formatDateTime } from '../../shared/dateTime'
 
 export type ReadingTarget = 'before' | 'after'
@@ -52,10 +53,7 @@ export function decimalYuan(value:bigint) {
   return (value / 1000000n).toString() + (fraction ? '.'+fraction : '')
 }
 export function displayYuan(value:string|null|undefined) {
-  if (value == null || value === '') return '—'
-  const [whole, fraction=''] = value.split('.')
-  const digits = fraction.replace(/0+$/,'').padEnd(2,'0')
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',') + '.' + digits
+  return formatDecimal(value, { grouping: true })
 }
 export function intervalLabel(start:string,end:string) {
   const a = formatDateTime(start), b = formatDateTime(end)

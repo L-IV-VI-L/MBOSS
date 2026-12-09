@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 品牌确认与更正使用同一项目、业务月和月报基线，金额按十进制原文提交。 */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
@@ -15,10 +16,7 @@ const endpoint = computed(()=>'/api/pm/projects/'+props.projectId+'/brand-statem
 const active = computed(()=>report.value?.period_month===month.value ? report.value : undefined)
 const valid = computed(()=>/^\d{1,16}(?:\.\d{1,6})?$/.test(amount.value.trim()) && !!reference.value.trim() && reference.value.trim()!==active.value?.reference && !!received.value)
 function money(value:string) {
-  // 原值最多含十六位整数，直接格式化十进制字符串以保留精度。
-  const [whole, decimals=''] = value.split('.')
-  const fraction = decimals.replace(/0+$/, '')
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')+(fraction?'.'+fraction:'')+' 元'
+  return formatDecimal(value, { grouping: true })+' 元'
 }
 
 async function read(selected:string) {

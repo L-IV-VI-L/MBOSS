@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../../shared/decimal'
 /** 按已提交的业务日期和目录条件翻页，撤权或查询失败时清空上次的结果。 */
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import type { Page } from '../../shared/types'
@@ -26,6 +27,9 @@ const labels={hourly_rank:'名次',employee_id:'员工编号', employee_name:'�
   employment_type:'业务日用工类型',employment_group:'用工归类',segment_count:'参与段数'}
 const columns=computed(()=>Object.entries(labels).filter(([key])=>rows.value.some(r=>Object.hasOwn(r,key)))
   .map(([key,title])=>({key,title,dataIndex:key,align:['hourly_gmv','personal_gmv','live_hours','segment_count','hourly_rank'].includes(key)?'right' as const:'left' as const})))
+function cellValue(key:string, value:unknown) {
+  return ['hourly_gmv','personal_gmv','live_hours'].includes(key) ? formatDecimal(value) : value ?? '—'
+}
 let version=0
 async function load(number=1) {
   const token=++version
@@ -79,10 +83,10 @@ onBeforeUnmount(()=>{++version})
           <tbody><template v-for="row in rows" :key="row.employee_id"><tr>
             <td>{{row.hourly_rank??'—'}}</td><td><button type="button" :aria-expanded="expandedHost===row.employee_id" @click="expandedHost=expandedHost===row.employee_id?undefined:row.employee_id">{{row.employee_name||('#'+row.employee_id)}}</button>
               <small v-if="row.employee_name">#{{row.employee_id}}</small></td>
-            <td>{{row.hourly_gmv??'—'}}</td></tr>
+            <td>{{formatDecimal(row.hourly_gmv)}}</td></tr>
             <tr v-if="expandedHost===row.employee_id"><td colspan="3"><dl>
               <template v-for="c in columns.filter(c=>!['hourly_rank','employee_id','employee_name','hourly_gmv'].includes(c.key))" :key="c.key">
-                <dt>{{c.title}}</dt><dd>{{c.key==='coverage'?(coverage[row.coverage||'']||'—'):row[c.key as keyof Row]??'—'}}
+                <dt>{{c.title}}</dt><dd>{{c.key==='coverage'?(coverage[row.coverage||'']||'—'):cellValue(c.key,row[c.key as keyof Row])}}
                   <HostWorkReview v-if="c.key==='employment_group' && row.work_type_evidence?.length" :name="row.employee_name||('#'+row.employee_id)" :items="row.work_type_evidence" @saved="load(1)"/></dd></template>
             </dl></td></tr></template></tbody></table>
         <a-table :class="{'wide-ranks':applied.order==='hourly_gmv'}" v-table-scroll="'主播时长表格'" :columns="columns" :data-source="rows" :pagination="false"
@@ -90,7 +94,7 @@ onBeforeUnmount(()=>{++version})
           <template #bodyCell="{column,record,text}">
             <template v-if="column.key==='coverage'">{{coverage[text]||text}}</template>
             <template v-else-if="column.key==='employment_group'">{{text}} <HostWorkReview v-if="record.work_type_evidence?.length" :name="record.employee_name||('#'+record.employee_id)" :items="record.work_type_evidence" @saved="load(1)"/></template>
-            <template v-else>{{text??'—'}}</template>
+            <template v-else>{{cellValue(column.key,text)}}</template>
           </template>
         </a-table>
         <a-pagination v-if="total>20" :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" />

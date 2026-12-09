@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 按预算确认版本核对业务日、直播间和主播的分解目标与确认实播 GSV。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, reactive, ref, watch } from 'vue'
@@ -213,13 +214,13 @@ async function load() {
               </template>
               <div v-else-if="record.evidence.target_basis_code" class="muted">{{ dayBasisLabels[record.evidence.target_basis_code as keyof typeof dayBasisLabels] }}</div>
             </template>
-            <span v-else-if="column.key === 'target'">{{ record.target_gsv ?? '—' }}</span>
+            <span v-else-if="column.key === 'target'">{{ formatDecimal(record.target_gsv) }}</span>
             <template v-else-if="column.key === 'observed'">
-              <strong>{{ record.actual_gsv ?? record.confirmed_gsv_subtotal ?? '—' }}</strong>
+              <strong>{{ formatDecimal(record.actual_gsv ?? record.confirmed_gsv_subtotal) }}</strong>
               <div v-if="record.actual_gsv != null" class="muted">确认实播 GSV</div>
               <div v-else-if="record.confirmed_gsv_subtotal != null" class="muted">已确认 GSV 小计</div>
             </template>
-            <span v-else-if="column.key === 'completion'">{{ record.completion_percent == null ? '—' : record.completion_percent + '%' }}</span>
+            <span v-else-if="column.key === 'completion'">{{ record.completion_percent == null ? '—' : formatDecimal(record.completion_percent) + '%' }}</span>
             <template v-else-if="column.key === 'coverage'">
               <a-tag :color="displayedState(record, item.value)?.color">{{ displayedState(record, item.value)?.label ?? '待核对' }}</a-tag>
               <div v-if="partial(record) && record.status_code !== 'INCOMPLETE_COVERAGE'" class="muted">部分已确认</div>

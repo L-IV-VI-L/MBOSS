@@ -1,0 +1,79 @@
+/* 人力资源：以工资月、部门锁定核薪范围；四阶段计数和办理入口等高对齐。 */
+#main-content[data-page="/hr"] .pay-stages { gap:var(--space-2);border:0; }
+#main-content[data-page="/hr"] .pay-stages article { padding:var(--space-3);background:var(--el-fill-color-light);border-radius:var(--radius-md); }
+#main-content[data-page="/hr"] .pay-count strong { color:var(--el-color-primary-dark-2);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr"] .pay-head { align-items:center; }
+#main-content[data-page="/hr"] .pay-links { padding-top:var(--space-2); }
+
+/* 组织部门：按部门名查上下级和启用状态；编码放在组织关系之后。 */
+#main-content[data-page="/hr/departments"] td.field-name { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/departments"] th.field-name { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+
+/* 岗位管理：按所在部门浏览岗位组，从岗位名到岗级逐项对照。 */
+#main-content[data-page="/hr/positions"] .ledger-panel .table-toolbar { border-bottom:1px solid var(--line); }
+#main-content[data-page="/hr/positions"] .position-toggle[aria-expanded=true] { color:var(--el-color-primary-dark-2);background:var(--el-color-primary-light-9); }
+#main-content[data-page="/hr/positions"] .ledger-panel tbody td:first-child { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/positions"] .group-name { color:var(--ink);font-weight:var(--fw-medium); }
+
+/* 员工花名册：姓名与工号相邻，先认人再确认部门、岗位；入离职日期和账号仍可展开核对。 */
+#main-content[data-page="/hr/employees"] td.field-full_name { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/employees"] th.field-full_name { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/hr/employees"] td.field-employee_no { color:var(--muted);font-variant-numeric:tabular-nums; }
+
+/* 月度出勤：以员工、月份和计薪出勤量为主，计量单位和确认状态紧随其后。 */
+#main-content[data-page="/hr/attendance-months"] td.field-credited_units { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/attendance-months"] th.field-credited_units { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/hr/attendance-months"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/attendance-months"] td.field-credited_units .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 绩效方案：先选通用方案或品牌绑定，再看方案名称及绑定动作。 */
+#main-content[data-page="/hr/performance-schemes"] .scheme-tabs { display:flex;flex-wrap:wrap;gap:var(--space-1);padding:var(--space-1);background:var(--el-fill-color-light);border-radius:var(--radius-md);width:fit-content;max-width:100%; }
+#main-content[data-page="/hr/performance-schemes"] .scheme-tabs button[aria-pressed=true], #main-content[data-page="/hr/performance-schemes"] .scheme-tabs [aria-selected=true] { background:var(--el-color-primary-light-9);color:var(--el-color-primary-dark-2); }
+#main-content[data-page="/hr/performance-schemes"] .library h2 { font-size:var(--el-font-size-medium); }
+#main-content[data-page="/hr/performance-schemes"] .scheme-actions { gap:var(--space-2);flex-wrap:wrap; }
+
+/* 项目人员业绩：业绩表优先，排名和主播出勤口径贴表展示，与查询操作分开。 */
+#main-content[data-page="/hr/achievements"] .basis { background:var(--el-fill-color-light);padding:var(--space-3) var(--space-4);border-radius:var(--radius-md);color:var(--muted);font-size:var(--el-font-size-small); }
+#main-content[data-page="/hr/achievements"] .ant-table-tbody { font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/achievements"] .filters { align-items:end;gap:var(--space-3); }
+@media (max-width:760px) {
+  #main-content[data-page="/hr/achievements"] .filters .buttons { grid-column:1/-1;justify-content:flex-end; }
+}
+
+/* 手工绩效调整：归属月、原绩效和增减额并排，发放月单列；调整来源后置。 */
+#main-content[data-page="/hr/performance-adjustments"] td.field-amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/performance-adjustments"] th.field-amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/hr/performance-adjustments"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/performance-adjustments"] td.field-amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 薪资设置：岗位或人员作为查找入口，有效薪资和生效日用于核对。 */
+#main-content[data-page="/hr/wage-settings"] .filters { background:var(--el-fill-color-light);padding:var(--space-3) var(--space-4);border-radius:var(--radius-md);gap:var(--space-3); }
+#main-content[data-page="/hr/wage-settings"] .basis { color:var(--muted);font-size:var(--el-font-size-small); }
+#main-content[data-page="/hr/wage-settings"] .ant-table-tbody { font-variant-numeric:tabular-nums; }
+@media (max-width:760px) {
+  #main-content[data-page="/hr/wage-settings"] .filters .buttons { width:100%;justify-content:flex-end; }
+}
+
+/* 工资奖扣：先认人，再看奖扣类别、金额与原因；保留更正版本和原单。 */
+#main-content[data-page="/hr/wage-entries"] td.field-entry_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/wage-entries"] th.field-entry_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/hr/wage-entries"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/wage-entries"] td.field-entry_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 工资核算：员工、核算状态在前，应发、税额、实发顺序核算；来源可查。 */
+#main-content[data-page="/hr/payroll-runs"] td.field-net_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/payroll-runs"] th.field-net_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/hr/payroll-runs"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/payroll-runs"] td.field-net_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 工资结果：姓名和工号定位工资单，将应发、实发放在批次与确认时间前。 */
+#main-content[data-page="/hr/payroll"] td.field-net_amount { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/payroll"] th.field-net_amount { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/hr/payroll"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/payroll"] td.field-net_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 人员月成本：先看每人每月成本，紧接版本状态和缺项原因，再核对工资与社保来源。 */
+#main-content[data-page="/hr/employee-costs"] td.field-cost_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/hr/employee-costs"] th.field-cost_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/hr/employee-costs"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/hr/employee-costs"] td.field-cost_amount .ledger-cell { font-variant-numeric:tabular-nums; }

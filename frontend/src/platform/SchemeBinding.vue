@@ -73,7 +73,7 @@ onMounted(load)
           <option v-for="s in group.items" :key="s.id" :value="s.id">{{ s.plan_name }} · #{{ s.id }}</option>
         </optgroup>
       </select></label>
-      <p v-if="!scheme && chosen" class="rule" aria-live="polite">方案 #{{chosen.id}} · {{bases[chosen.basis]}} · {{ruleText(chosen)}}</p>
+      <p v-if="!scheme && chosen" class="rule" :title="ruleText(chosen,true)" aria-live="polite">方案 #{{chosen.id}} · {{bases[chosen.basis]}} · {{ruleText(chosen)}}</p>
       <label>关联范围<select aria-label="关联范围" v-model="audience" :disabled="busy"><option value="PROJECT">仅关联项目，供人员选用</option><option v-if="canChoosePerson" value="PERSON">指定人员</option><option v-if="state.all_members_snapshot" value="ALL">全部现有人员</option></select></label>
       <label v-if="audience==='PERSON'">项目人员<select aria-label="项目人员" v-model="employeeId" :disabled="busy" required><option :value="undefined" disabled>请选择人员</option><option v-for="p in people" :key="p.value" :value="p.value">{{ p.label }}</option></select></label>
       <section v-if="audience==='ALL'" class="recipients" aria-label="全员绑定名单"><h4>本次绑定 {{people.length}} 人</h4>

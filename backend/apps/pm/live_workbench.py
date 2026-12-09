@@ -1,6 +1,8 @@
 """正式实播台账。按项目部门限定列表、关联输入和每一笔确认或更正。"""
 
+from .business_identity import BusinessIdentityMixin, business_context
 from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef
 from django.urls import path
 from rest_framework.response import Response
 
@@ -15,6 +17,8 @@ from .services.metrics import confirm_performance_attribution, confirm_session_m
 from .services.operations import (confirm_live_participant, confirm_live_session, record_live_participant,
                                   record_live_session, revise_live_participant, revise_live_session)
 from .services.workbench_live import register_attribution, register_interval
+from .services.live_fact_versions import with_current_live_participants, with_current_live_sessions
+from .business_identity import identities
 from .services import workbench_cumulative
 from .workbench_params import day, instant, request_key, room_link
 
@@ -30,7 +34,7 @@ class LivePagination(APIPagination):
         return super().paginate_queryset(queryset, request, view)
 
 
-class LiveLedger(BusinessListView):
+class LiveLedger(BusinessIdentityMixin, BusinessListView):
     """同一业务视图提供创建、确认和版本更正。所有确认均以服务端记录为准。"""
 
     pagination_class = LivePagination
@@ -251,11 +255,59 @@ class Attributions(LiveLedger):
                                     context.current_user().pk, prior=row, keep_gsv_source=keep_gsv_source)
 
 
+class CandidatePagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "day", "session", "original")
+
+
+class AttributionCandidates(ResourceAPIView):
+    action_map = {"get": "view"}
+    ledger_class = None
+
+    def get(self, request):
+        pager = CandidatePagination()
+        validate_query(request, pager.allowed_query_params)
+        ledger = self.ledger_class()
+        query = self.policy.scope(self.resource_code, "view").filter(ledger.queryset())
+        if self.ledger_class is Sessions:
+            self.policy.require_query_fields(self.resource_code, "view", ("business_date", "status_code"))
+            query = with_current_live_sessions(query.filter(business_date=day(request.query_params.get("day"))))
+        else:
+            self.policy.require_query_fields(self.resource_code, "view", ("session_id", "status_code"))
+            raw = request.query_params.get("session", "")
+            if not raw.isdecimal() or len(raw)>18:
+                raise ValidationError("请选择实播场次。")
+            session = related(self.policy, "pm.live_session", with_current_live_sessions(LiveSession.objects.all()), pk=int(raw))
+            query = query.filter(session_id=session.pk)
+            if self.ledger_class is Participants:
+                query = with_current_live_participants(query)
+            else:
+                newer = SessionMetric.objects.filter(metric_key=OuterRef("metric_key"), status_code="CONFIRMED",
+                                                      revision_no__gt=OuterRef("revision_no"))
+                query = query.filter(status_code="CONFIRMED").filter(~Exists(newer))
+                if "original" in request.query_params:
+                    raw = request.query_params["original"]
+                    if not raw.isdecimal() or len(raw)>18:
+                        raise ValidationError("请选择归因原单。")
+                    original = related(self.policy, "pm.attribution", Attributions().queryset(), pk=int(raw))
+                    self.policy.require_query_fields("pm.attribution", "view", ("session_metric_id",))
+                    query = query.filter(metric_key=original.metric_key)
+        rows = pager.paginate_queryset(query.order_by("pk"), request)
+        # 候选仅投影定位原单所需字段，包括父记录范围和每个关联对象自己的字段权限。
+        keys = {Sessions: ("business_date","project_room_id","actual_start_at","actual_end_at"),
+                Participants: ("employee_id","session_id","member_id","role_code","joined_at","left_at"),
+                Intervals: ("session_id","interval_start_at","interval_end_at")}[self.ledger_class]
+        data = [self.policy.project(self.resource_code, "view", row,
+                    {k:getattr(row,k) for k in ("id","status_code",*keys)}) for row in rows]
+        identities(self.policy, self.resource_code, data)
+        return pager.get_paginated_response(data)
+
+
 class LiveDetail(ResourceAPIView):
     """详情重新检查当前会话、记录和字段，以与列表相同的范围读取原单。"""
     action_map = {"get":"view"}
     ledger_class = None
 
+    @business_context
     def get(self, request, pk):
         validate_query(request)
         ledger=self.ledger_class()
@@ -293,6 +345,9 @@ urlpatterns = [path("live-intervals/cumulative/", CumulativeIntervals.as_view())
 for slug, view in (("live-sessions", Sessions), ("participants", Participants), ("live-intervals", Intervals),
                    ("attributions", Attributions)):
     urlpatterns.append(path(f"{slug}/", view.as_view()))
+    if view in (Sessions, Participants, Intervals):
+        urlpatterns.append(path(f"{slug}/attribution-options/", AttributionCandidates.as_view(
+            ledger_class=view, resource_code=view.resource_code)))
     urlpatterns.append(path(f"{slug}/<int:pk>/", LiveDetail.as_view(ledger_class=view,resource_code=view.resource_code)))
     for action in view.commands:
         urlpatterns.append(path(f"{slug}/<int:pk>/{action}/", LiveCommand.as_view(

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 按已确认收费窗口录入预估依据，并查看独立复核版本。 */
 import { formatBeijingDateTime } from '../shared/dateTime'
 import { computed, ref, watch } from 'vue'
@@ -109,7 +110,7 @@ watch([projectId, month], () => {
   notice.value = ''
 })
 
-const cash = (value: string | null | undefined) => value == null ? '待补齐' : `¥${value}`
+const cash = (value: string | null | undefined) => value == null ? '待补齐' : `¥${formatDecimal(value)}`
 const dates = (value: Window) => `${value.starts_on} 至 ${value.ends_before}（不含）`
 
 function resetDraft(data: Context, snapshot?: Calculation) {
@@ -308,8 +309,8 @@ async function showPenaltyReview(record: Summary) {
           <template v-else-if="draft[segment.key] && segment.terms[0]">
             <p class="muted revenue-terms">
               条款基础服务费 {{ cash(segment.terms[0].base_service_fee) }}
-              <template v-if="segment.terms[0].settlement_rate != null"> · 结款率 {{ segment.terms[0].settlement_rate }}</template>
-              <template v-if="segment.terms[0].commission_rate != null"> · 佣金率 {{ segment.terms[0].commission_rate }}</template>
+              <template v-if="segment.terms[0].settlement_rate != null"> · 结款率 {{ formatDecimal(segment.terms[0].settlement_rate) }}</template>
+              <template v-if="segment.terms[0].commission_rate != null"> · 佣金率 {{ formatDecimal(segment.terms[0].commission_rate) }}</template>
               <template v-if="segment.terms[0].commission_amount != null"> · 固定佣金 {{ cash(segment.terms[0].commission_amount) }}</template>
             </p>
             <p v-if="segment.terms[0].reference" class="muted revenue-terms">{{ segment.terms[0].reference }}</p>
@@ -392,9 +393,9 @@ async function showPenaltyReview(record: Summary) {
           <p v-for="item in segment.terms" :key="item.id" class="muted">条款 V{{ item.revision_no }} · #{{ item.id }} {{ item.reference }}</p>
           <div v-if="segment.input.service_fee_amount !== undefined">服务费折算 {{ cash(segment.input.service_fee_amount) }} · {{ segment.input.service_fee_basis }}</div>
           <div v-if="segment.input.method">{{ methods[segment.input.method] }} · {{ cash(segment.input.basis_amount) }} · {{ segment.input.basis_reference }}</div>
-          <div v-if="segment.applied_rate !== null">采用费率 {{ segment.applied_rate }}</div>
+          <div v-if="segment.applied_rate !== null">采用费率 {{ formatDecimal(segment.applied_rate) }}</div>
           <div v-if="segment.gsv_source">GSV {{ segment.gsv_source.period_month.slice(0, 7) }} · V{{ segment.gsv_source.revision_no }}
-            · #{{ segment.gsv_source.id }} · {{ segment.gsv_source.final_gsv }} · {{ segment.gsv_source.confirmation_note }}</div>
+            · #{{ segment.gsv_source.id }} · {{ formatDecimal(segment.gsv_source.final_gsv) }} · {{ segment.gsv_source.confirmation_note }}</div>
           <div v-for="issue in segment.issues" :key="issue">{{ issueLabels[issue] }}</div>
         </li>
       </ul>

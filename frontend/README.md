@@ -10,7 +10,7 @@
 
 - [src/](src/README.md)：源码入口；platform 维护布局、认证、路由、请求及管理页面，shared 保存公开协议类型与线性图标，assets 保存样式。
 - [tests/](tests/README.md)：真实隔离后端与浏览器联验。
-- [vite.config.ts](vite.config.ts)：本机开发/预览代理，只接受 127.0.0.1 后端，不读取根目录 .env。
+- [vite.config.ts](vite.config.ts)：本机开发/预览代理使用 127.0.0.1 后端。5174 切换固定构建时，已打开的标签页可继续加载本机留存版本的菜单脚本和样式。
 - [tsconfig.json](tsconfig.json)：严格类型检查；vue-tsc 独立检查 Vue 模板。
 - [playwright.config.ts](playwright.config.ts)：Edge 无头联验，由隔离库夹具提供运行环境。
 - dist/：构建产物，由构建生成，不提交 Git。

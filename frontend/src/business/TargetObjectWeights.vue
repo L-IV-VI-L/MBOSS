@@ -38,6 +38,7 @@ export function weightCandidateOptions(choices: WeightCandidate[]) {
 </script>
 
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 import { computed } from 'vue'
 
 const props = defineProps<{
@@ -115,7 +116,7 @@ function optionsFor(row: ObjectWeightDraft) {
       <a-tag v-if="adopted" color="success">已采用目标建议</a-tag>
     </div>
     <section v-if="result" class="business-table weight-result" :aria-label="`${label}目标建议`">
-      <p class="muted">权重合计 {{ result.total_weight }}。采用建议会替换本维度同指标的明细，其他维度保留。</p>
+      <p class="muted">权重合计 {{ formatDecimal(result.total_weight) }}。采用建议会替换本维度同指标的明细，其他维度保留。</p>
       <a-table row-key="object_id" :columns="columns" :data-source="result.items" :pagination="false" size="small" :scroll="{ x: 636 }">
         <template #bodyCell="{ column, record, text }">
           <template v-if="column.key === 'object'">
@@ -123,13 +124,13 @@ function optionsFor(row: ObjectWeightDraft) {
             <div v-if="record.object_id === result.basis.tail_id" class="muted">尾差归属</div>
           </template>
           <template v-else>
-            <span>{{ text ?? '未登记' }}</span>
-            <div v-if="column.key === 'gsv' && record.gsv_tail && record.gsv_tail !== '0.000000'" class="muted">含尾差 {{ record.gsv_tail }}</div>
-            <div v-if="column.key === 'settlement' && record.settlement_tail && record.settlement_tail !== '0.00'" class="muted">含尾差 {{ record.settlement_tail }}</div>
+            <span>{{ formatDecimal(text, { empty: '未登记' }) }}</span>
+            <div v-if="column.key === 'gsv' && record.gsv_tail && record.gsv_tail !== '0.000000'" class="muted">含尾差 {{ formatDecimal(record.gsv_tail) === '0.00' ? '不足 0.01' : formatDecimal(record.gsv_tail) }} 元</div>
+            <div v-if="column.key === 'settlement' && record.settlement_tail && record.settlement_tail !== '0.00'" class="muted">含尾差 {{ formatDecimal(record.settlement_tail) }} 元</div>
           </template>
         </template>
       </a-table>
-      <p v-if="result.target_roi != null" class="muted">品牌月度 ROI {{ result.target_roi }} 倍</p>
+      <p v-if="result.target_roi != null" class="muted">品牌月度 ROI {{ formatDecimal(result.target_roi) }} 倍</p>
     </section>
   </section>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 同月并排核对品牌项目已确认的 GSV、目标和来源版本。 */
 import { computed, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
@@ -84,14 +85,14 @@ async function load() {
           <span class="muted">{{ record.project_code }}<template v-if="record.department_name"> · {{ record.department_name }}</template></span>
         </template>
         <template v-else-if="column.key === 'gsv'">
-          <span>{{ record.gsv ?? '—' }}</span><br v-if="record.metric_revision" />
+          <span>{{ formatDecimal(record.gsv) }}</span><br v-if="record.metric_revision" />
           <span v-if="record.metric_revision" class="muted">经营 V{{ record.metric_revision }}</span>
         </template>
         <template v-else-if="column.key === 'gsv_target'">
-          <span>{{ record.gsv_target ?? '—' }}</span><br v-if="record.target_revision" />
+          <span>{{ formatDecimal(record.gsv_target) }}</span><br v-if="record.target_revision" />
           <span v-if="record.target_revision" class="muted">目标 V{{ record.target_revision }}</span>
         </template>
-        <strong v-else-if="record.gsv_progress !== null">{{ record.gsv_progress }}%</strong>
+        <strong v-else-if="record.gsv_progress !== null">{{ formatDecimal(record.gsv_progress) }}%</strong>
         <span v-else class="muted">{{ issueLabels[record.progress_issue as ProgressIssue] }}</span>
       </template>
     </a-table>

@@ -167,7 +167,7 @@ class FrozenCosts:
                     "company_labor",
                     line["batch_id"],
                     None,
-                    f"公司承担人工 · 分摊批次 #{line['batch_id']}",
+                    f"{self.month} 公司承担人工 · 批次编号 {line['batch_id']}",
                     access.link(
                         "finance.company_report.menu.list",
                         "/finance/company-reports",
@@ -221,7 +221,7 @@ class FrozenCosts:
                 "pending_labor",
                 batch["batch_id"],
                 None,
-                f"人工分摊批次 #{batch['batch_id']} · 未分配余额",
+                f"待归属人工 · 批次编号 {batch['batch_id']}",
                 link,
             )
         for reason in frozen["unknown"]:
@@ -364,7 +364,7 @@ class FrozenCosts:
             "month_result",
             project["close_id"],
             project["revision"],
-            f"项目月结 #{project['close_id']} · 第 {project['revision']} 版",
+            f"{project['name']} · {self.month} 月结 · 第 {project['revision']} 版",
             link,
         )
 

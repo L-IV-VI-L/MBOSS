@@ -17,7 +17,7 @@ test('部门经理按品牌对账单确认和跨月更正最终 GSV，原版可�
     await expect(panel.getByLabel('业务月份')).not.toHaveValue('')
     await panel.getByLabel('业务月份').fill(period)
     await panel.getByRole('button',{name:'查询',exact:true}).click()
-    await expect(panel.getByText('100,000 元',{exact:true})).toBeVisible()
+    await expect(panel.getByText('100,000.00 元',{exact:true})).toBeVisible()
     return panel
   }
   const panel=await open(page,'manager')
@@ -28,13 +28,13 @@ test('部门经理按品牌对账单确认和跨月更正最终 GSV，原版可�
   await panel.getByLabel('品牌对账单号及版本').fill('品牌回签 A-01')
   await panel.getByLabel('收单日期').fill(period+'-25')
   await save.click()
-  await expect(panel.getByText('20%',{exact:true})).toBeVisible()
+  await expect(panel.getByText('20.00%',{exact:true})).toBeVisible()
   await panel.getByRole('button',{name:'登记品牌更正单'}).click()
   await panel.getByLabel('品牌确认的最终 GSV（元）').fill('75000')
   await panel.getByLabel('品牌更正单号及版本').fill('品牌更正 A-02')
   await panel.getByLabel('收单日期').fill(received)
   await save.click()
-  await expect(panel.getByText('25%',{exact:true})).toBeVisible()
+  await expect(panel.getByText('25.00%',{exact:true})).toBeVisible()
   await expect(panel.getByText('品牌更正 A-02',{exact:true})).toBeVisible()
   await page.setViewportSize({width:390,height:844})
   expect(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
@@ -44,7 +44,7 @@ test('部门经理按品牌对账单确认和跨月更正最终 GSV，原版可�
   try {
     const reader=await second.newPage()
     const seen=await open(reader,'lead')
-    await expect(seen.getByText('75,000 元',{exact:true})).toBeVisible()
+    await expect(seen.getByText('75,000.00 元',{exact:true})).toBeVisible()
     await expect(seen.getByRole('button',{name:'登记品牌更正单'})).toHaveCount(0)
     await reader.goto('/pm/monthly-metrics')
     const row=reader.getByRole('row').filter({hasText:'品牌月结对账样例'})
@@ -52,6 +52,6 @@ test('部门经理按品牌对账单确认和跨月更正最终 GSV，原版可�
     await expect(reader.getByText(/品牌对账单 品牌更正 A-02/)).toBeVisible()
     await reader.getByRole('button',{name:'查看月报版本 2',exact:true}).click()
     await expect(reader.getByText(/品牌对账单 品牌回签 A-01/)).toBeVisible()
-    await expect(reader.getByText('20%',{exact:true}).last()).toBeVisible()
+    await expect(reader.getByText('20.00%',{exact:true}).last()).toBeVisible()
   } finally {await second.close()}
 })

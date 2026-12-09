@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 维护项目归属、关系和收费依据，并登记月度预算和分解。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -521,17 +522,17 @@ onMounted(async () => {
           <div class="business-actions"><strong>第 {{ row.revision_no }} 版</strong><a-tag :color="row.status_code === 'CONFIRMED' ? 'green' : undefined">{{ status[row.status_code] }}</a-tag>
             <a-popconfirm v-if="row.id === latestBudget?.id && row.status_code === 'DRAFT'" title="确认该月预算及目标分解？" ok-text="确认" cancel-text="返回" @confirm="confirm(row)">
               <a-button type="link" size="small" :loading="confirming === row.id">确认预算</a-button></a-popconfirm></div>
-          <div>GSV {{ row.target_gsv ?? '—' }} 元 · 结款 {{ row.target_settlement ?? '—' }} 元 · ROI {{ row.target_roi ?? '—' }} 倍</div>
+          <div>GSV {{ formatDecimal(row.target_gsv) }} 元 · 结款 {{ formatDecimal(row.target_settlement) }} 元 · ROI {{ formatDecimal(row.target_roi) }} 倍</div>
           <div v-if="row.day_weight_basis" class="muted">业务日权重拆分 · 尾差归属 {{ row.day_weight_basis.tail_day }}</div>
           <details v-for="item in row.scope_weight_suggestions" :key="item.basis.scope_code" class="weight-history">
             <summary>{{ objectWeightLabels[item.basis.scope_code] }}权重拆分 · 尾差归属 {{ item.items.find(line => line.object_id === item.basis.tail_id)?.label }}</summary>
             <ul>
-              <li v-for="line in item.items" :key="line.object_id">{{ line.label }} · 权重 {{ line.weight }}<span v-if="line.target_gsv != null"> · GSV {{ line.target_gsv }} 元</span><span v-if="line.target_settlement != null"> · 结款 {{ line.target_settlement }} 元</span></li>
+              <li v-for="line in item.items" :key="line.object_id">{{ line.label }} · 权重 {{ formatDecimal(line.weight) }}<span v-if="line.target_gsv != null"> · GSV {{ formatDecimal(line.target_gsv) }} 元</span><span v-if="line.target_settlement != null"> · 结款 {{ formatDecimal(line.target_settlement) }} 元</span></li>
             </ul>
           </details>
           <div v-if="row.change_reason" class="muted">{{ row.change_reason }}</div>
           <details v-if="row.breakdowns.length"><summary>分解明细（{{ row.breakdowns.length }}）</summary><ul>
-            <li v-for="(line, index) in row.breakdowns" :key="index">{{ current.breakdown_scopes.find(item => item.value === line.target_scope_code)?.label }} · {{ line.business_date ?? line.room_name ?? line.member_name ?? '待确认' }}<span v-if="line.business_date && line.member_name"> · {{ line.member_name }}</span> · {{ current.breakdown_metrics.find(item => item.value === line.metric_code)?.label }} {{ line.target_value ?? '待确认' }}<span v-if="line.basis_note"> · {{ line.basis_note }}</span></li></ul></details>
+            <li v-for="(line, index) in row.breakdowns" :key="index">{{ current.breakdown_scopes.find(item => item.value === line.target_scope_code)?.label }} · {{ line.business_date ?? line.room_name ?? line.member_name ?? '待确认' }}<span v-if="line.business_date && line.member_name"> · {{ line.member_name }}</span> · {{ current.breakdown_metrics.find(item => item.value === line.metric_code)?.label }} {{ formatDecimal(line.target_value, { empty: '待确认' }) }}<span v-if="line.basis_note"> · {{ line.basis_note }}</span></li></ul></details>
         </li></ul>
       </a-tab-pane>
     </a-tabs>
@@ -599,7 +600,7 @@ onMounted(async () => {
             <a-tag v-if="adopted" color="success">已采用目标建议</a-tag>
           </div>
           <section v-if="suggestion" class="business-table weight-result" aria-label="业务日目标建议">
-            <p class="muted">权重合计 {{ suggestion.total_weight }}。采用建议会替换同指标的业务日明细，其他手工明细保留。</p>
+            <p class="muted">权重合计 {{ formatDecimal(suggestion.total_weight) }}。采用建议会替换同指标的业务日明细，其他手工明细保留。</p>
             <a-table row-key="business_date" :columns="suggestionColumns" :data-source="suggestion.days" :pagination="false" size="small" :scroll="{ x: 552 }">
               <template #bodyCell="{ column, record, text }">
                 <template v-if="column.key === 'day'">
@@ -607,13 +608,13 @@ onMounted(async () => {
                   <span v-if="record.business_date === suggestion.basis.tail_day" class="muted">尾差归属</span>
                 </template>
                 <template v-else>
-                  <span>{{ text ?? '未登记' }}</span>
-                  <div v-if="column.key === 'gsv' && record.gsv_tail && record.gsv_tail !== '0.000000'" class="muted">含尾差 {{ record.gsv_tail }}</div>
-                  <div v-if="column.key === 'settlement' && record.settlement_tail && record.settlement_tail !== '0.00'" class="muted">含尾差 {{ record.settlement_tail }}</div>
+                  <span>{{ formatDecimal(text, { empty: '未登记' }) }}</span>
+                  <div v-if="column.key === 'gsv' && record.gsv_tail && record.gsv_tail !== '0.000000'" class="muted">含尾差 {{ formatDecimal(record.gsv_tail) === '0.00' ? '不足 0.01' : formatDecimal(record.gsv_tail) }} 元</div>
+                  <div v-if="column.key === 'settlement' && record.settlement_tail && record.settlement_tail !== '0.00'" class="muted">含尾差 {{ formatDecimal(record.settlement_tail) }} 元</div>
                 </template>
               </template>
             </a-table>
-            <p v-if="suggestion.target_roi != null" class="muted">月度 ROI {{ suggestion.target_roi }} 倍</p>
+            <p v-if="suggestion.target_roi != null" class="muted">月度 ROI {{ formatDecimal(suggestion.target_roi) }} 倍</p>
           </section>
         </section>
         <template v-for="key in objectScopes" :key="key">

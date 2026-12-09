@@ -221,6 +221,9 @@ class ProcessingWorkbenchTests(TestCase):
         self.post(runs, run_fields)
         calculated, = self.rows(runs)
         self.assertEqual(calculated["attendance_id"], second["id"])
+        document, = self.client.get(f"{runs}{calculated['id']}/sources/attendance_id/").json()["documents"]
+        self.assertEqual(document["fields"]["revision_no"], second["revision_no"])
+        self.assertEqual(document["fields"]["source_reference"], "B 员工核签实到表")
         self.assertEqual(calculated["gross_amount"], "900.00")
 
     def payroll(self, job, assignment, social):

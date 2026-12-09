@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 经营月报筛选按提交生效。图形使用表格同一页已授权的行，原始金额保留六位小数。 */
 import { computed, ref, watch } from 'vue'
+import { formatDecimal } from '../shared/decimal'
 import ProjectGmvChart from '../business/ProjectGmvChart.vue'
 import type { GmvValue } from '../business/project-gmv'
 
@@ -57,15 +58,15 @@ const chartRows = computed(() => props.rows.filter(row => Object.hasOwn(row,'tot
   <section v-if="!loading && totals && Object.keys(totals).length" class="metric-summary" aria-label="经营指标汇总">
     <header><h3>经营指标汇总</h3><span>当前条件共 {{ reportCount }} 份已确认月报</span></header>
     <dl>
-      <div v-if="'total_gmv' in totals"><dt>总 GMV（元）</dt><dd>{{ totals.total_gmv ?? '待核对' }}</dd>
+      <div v-if="'total_gmv' in totals"><dt>总 GMV（元）</dt><dd>{{ formatDecimal(totals.total_gmv, {empty:'待核对'}) }}</dd>
         <small v-if="totals.total_gmv === null">部分月报缺少成交金额或实播来源待复核</small></div>
-      <div v-if="'final_gsv' in totals"><dt>总 GSV（元）</dt><dd>{{ totals.final_gsv ?? '待核对' }}</dd>
+      <div v-if="'final_gsv' in totals"><dt>总 GSV（元）</dt><dd>{{ formatDecimal(totals.final_gsv, {empty:'待核对'}) }}</dd>
         <small v-if="totals.final_gsv === null">部分月报缺少最终 GSV 或确认依据</small></div>
     </dl>
   </section>
   <div v-if="!loading && chartRows.length" class="metric-chart">
     <a-button :aria-expanded="expanded" @click="expanded = !expanded">{{ expanded ? '收起 GMV 图表' : '查看 GMV 图表' }}</a-button>
-    <span v-if="pageTotal !== undefined" class="gmv-subtotal">本页 GMV 小计 {{ pageTotal }} 元</span>
+    <span v-if="pageTotal !== undefined" class="gmv-subtotal">本页 GMV 小计 {{ formatDecimal(pageTotal) }} 元</span>
     <ProjectGmvChart v-if="expanded" title="本页项目月 GMV" :items="chartRows" :page-size="20" />
   </div>
 </template>

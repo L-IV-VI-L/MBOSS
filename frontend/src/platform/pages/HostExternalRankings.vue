@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../../shared/decimal'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { downloadAttachment, errorMessage, request, uploadHostRanks } from '../api'
 import type { Page } from '../../shared/types'
@@ -133,7 +134,7 @@ onBeforeUnmount(()=>{++sequence;++detailSequence;closeImport()})
       <template v-else-if="detail"><p>{{detail.project_name||'#'+detail.project_id}} · {{detail.source_name||detail.source_code}} · {{detail.metric}} · V{{detail.revision_no}}</p>
         <p>{{detail.period_start}} 至 {{detail.period_end}}</p>
         <div v-if="filteredRanks.length" class="scroll"><table aria-label="外部排名明细"><thead><tr><th>外部名次</th><th>员工编号</th><th v-if="filteredRanks.some(r=>r.employee_name)">姓名</th><th>指标值</th></tr></thead><tbody>
-          <tr v-for="row in filteredRanks" :key="row.employee_id"><td>{{row.rank}}</td><td>#{{row.employee_id}}</td><td v-if="filteredRanks.some(r=>r.employee_name)">{{row.employee_name||'—'}}</td><td>{{row.value??'—'}}</td></tr>
+          <tr v-for="row in filteredRanks" :key="row.employee_id"><td>{{row.rank}}</td><td>#{{row.employee_id}}</td><td v-if="filteredRanks.some(r=>r.employee_name)">{{row.employee_name||'—'}}</td><td>{{formatDecimal(row.value)}}</td></tr>
         </tbody></table></div><p v-else>该主播不在这份榜单中。</p>
       </template><p v-else role="status">正在读取名次…</p>
     </a-modal>
@@ -152,7 +153,7 @@ onBeforeUnmount(()=>{++sequence;++detailSequence;closeImport()})
         <details v-if="draft.project_id"><summary>本期可匹配主播（{{memberCount}}）</summary><p>{{members.join('、')||'暂无'}}</p><small v-if="memberCount>100">仅列出前 100 个编号。</small></details>
         <a-alert v-if="inputError" :message="inputError" type="error" role="alert"/>
         <template v-if="preview"><p role="status">{{preview.same?'与已确认文件相同':'预检通过'}} · V{{preview.revision}} · {{preview.rows.length}} 人</p>
-          <div class="scroll preview"><table aria-label="榜单预检明细"><thead><tr><th>外部名次</th><th>员工编号</th><th>指标值</th></tr></thead><tbody><tr v-for="row in preview.rows" :key="row.employee_id"><td>{{row.rank}}</td><td>#{{row.employee_id}}</td><td>{{row.value??'—'}}</td></tr></tbody></table></div>
+          <div class="scroll preview"><table aria-label="榜单预检明细"><thead><tr><th>外部名次</th><th>员工编号</th><th>指标值</th></tr></thead><tbody><tr v-for="row in preview.rows" :key="row.employee_id"><td>{{row.rank}}</td><td>#{{row.employee_id}}</td><td>{{formatDecimal(row.value)}}</td></tr></tbody></table></div>
         </template>
         <footer><a-button :disabled="busy" @click="closeImport">取消</a-button>
           <a-button v-if="!preview" html-type="submit" type="primary" :loading="busy" :disabled="!file || !options">预检文件</a-button>

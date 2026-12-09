@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
 import type { RoleMergePolicy } from './role-merge'
@@ -233,7 +234,7 @@ function dayAfter(day: string): string | undefined {
 }
 
 function displayTarget(value: string | null, unit: string) {
-  return value === null ? '—' : `${value} ${unit}`
+  return value === null ? '—' : `${formatDecimal(value)} ${unit}`
 }
 
 function focusHeading(target: typeof wizardHeading) {

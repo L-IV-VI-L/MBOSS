@@ -3,6 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { Pagination } from 'ant-design-vue'
 import { gmvStatus, type GmvValue } from './project-gmv'
+import { formatDecimal } from '../shared/decimal'
 
 const props = withDefaults(defineProps<{ title: string; items: (GmvValue & { key: string | number; label: string })[]; pageSize?: number }>(), {pageSize:12})
 const bars = computed(() => {
@@ -11,7 +12,7 @@ const bars = computed(() => {
     const amount = Number(item.gmv)
     return {
       ...item, width: max ? Math.abs(amount) / max * 100 : 0,
-      negative: amount < 0, text: item.gmv === null ? gmvStatus[item.gmv_status] : `${item.gmv} 元`,
+      negative: amount < 0, text: item.gmv === null ? gmvStatus[item.gmv_status] : `${formatDecimal(item.gmv)} 元`,
     }
   })
 })

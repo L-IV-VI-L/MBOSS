@@ -3,6 +3,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { errorMessage, request } from '../api'
+import { money } from '../financeAnalysis'
+import { formatDecimal } from '../../shared/decimal'
 import { session } from '../session'
 
 type Settlement = {id:number;revision:number;date:string;amount:string|null}
@@ -26,9 +28,7 @@ const fieldRows=[['income','最终结款收入'],['project_cost','项目成本�
 const menu=(key:string)=>session.menus.some(row=>row.code===key)
 function amount(value:string|null|undefined) {
   if(value==null)return '待核'
-  // 金额直接格式化后端的十进制文本，大额不经过 JavaScript 浮点转换。
-  const [whole,fraction]=value.split('.')
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+(fraction!==undefined?'.'+fraction:'')+' 元'
+  return money(value)+' 元'
 }
 const names=computed(()=>Object.fromEntries((report.value?.projects||[]).map(p=>[p.project_id,p.name])))
 let sequence=0
@@ -93,7 +93,7 @@ onBeforeUnmount(()=>{++sequence})
           <dl class="amounts"><div v-for="[key,label] in fieldRows" :key="key"><dt>{{label}}</dt><dd>{{amount(report.summary[key])}}</dd></div></dl>
           <dl class="profits"><div><dt>最终利润（已扣营业外支出）</dt><dd><strong>{{amount(report.summary.final_profit)}}</strong></dd></div>
             <div><dt>扣营业外支出前利润</dt><dd>{{amount(report.summary.profit_before_non_operating)}}</dd></div>
-            <div><dt>人工成本占收入</dt><dd>{{report.summary.labor_percent==null?'—':report.summary.labor_percent+'%'}}</dd></div></dl>
+            <div><dt>人工成本占收入</dt><dd>{{report.summary.labor_percent==null?'—':formatDecimal(report.summary.labor_percent)+'%'}}</dd></div></dl>
           <p v-for="issue in report.issues" :key="issue" class="issue">{{issue}}</p>
           <p v-if="report.status==='PENDING'" class="issue">请核对下方项目或费用原单，补齐后可重新出表。</p>
         </template>
@@ -111,9 +111,9 @@ onBeforeUnmount(()=>{++sequence})
           <details v-for="p in report.projects" :key="p.project_id" class="source">
             <summary>{{p.name}} <span>{{p.issues.length?'待核对':'已核对'}} · 结款 {{amount(p.income)}}</span></summary>
             <ul><li>月结成本 {{amount(p.close_cost)}}，另计项目费用 {{amount(p.additional_cost)}}</li>
-              <li v-if="p.close_id"><router-link v-if="menu('pm.month_result.menu.manage')" :to="{path:'/pm/month-results',query:{view_month_result:p.close_id}}">月结原单 #{{p.close_id}} · 第 {{p.revision}} 版</router-link>
-                <span v-else>月结 #{{p.close_id}} · 第 {{p.revision}} 版</span></li>
-              <li v-for="s in p.settlements" :key="s.id"><router-link v-if="menu('finance.income.menu.list')" :to="{path:'/finance/income',query:{view_settlement:s.id}}">结款原单 #{{s.id}}</router-link><template v-else>结款 #{{s.id}}</template> · {{s.date}} · {{amount(s.amount)}}</li>
+              <li v-if="p.close_id"><router-link v-if="menu('pm.month_result.menu.manage')" :to="{path:'/pm/month-results',query:{view_month_result:p.close_id}}">查看月结原单 · 第 {{p.revision}} 版</router-link>
+                <span v-else>月结原单 · 第 {{p.revision}} 版</span></li>
+              <li v-for="s in p.settlements" :key="s.id"><router-link v-if="menu('finance.income.menu.list')" :to="{path:'/finance/income',query:{view_settlement:s.id}}">{{s.date}} 结款原单</router-link><template v-else>{{s.date}} 结款原单</template> · {{amount(s.amount)}}<template v-if="s.revision"> · 第 {{s.revision}} 版</template></li>
               <li v-for="issue in p.issues" :key="issue" class="issue">{{issue}}</li></ul>
           </details>
         </section>
@@ -121,18 +121,19 @@ onBeforeUnmount(()=>{++sequence})
           <dl class="amounts"><div v-for="i in report.items" :key="i.code"><dt>{{[...new Set([i.group,i.label])].join(' · ')}}</dt><dd>{{amount(i.amount)}}</dd></div></dl>
           <details v-for="r in report.expenses" :key="r.kind+r.id" class="source">
             <summary>{{r.voucher || '凭据号待核'}} · 第 {{r.line}} 行 <span>{{r.issues.length?'待核 · ':''}}{{amount(r.amount)}}</span></summary>
-            <p>{{r.entity}} · <router-link v-if="original(r)" :to="original(r)!">{{r.kind==='manual'?'手录':'报销'}}原单 #{{r.original_id}}</router-link><template v-else>原单 #{{r.original_id}}</template></p>
+            <p>{{r.entity}} · <router-link v-if="original(r)" :to="original(r)!">查看{{r.kind==='manual'?'手录':'报销'}}原单</router-link><template v-else>{{r.kind==='manual'?'手录费用':'报销付款'}}</template></p>
             <p v-for="(part,index) in r.shares" :key="index">{{part.project_id?names[part.project_id]:part.bearer==='company'?'公司或部门承担':'待确认份额'}} · {{amount(part.amount)}} {{part.adopted_in_close?'（已含在项目月结）':''}}</p>
             <p v-for="issue in r.issues" :key="issue" class="issue">{{issue}}</p>
           </details>
-          <p v-for="row in report.labor" :key="row.batch_id">部门承担人工 · 分摊批次 #{{row.batch_id}} · {{amount(row.amount)}}</p>
+          <details v-for="row in report.labor" :key="row.batch_id" class="source"><summary>{{result.period_month}} 部门承担人工 <span>{{amount(row.amount)}}</span></summary>
+            <p>分摊批次编号 {{row.batch_id}}</p></details>
         </section>
       </template>
     </template>
   </section>
 </template>
 <style scoped>
-.company-report,.ledger{display:grid;gap:16px;min-width:0}.company-report{max-width:1080px}
+.company-report,.ledger{display:grid;gap:16px;min-width:0}
 .ledger,.filters{padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:12px}.filters,.ledger header,.revision-form{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
 .ledger header{justify-content:space-between;align-items:center}.ledger h2,.ledger dl,.ledger p,.ledger dd{margin:0}
 .ledger h2{font-size:17px}.company-report label{display:grid;gap:4px}.company-report input,.company-report select,.company-report button{min-height:36px;padding:6px 12px;font:inherit;color:inherit;background:var(--surface);border:1px solid var(--line);border-radius:8px}

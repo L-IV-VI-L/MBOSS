@@ -10,12 +10,13 @@ from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
+from apps.hr.adopted_documents import doc, project_source
 from apps.rbac.services.declarations import Ownership
 from .close_declaration import CLOSE_OPTIONAL, CLOSE_REQUIRED, COST_ENTRY
 from .declaration import RESULT_MONEY
 from .models import ProjectVersion
 from .project_sales_api import month_access as project_sales_month_access
-from .close_source_detail import urlpatterns as source_detail_urls
+from .close_source_detail import expense_target, urlpatterns as source_detail_urls
 from .labor_api import LaborShares
 from .services.close_review import COMPONENTS, ClosingSources, month_versions
 from .services.business_costs import cost_parts, current_metric, register_cost
@@ -27,6 +28,34 @@ from .services.operations import _project_lock
 
 SPECS = {"close_month":(CLOSE_REQUIRED, CLOSE_OPTIONAL), "register_cost":(COST_ENTRY, ())}
 EVIDENCE = ("period_month", "income_basis", "labor_basis", "expense_basis", "source_digest", "source_issue")
+
+
+def close_expense_lines(policy, sources, states):
+    lines = sources.expense_lines(states)
+    for fact, line in zip(sources.expenses, lines):
+        system = fact.row.source_system_code
+        if system not in ("MBOSS_REIMBURSEMENT", "FIN_MANUAL_EXPENSE"):
+            continue
+        fields = {}
+        try:
+            target = expense_target(policy, fact.row.pk, system)
+            if target:
+                view, original, _ = target
+                fields = policy.read_fields(view.resource_code, "view", original)
+        except PolicyDenied:
+            pass
+        manual = system == "FIN_MANUAL_EXPENSE"
+        required = {"document": ("voucher_no",), "line": ("voucher_line" if manual else "approved_line_no",),
+                    "category": ("expense_subject" if manual else "expense_category_code",),
+                    "amount": ("amount" if manual else "paid_amount",),
+                    "revision": ("revision_no" if manual else "lines",),
+                    "payment": ("source_reference",) if manual else ("paid_on","payment_reference","approved_line_no")}
+        if not manual and fact.share_id:
+            required["amount"] += ("share_amount",)
+        for key, needed in required.items():
+            if any(fields.get(k) != "PLAIN" for k in needed):
+                line[key] = "" if key == "payment" else "信息受限"
+    return lines
 
 
 def pending_labor_rows(policy, sources):
@@ -77,6 +106,13 @@ class CloseReviews(BusinessListView):
         sources = ClosingSources(row, self.month)
         result = self.policy.project(self.resource_code, "view", row, sources.summary())
         states = self.policy.read_fields(self.resource_code, "view", row)
+        # 台账可见时可以定位关联，但原单金额、名称和版本须在原单授权下回读。
+        if not self.request.user.is_superuser:
+            if states.get("income_basis") == "PLAIN":
+                result["income_basis"] = "；".join(str(r.pk) for r in sources.income)
+            if states.get("expense_basis") == "PLAIN":
+                result["expense_basis"] = "；".join([*(str(f.row.pk) for f in sources.expenses),
+                    *([f"月度财务输入 {sources.finance.pk}"] if sources.finance else [])])
         read_costs = all(states.get(k) == "PLAIN" for k in COST_ENTRY)
         commands = command_projection(self.policy, self.resource_code, row, SPECS, available=lambda action:
             read_costs if action == "register_cost" else not sources.issues and all(states[k] == "PLAIN" for k in EVIDENCE))
@@ -117,7 +153,8 @@ class CloseReviews(BusinessListView):
         if detail and "close_month" in commands["actions"]:
             result["can_preview_amounts"] = bool(preview_fields(self.policy, row))
         if detail and states.get("expense_basis") == "PLAIN":
-            result["expense_lines"] = sources.expense_lines(states)
+            result["expense_lines"] = (sources.expense_lines(states) if self.request.user.is_superuser else
+                                       close_expense_lines(self.policy, sources, states))
             # 经理汇总供对照。实际采用的金额仍由同一组财务原行进入试算和正式月结。
             try:
                 _, sales_fields, sales_report = project_sales_month_access(self.policy, row.project, self.month)
@@ -136,6 +173,85 @@ class CloseReviews(BusinessListView):
                     ("base_cost", sources.finance.base_cost), ("sales_expense", sources.finance.sales_expense))
                     if value is not None}
         return {**result, **commands}
+
+
+class CloseDocuments(CloseReviews):
+    action_map = {"get": "view"}
+
+    @report_snapshot()
+    def get(self, request, pk, field):
+        validate_query(request, ("period_month",))
+        if field not in ("income_basis", "expense_basis", "labor_basis", "base_result_id") or not request.query_params.get("period_month"):
+            raise PolicyDenied("field")
+        version = related(self.policy, self.resource_code, self.queryset(), pk=pk)
+        states = self.policy.read_fields(self.resource_code, "view", version)
+        if states.get(field) != "PLAIN":
+            raise PolicyDenied("field")
+        sources = ClosingSources(version, self.month)
+        documents = []
+        if field == "income_basis":
+            for row in sources.income:
+                try:
+                    values = project_source(self.policy, "finance.income", row, {"settlement_no": row.financial_record_key,
+                        "revision_no": row.revision_no, "settlement_amount": row.settlement_amount,
+                        "business_period_month": row.business_period_month})
+                except PolicyDenied:
+                    continue
+                if values:
+                    documents.append(doc("结算收入", values))
+        elif field == "labor_basis":
+            try:
+                view, rows = pending_labor_rows(self.policy, sources)
+                for row in rows:
+                    values = project_source(self.policy, view.resource_code, row, {"period_month": row.source.batch.period_month,
+                        "revision_no": row.source.batch.revision_no, "allocated_amount": row.allocated_amount})
+                    if values:
+                        documents.append(doc("项目人工分摊", values))
+            except PolicyDenied:
+                pass
+            from apps.finance.services.commission_costs import postings
+            for posting in postings(version.project_id, self.month).filter(pk__in=sources.commission_ids):
+                try:
+                    values = project_source(self.policy, "finance.settings", posting.item, {"cost_month": posting.cost_month,
+                        "performance_month": posting.performance_month, "revision": posting.revision})
+                except PolicyDenied:
+                    continue
+                if values:
+                    documents.append(doc("利润提成归属单", values))
+        elif field == "base_result_id" and sources.previous:
+            row = sources.previous
+            try:
+                values = project_source(self.policy, "pm.month_result", row, {"period_month": row.period_month,
+                    "revision_no": row.revision_no, "profit_amount": row.profit_amount})
+            except PolicyDenied:
+                values = {}
+            if values:
+                documents.append(doc("已确认项目月结", values))
+        elif field == "expense_basis":
+            for fact in sources.expenses:
+                try:
+                    target = expense_target(self.policy, fact.row.pk, fact.row.source_system_code)
+                    if not target:
+                        if fact.row.source_system_code not in ("MBOSS_REIMBURSEMENT","FIN_MANUAL_EXPENSE"):
+                            # 外部费用输入由月结的费用依据字段授权，系统没有另一张内部报销或手录原单。
+                            documents.append(doc("外部费用原单", {"source_record_key": fact.row.source_record_key,
+                                "source_line_key": fact.row.source_line_key, "revision_no": fact.row.revision_no,
+                                "amount": fact.amount}))
+                        continue
+                    view, record, title = target
+                    facts = {"voucher_no": record.voucher_no}
+                    if hasattr(record, "voucher_line"):
+                        facts.update(voucher_line=record.voucher_line, revision_no=record.revision_no)
+                    values = project_source(self.policy, view.resource_code, record, facts)
+                except PolicyDenied:
+                    continue
+                if values.get("voucher_no"):
+                    documents.append(doc(title, values))
+            if sources.finance and all(states.get(k) == "PLAIN" for k in COST_ENTRY):
+                documents.append(doc("月度财务输入", {"period_month": self.month, "revision_no": sources.finance.revision_no,
+                    "base_cost": sources.finance.base_cost, "sales_expense": sources.finance.sales_expense}))
+        record_read(actor=request.user, resource=self.resource_code, action="view", target=pk)
+        return Response({"documents": documents}, headers={"Cache-Control": "private, no-store"})
 
 
 class CloseReviewDetail(CloseReviews):
@@ -223,6 +339,7 @@ class CloseCommand(RowCommand):
 
 
 urlpatterns = [path("close-reviews/", CloseReviews.as_view()),
+               path("close-reviews/<int:pk>/sources/<slug:field>/", CloseDocuments.as_view()),
                path("close-reviews/<int:pk>/labor/<int:line_id>/", PendingLaborSource.as_view()),
                path("close-reviews/<int:pk>/", CloseReviewDetail.as_view()),
                path("close-reviews/<int:pk>/preview/", ClosePreview.as_view()),

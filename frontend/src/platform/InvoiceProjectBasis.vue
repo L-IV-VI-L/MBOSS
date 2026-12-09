@@ -2,6 +2,7 @@
 /** 开票表单和单据详情共用同月项目依据。只读查询不改变票面金额或已采用的结算版本。 */
 import { onUnmounted, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from './api'
+import { formatDecimal } from '../shared/decimal'
 
 const props = defineProps<{projectId:number; month:string}>()
 const fields = {project_code:'项目编号',actual_gsv:'实际 GSV（元）',penalty_amount:'项目扣罚（元）',
@@ -22,6 +23,12 @@ const originalLabels:Record<string,string> = {settlement_no:'结算单号',settl
   invoice_no:'发票号码',issued_on:'实际开票日',gross_amount:'票面金额（元）',voucher_no:'凭据号',voucher_line:'凭据行号',
   amount:'费用金额（元）',source_reference:'原单依据',revision_no:'版本'}
 const activeSource=ref<Source>(), original=ref<Record<string,unknown>>(), sourceError=ref(''), sourceBusy=ref(false)
+function showValue(key:string, value:unknown, empty:string) {
+  if (key === 'actual_gsv' || key === 'recognized_income' || key === 'amount' || key.endsWith('_amount')) {
+    return formatDecimal(value, { empty })
+  }
+  return value ?? empty
+}
 let originalGeneration=0
 let generation=0
 function reset(){
@@ -70,7 +77,7 @@ onUnmounted(reset)
       <p class="hint">回款截至 {{basis.payment_as_of}}。确认收入取结算业务月，本月最终结款收入取实际结款日。开票进度包含原单后来确认的冲红和重开。</p>
       <dl class="facts">
         <template v-for="(label,key) in fields" :key="key"><div v-if="Object.hasOwn(basis.amounts_and_status,key)">
-          <dt>{{label}}</dt><dd>{{basis.amounts_and_status[key] ?? '暂无确认值'}}</dd></div></template>
+          <dt>{{label}}</dt><dd>{{ showValue(key, basis.amounts_and_status[key], '暂无确认值') }}</dd></div></template>
       </dl>
       <p v-if="!Object.keys(basis.amounts_and_status).length && !basis.contract_segments?.length" role="status">当前没有可显示的项目依据。</p>
       <template v-if="basis.contract_segments?.length"><h4>当月收费条款</h4>
@@ -78,21 +85,21 @@ onUnmounted(reset)
           <p>{{part.starts_on}} 至 {{part.ends_on}}<span v-if="part.revision_no"> · 第 {{part.revision_no}} 版</span></p>
           <p v-if="part.coverage_issue">{{part.coverage_issue==='MISSING_TERMS' ? '该期间缺少已确认条款' : '该期间有重叠条款，待核对'}}</p>
           <dl v-else class="facts">
-            <div v-if="Object.hasOwn(part,'base_service_fee')"><dt>基础服务费（元）</dt><dd>{{part.base_service_fee ?? '未约定'}}</dd></div>
-            <div v-if="Object.hasOwn(part,'commission_percent')"><dt>合同佣金率</dt><dd>{{part.commission_percent==null ? '未约定比例' : part.commission_percent+'%'}}</dd></div>
+            <div v-if="Object.hasOwn(part,'base_service_fee')"><dt>基础服务费（元）</dt><dd>{{formatDecimal(part.base_service_fee, { empty: '未约定' })}}</dd></div>
+            <div v-if="Object.hasOwn(part,'commission_percent')"><dt>合同佣金率</dt><dd>{{part.commission_percent==null ? '未约定比例' : formatDecimal(part.commission_percent)+'%'}}</dd></div>
           </dl>
         </article>
       </template>
       <template v-if="basis.sources?.length"><h4>经营原单</h4><ul>
         <li v-for="(row,index) in basis.sources" :key="index">{{row.source_type}} · {{row.document_no || row.source_reference || (row.source_id ? '#'+row.source_id : '')}}<span v-if="row.revision_no"> · 第 {{row.revision_no}} 版</span>
           <span v-if="row.settlement_no"> · 结算 {{row.settlement_no}}</span><span v-if="row.issued_on"> · {{row.issued_on}}</span>
-          <span v-if="row.ad_spend_amount"> · {{row.ad_spend_amount}} 元</span>
+          <span v-if="row.ad_spend_amount"> · {{formatDecimal(row.ad_spend_amount)}} 元</span>
           <a-button v-if="row.source_id && originalPaths[row.source_resource ?? '']" size="small" type="link"
             :aria-expanded="activeSource===row" @click="activeSource===row ? closeSource() : openSource(row)">{{activeSource===row ? '收起原单' : '查看原单'}}</a-button>
           <template v-if="activeSource===row"><p v-if="sourceBusy" role="status">正在读取原单…</p>
             <p v-else-if="sourceError" role="alert">{{sourceError}} <a-button size="small" @click="openSource(row)">重试</a-button></p>
             <dl v-else-if="original" class="facts"><template v-for="(label,key) in originalLabels" :key="key"><div v-if="Object.hasOwn(original,key)">
-              <dt>{{label}}</dt><dd>{{original[key] ?? '未登记'}}</dd></div></template></dl>
+              <dt>{{label}}</dt><dd>{{showValue(key, original[key], '未登记')}}</dd></div></template></dl>
           </template>
         </li>
       </ul></template>

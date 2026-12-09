@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 只呈现接口返回的班次和指标。全天比值由后端用同一组金额重新计算。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { request, errorMessage } from './api'
@@ -32,7 +33,7 @@ function value(row:Values,key:keyof Values){
     const seconds=Number(raw)
     return Math.floor(seconds/3600)+'小时 '+Math.floor(seconds%3600/60)+'分 '+Math.floor(seconds%60)+'秒'
   }
-  return key==='roi'||key==='hourly_gmv'?raw:raw.replace(/(\.\d*?[1-9])0+$|\.0+$/, '$1')
+  return formatDecimal(raw)
 }
 function crew(p:Crew){
   const role=p.control_id?'场控':'主播'

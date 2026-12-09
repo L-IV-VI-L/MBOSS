@@ -16,10 +16,10 @@ onMounted(async () => {
 })
 </script>
 <template>
-  <div class="page-heading"><div><h1>你好，{{ session.user?.display_name || session.user?.username }}</h1></div><div class="health-pill" role="status"><span class="status-dot" :class="{ offline: health !== '服务在线' }"></span>{{ health }}</div></div>
+  <div class="page-heading"><div><h1>工作台</h1></div><div class="health-pill" role="status"><span class="status-dot" :class="{ offline: health !== '服务在线' }"></span>{{ health }}</div></div>
   <a-alert v-if="error" :message="error" type="warning" class="form-alert" />
-  <DutyShortcut />
   <TodayWork />
+  <DutyShortcut />
   <section v-if="tasks.length" class="home-work" aria-labelledby="work-heading">
     <div class="section-heading"><h2 id="work-heading">常用功能</h2></div>
     <div class="home-work-list" :data-count="tasks.length">
@@ -41,3 +41,10 @@ onMounted(async () => {
     <aside class="home-aside"><section class="panel identity-panel"><h2>当前账号</h2><div class="identity-summary"><span class="avatar">{{ (session.user?.display_name || session.user?.username || 'M').slice(0, 1) }}</span><div><strong>{{ session.user?.display_name || session.user?.username }}</strong><p>{{ session.user?.username }}</p></div></div><router-link to="/password" class="text-link"><UiIcon name="lock" />修改登录密码<UiIcon name="chevron" /></router-link></section></aside>
   </div>
 </template>
+<style scoped>
+.home-work { padding:var(--space-4); background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card); }
+.home-work .section-heading { margin:0 0 var(--space-2); }
+.home-work-list .home-task { padding:var(--space-2); border:0; border-radius:var(--radius-md); min-height:var(--el-component-size-large); }
+.home-work-list .home-task:hover, .home-work-list .home-task:focus-visible { background:var(--primary-soft); }
+.home-columns .quick-card { align-items:flex-start; }
+</style>

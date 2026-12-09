@@ -1,4 +1,5 @@
 """工作台项目行命令。路由只绑定服务器声明的资源与动作。"""
+from .business_identity import business_context
 from functools import cache
 from django.core.exceptions import ValidationError
 from django.db.models import OuterRef, Q, Subquery
@@ -319,6 +320,7 @@ class PMDetail(ResourceAPIView):
     action_map = {"get":"view"}
     list_view = None
 
+    @business_context
     def get(self, request, pk):
         validate_query(request)
         view = self.list_view()

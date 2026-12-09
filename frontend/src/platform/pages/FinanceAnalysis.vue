@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage, request } from '../api'
 import { collectionMetrics, incomeMetrics, overviewMetrics, metricLabels, money, financeOriginal, type AnalysisKind, type Metric, type Originals, type ProjectAmounts, type Report, type Source } from '../financeAnalysis'
 import FinanceTrend from '../FinanceTrend.vue'
+import UiIcon from '../../shared/UiIcon.vue'
 import { session } from '../session'
 import { narrowed, onVisibleRefresh, temporaryFailure, updatedTime } from '../refresh'
 
@@ -19,6 +20,12 @@ const explanations:Partial<Record<Metric,string>>={
   invoiced:'客户服务款以开票为准。按票据发生日累计开票、补开和重开，扣除红冲及作废金额。',
   cash:'按到账日汇总已确认的收款凭据，含尚未核销的款项。',
 }
+const overviewBasis:Partial<Record<Metric,string>>={
+  income:'按实际结款日 · 已确认结算单',
+  invoiced:'按票据发生日 · 客户服务款以开票为准',
+  cash:'按到账日 · 含尚未核销的款项',
+}
+const showBasis=ref(false)
 const showProjects=ref(!overview)
 const sourceMetric=ref<Metric>()
 const metricActions:Partial<Record<Metric,string>>={income:'核对结款原单',invoiced:'核对开票明细',cash:'核对回款记录'}
@@ -157,14 +164,41 @@ onBeforeUnmount(()=>{++generation;++docGeneration})
     <template v-else-if="report">
       <div v-if="!report.count" class="data-panel state"><h2>当前条件下没有可查看的项目</h2><p>请调整月份、部门或项目名称后查询。</p><a-button @click="reset">清空筛选</a-button></div>
       <template v-else>
+        <section v-if="overview" class="data-panel amount-summary" aria-label="期间款项汇总">
+          <header class="amount-head">
+            <p class="amount-period" role="status">
+              <strong>{{report.start_month}}<template v-if="report.end_month!==report.start_month"> 至 {{report.end_month}}</template></strong>
+              <span>共 {{report.count}} 个项目</span>
+            </p>
+            <button v-if="cards.length" class="basis-toggle" type="button" :aria-expanded="showBasis" aria-controls="overview-basis" @click="showBasis=!showBasis">
+              统计口径 <UiIcon name="chevron"/>
+            </button>
+          </header>
+          <!-- 三项按各自业务日期取数。整块金额和核对入口共用同一按钮及当前查询条件。 -->
+          <div v-if="cards.length" class="amount-strip">
+            <article v-for="k in cards" :key="k" :data-metric="k" class="amount-tile">
+              <h3>{{metricLabels[k]}}</h3>
+              <div class="amount-number"><strong>{{money(report.totals[k])}}</strong><span v-if="report.totals[k]!=null">元</span></div>
+              <p class="amount-caption">{{overviewBasis[k]}}</p>
+              <div class="amount-footer">
+                <button type="button" class="amount-link" @click="drill(k)">{{metricActions[k]}} <UiIcon name="arrow"/></button>
+                <small v-if="k==='cash' && fields.includes('refunds')">同期退款另计 {{money(report.totals.refunds)}}<template v-if="report.totals.refunds!=null"> 元</template></small>
+              </div>
+            </article>
+          </div>
+          <p v-else class="state">当前授权范围没有可显示的汇总金额，请核对财务原单字段权限。</p>
+          <dl v-if="cards.length" v-show="showBasis" id="overview-basis" class="amount-basis">
+            <div v-for="k in cards" :key="k"><dt>{{metricLabels[k]}}</dt><dd>{{explanations[k]}}</dd></div>
+          </dl>
+        </section>
+        <template v-else>
         <p class="query-status" role="status">{{report.start_month}} 至 {{report.end_month}} · 共 {{report.count}} 个项目<span v-if="collection && report.as_of"> · 余额截至 {{report.as_of}}</span></p>
-        <div class="cards" v-if="cards.length"><div class="data-panel kpi" v-for="k in cards" :key="k" :data-metric="k" :class="{'service-payment':overview && k==='invoiced'}">
+        <div class="cards" v-if="cards.length"><div class="data-panel kpi" v-for="k in cards" :key="k" :data-metric="k">
           <span>{{metricLabels[k]}}（元）</span><strong>{{money(report.totals[k])}}</strong>
-          <template v-if="overview"><p class="metric-basis">{{explanations[k]}}</p><small v-if="k==='cash'">同期退款另计 {{money(report.totals.refunds)}} 元</small>
-            <a-button v-if="metricActions[k]" class="drill-link" type="link" @click="drill(k)">{{metricActions[k]}}</a-button></template>
           <small v-if="k==='net_cash' && fields.includes('cash') && fields.includes('refunds')">到账 {{money(report.totals.cash)}} 元，退款 {{money(report.totals.refunds)}} 元</small>
         </div></div>
         <p v-else class="state">当前授权范围没有可显示的汇总金额，请核对财务原单字段权限。</p>
+        </template>
         <div class="charts" v-if="!overview && (primaryTrend.length || secondaryTrend.length)">
           <FinanceTrend v-if="primaryTrend.length" class="data-panel chart-panel" :title="collection?'到账与核销趋势':'收入与开票趋势'" :rows="report.trend" :metrics="primaryTrend"/>
           <FinanceTrend v-if="secondaryTrend.length" class="data-panel chart-panel" :title="collection?'月末余额走势':'逐月结款与开票差额'" :rows="report.trend" :metrics="secondaryTrend"/>
@@ -189,7 +223,7 @@ onBeforeUnmount(()=>{++generation;++docGeneration})
           <p>{{applied.start_month}} 至 {{applied.end_month}} · 共 {{docs.count}} 条原单记录</p>
           <ul><li v-for="(row,i) in docs.results" :key="[row.kind,row.source_resource,row.source_id,row.on,i].join(':')">
             <div><strong>{{row.kind}}</strong><span>{{row.on}}</span></div>
-            <div><router-link v-if="original(row)" :to="original(row)!">{{row.label || '查看原单 #'+row.source_id}}</router-link><span v-else>{{row.label||'-'}}</span>
+            <div><router-link v-if="original(row)" :to="original(row)!">{{row.label || '查看原单'}}</router-link><span v-else>{{row.label||'-'}}</span>
               <span class="number">{{money(row.amount)}} 元</span></div>
           </li></ul>
           <a-pagination class="pager" size="small" :total="docs.count" :current="docPage" :page-size="docSize" show-size-changer :page-size-options="['10','20','50','100']" @change="changeDocPage"/>

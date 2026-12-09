@@ -1,5 +1,6 @@
 """财务正式入口。授权、字段裁剪和来源范围检查先于业务服务。"""
 
+from apps.pm.business_identity import BusinessIdentityMixin
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
@@ -169,7 +170,7 @@ def check_settlement_link(policy, project_id, identifier):
         raise PolicyDenied("field")
 
 
-class Receivables(FinanceRows):
+class Receivables(BusinessIdentityMixin, FinanceRows):
     model = Receivable
     resource_code = "finance.receivable"
     create_keys = (*AR_CREATE, "settlement_feedback_id")
@@ -205,7 +206,7 @@ class Receivables(FinanceRows):
         return result
 
 
-class Receipts(FinanceRows):
+class Receipts(BusinessIdentityMixin, FinanceRows):
     model = SettlementFeedback
     resource_code = "finance.receipt"
     create_keys = CASH_CREATE

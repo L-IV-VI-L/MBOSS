@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 一次查询一个业务月，项目和岗位都可单独使用；分页保留已提交的条件。 */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { formatDecimal } from '../../shared/decimal'
 import type { Page } from '../../shared/types'
 import { allPages, errorMessage, request } from '../api'
 type Option={id:number;name:string}
@@ -15,10 +16,22 @@ const canPositionName=ref(false), names=ref<string[]>([]), namesError=ref(''), n
 const rows=ref<Result[]>([]), page=ref(1), total=ref(0)
 const fields:Partial<Record<keyof Result,string>>={project_name:'品牌项目',employee_name:'员工',positions:'历史岗位',
   roles:'项目角色',personal_gsv:'已确认 GSV',roi:'投产',attendance:'出勤',rank:'主播排名'}
+// 只在同名或缺少名称时显示编号，保留原选项值供接口精确筛选。
+function namedOptions(options:Option[]) {
+  const seen = new Set<string>(), repeated = new Set<string>()
+  for (const {name} of options) {
+    if (seen.has(name)) repeated.add(name)
+    seen.add(name)
+  }
+  return options.map(({id,name})=>({id,label:!name ? '编号 '+id : repeated.has(name) ? name+'（编号 '+id+'）' : name}))
+}
+const projectOptions = computed(()=>namedOptions(projects.value))
+const positionOptions = computed(()=>namedOptions(positions.value))
 const columns=computed(()=>[
   {key:'number',title:'序号',customRender:({index}:{index:number})=>(page.value-1)*20+index+1},
   ...Object.entries(fields).filter(([key])=>rows.value.some(r=>Object.hasOwn(r,key)))
-    .map(([key,title])=>({key,title,dataIndex:key,customRender:({text}:{text:unknown})=>text ?? '—'})),
+    .map(([key,title])=>({key,title,dataIndex:key,customRender:({text}:{text:unknown})=>
+      key === 'personal_gsv' || key === 'roi' ? formatDecimal(text) : text ?? '—'})),
 ])
 const base='/api/hr/achievements/'
 let version=0, catalogVersion=0, namesVersion=0
@@ -82,14 +95,14 @@ onUnmounted(()=>{++version;++catalogVersion;++namesVersion})
           <label>业务月份<input v-model="draft.period_month" type="month" required /></label>
           <label><span id="achievement-project-label">品牌项目</span>
             <select v-model="draft.project_id" aria-labelledby="achievement-project-label"><option value="">全部项目</option>
-            <option v-for="p in projects" :key="p.id" :value="String(p.id)">{{p.name}} · #{{p.id}}</option></select></label>
+            <option v-for="p in projectOptions" :key="p.id" :value="String(p.id)">{{p.label}}</option></select></label>
           <label v-if="canPosition || canPositionName"><span id="achievement-position-label">岗位</span>
             <select v-model="draft.position" aria-labelledby="achievement-position-label"><option value="">全部岗位</option>
               <optgroup v-if="names.length" label="当月任职名称">
                 <option v-for="name in names" :key="name" :value="'name:'+name">{{name}}</option>
               </optgroup>
               <optgroup v-if="positions.length" label="岗位目录">
-                <option v-for="p in positions" :key="p.id" :value="String(p.id)">{{p.name}} · #{{p.id}}</option>
+                <option v-for="p in positionOptions" :key="p.id" :value="String(p.id)">{{p.label}}</option>
               </optgroup>
             </select></label>
           <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>

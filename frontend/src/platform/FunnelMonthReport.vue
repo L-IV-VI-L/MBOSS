@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 两种五层定义分别比较来源。跨场逐层累计，转化按同组分母重算。 */
 import { ref, watch } from 'vue'
 import { errorMessage, request } from './api'
@@ -35,10 +36,10 @@ function toggle(){if(!template.value)template.value=props.templates[0]?.key??'';
         <p v-if="!report.results.length">本月没有可查看的已确认场次。</p>
         <div v-else class="scroll"><table><thead><tr><th>场次 / 原单</th><th v-for="label in report.stages" :key="label">{{label}}</th></tr></thead>
           <tbody><tr><th>合计</th><td v-for="(n,i) in report.counts" :key="i">{{n??'待核'}}</td></tr>
-            <tr><th>上一层→本层</th><td>—</td><td v-for="(rate,i) in report.rates" :key="i">{{rate===null?'不可计算':rate+'%'}}</td></tr>
+            <tr><th>上一层→本层</th><td>—</td><td v-for="(rate,i) in report.rates" :key="i">{{rate===null?'不可计算':formatDecimal(rate)+'%'}}</td></tr>
             <tr v-for="row in report.results" :key="row.session_id"><th>{{row.day}} · #{{row.session_id}}<small>{{states[row.state]}}</small>
               <button v-for="id in row.sources" :key="id" type="button" @click="emit('source',row.session_id,id)">原单 #{{id}}</button></th>
-              <td v-for="(n,i) in row.counts" :key="i">{{n??'待核'}}<small v-if="i">{{row.rates[i-1]===null?'不可计算':row.rates[i-1]+'%'}}</small></td></tr>
+              <td v-for="(n,i) in row.counts" :key="i">{{n??'待核'}}<small v-if="i">{{row.rates[i-1]===null?'不可计算':formatDecimal(row.rates[i-1])+'%'}}</small></td></tr>
           </tbody></table></div>
       </template>
     </template>

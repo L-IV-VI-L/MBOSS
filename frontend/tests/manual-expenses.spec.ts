@@ -159,7 +159,7 @@ test('财务按部门登记手续费，确认后跨月更正并回查旧凭据�
     await expect(detail).toContainText('按银行更正回单核对月份和金额')
     await expect(detail).toContainText('TEST-BANK-11')
     await expect(detail.locator('dt').filter({hasText:'承担部门'})).toHaveCount(1)
-    await expect(detail).toContainText(/经营费用验收部 · #\d+/)
+    await expect(detail.getByText('经营费用验收部',{exact:true}).first()).toBeVisible()
     await expect(detail.getByText('承担项目',{exact:true})).toHaveCount(0)
     await expect(reviewer.locator('.ant-message-notice')).toHaveCount(0)
     await detail.screenshot({path:info.outputPath('费用原单手机.png'),animations:'disabled'})

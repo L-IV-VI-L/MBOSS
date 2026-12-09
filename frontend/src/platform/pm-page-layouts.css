@@ -1,0 +1,127 @@
+/* 项目管理：把下一步办理人与月结来源置于计算结果附近，短时间内能查清卡在哪个环节。 */
+#main-content[data-page="/pm"] .settlement-summary .source-state { color:var(--tone-amber-fg);background:var(--tone-amber-bg); }
+#main-content[data-page="/pm"] .workspace-head { background:var(--surface);padding:var(--space-3) var(--space-4);border:1px solid var(--line);border-radius:var(--radius-card); }
+#main-content[data-page="/pm"] .basis-list dt { font-weight:var(--fw-medium);color:var(--ink); }
+@media (max-width:760px) {
+  #main-content[data-page="/pm"] .workspace-head .primary-link { text-align:center; }
+}
+
+/* 项目档案：先看品牌、客户、负责部门和项目状态，再查项目编码。 */
+#main-content[data-page="/pm/projects"] td.field-name { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/projects"] th.field-name { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/projects"] td.field-client_id { color:var(--muted);font-variant-numeric:tabular-nums; }
+
+/* 项目直播间：把项目和直播间的对应关系放在首屏，有效期跟随，记录编号后置。 */
+#main-content[data-page="/pm/project-rooms"] td.field-room_id { color:var(--tone-teal-fg);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/project-rooms"] th.field-room_id { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/pm/project-rooms"] td.field-project_id { font-weight:var(--fw-medium); }
+
+/* 直播间成员：从成员姓名出发，先核对角色和所在直播间，再查任职有效期。 */
+#main-content[data-page="/pm/members"] td.field-employee_id { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/members"] th.field-employee_id { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/members"] td.field-role_code { color:var(--muted);font-variant-numeric:tabular-nums; }
+
+/* 客户档案：全称和简称相邻，状态在编码前，快速识别客户。 */
+#main-content[data-page="/pm/clients"] td.field-name { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/clients"] th.field-name { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/clients"] td.field-short_name { color:var(--muted);font-variant-numeric:tabular-nums; }
+
+/* 直播间：名称作为主标识，平台编号保留以区分同名直播间。 */
+#main-content[data-page="/pm/rooms"] td.field-name { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/rooms"] th.field-name { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/rooms"] td.field-room_code { color:var(--muted);font-variant-numeric:tabular-nums; }
+
+/* 排班：按业务日和直播间找班次，把计划开始、结束并排。 */
+#main-content[data-page="/pm/shifts"] td.field-planned_start_at { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/shifts"] th.field-planned_start_at { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/shifts"] td.field-business_date { font-weight:var(--fw-medium); }
+
+/* 排班发布：先对项目和覆盖日期，再由版本找到发布批次。 */
+#main-content[data-page="/pm/schedule-releases"] td.field-revision_no { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/schedule-releases"] th.field-revision_no { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/schedule-releases"] td.field-project_name { font-weight:var(--fw-medium); }
+
+/* 实播场次：优先品牌直播间与实播起止时间，再对照原排班。 */
+#main-content[data-page="/pm/live-sessions"] td.field-actual_start_at { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/live-sessions"] th.field-actual_start_at { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/pm/live-sessions"] td.field-project_room_id { font-weight:var(--fw-medium); }
+
+/* 实播参与段：姓名和角色先定位人，场次与实际上下播时间紧邻。 */
+#main-content[data-page="/pm/participants"] td.field-employee_id { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/participants"] th.field-employee_id { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/participants"] td.field-role_code { color:var(--muted);font-variant-numeric:tabular-nums; }
+
+/* 项目异常：先选异常范围，待办表与分派、复盘办理区分开。 */
+#main-content[data-page="/pm/project-exceptions"] .exception-filters { background:var(--el-fill-color-light);border-color:var(--line);gap:var(--space-3); }
+#main-content[data-page="/pm/project-exceptions"] .exception-list header { border-bottom:1px solid var(--line);padding-bottom:var(--space-2); }
+#main-content[data-page="/pm/project-exceptions"] .exception-table td:first-child { font-weight:var(--fw-medium); }
+
+/* 个人 GSV 登记：核准人员优先对比读数时段与支付口径；保留个人台账和两种支付指标的区分。 */
+#main-content[data-page="/pm/self-gsv"] .queue-row .basis-line>span:first-child { color:var(--ink);background:var(--el-fill-color-light);padding:2px var(--space-2);border-radius:var(--radius-xs);width:fit-content; }
+#main-content[data-page="/pm/self-gsv"] .live-workspace .queue-time { font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/self-gsv"] .section-nav a:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
+
+/* 项目月预算：目标 GSV、结款目标、ROI 并排；当月采用状态独立保留。 */
+#main-content[data-page="/pm/monthly-targets"] td.field-target_gsv { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/monthly-targets"] th.field-target_gsv { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/monthly-targets"] td.field-project_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/monthly-targets"] td.field-target_gsv .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 项目经营读数：先确认采集时刻，再比较 GMV、GSV 和消耗，避免混用读数。 */
+#main-content[data-page="/pm/readings"] td.field-captured_at { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/readings"] th.field-captured_at { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/pm/readings"] td.field-project_room_id { font-weight:var(--fw-medium); }
+
+/* 场次经营区间：场次和区间起止后直接展示成交与消耗，原始依据后置。 */
+#main-content[data-page="/pm/live-intervals"] td.field-gmv { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/live-intervals"] th.field-gmv { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/live-intervals"] td.field-session_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/live-intervals"] td.field-gmv .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 个人业绩归因：员工、品牌与时段定位归因，三项指标并列，个人 GSV 易于扫读。 */
+#main-content[data-page="/pm/attributions"] td.field-personal_gsv { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/attributions"] th.field-personal_gsv { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/pm/attributions"] td.field-participant_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/attributions"] td.field-personal_gsv .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 班次违规：按日期和班次定位，先看级别和次数，再核实发生时刻及办理状态。 */
+#main-content[data-page="/pm/violations"] td.field-level_code { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/violations"] th.field-level_code { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/violations"] td.field-business_date { font-weight:var(--fw-medium); }
+
+/* 月度经营指标：把最终 GSV 与 GMV、消耗、推算退款率放在一起，原单版本后置。 */
+#main-content[data-page="/pm/monthly-metrics"] td.field-final_gsv { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/monthly-metrics"] th.field-final_gsv { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/pm/monthly-metrics"] td.field-project_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/monthly-metrics"] td.field-final_gsv .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 主播数据查询：优先比较主播排名和小时均成交额，筛选和计算说明作为次级信息。 */
+#main-content[data-page="/pm/host-report"] .host-report .basis { font-size:var(--el-font-size-small);color:var(--muted); }
+#main-content[data-page="/pm/host-report"] .host-report .advanced { background:var(--el-fill-color-light);border-radius:var(--radius-md);padding:var(--space-2) var(--space-3); }
+#main-content[data-page="/pm/host-report"] .compact-ranks td:last-child { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/host-report"] .host-report form { row-gap:var(--space-2); }
+
+/* 项目人工分摊：从员工到品牌查看分摊金额，分摊方法和复核状态随金额显示。 */
+#main-content[data-page="/pm/labor-shares"] td.field-allocated_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/labor-shares"] th.field-allocated_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/labor-shares"] td.field-employee_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/labor-shares"] td.field-allocated_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 项目月结核对：先看品牌与待核来源，再核对收入、人工和费用各自依据。 */
+#main-content[data-page="/pm/close-reviews"] td.field-source_issue { color:var(--ink);font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/close-reviews"] th.field-source_issue { box-shadow:inset 0 -2px 0 var(--el-border-color-dark); }
+#main-content[data-page="/pm/close-reviews"] td.field-project_name { font-weight:var(--fw-medium); }
+
+/* 项目月结：把采用收入、总成本、利润并排，优先读利润和来源复核情况。 */
+#main-content[data-page="/pm/month-results"] td.field-profit_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/pm/month-results"] th.field-profit_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/month-results"] td.field-project_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/pm/month-results"] td.field-profit_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 项目收入看板：总收入为主、月均收入为辅，收入明细可以追到结算原单。 */
+#main-content[data-page="/pm/revenue-board"] .board .metrics { gap:0;padding:0;overflow:hidden;border-radius:var(--radius-lg); }
+#main-content[data-page="/pm/revenue-board"] .metrics>div { padding:var(--space-3) var(--space-4); }
+#main-content[data-page="/pm/revenue-board"] .metrics>div:first-child { background:var(--el-color-primary-light-9); }
+#main-content[data-page="/pm/revenue-board"] .metrics>div:first-child dd { color:var(--el-color-primary-dark-2); }
+#main-content[data-page="/pm/revenue-board"] .metrics dd { font-variant-numeric:tabular-nums;font-weight:var(--fw-medium);margin:var(--space-1) 0 0; }
+#main-content[data-page="/pm/revenue-board"] .board form { border-radius:var(--radius-lg); }

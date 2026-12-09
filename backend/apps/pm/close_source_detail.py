@@ -37,8 +37,18 @@ def source_target(context, line):
         view, record, title = IncomeLedger(), line.settlement_feedback, "所用结算收入"
     elif line.source_kind_code == KIND.LABOR:
         view, record, title = LaborShares(), line.labor_allocation, "所用项目人工分摊"
-    elif line.expense_input_id and line.basis_snapshot.get("source_system_code") == "MBOSS_REIMBURSEMENT":
-        payment = ReimbursementPaymentLine.objects.filter(expense_input_id=line.expense_input_id,
+    else:
+        return expense_target(context, line.expense_input_id, line.basis_snapshot.get("source_system_code"))
+    context.require_object(view.resource_code, "view", record)
+    view.policy = context
+    return view, record, title
+
+
+def expense_target(context, expense_id, system):
+    if not expense_id:
+        return None
+    if system == "MBOSS_REIMBURSEMENT":
+        payment = ReimbursementPaymentLine.objects.filter(expense_input_id=expense_id,
             approval__resource="finance.reimbursement").values("approval__object_id").first()
         if payment is None:
             return None
@@ -46,8 +56,8 @@ def source_target(context, line):
         record = view.queryset().filter(pk=payment["approval__object_id"]).first()
         if record is None:
             return None
-    elif line.expense_input_id and line.basis_snapshot.get("source_system_code") == "FIN_MANUAL_EXPENSE":
-        record = manual_expense_rows().filter(project_expense_id=line.expense_input_id, confirmed_at__isnull=False).first()
+    elif system == "FIN_MANUAL_EXPENSE":
+        record = manual_expense_rows().filter(project_expense_id=expense_id, confirmed_at__isnull=False).first()
         if record is None:
             return None
         view, title = ManualExpenses(), "所用经营费用原单"

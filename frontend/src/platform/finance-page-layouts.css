@@ -1,0 +1,118 @@
+/* 财务管理：保留三项款项的独立口径；刷新、查询和期间金额之间的阅读距离缩短。 */
+#main-content[data-page="/finance"] .finance-overview>.page-heading { justify-content:flex-start;gap:var(--space-2); }
+#main-content[data-page="/finance"] .finance-overview>.page-heading h2 { margin-inline-end:auto; }
+#main-content[data-page="/finance"] .finance-overview .filters { padding:var(--space-3) var(--space-4);border-radius:var(--radius-lg);background:var(--surface); }
+#main-content[data-page="/finance"] .finance-overview { gap:var(--space-3); }
+@media (max-width:760px) {
+  #main-content[data-page="/finance"] .finance-overview .filters { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2); }
+  #main-content[data-page="/finance"] .finance-overview .filter-actions { grid-column:1/-1;justify-content:end; }
+}
+
+/* 结算收入台账：同品牌按结算单核对实际结款与净结款，再查确认状态及日期。 */
+#main-content[data-page="/finance/income"] td.field-net_settlement_amount { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/income"] th.field-net_settlement_amount { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/finance/income"] td.field-project_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/income"] td.field-net_settlement_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 开票台账：先看品牌、票号和购方，将开票日期、价税合计、票据状态排在一起。 */
+#main-content[data-page="/finance/invoices"] td.field-gross_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/invoices"] th.field-gross_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/invoices"] td.field-project_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/invoices"] td.field-gross_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 正式应收：先看未结余额与到期日，再判断逾期天数，避免把原始应收当成余额。 */
+#main-content[data-page="/finance/receivables"] td.field-balance { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/receivables"] th.field-balance { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/receivables"] td.field-project_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/receivables"] td.field-balance .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 回款记录：品牌和流水号定位实际到账，到账日与金额相邻。 */
+#main-content[data-page="/finance/receipts"] td.field-collection_amount { color:var(--tone-teal-fg);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/receipts"] th.field-collection_amount { box-shadow:inset 0 -2px 0 var(--tone-teal-fg); }
+#main-content[data-page="/finance/receipts"] td.field-project_id { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/receipts"] td.field-collection_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 费用报销：报销单号、报销人、金额和签审状态优先。 */
+#main-content[data-page="/finance/reimbursements"] td.field-total_amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/reimbursements"] th.field-total_amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/reimbursements"] td.field-voucher_no { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/reimbursements"] td.field-total_amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 经营费用补录：先认主体、凭据与行号，再看金额、承担方及状态。 */
+#main-content[data-page="/finance/manual-expenses"] td.field-amount { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/manual-expenses"] th.field-amount { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/manual-expenses"] td.field-entity_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/manual-expenses"] td.field-amount .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 项目月收入台账：先核对实际结款和确认收入，再看开票余量与回款状态。 */
+#main-content[data-page="/finance/project-income"] td.field-actual_settlement { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/project-income"] th.field-actual_settlement { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/project-income"] td.field-project_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/project-income"] td.field-actual_settlement .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 项目月度对账：按品牌和月份横向核对结款、开票与到账，末列优先看应收余额。 */
+#main-content[data-page="/finance/reconciliation"] td.field-closing_balance { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/reconciliation"] th.field-closing_balance { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/reconciliation"] td.field-project_name { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/reconciliation"] td.field-closing_balance .ledger-cell { font-variant-numeric:tabular-nums; }
+
+/* 收入与开票看板：结款、净开票和差额三项并读；将净开票作为客户服务款核对重点。 */
+#main-content[data-page="/finance/income-invoice-analysis"] .kpi[data-metric=invoiced] { background:var(--el-color-primary-light-9);border-color:var(--el-color-primary-light-8); }
+#main-content[data-page="/finance/income-invoice-analysis"] .kpi[data-metric=invoiced] strong { color:var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/income-invoice-analysis"] .kpi strong { font-variant-numeric:tabular-nums;font-family:var(--el-font-family); }
+#main-content[data-page="/finance/income-invoice-analysis"] .analysis .explain { padding-inline:var(--space-2);font-size:var(--el-font-size-small); }
+@media (max-width:760px) {
+  #main-content[data-page="/finance/income-invoice-analysis"] .analysis .cards { grid-template-columns:1fr;gap:var(--space-2); }
+  #main-content[data-page="/finance/income-invoice-analysis"] .kpi { display:flex;align-items:baseline;justify-content:space-between;gap:var(--space-2); }
+  #main-content[data-page="/finance/income-invoice-analysis"] .kpi strong { margin:0; }
+}
+
+/* 回款分析看板：区分期间净到账和截至日余额，未核销额紧邻已核销金额。 */
+#main-content[data-page="/finance/collections-analysis"] .kpi[data-metric=net_cash] { background:var(--tone-teal-bg); }
+#main-content[data-page="/finance/collections-analysis"] .kpi[data-metric=net_cash] strong { color:var(--tone-teal-fg); }
+#main-content[data-page="/finance/collections-analysis"] .kpi[data-metric=balance] strong { color:var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/collections-analysis"] #analysis-cutoff { padding:var(--space-2) var(--space-3);background:var(--el-fill-color-light);border-radius:var(--radius-md); }
+@media (max-width:760px) {
+  #main-content[data-page="/finance/collections-analysis"] .analysis .cards { grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--space-2); }
+}
+
+/* 公司经营月报：经营结果以最终利润为主，清楚区分扣除营业外支出前后的利润，再查科目和原单。 */
+#main-content[data-page="/finance/company-reports"] .profits { background:var(--el-fill-color-light);border-radius:var(--radius-md);padding:var(--space-2); }
+#main-content[data-page="/finance/company-reports"] .profits>div:first-child { background:var(--el-color-primary-light-9);border-radius:var(--radius-md);padding:var(--space-3) var(--space-4); }
+#main-content[data-page="/finance/company-reports"] .profits>div:first-child dd { color:var(--el-color-primary-dark-2);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/company-reports"] .company-report .filters { align-items:end;gap:var(--space-3); }
+
+/* 成本分析看板：项目成本合计在构成项中突出，公司承担与待核归集保持独立。 */
+#main-content[data-page="/finance/cost-analysis"] .kpi[data-metric=total] { background:var(--el-color-primary-light-9); }
+#main-content[data-page="/finance/cost-analysis"] .kpi[data-metric=total] strong { color:var(--el-color-primary-dark-2); }
+#main-content[data-page="/finance/cost-analysis"] .company-amounts { background:var(--el-fill-color-light);border-radius:var(--radius-md);padding:var(--space-3) var(--space-4); }
+#main-content[data-page="/finance/cost-analysis"] .cost-analysis .query-status { font-variant-numeric:tabular-nums; }
+
+/* 经营费用月报：让已归集总额与待核来源可扫读，费用类别和原单彼此区分。 */
+#main-content[data-page="/finance/operating-expenses"] .expense-report .overview { background:var(--el-fill-color-light);border-radius:var(--radius-md);padding:var(--space-3) var(--space-4); }
+#main-content[data-page="/finance/operating-expenses"] .expense-report .total { color:var(--el-color-primary-dark-2);font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/operating-expenses"] .expense-report .pending { color:var(--tone-amber-fg); }
+#main-content[data-page="/finance/operating-expenses"] .expense-report .sources .value { font-variant-numeric:tabular-nums; }
+
+/* 项目人工成本报表：收入、项目人工与占比并读，先看人工金额再查项目明细。 */
+#main-content[data-page="/finance/project-labor"] .labor-report .figures { gap:var(--space-2);padding:var(--space-2);background:var(--el-fill-color-light);border-radius:var(--radius-md); }
+#main-content[data-page="/finance/project-labor"] .figures>[data-figure="labor_cost"] { background:var(--el-color-primary-light-9);border-radius:var(--radius-md);padding:var(--space-2); }
+#main-content[data-page="/finance/project-labor"] .figures dd { font-variant-numeric:tabular-nums;font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/project-labor"] .labor-report .hint { font-size:var(--el-font-size-small);color:var(--muted); }
+
+/* 财务报表归档：按财务主体、报表和截止期认档；历史版本次于当前原件。 */
+#main-content[data-page="/finance/financial-statements"] .statements .filters { background:var(--el-fill-color-light);gap:var(--space-3); }
+#main-content[data-page="/finance/financial-statements"] .records th { white-space:nowrap; }
+#main-content[data-page="/finance/financial-statements"] .records td:nth-child(2) { font-weight:var(--fw-medium); }
+#main-content[data-page="/finance/financial-statements"] .statements .history { color:var(--muted);font-size:var(--el-font-size-small); }
+
+/* 财务配置：先选项目，再对比业绩、确认、发放与成本四个月份的归属。 */
+#main-content[data-page="/finance/settings"] .commission-settings .filters { background:var(--el-fill-color-light);padding:var(--space-3) var(--space-4);border-radius:var(--radius-md); }
+#main-content[data-page="/finance/settings"] .period-facts { background:var(--el-color-primary-light-9);padding:var(--space-3) var(--space-4);border-radius:var(--radius-md); }
+#main-content[data-page="/finance/settings"] .history-months { font-variant-numeric:tabular-nums; }
+#main-content[data-page="/finance/settings"] .commission-settings .hint { color:var(--muted);font-size:var(--el-font-size-small); }
+
+/* 经营报表科目：原科目查询在前，当前映射与归类历史区分清楚。 */
+#main-content[data-page="/finance/expense-mappings"] .mappings .lookup { background:var(--el-fill-color-light); }
+#main-content[data-page="/finance/expense-mappings"] .mappings .result h2 { color:var(--el-color-primary-dark-2);font-size:var(--el-font-size-medium); }
+#main-content[data-page="/finance/expense-mappings"] .mappings .edit { padding:var(--space-3);border:1px solid var(--line);border-radius:var(--radius-md); }

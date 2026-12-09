@@ -1,6 +1,7 @@
 """项目工作区正式接口。使用服务端归属确认候选，调用已有的建档和排班事务。"""
 
 
+from .business_identity import BusinessIdentityMixin
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import include, path
@@ -75,7 +76,7 @@ class Rooms(PMList):
         return create_live_room(**data, actor_id=context.current_user().pk)
 
 
-class Projects(PMList):
+class Projects(BusinessIdentityMixin, PMList):
     resource_code = "pm.project"
     writable_fields = PROJECT_WRITE
     required_fields = ("client_id", "department_id", "name", "starts_on", "room_ids", "leader_id", "host_ids",
@@ -124,7 +125,7 @@ class Projects(PMList):
                               opening=ProjectOpening(**data), actor_id=context.current_user().pk)
 
 
-class ProjectRooms(PMList):
+class ProjectRooms(BusinessIdentityMixin, PMList):
     resource_code = "pm.project_room"
     action_map = {"get": "view"}
     read_fields = {key: key for key in ("id", "project_id", "room_id", "valid_from", "valid_to", "status_code")}
@@ -133,7 +134,7 @@ class ProjectRooms(PMList):
         return ProjectRoom.objects.select_related("project").filter(status_code=ConfirmationStatus.CONFIRMED)
 
 
-class Members(PMList):
+class Members(BusinessIdentityMixin, PMList):
     resource_code = "pm.member"
     writable_fields = MEMBER_WRITE
     required_fields = ("employee_id", "role_code", "valid_from")
@@ -158,7 +159,7 @@ class Members(PMList):
         return record_project_member(**data, actor_id=context.current_user().pk)
 
 
-class Shifts(PMList):
+class Shifts(BusinessIdentityMixin, PMList):
     resource_code = "pm.shift"
     pagination_class = ShiftPagination
     writable_fields = SHIFT_WRITE
@@ -216,7 +217,7 @@ def room_readings():
     )
 
 
-class Readings(PMList):
+class Readings(BusinessIdentityMixin, PMList):
     resource_code = "pm.reading"
     writable_fields = READING_WRITE
     required_fields = ("project_room_id", "business_date", "captured_at")
@@ -299,7 +300,7 @@ class MonthlyMetrics(PMList):
                 row.implied_refund_rate = monthly_refund_rate(row.total_gmv, row.final_gsv, row.gsv_confirmation_note)
 
 
-class MonthResults(PMList):
+class MonthResults(BusinessIdentityMixin, PMList):
     resource_code = "pm.month_result"
     action_map = {"get": "view"}
     read_fields = {**{key:key for key in RESULT_FIELDS}, **RESULT_HISTORY}

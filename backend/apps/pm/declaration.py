@@ -64,7 +64,7 @@ MODULE = ModuleSpec("pm", "项目管理", tuple(map(extend, (
         "id": "编号", "client_code": "客户编码", "name": "客户名称", "short_name": "客户简称",
     }, writable=CLIENT_WRITE),
     form_resource("room", "直播间", LiveRoom, "/pm/rooms", {
-        "id": "编号", "room_code": "房间号", "name": "房间名称",
+        "id": "编号", "room_code": "房间号", "name": "房间名称", "external_room_key": "平台房间号",
     }, writable=ROOM_WRITE),
     form_resource("project", "品牌项目", Project, "/pm/projects", {
         "id": "编号", "client_id": "客户", "department_id": "归属部门", "project_code": "项目编码",

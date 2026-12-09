@@ -163,6 +163,8 @@ def monthly_report(policy, month, entity):
         if row.status == "confirmed":
             totals[row.item_code] += row.amount
             by_bearer[BEARERS[row.bearer_code]] += row.amount
+        # 关联手录只使用已通过原单字段及项目范围检查的记录，避免逐笔补查或暴露受限凭据。
+        linked = [originals[pk] for pk in row.linked_manual_ids if pk in originals]
         result = {"kind":row.source_kind,"source_id":row.source_id,
                   "original_id":receipts[row.source_id] if row.source_kind=="reimbursement" else row.source_id,
                   "entity":row.entity,"voucher":row.voucher,"line":row.voucher_line,"item_code":row.item_code,
@@ -170,7 +172,9 @@ def monthly_report(policy, month, entity):
                   "bearer":BEARERS[row.bearer_code],"original_amount":money.fmt(row.original_amount),
                   "used_amount":money.fmt(row.amount) if row.status=="confirmed" else None,
                   "status":row.status,"issues":[ISSUES.get(issue,issue) for issue in row.issues],
-                  "mapping_id":row.mapping_id,"linked_manual_ids":[pk for pk in row.linked_manual_ids if pk in originals]}
+                  "mapping_id":row.mapping_id,"linked_manual_ids":[record.pk for record in linked],
+                  "linked_manuals":[{"id":record.pk,"voucher":record.voucher_no,"line":record.voucher_line,
+                                     "revision":record.revision_no,"amount":money.fmt(record.amount)} for record in linked]}
         results.append(result)
     known = [r for r in results if r["status"]=="confirmed"]
     return results,{"known_total":money.fmt(sum(totals.values(),money.ZERO)) if known else None,

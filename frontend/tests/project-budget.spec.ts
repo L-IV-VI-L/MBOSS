@@ -33,7 +33,7 @@ test('项目下月目标按有效自然日均分，确认和更正后可逐日�
   await expect(detail.getByRole('row').filter({hasText:'2027-02-01'})).toContainText('3.57')
   const last = detail.getByRole('row').filter({hasText:'2027-02-28'})
   await expect(last.getByRole('cell',{name:'3.61',exact:true})).toBeVisible()
-  await expect(last.getByRole('cell',{name:'3.571444',exact:true})).toBeVisible()
+  await expect(last.getByRole('cell',{name:'3.57',exact:true})).toBeVisible()
   await detail.getByRole('button',{name:/关闭|Close/}).click()
   await budget.getByRole('button',{name:'确认月预算'}).click()
   await expect(form).toContainText('工资分摊项目1 · 2027-02 · 版本 1')

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AdoptedSource from './AdoptedSource.vue'
 /** 经办人按实际费用行核对用途；项目、月份和来源版本从本次核对结果取得。 */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
@@ -127,8 +128,8 @@ onUnmounted(()=>{++generation; ++previewGeneration})
     <div v-if="review" class="close-form">
       <h3>{{review.project_name}} · {{month}}</h3>
       <dl class="sources">
-        <template v-if="review.income_basis"><dt>确认结算</dt><dd>{{review.income_basis}}</dd></template>
-        <template v-if="review.labor_basis"><dt>人工分摊批次</dt><dd>{{review.labor_basis}}</dd></template>
+        <template v-if="review.income_basis"><dt>确认结算</dt><dd><AdoptedSource path="/pm/close-reviews" field="income_basis" :row="review"/></dd></template>
+        <template v-if="review.labor_basis"><dt>人工分摊批次</dt><dd><AdoptedSource path="/pm/close-reviews" field="labor_basis" :row="review"/></dd></template>
         <template v-if="review.monthly_costs?.base_cost != null"><dt>月度基础成本</dt><dd>{{review.monthly_costs.base_cost}} 元</dd></template>
         <template v-if="review.cost_entry?.expense_percent != null"><dt>GSV 支出比例</dt><dd>{{review.cost_entry.expense_percent}}%</dd></template>
         <template v-if="review.cost_entry?.variable_cost != null"><dt>按 GSV 计算的支出</dt><dd>{{review.cost_entry.variable_cost}} 元</dd></template>

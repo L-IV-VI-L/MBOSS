@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 查询指定品牌的连续月份，缺失和待复核月份保留在图表中。 */
 import { computed, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
@@ -81,7 +82,7 @@ function openSource(row: TrendRow) {
       <a-table row-key="period_month" :columns="columns" :data-source="active.items" :pagination="false" :scroll="{ x: 720 }">
         <template #bodyCell="{ column, record }">
           <span v-if="column.key === 'month'">{{ record.period_month.slice(0, 7) }}</span>
-          <span v-else-if="column.key === 'gmv'">{{ record.gmv ?? '—' }}</span>
+          <span v-else-if="column.key === 'gmv'">{{ formatDecimal(record.gmv) }}</span>
           <span v-else-if="column.key === 'status'">{{ gmvStatus[record.gmv_status as GmvValue['gmv_status']] }}</span>
           <a-button v-else-if="column.key === 'source' && record.gmv_source" type="link" size="small"
             @click="openSource(record)">查看 GMV 来源</a-button>

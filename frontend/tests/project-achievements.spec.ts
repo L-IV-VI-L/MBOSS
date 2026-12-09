@@ -1,6 +1,19 @@
 /** 真正的 HR 只读账号按品牌和岗位核对主播排名和两种出勤来源。 */
 import { expect, test } from '@playwright/test'
 import { openWorkflowEntry } from './workflow-navigation'
+import { formatDecimal } from '../src/shared/decimal'
+
+test('十进制展示保留两位，区分零、缺数与脱敏', () => {
+  expect(formatDecimal('300.000000')).toBe('300.00')
+  expect(formatDecimal('1.005')).toBe('1.01')
+  expect(formatDecimal('-1.005')).toBe('-1.01')
+  expect(formatDecimal('-0.004')).toBe('0.00')
+  expect(formatDecimal('0E-6')).toBe('0.00')
+  expect(formatDecimal('9007199254740993.125', {grouping:true})).toBe('9,007,199,254,740,993.13')
+  expect(formatDecimal(null)).toBe('—')
+  expect(formatDecimal(undefined, {empty:'待核'})).toBe('待核')
+  expect(formatDecimal('***')).toBe('***')
+})
 
 test('项目人员业绩保留并列跳号、历史岗位及不同人员的出勤单位',async({page})=>{
   test.setTimeout(75000)
@@ -20,6 +33,8 @@ test('项目人员业绩保留并列跳号、历史岗位及不同人员的出�
   await expect(rank('测试主播')).toHaveText('1')
   await expect(rank('并列主播')).toHaveText('1')
   await expect(rank('专场主播样例')).toHaveText('3')
+  await expect(byName('测试主播').getByRole('cell', {name:'18000.00',exact:true})).toBeVisible()
+  await expect(byName('测试主播').getByRole('cell', {name:'2.25',exact:true})).toBeVisible()
   await expect(byName('并列主播')).toContainText('1.50 小时（项目参播）')
   await expect(byName('测试经理')).toContainText('18 日（个人整月计薪）')
   await form.getByRole('combobox',{name:'岗位',exact:true}).selectOption(process.env.MBOSS_E2E_ACHIEVEMENT_POSITION!)

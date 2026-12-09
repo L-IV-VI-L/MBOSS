@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { formatDecimal } from '../shared/decimal'
 /** 在项目中核对所选日的合同结款条件、上月 GSV 预估和回款安排。 */
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
@@ -31,15 +32,12 @@ function ratioInput(value:string) {
   return cents.slice(0,-2).replace(/^0+(?=\d)/,'')+'.'+cents.slice(-2)+fraction
 }
 function amountLabel(value:string) {
-  const [whole,fraction] = value.split('.')
-  // 金额至少显示到分，GSV 如有更细的有效精度则保留。
-  const decimals = (fraction ?? '').replace(/0+$/,'').padEnd(2,'0')
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g,',')+'.'+decimals
+  return formatDecimal(value, { grouping: true })
 }
 const complete = computed(()=>!!reason.value.trim() && !!selected.value &&
   (editing.value !== 'settlement_terms' || (!!ratioInput(selected.value) && /^\d+(?:\.\d{1,2})?$/.test(fee.value))))
 const loading = ref(false), saving = ref(false)
-const percent = new Intl.NumberFormat('zh-CN',{style:'percent',maximumFractionDigits:6})
+const percent = new Intl.NumberFormat('zh-CN',{style:'percent',minimumFractionDigits:2,maximumFractionDigits:2})
 const rateLabel = computed(()=>data.value?.invoice_tax_rate == null ? '未登记' : percent.format(Number(data.value.invoice_tax_rate)))
 const current = computed(()=>data.value?.effective_on === day.value ? data.value : undefined)
 let generation = 0
@@ -152,7 +150,7 @@ onUnmounted(()=>{ ++generation })
         <label v-else-if="editing==='invoice_terms'">新开票税率
           <select v-model="selected" aria-label="新开票税率" required :disabled="saving">
             <option value="" disabled>选择税率</option>
-            <option value="0.06">6%</option><option value="0.01">1%</option>
+            <option value="0.06">6.00%</option><option value="0.01">1.00%</option>
           </select>
         </label>
         <label v-else>新预计回款日<a-input v-model:value="selected" type="date" required :disabled="saving" /></label>

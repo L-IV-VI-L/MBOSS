@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 按确认月结展示人工成本。服务端按整月可见范围计算合计。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { formatDecimal } from '../../shared/decimal'
 import type { Page } from '../../shared/types'
 import { errorMessage, request } from '../api'
 import { session } from '../session'
@@ -35,7 +36,8 @@ const canOpen = computed(() => session.menus.some(menu => menu.code === 'pm.mont
 function display(key: string, value: string | null | undefined) {
   if (value === undefined) return '—'
   if (value === null) return key === 'labor_percent' ? '无法计算' : '待核对'
-  return key === 'labor_percent' ? value + '%' : value
+  if (value === '***' || !(key in labels)) return value
+  return formatDecimal(value) + (key === 'labor_percent' ? '%' : '')
 }
 
 async function load(number = 1) {
@@ -83,7 +85,7 @@ onBeforeUnmount(() => {
       <h2>本月合计 <small>{{ report.count }} 个已月结项目</small></h2>
       <dl class="figures">
         <template v-for="(label, key) in labels" :key="key">
-          <div v-if="Object.hasOwn(report.totals, key)">
+          <div v-if="Object.hasOwn(report.totals, key)" :data-figure="key">
             <dt>{{ label }}</dt>
             <dd>{{ display(key, report.totals[key]) }}</dd>
           </div>
@@ -94,9 +96,9 @@ onBeforeUnmount(() => {
         <template #bodyCell="{ column, record, text }">
           <template v-if="column.key === 'id'">
             <router-link v-if="canOpen" :to="{ path: '/pm/month-results', query: { view_month_result: record.id } }">
-              查看月结 #{{ record.id }}
+              查看月结原单
             </router-link>
-            <span v-else>月结 #{{ record.id }}</span>
+            <span v-else>月结原单</span>
             <span v-if="record.revision_no"> · 第 {{ record.revision_no }} 版</span>
           </template>
           <template v-else-if="column.key === 'requires_source_review'">
