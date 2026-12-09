@@ -237,7 +237,7 @@ onMounted(async () => {
       <template #bodyCell="{ column, record }">
         <span v-if="column.key === 'balance'">{{ record.balance ?? '—' }}</span>
         <span v-else-if="column.key === 'age'">{{ record.age_days == null ? '—' : record.age_days + ' 天' }}</span>
-        <span v-else-if="column.key === 'overdue'">{{ record.overdue_days == null ? '—' : record.overdue_days > 0 ? record.overdue_days + ' 天' : '未逾期' }}</span>
+        <span v-else-if="column.key === 'overdue'">{{ record.aging_bucket === 'SETTLED' ? '已结清' : record.overdue_days == null ? '—' : record.overdue_days > 0 ? record.overdue_days + ' 天' : '未逾期' }}</span>
         <a-tag v-else-if="column.key === 'status'" :color="record.status_code === 'CONFIRMED' ? 'success' : undefined">
           {{ statusLabels[record.status_code] ?? record.status_code }}
         </a-tag>

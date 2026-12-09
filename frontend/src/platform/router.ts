@@ -6,6 +6,11 @@ import { financeAnalysisPages, systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
 
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
+  'finance.invoice_application.menu.list': () => import('./pages/InvoiceApplications.vue'),
+  'finance.collection_follow.menu.list': () => import('./pages/CollectionFollow.vue'),
+  'finance.payment_queue.menu.list': () => import('./pages/PaymentQueue.vue'),
+  'finance.cash_day.menu.list': () => import('./pages/CashDays.vue'),
+  'finance.bank_entry.menu.list': () => import('./pages/BankEntries.vue'),
   'finance.settings.menu.list': () => import('./pages/FinanceSettings.vue'),
   'finance.expense_mapping.menu.list': () => import('./pages/ExpenseMappings.vue'),
   'finance.company_report.menu.list': () => import('./pages/CompanyReport.vue'),

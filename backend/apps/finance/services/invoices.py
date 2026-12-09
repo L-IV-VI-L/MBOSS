@@ -81,9 +81,9 @@ def _check_initial_amount(row):
         raise ValidationError("票面价税合计与结算原单全额不同，请填写首次调额理由。")
 
 
-def draft(project, values, actor, request_key):
+def draft(project, values, actor, request_key, *, application_buyer=None):
     key=token(request_key)
-    sig=fingerprint(["create",values])
+    sig=fingerprint(["create",values] if application_buyer is None else ["create",values,application_buyer])
     existing=Invoice.objects.filter(request_key=key).first()
     if existing:
         if existing.request_fingerprint!=sig:
@@ -91,7 +91,7 @@ def draft(project, values, actor, request_key):
         return existing
     if REQUIRED-values.keys() or values.keys()-set(HEAD):
         raise ValidationError("请填写开票必需字段。")
-    row=Invoice(project=project,client_id=project.client_id,buyer_name=project.client.name,created_by=actor,updated_by=actor,
+    row=Invoice(project=project,client_id=project.client_id,buyer_name=application_buyer or project.client.name,created_by=actor,updated_by=actor,
                 request_key=key,request_fingerprint=sig)
     assign(row,{k:v for k,v in values.items() if k not in ("project_id", "settlement_feedback_id")},EDIT)
     source_id = values.get("settlement_feedback_id")

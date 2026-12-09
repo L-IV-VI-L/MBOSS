@@ -1,5 +1,7 @@
 # 财务
 
+[银行流水认领](bank_workbench.py)接收人民币正向银行收款，支持手工登记和按模板导入 UTF-8 CSV。同一收款账户和流水号只保存一张原件。原件按经办部门授权，认领还要具备品牌到账的登记、确认及查看权限。选应收时另外核验核销权限。待认领原件不计入品牌报表，每次认领产生一张可追到原流水的品牌到账凭证。选错金额、超过余额或核销失败时整笔提交回滚。[认领服务](services/bank_entries.py)
+
 [正式财报归档](statement_api.py) 按受控主体、种类和期间办理草稿、发布、换版、撤销及授权下载。原件保存在平台私有文件根，通过 [版本服务](services/financial_statements.py) 一版一份校验。财报采用公司级专属授权；查看台账、上传、发布、撤销、下载可分别授予。
 
 [收入与开票、回款分析](analytics_workbench.py) 复用项目月度对账和各原单的查看授权。用 `/api/finance/analytics/income-invoice/` 或 `/api/finance/analytics/collections/` 查询，起止年月参数为 `start_month` 和 `end_month`，回款可另选 `as_of`。列表支持部门、项目名称和分页，项目编号子路径可逐笔查看采用日期、金额及原单。

@@ -1,5 +1,8 @@
 """正式财务接口，同源 Session 与每个动作的资源策略同时生效。"""
 from django.urls import include, path
+from .bank_workbench import BankEntries, BankClaimView
+from .daily_workbench import Applications, Collections
+from .treasury_workbench import CashDays, PaymentQueue
 from .reconciliation_workbench import Reconciliation
 from .analytics_workbench import FinanceAnalysis
 from .cost_analysis import CostAnalysis
@@ -16,6 +19,20 @@ from .invoice_workbench import InvoiceCommand, InvoiceRows, InvoiceSettlementOpt
 from .workbench import ReimbursementPayableLines
 
 urlpatterns = [
+    path("invoice-applications/", Applications.as_view()),
+    path("invoice-applications/projects/", Applications.as_view(projects=True,action_map={"get":"view"})),
+    *(path("invoice-applications/<int:pk>/"+a+"/", Applications.as_view(action_map={"post":a}))
+      for a in ("issue","return_request","deliver","resubmit")),
+    path("collection-follow/", Collections.as_view()),
+    *(path("collection-follow/<int:pk>/"+a+"/", Collections.as_view(action_map={"post":a})) for a in ("assign","follow")),
+    path("payment-queue/", PaymentQueue.as_view()),
+    path("payment-queue/<int:pk>/schedule/", PaymentQueue.as_view(action_map={"post":"schedule"})),
+    path("payment-queue/<int:pk>/attach/", PaymentQueue.as_view(action_map={"post":"pay"})),
+    path("cash-days/", CashDays.as_view()),
+    *(path("cash-days/"+a+"/", CashDays.as_view(action_map={"post":a})) for a in ("reconcile","debit")),
+    path("bank-entries/", BankEntries.as_view()),
+    path("bank-entries/<int:pk>/", BankEntries.as_view(action_map={"get":"view"})),
+    path("bank-entries/<int:pk>/claim/", BankClaimView.as_view()),
     path("financial-statements/", Statements.as_view()),
     path("financial-statements/<int:pk>/publish/", StatementCommand.as_view(action_map={"post":"publish"})),
     path("financial-statements/<int:pk>/withdraw/", StatementCommand.as_view(action_map={"post":"withdraw"})),

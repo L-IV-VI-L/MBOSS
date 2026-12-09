@@ -20,6 +20,10 @@ const workspace = computed(() => monthlyWorkspace(props.systemKey))
 </script>
 <template>
   <header v-if="workspace?.path!=='/pm'" class="page-heading"><h1>{{ area.name }}</h1></header>
+  <nav v-if="systemKey==='finance' && groups.some(g=>g.links.some(l=>['/finance/payment-queue','/finance/cash-days'].includes(l.path)))" class="daily-shortcuts" aria-label="当日资金办理">
+    <router-link v-if="session.menus.some(m=>m.code==='finance.payment_queue.menu.list')" to="/finance/payment-queue">今日待付</router-link>
+    <router-link v-if="session.menus.some(m=>m.code==='finance.cash_day.menu.list')" to="/finance/cash-days">日终资金核对</router-link>
+  </nav>
   <FinanceAnalysis v-if="showAmounts" class="finance-overview" kind="overview" />
   <PayrollWorkspace v-if="workspace?.path==='/hr'" />
   <ProjectMonthWorkspace v-if="workspace?.path==='/pm'" />
@@ -36,6 +40,7 @@ const workspace = computed(() => monthlyWorkspace(props.systemKey))
     </div>
   </component>
 </template>
+<style scoped>.daily-shortcuts{display:flex;gap:var(--space-4);margin-bottom:var(--space-3)}.daily-shortcuts a{color:var(--primary)}</style>
 <style scoped>
 .finance-overview {margin-bottom:var(--space-6)}
 .workspace-directory {margin-top:var(--space-6)}

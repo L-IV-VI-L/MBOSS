@@ -27,7 +27,10 @@ from apps.rbac.services.policy import PolicyDenied, for_user
 
 
 def _data(request, required, optional=()):
-    values = request.data
+    return _fields(request.data, required, optional)
+
+
+def _fields(values, required, optional=()):
     if not isinstance(values, dict) or set(required) - values.keys() or values.keys() - set((*required, *optional)):
         raise ValidationError("请核对表单字段。")
     return dict(values)
@@ -220,7 +223,19 @@ class Receipts(FinanceRows):
 
     def detail(self, row):
         if row.feedback_kind_code != SettlementFeedback.Kind.REFUND:
-            return super().detail(row)
+            result = super().detail(row)
+            if row.source_system_code == "BANK_CLAIM" and result.get("financial_record_key") == row.financial_record_key:
+                from .bank_models import BankClaim
+                part = BankClaim.objects.select_related("entry").filter(receipt=row).first()
+                if part:
+                    try:
+                        source = self.policy.project("finance.bank_entry", "view", part.entry,
+                            {"id":part.entry_id, "bank_reference":part.entry.bank_reference})
+                        if source.get("bank_reference") == part.entry.bank_reference:
+                            result["bank_origin"] = source
+                    except PolicyDenied:
+                        pass
+            return result
         # 退款原单只读。收款原单与报表均须有权，转部门后继续核验原始确认部门的字段。
         result_rights = self.policy.read_fields("finance.reconciliation", "view", row.project)
         if result_rights.get("month_cash") != "PLAIN":
@@ -432,34 +447,39 @@ class ReimbursementPayableLines(ResourceAPIView):
 
     def get(self, request, pk):
         validate_query(request)
-        code, action = self.resource_code, "pay_line"
         with control_transaction():
-            row = self.policy.scope(code, action).get(Reimbursement.objects.select_for_update(), pk)
-            self.policy.require_write_fields(code, action, row, RULES[code][action].fields)
-            states = self.policy.read_fields(code, "view", row)
-            if states["status_code"] != "PLAIN" or states["approved_line_no"] != "PLAIN":
-                raise PolicyDenied("field")
-            if row.status_code != "APPROVED":
-                raise ValidationError("请先完成终审。")
-            approval = payments.final_approval(row)
-            projects = {line["project_id"] for line in approval.snapshot["lines"] if line["project_id"]}
-            if not _full_expense_access(self.policy, row, projects, action=action):
-                raise PolicyDenied()
-            departments = Project.objects.filter(pk__in=projects).values_list("department_id", flat=True)
-            for dept in departments.distinct():
-                owner = Ownership(department_id=dept)
-                self.policy.require_write_fields(code, action, owner, RULES[code][action].fields)
-                if self.policy.read_fields(code, "view", owner)["approved_line_no"] != "PLAIN":
-                    raise PolicyDenied("field")
-            balance_projects, department_balances = set(), False
-            balance_keys = ("approved_line_no", "payment_history", "paid_amount")
-            if all(states[key] == "PLAIN" for key in balance_keys):
-                covered = self.policy.departments_with_access(code, "view", plain_fields=(*_EXPENSE_LINE_FIELDS, *balance_keys))
-                balance_projects = set(Project.objects.filter(pk__in=projects, department_id__in=covered).values_list("pk", flat=True))
-                # 部门费用后续可归属任一项目。判断可见性与实际是否已分摊无关，以免暴露范围外的付款。
-                department_balances = not Project.objects.exclude(department_id__in=covered).exists()
-            return Response({"action_version": maintenance.version(row),
-                             "results": payments.payable_lines(approval, balance_projects, department_balances)})
+            row = self.policy.scope(self.resource_code, "pay_line").get(Reimbursement.objects.select_for_update(), pk)
+            return Response(payable_data(self.policy, row))
+
+
+def payable_data(policy, row):
+    """待付清单和报销原单采用同一终审快照、已付行与授权范围。"""
+    code, action = "finance.reimbursement", "pay_line"
+    policy.require_write_fields(code, action, row, RULES[code][action].fields)
+    states = policy.read_fields(code, "view", row)
+    if states["status_code"] != "PLAIN" or states["approved_line_no"] != "PLAIN":
+        raise PolicyDenied("field")
+    if row.status_code != "APPROVED":
+        raise ValidationError("请先完成终审。")
+    approval = payments.final_approval(row)
+    projects = {line["project_id"] for line in approval.snapshot["lines"] if line["project_id"]}
+    if not _full_expense_access(policy, row, projects, action=action):
+        raise PolicyDenied()
+    departments = Project.objects.filter(pk__in=projects).values_list("department_id", flat=True)
+    for dept in departments.distinct():
+        owner = Ownership(department_id=dept)
+        policy.require_write_fields(code, action, owner, RULES[code][action].fields)
+        if policy.read_fields(code, "view", owner)["approved_line_no"] != "PLAIN":
+            raise PolicyDenied("field")
+    balance_projects, department_balances = set(), False
+    balance_keys = ("approved_line_no", "payment_history", "paid_amount")
+    if all(states[key] == "PLAIN" for key in balance_keys):
+        covered = policy.departments_with_access(code, "view", plain_fields=(*_EXPENSE_LINE_FIELDS, *balance_keys))
+        balance_projects = set(Project.objects.filter(pk__in=projects, department_id__in=covered).values_list("pk", flat=True))
+        # 部门费用后续可归属任一项目。判断可见性与实际是否已分摊无关，以免暴露范围外的付款。
+        department_balances = not Project.objects.exclude(department_id__in=covered).exists()
+    return {"action_version": maintenance.version(row),
+                     "results": payments.payable_lines(approval, balance_projects, department_balances)}
 
 
 class AllocationPreview(ResourceAPIView):
@@ -500,6 +520,13 @@ class FinanceCommand(ResourceAPIView):
         validate_query(request)
         with control_transaction():
             if self.command in RULES.get(self.resource_code, {}):
+                if self.command == "pay_line" and "account_ref" in request.data:
+                    from .treasury_workbench import book_payment
+                    values = dict(request.data)
+                    account = values.pop("account_ref")
+                    result = self.maintain(request, pk, submitted=values)
+                    book_payment(self.policy, pk, values, account, request.user)
+                    return result
                 return self.maintain(request, pk)
             is_receipt = self.resource_code == "finance.receipt"
             rows = (
@@ -541,7 +568,7 @@ class FinanceCommand(ResourceAPIView):
             )
         return Response(status=204)
 
-    def maintain(self, request, pk):
+    def maintain(self, request, pk, submitted=None):
         """锁后复核全套动作与版本，同一来源请求重送不会重复推进签审或生成修订。"""
         resource, action = self.resource_code, self.command
         rule = RULES[resource][action]
@@ -558,7 +585,7 @@ class FinanceCommand(ResourceAPIView):
             _project(ref.project_id)
         row = self.policy.scope(resource, action).get(query.select_for_update(), pk)
         actor = request.user
-        body = _data(request, (*rule.fields, "request_key", "action_version"), rule.optional)
+        body = _fields(submitted if submitted is not None else request.data, (*rule.fields, "request_key", "action_version"), rule.optional)
         key = _required_text(body.pop("request_key"), "request_key", 64)
         expected = body.pop("action_version")
         fingerprint = _digest([resource, pk, action, actor.pk, expected, body])
