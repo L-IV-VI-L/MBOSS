@@ -10,6 +10,7 @@ from apps.core.models import User
 from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.finance.models import ReimbursementPaymentLine
+from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.hr.tests.processing_fixtures import MONTH, ZONE, create_employee
 from apps.org.models import Department
 from apps.pm.models import LiveParticipant, LiveSession, MonthResult, PerformanceAttribution, SessionMetric, Shift
@@ -28,6 +29,9 @@ class ThreeSystemMonthCloseTests(TestCase):
         synchronize_catalog(self.catalog, publish_workbench=True, enable_workbench=True)
         self.dept = Department.objects.create(code="MONTH-CLOSE", name="样本项目部")
         self.job, self.assignment, self.social = create_employee("MONTH-HOST", self.dept, with_attendance=False)
+        # 此样本按主播实播时长分摊；项目负责人单独建档。
+        self.lead = hire_employee(full_name="联调项目负责人", employee_no="MONTH-LEAD", hired_on=MONTH,
+                                  assignment=AssignmentDetails(self.dept.pk, "项目负责人", "REGULAR"))
         self.users, self.clients, self.tokens = {}, {}, {}
 
         self.operator("pm", {"pm.client":"view create", "pm.room":"view create", "pm.project":"view create",
@@ -71,14 +75,15 @@ class ThreeSystemMonthCloseTests(TestCase):
         self.post("pm", PM+"rooms/", {"room_code":room_code, "name":name + "直播间"})
         room_id = next(r["id"] for r in self.get("pm", PM+"rooms/")["results"] if r["room_code"] == room_code)
         body = dict(client_id=client_id, department_id=self.dept.pk, name=name, starts_on="2026-11-01",
-                    room_ids=[room_id], leader_id=self.job.employee_id, host_ids=[self.job.employee_id], target_month="2026-11-01",
+                    room_ids=[room_id], leader_id=self.lead.employee_id, host_ids=[self.job.employee_id], target_month="2026-11-01",
                     target_gsv="20000", target_settlement="1000", target_roi="2", base_service_fee="100", commission_rate="0.01")
         self.post("pm", PM+"projects/", body, key="open-" + room_code)
         project_id = next(r["id"] for r in self.get("pm",PM+"projects/")["results"] if r["name"] == name)
         link_id = next(r["id"] for r in self.get("pm",PM+"project-rooms/")["results"] if r["project_id"] == project_id)
         self.post("pm", PM+"members/", dict(project_room_id=link_id, employee_id=self.job.employee_id, role_code="HOST",
                                            valid_from="2026-11-01"))
-        member_id = next(r["id"] for r in self.get("pm",PM+"members/")["results"] if r["project_room_id"] == link_id)
+        member_id = next(r["id"] for r in self.get("pm",PM+"members/")["results"] if r["project_room_id"] == link_id
+                         and r["employee_id"] == self.job.employee_id and r["role_code"] == "HOST")
         return project_id, link_id, member_id
 
     def live(self, data, day, gsv=None, spend=None):
@@ -169,10 +174,12 @@ class ThreeSystemMonthCloseTests(TestCase):
         self.post("hr",f"{costs}{cost['id']}/confirm_cost/")
         self.post("pm",PM+"labor-shares/",{"cost_id":cost["id"]})
         shares = self.get("pm",PM+"labor-shares/")["results"]
-        self.assertEqual([Decimal(s["allocated_amount"]) for s in shares],[360,840])
+        self.assertCountEqual([Decimal(s["allocated_amount"]) for s in shares], [360, 840])
+        project_share, = [s for s in shares if s["project_id"] == a[0]]
+        self.assertEqual(Decimal(project_share["allocated_amount"]), 360)
         self.assertEqual(len({s["payroll_versions"] for s in shares}),1)
         self.assertTrue(all(str(row["id"]) in s["payroll_versions"] and str(self.social.pk) in s["social_versions"] for s in shares))
-        return shares[0]["id"]
+        return project_share["id"]
 
     def income_and_receivables(self, project):
         income = FIN+"income/"
