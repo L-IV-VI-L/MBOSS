@@ -12,6 +12,17 @@ from .performance import create_plan
 from ..models import CommissionScheme, ProjectSchemeOption, PersonalSchemeChoice
 
 
+MONEY_BASES = {"GSV": "PROJECT_GSV", "NET_SETTLEMENT": "PROJECT_NET_SETTLEMENT", "NET_PROFIT": "PROJECT_NET_PROFIT"}
+EXTENDED_RULES = ("FIXED", "HOURLY", "PERCENT_OF", "WHOLE", "PROGRESSIVE")
+
+
+def amount_text(value):
+    """金额及档位上限按元输入，保留原始十进制文本。"""
+    if not isinstance(value, str) or not re.fullmatch(r"(?:0|[1-9]\d{0,13})(?:\.\d{1,2})?", value):
+        raise ValidationError("金额应为非负数，最多两位小数。")
+    return value
+
+
 def percent(value):
     """表单录入百分数，使用十进制文本保存精度。"""
     if (
@@ -31,8 +42,34 @@ def normalize_rule(rule):
         rates = rule["rates"]
         if isinstance(rates, list) and 0 < len(rates) <= 100:
             return {"kind": kind, "rates": [percent(value) for value in rates]}
-    if kind == "EQUAL" and set(rule) == {"kind", "rate"}:
+    if kind in ("EQUAL", "PERCENT_OF") and set(rule) == {"kind", "rate"}:
         return {"kind": kind, "rate": percent(rule["rate"])}
+    if kind in ("FIXED", "HOURLY") and set(rule) == {"kind", "amount"}:
+        return {"kind": kind, "amount": amount_text(rule["amount"])}
+    if kind in ("WHOLE", "PROGRESSIVE") and set(rule) == {"kind", "bands"}:
+        bands = rule["bands"]
+        if not isinstance(bands, list) or not 2 <= len(bands) <= 8:
+            raise ValidationError("请配置二至八个连续档位。")
+        previous = Decimal(0)
+        for i, band in enumerate(bands):
+            last = i == len(bands) - 1
+            fields = {"upper", "percent"}
+            if kind == "WHOLE" and not last:
+                fields.add("inclusive")
+            if not isinstance(band, dict) or set(band) != fields:
+                raise ValidationError("请核对各档上限、边界和比例。")
+            percent(band["percent"])
+            if "inclusive" in fields and type(band["inclusive"]) is not bool:
+                raise ValidationError("请指定等于上限时计入哪档。")
+            if last:
+                if band["upper"] is not None:
+                    raise ValidationError("末档须覆盖剩余全部金额。")
+            else:
+                upper = Decimal(amount_text(band["upper"]))
+                if upper <= previous:
+                    raise ValidationError("档位上限须从零起严格递增。")
+                previous = upper
+        return {"kind": kind, "bands": bands}
     if (
         kind == "POSITION"
         and set(rule) == {"kind", "rate", "position_id"}
@@ -47,6 +84,31 @@ def normalize_rule(rule):
     raise ValidationError("佣金规则无效。")
 
 
+def scheme_calculation(rule):
+    """新通用模板向试算和项目复制提供同一份可执行算式。"""
+    kind = rule["kind"]
+    if kind == "FIXED":
+        return {"type": kind, "amount": rule["amount"]}
+    if kind == "HOURLY":
+        return {"type": kind, "input": "base", "hourly_rate": rule["amount"]}
+    if kind == "PERCENT_OF":
+        return {"type": kind, "input": "base", "percent": rule["rate"]}
+    if kind == "PROGRESSIVE":
+        return {"type": kind, "input": "base", "bands": rule["bands"]}
+    if kind == "WHOLE":
+        return {"type": "CONDITIONAL", "input": "base", "branches": [
+            {"upper": b["upper"], "inclusive": b.get("inclusive", False),
+             "calculation": {"type": "PERCENT_OF", "input": "base", "percent": b["percent"]}}
+            for b in rule["bands"]
+        ]}
+
+
+def validate_basis(basis, kind):
+    required = {"FIXED": "FIXED_AMOUNT", "HOURLY": "LIVE_HOURS"}.get(kind)
+    if not isinstance(basis, str) or (basis != required if required else basis not in MONEY_BASES):
+        raise ValidationError("计算依据与规则不匹配。")
+
+
 @transaction.atomic
 def create_scheme(data, actor, key=None):
     name = data["plan_name"]
@@ -54,11 +116,11 @@ def create_scheme(data, actor, key=None):
         not isinstance(name, str)
         or not name.strip()
         or len(name.strip()) > 128
-        or data["basis"] not in ("GSV", "NET_SETTLEMENT", "NET_PROFIT")
         or type(data["manual_adjustment"]) is not bool
     ):
         raise ValidationError("请核对方案名称与计算方式。")
     rule = normalize_rule(data["rule"])
+    validate_basis(data["basis"], rule["kind"])
     # 同一账号重送同一次保存不重复建档；同名的新方案仍可独立创建。
     token = uuid4()
     if key is not None:

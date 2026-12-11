@@ -21,7 +21,8 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     await modal.getByLabel('方案名称').fill(title)
     await modal.getByLabel('第 1 名佣金比例').fill(rate)
     const receipt=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/performance-schemes/'))
-    await modal.getByRole('button',{name:bind?'保存并选择项目':'保存方案',exact:true}).click()
+    if(bind) await modal.getByLabel('保存后选择项目').check()
+    await modal.getByRole('button',{name:'保存方案',exact:true}).click()
     const location=await (await receipt).headerValue('Location')
     expect(location).toMatch(/\/\d+\/$/)
     return location!.split('/').at(-2)!
@@ -95,7 +96,7 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
     await reader.getByRole('button',{name:'人力资源',exact:true}).click()
     await openWorkflowEntry(reader.getByRole('navigation', {name:'主导航'}), '绩效方案')
     await reader.getByRole('tab',{name:'通用方案库',exact:true}).click()
-    const card=reader.locator('article').filter({hasText:'方案 #'+other+' ·'}).filter({hasText:title})
+    const card=reader.locator('article').filter({hasText:'方案编号 '+other+' ·'}).filter({hasText:title})
     await expect(card.getByRole('button',{name:'关联项目',exact:true})).toHaveCount(0)
     await card.getByRole('button',{name:'查看已关联项目'}).click()
     const list=reader.getByRole('dialog',{name:'已关联项目 · '+title}).getByRole('listitem')

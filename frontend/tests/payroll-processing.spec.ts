@@ -4,6 +4,7 @@ import { openWorkflowEntry } from './workflow-navigation'
 
 test('HR、财务与项目负责人按各自权限签收同月工资、结算和项目利润', async ({ page }, info) => {
   test.setTimeout(150000)
+  page.setDefaultTimeout(12000)
   const nav = page.getByRole('navigation',{name:'主导航',exact:true})
   async function login(name:string, password:string) {
     await page.goto('/login')
@@ -58,7 +59,6 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await attendance.getByRole('button',{name:'确认出勤'}).click()
   await save()
   await expect(attendance).toContainText('已确认')
-  const attendanceId = (await attendance.getByRole('cell').first().innerText()).trim()
   await open('人力资源','工资奖扣')
   for(const [kind,key,amount] of [['奖励','WEBPAY-奖励行','12.50'],['扣罚','WEBPAY-扣罚行','8.00'],['其他扣罚','WEBPAY-其他行','4.50']]) {
     await page.getByRole('button',{name:'登记工资奖扣',exact:true}).click()
@@ -97,8 +97,11 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await save()
   const row = page.getByRole('row').filter({hasText:'合成WEBPAY'}).first()
   await expect(row).toContainText('1000.00')
-  const attendanceColumn = await page.getByRole('columnheader',{name:'采用出勤编号'}).evaluate(el => (el as HTMLTableCellElement).cellIndex)
-  await expect(row.getByRole('cell').nth(attendanceColumn)).toHaveText(attendanceId)
+  // 从应发金额追到实际采用的出勤原单，核对本次录入的业务凭据。
+  const grossSources = row.locator('details').filter({has:page.locator('summary[aria-label^="应发金额"]')})
+  await grossSources.locator('summary').click()
+  await grossSources.getByRole('button',{name:/月度出勤/}).click()
+  await expect(grossSources).toContainText('WEBPAY-ATTEND-01')
   await row.getByRole('button',{name:'确认应发',exact:true}).click()
   await save()
   await expect(row.getByRole('button',{name:'回填个税',exact:true})).toHaveCount(0)
@@ -180,7 +183,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await dialog.locator('#business-social_input_id').fill(process.env.MBOSS_E2E_PAYROLL_SOCIAL_ID!)
   await save()
   await expect(row).toContainText('1200.00')
-  const costId = (await row.getByRole('cell').first().innerText()).trim()
+  const costId = (await row.getAttribute('data-row-key'))!
   expect(costId).toMatch(/^\d+$/)
   await row.getByRole('button',{name:'确认成本',exact:true}).click()
   await save()
@@ -251,6 +254,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await open('项目管理','项目月结核对')
   await page.locator('input[type=month]').fill('2026-11')
   const project = page.getByRole('row').filter({hasText:'工资分摊项目1'})
+  await project.getByRole('button',{name:'2026-11 结算收入',exact:true}).click()
   await expect(project).toContainText('WEBPAY-SETTLEMENT')
   await project.getByRole('button',{name:'确认项目月结',exact:true}).click()
   const direct = dialog.getByRole('combobox',{name:/WEBPAY-EXP .*月结用途/})

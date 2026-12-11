@@ -10,6 +10,8 @@ const paths: Record<string, string> = {
   lock: 'M6 10V7a6 6 0 0 1 12 0v3M4 10h16v11H4ZM12 14v3',
   arrow: 'M5 12h14M13 6l6 6-6 6',
   check: 'm5 12 4 4L19 6',
+  plus: 'M12 5v14M5 12h14',
+  schemes: 'm3 7 9-4 9 4-9 4-9-4Zm0 5 9 4 9-4M3 17l9 4 9-4',
   chevron: 'm9 5 7 7-7 7',
   panelClose: 'M3 4h18v16H3zM9 4v16m8-11-3 3 3 3',
   panelOpen: 'M3 4h18v16H3zM9 4v16m5-11 3 3-3 3',

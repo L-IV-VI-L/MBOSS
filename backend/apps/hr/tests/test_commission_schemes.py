@@ -54,6 +54,52 @@ class CommissionSchemeTests(TestCase):
         )
         self.assertEqual(CommissionScheme.objects.count(), 1)
 
+    def test_reusable_calculations_and_trial_boundaries(self):
+        """建档、复制读取与试算共用规则；上下限相等时按经办人选定的端点选档。"""
+        bands = [{"upper": "200000", "percent": "0.4"}, {"upper": None, "percent": "1.2"}]
+        whole = {"kind": "WHOLE", "bands": [bands[0] | {"inclusive": True}, bands[1]]}
+        cases = [
+            ("FIXED_AMOUNT", {"kind": "FIXED", "amount": "0"}, {}, "0.00"),
+            ("LIVE_HOURS", {"kind": "HOURLY", "amount": "100"}, {"base": "0.75"}, "75.00"),
+            ("NET_SETTLEMENT", {"kind": "PERCENT_OF", "rate": "0.025"}, {"base": "10000"}, "2.50"),
+            ("GSV", {"kind": "PROGRESSIVE", "bands": bands}, {"base": "250000"}, "1400.00"),
+            ("GSV", whole, {"base": "250000"}, "3000.00"),
+            ("GSV", whole, {"base": "200000"}, "800.00"),
+            ("GSV", whole | {"bands": [bands[0] | {"inclusive": False}, bands[1]]}, {"base": "200000"}, "2400.00"),
+        ]
+        for basis, rule, sample, expected in cases:
+            with self.subTest(rule=rule, sample=sample):
+                data = {"basis": basis, "rule": rule}
+                trial = submit(self.client, self.api+"trial/", data | {"sample_inputs": sample})
+                self.assertEqual(trial.status_code, 200, trial.content)
+                self.assertEqual(trial.json()["amount"], expected)
+                response = submit(self.client, self.api, self.data | data)
+                self.assertEqual(response.status_code, 204, response.content)
+                detail = self.client.get(response["Location"]).json()
+                self.assertEqual(detail["rule"], rule)
+                self.assertIn("type", detail["calculation"])
+        self.assertEqual(CommissionScheme.objects.count(), len(cases))
+        self.assertFalse(PersonalSchemeChoice.objects.exists())
+        # 原三类模板也可在同一个窗口试算。平分时逐人落分后应能回加到整池。
+        position = Position.objects.create(department=self.projects[0].department, code="TRIAL", name="试算岗位")
+        for rule, extra, expected in [
+            ({"kind":"EQUAL", "rate":"10"}, {"count":3}, "10.00"),
+            ({"kind":"RANK", "rates":["2","0.5"]}, {"rank":2}, "0.50"),
+            ({"kind":"POSITION", "position_id":position.pk, "rate":"1.25"}, {}, "1.25"),
+        ]:
+            payload = {"rule":rule, "basis":"GSV", "sample_inputs":{"base":"100"}, **extra}
+            response = submit(self.client, self.api+"trial/", payload)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["amount"], expected)
+            if rule["kind"] == "EQUAL":
+                self.assertEqual(response.json()["shares"], [{"count":2,"amount":"3.33"},{"count":1,"amount":"3.34"}])
+        for basis, rule in [
+            ("GSV", {"kind": "HOURLY", "amount": "100"}),
+            ("FIXED_AMOUNT", {"kind": "FIXED", "amount": "-1"}),
+            ("GSV", {"kind": "PROGRESSIVE", "bands": [bands[0], bands[0], bands[1]]}),
+        ]:
+            self.assertEqual(submit(self.client, self.api, self.data | {"rule":rule, "basis":basis}).status_code, 400)
+
     def test_created_location_identifies_exact_scheme_and_respects_read_grants(self):
         """同名的新方案有独立位置，同键重送定位原单，只写账号不领取位置。"""
         self.client.defaults["HTTP_IDEMPOTENCY_KEY"] = str(uuid4())

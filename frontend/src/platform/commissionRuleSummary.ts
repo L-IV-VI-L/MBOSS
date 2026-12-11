@@ -7,9 +7,8 @@ type SummaryConfig = {
   distribution?: {mode?: string; rank?: number}
 }
 
-export function ruleSummary(config: SummaryConfig | undefined, sources: Source[]): string {
-  if (!config) return '规则待完善'
-  const inputs = Array.isArray(config.inputs) ? config.inputs : []
+/** 用业务指标解释当前生效的算式；编辑比例时也能直接核对扣减和完成率的顺序。 */
+export function calculationSummary(calculation: Expression | undefined, inputs: Input[], sources: Source[]): string {
   function label(key?: string) {
     const match = inputs.find(input => input?.key === key)
     return sources.find(source => source.code === match?.source)?.label ?? '待选指标'
@@ -33,11 +32,17 @@ export function ruleSummary(config: SummaryConfig | undefined, sources: Source[]
       default: return '计算方式待选'
     }
   }
-  const parts = [describe(config.calculation)]
+  return describe(calculation)
+}
+
+export function ruleSummary(config: SummaryConfig | undefined, sources: Source[]): string {
+  if (!config) return '规则待完善'
+  const inputs = Array.isArray(config.inputs) ? config.inputs : []
+  const parts = [calculationSummary(config.calculation, inputs, sources)]
   const modes: Record<string,string> = {INDEPENDENT:'按人独立计提', EQUAL:'共享池等额分配', WEIGHTED:'共享池按权重分配'}
   parts.push(modes[config.distribution?.mode ?? ''] ?? '分配方式待选')
   for (const input of inputs) {
-    if (input?.minimum) parts.push(`${label(input.key)} ≥ ${input.minimum}`)
+    if (input?.minimum) parts.push(`${sources.find(source => source.code === input.source)?.label ?? '待选指标'} ≥ ${input.minimum}`)
   }
   if (config.distribution?.rank) parts.push(`第 ${config.distribution.rank} 名领取`)
   return parts.join(' · ')

@@ -64,7 +64,7 @@ const groups = computed(() => {
 })
 const editRequest = computed(() => {
   if (!selected.value || !edit.value) return null
-  if (edit.value === 'new') return canEdit.value ? {mode: 'new' as const} : null
+  if (edit.value === 'new') return canEdit.value ? {mode: 'new' as const, defaultMonth:month.value} : null
   if (edit.value.startsWith('template-')) {
     const preset = templates.value.find(t=>t.code===edit.value.slice(9))
     return canEdit.value && preset ? {mode:'template' as const, preset, defaultMonth:month.value} : null
@@ -183,9 +183,9 @@ function review(row: Version) {
           @change="filterBy({month:($event.target as HTMLInputElement).value || defaultMonth})"></label>
       </div>
       <div v-if="canEdit" class="actions">
-        <a-button v-if="templates.length" @click="templateCode='';netBasis='';templateOpen=true">按合作模式新建</a-button>
+        <a-button v-if="templates.length" type="primary" @click="templateCode='';netBasis='';templateOpen=true">按合作模式新建</a-button>
         <a-button @click="chooseTemplate">从通用方案复制</a-button>
-        <a-button type="primary" @click="open('new')">新建项目角色方案</a-button>
+        <a-button :type="templates.length ? 'default' : 'primary'" @click="open('new')">新建项目角色方案</a-button>
       </div>
     </div>
     <a-alert v-if="projectError || issue" type="error" role="alert" :message="projectError || issue"><template #action>
@@ -218,8 +218,14 @@ function review(row: Version) {
   <a-modal v-model:open="templateOpen" title="按合作模式新建" ok-text="使用模板" cancel-text="取消"
     :ok-button-props="{disabled:!selectedTemplate}" @ok="useCooperationTemplate">
     <label class="template-select">合作或岗位模板<select v-model="templateCode" aria-label="合作或岗位模板">
-      <option disabled value="">选择模板</option><option value="net">项目净结款计提</option>
-      <option v-for="t in templates.filter(v=>!['financial-net','net-after-spend'].includes(v.code))" :key="t.code" :value="t.code">{{ t.name }}</option>
+      <option disabled value="">选择项目或个人的计提方式</option>
+      <optgroup label="按项目经营结果">
+        <option v-if="templates.some(t=>['financial-net','net-after-spend'].includes(t.code))" value="net">项目净结款计提</option>
+        <option v-for="t in templates.filter(v=>['service-gsv','settlement','settlement-spend'].includes(v.code))" :key="t.code" :value="t.code">{{ t.name }}</option>
+      </optgroup>
+      <optgroup label="按个人或岗位">
+        <option v-for="t in templates.filter(v=>!['financial-net','net-after-spend','service-gsv','settlement','settlement-spend'].includes(v.code))" :key="t.code" :value="t.code">{{ t.name }}</option>
+      </optgroup>
     </select></label>
     <label v-if="templateCode==='net'" class="template-select net-basis">本项目净结款口径<select v-model="netBasis">
       <option disabled value="">选择取数口径</option><option value="financial-net">财务确认的净额</option>

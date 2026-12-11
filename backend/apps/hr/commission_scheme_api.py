@@ -1,6 +1,7 @@
 """HR 创建方案与项目软关联的正式入口。项目和来源方案分别执行授权。"""
 
 import json
+from decimal import Decimal
 from hashlib import sha256
 
 from django.core.exceptions import ValidationError
@@ -26,7 +27,10 @@ from .services.commission_schemes import (
     normalize_rule,
     current_members,
     choose_scheme,
+    EXTENDED_RULES, MONEY_BASES, scheme_calculation, validate_basis,
 )
+from .services.custom_commission_rules import trial_configuration
+from .services.commission_formula import equal_share_amount
 
 
 LINK_FIELDS = ("project_id", "scheme_id", "audience")
@@ -40,6 +44,8 @@ def scheme_details(policy, row):
     })
     if "rule" in item and item["rule"] != "***":
         item["rule"] = json.loads(item["rule"])
+        if item["rule"]["kind"] in EXTENDED_RULES:
+            item["calculation"] = scheme_calculation(item["rule"])
     return item
 
 
@@ -185,6 +191,53 @@ class SchemeList(BusinessListView):
         return create_scheme(
             data, context.current_user().pk, self.request.headers.get("Idempotency-Key")
         )
+
+
+class SchemeTrial(ResourceAPIView):
+    """建档前用 HR 填写的一个样例核对新模板，完全在内存中计算。"""
+    resource_code = SCHEME
+    action_map = {"post": "create"}
+
+    def post(self, request):
+        validate_query(request)
+        data = request.data
+        if not isinstance(data, dict) or not {"basis", "rule", "sample_inputs"} <= set(data):
+            raise ValidationError("试算输入无效。")
+        check_target(self.policy, SCHEME, None, dict.fromkeys(CONFIG))
+        rule = normalize_rule(data["rule"])
+        kind = rule["kind"]
+        required = {"basis", "rule", "sample_inputs"}
+        if kind == "RANK":
+            required.add("rank")
+        if kind == "EQUAL":
+            required.add("count")
+        if set(data) != required:
+            raise ValidationError("请核对当前规则所需的试算参数。")
+        validate_basis(data["basis"], kind)
+        calculation = scheme_calculation(rule)
+        if kind == "RANK":
+            rank = data["rank"]
+            if type(rank) is not int or not 1 <= rank <= len(rule["rates"]):
+                raise ValidationError("该名次没有配置比例。")
+            calculation = {"type": "PERCENT_OF", "input": "base", "percent": rule["rates"][rank-1]}
+        elif kind in ("POSITION", "EQUAL"):
+            if kind == "POSITION" and not readable_positions(self.policy, active_only=True).filter(pk=rule["position_id"]).exists():
+                raise PolicyDenied()
+            if kind == "EQUAL" and (type(data["count"]) is not int or not 1 <= data["count"] <= 10000):
+                raise ValidationError("试算人数应在 1 至 10000 人之间。")
+            calculation = {"type": "PERCENT_OF", "input": "base", "percent": rule["rate"]}
+        inputs = [] if kind == "FIXED" else [{"key": "base", "source": "HOURS" if kind == "HOURLY" else MONEY_BASES[data["basis"]]}]
+        config = {"inputs": inputs, "calculation": calculation, "distribution": {"mode": "INDEPENDENT"}}
+        result = trial_configuration(config, data["sample_inputs"])
+        if kind == "EQUAL":
+            # 先算整池再按分均分；有尾差时同时显示两种分额和各自人数。
+            total, count = Decimal(result["amount"]), data["count"]
+            extra = int(total * 100) % count
+            shares = [{"count": count-extra, "amount": format(equal_share_amount(total, count, count-1), ".2f")}]
+            if extra:
+                shares.append({"count": extra, "amount": format(equal_share_amount(total, count, 0), ".2f")})
+            result["shares"] = shares
+        return Response(result, headers={"Cache-Control": "private, no-store"})
 
 
 class SchemeDetail(ResourceAPIView):
@@ -437,6 +490,7 @@ class SchemeBindings(BusinessListView):
 
 urlpatterns = [
     path("performance-schemes/", SchemeList.as_view()),
+    path("performance-schemes/trial/", SchemeTrial.as_view()),
     path("performance-schemes/project-options/", SchemeProjectOptions.as_view()),
     path("performance-schemes/position-options/", SchemePositionOptions.as_view()),
     path("performance-schemes/<int:pk>/", SchemeDetail.as_view()),

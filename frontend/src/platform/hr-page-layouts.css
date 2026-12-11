@@ -26,12 +26,6 @@
 #main-content[data-page="/hr/attendance-months"] td.field-employee_name { font-weight:var(--fw-medium); }
 #main-content[data-page="/hr/attendance-months"] td.field-credited_units .ledger-cell { font-variant-numeric:tabular-nums; }
 
-/* 绩效方案：先选通用方案或品牌绑定，再看方案名称及绑定动作。 */
-#main-content[data-page="/hr/performance-schemes"] .scheme-tabs { display:flex;flex-wrap:wrap;gap:var(--space-1);padding:var(--space-1);background:var(--el-fill-color-light);border-radius:var(--radius-md);width:fit-content;max-width:100%; }
-#main-content[data-page="/hr/performance-schemes"] .scheme-tabs button[aria-pressed=true], #main-content[data-page="/hr/performance-schemes"] .scheme-tabs [aria-selected=true] { background:var(--el-color-primary-light-9);color:var(--el-color-primary-dark-2); }
-#main-content[data-page="/hr/performance-schemes"] .library h2 { font-size:var(--el-font-size-medium); }
-#main-content[data-page="/hr/performance-schemes"] .scheme-actions { gap:var(--space-2);flex-wrap:wrap; }
-
 /* 项目人员业绩：业绩表优先，排名和主播出勤口径贴表展示，与查询操作分开。 */
 #main-content[data-page="/hr/achievements"] .basis { background:var(--el-fill-color-light);padding:var(--space-3) var(--space-4);border-radius:var(--radius-md);color:var(--muted);font-size:var(--el-font-size-small); }
 #main-content[data-page="/hr/achievements"] .ant-table-tbody { font-variant-numeric:tabular-nums; }

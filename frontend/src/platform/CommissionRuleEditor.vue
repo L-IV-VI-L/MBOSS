@@ -7,7 +7,7 @@ import UiIcon from '../shared/UiIcon.vue'
 import { request, errorMessage } from './api'
 import { display } from './businessResources'
 import { bases, ruleText, type Scheme } from './commissionSchemes'
-import { ruleSummary } from './commissionRuleSummary'
+import { calculationSummary, ruleSummary } from './commissionRuleSummary'
 import CommissionFormula from './CommissionFormula.vue'
 import CommissionTrialResult from './CommissionTrialResult.vue'
 import {
@@ -45,7 +45,7 @@ const distribution = ref<CommissionMode>('INDEPENDENT')
 const savedSignature = ref(''), writeBusy = ref(false), trialBusy = ref(false)
 const ruleError = ref(''), trialError = ref(''), trial = ref<CommissionTrial>()
 const resultBox = ref<HTMLElement>(), publishConfirm = ref(false)
-const showAdvanced = ref(false), showPeople = ref(false), showRank = ref(false)
+const showAdvanced = ref(false), showPeople = ref(false), showRank = ref(false), changeSources = ref(false)
 const published = computed(()=>current.value?.status==='PUBLISHED')
 const locked = computed(()=>published.value || !props.canEdit)
 const config = computed<CommissionConfiguration>(()=>({
@@ -63,6 +63,30 @@ const payload = computed(()=>({
 const signature = computed(()=>JSON.stringify(payload.value))
 const dirty = computed(()=>!locked.value && signature.value!==savedSignature.value)
 const summary = computed(()=>ruleSummary(config.value,props.sources))
+const fullFormula = ref(false)
+// 只简化最外层明确乘以比例的算式。内层运算仍由原规则保存、试算和发布。
+const rateFactor = computed(()=>editor.value.type==='MUL' && editor.value.left && editor.value.right?.type==='RATIO' ? editor.value.right : null)
+const rateBasis = computed(()=>editor.value.left ? calculationSummary(compile(editor.value.left),inputs.value,props.sources) : '')
+// 名次和计提基数可以不同。只有同一基数的百分比档位才共用这张简表。
+const rankBands = computed(()=>{
+  const rule=editor.value
+  if (rule.type!=='CONDITIONAL' || !rule.branches.length || inputs.value.find(v=>v.key===rule.input)?.source!=='RANK') return null
+  const base=rule.branches[0]!.editor.input
+  return base && rule.branches.every(b=>b.editor.type==='PERCENT_OF' && b.editor.input===base) ? rule.branches : null
+})
+const compactFormula = computed(()=>!!rateFactor.value || !!rankBands.value)
+const completeSources = computed(()=>inputs.value.length>0 && inputs.value.every(v=>!!sourceFor(v)))
+function rankBandLabel(index:number) {
+  const bands=rankBands.value!
+  const current=bands[index]!, previous=bands[index-1]
+  // 名次是正整数；未填或异常的端点保留显式提示，由完整算式办理。
+  const start=previous ? Number(previous.upper)+(previous.inclusive ? 1 : 0) : 1
+  if ((previous && !previous.upper.trim()) || !Number.isSafeInteger(start) || start<1) return '档位边界待核'
+  if (index===bands.length-1) return start===1?'全部名次':`第 ${start} 名及以后`
+  const end=Number(current.upper)-(current.inclusive ? 0 : 1)
+  if (!current.upper.trim() || !Number.isSafeInteger(end) || end<start) return '档位边界待核'
+  return start===end ? `第 ${start} 名` : `第 ${start} 至 ${end} 名`
+}
 const variables = computed(()=>inputs.value.map((v,i)=>({key:v.key,label:sourceFor(v)?.label || ('指标 '+(i+1))})))
 const useRank = computed(()=>Boolean(rank.value || inputs.value.some(v=>v.source==='RANK')))
 const stateLabel = computed(()=>published.value?'已发布':current.value?'草稿':'新草稿')
@@ -130,13 +154,23 @@ function initialize(row?:CommissionRuleRow) {
   legacy.value = cfg?.editor_state?.legacy ?? ''
   if (simple && typeof simple.rule==='object') {
     legacy.value = '原通用方案：'+simple.plan_name+' · '+bases[simple.basis]+' · '+ruleText(simple)
-    if (simple.rule.kind==='RANK') {
+    if (simple.calculation) {
+      // 通用模板与建档试算共用后端算式。固定奖金无需经营指标，时薪只取本人实播时长。
+      editor.value = readEditor(simple.calculation)
+      if (simple.rule.kind==='FIXED') inputs.value=[]
+      else if (simple.rule.kind==='HOURLY') inputs.value=[{key:'base',source:'HOURS'}]
+      else if (simple.basis==='NET_SETTLEMENT') inputs.value=[{key:'base',source:'PROJECT_NET_SETTLEMENT'}]
+      else if (simple.basis==='NET_PROFIT') inputs.value=[{key:'base',source:'PROJECT_NET_PROFIT'}]
+    } else if (simple.rule.kind==='RANK') {
       inputs.value.push({key:'rank',source:'RANK'})
       editor.value = rankEditor(simple.rule.rates ?? [])
     } else editor.value.percent = simple.rule.rate ?? ''
   }
   scopeByInput.value = Object.fromEntries(inputs.value.map(v=>[v.key,scopeOf(v.source) || cfg?.editor_state?.inputScopes?.[v.key] || '']))
-  showAdvanced.value = inputs.value.length>1 || inputs.value.some(v=>!!v.minimum)
+  // 从空白或自由编辑开始时不因输入中的算式恰好命中简表而收起当前控件。
+  fullFormula.value = !compactFormula.value
+  changeSources.value = !compactFormula.value || !completeSources.value
+  showAdvanced.value = inputs.value.some(v=>!!v.minimum)
   showRank.value = !!rank.value
   showPeople.value = useRank.value || recipients.value.length>1 || ['EQUAL','WEIGHTED'].includes(distribution.value)
   savedSignature.value = signature.value
@@ -294,7 +328,7 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
   <div class="editor-layout">
     <div class="editor-fields">
       <section class="editor-card">
-        <h2>适用范围</h2>
+        <h2>适用项目与人员</h2>
         <fieldset class="field-grid" :disabled="locked || writeBusy">
           <label>适用项目<input :value="project.name" readonly></label>
           <label>项目角色<select v-model="role" aria-label="项目角色"><option value="" disabled>选择项目角色</option><option v-for="r in roles" :key="r" :value="r">{{ display('role_code',r) }}</option></select></label>
@@ -303,8 +337,32 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
         </fieldset>
       </section>
       <section class="editor-card">
-        <h2>提成规则</h2>
+        <h2>提成怎么算</h2>
         <fieldset class="rule-fields" :disabled="locked || writeBusy">
+          <div v-if="compactFormula && !fullFormula" class="business-formula">
+            <template v-if="rateFactor">
+              <div class="basis-line"><span>计提依据</span><strong>{{ rateBasis }}</strong></div>
+              <label>提成比例（%）<input v-model="rateFactor.ratio" inputmode="decimal"></label>
+            </template>
+            <template v-else-if="rankBands">
+              <div class="basis-line"><span>按个人名次取比例</span><strong>计提基数 · {{ variables.find(v=>v.key===rankBands![0]!.editor.input)?.label || '待选指标' }}</strong></div>
+              <label v-for="(band,i) in rankBands" :key="i" class="rank-band"><span>{{ rankBandLabel(i) }}比例（%）</span><input v-model="band.editor.percent" inputmode="decimal"></label>
+            </template>
+          </div>
+        </fieldset>
+        <a-button v-if="compactFormula" class="formula-switch" :aria-expanded="fullFormula" @click="fullFormula=!fullFormula">{{ fullFormula ? '返回简明设置' : '展开完整算式' }}</a-button>
+        <fieldset class="rule-fields" :disabled="locked || writeBusy">
+          <CommissionFormula v-if="!compactFormula || fullFormula" :editor="editor" :inputs="variables"/>
+        </fieldset>
+      </section>
+      <section class="editor-card">
+        <h2>业绩从哪里取</h2>
+        <template v-if="compactFormula && completeSources">
+          <ul class="source-list"><li v-for="v in inputs" :key="v.key">{{ sourceFor(v)?.label }}<span v-if="!sourceFor(v)?.available"> · 仅试算</span><span v-if="v.minimum"> · 下限 {{ v.minimum }}</span></li></ul>
+          <a-button class="formula-switch" :aria-expanded="changeSources" @click="changeSources=!changeSources">{{ changeSources ? '收起指标设置' : '查看指标设置' }}</a-button>
+        </template>
+        <fieldset v-show="!compactFormula || !completeSources || changeSources" class="rule-fields" :disabled="locked || writeBusy">
+          <p v-if="!inputs.length" class="field-note">当前方案未引用业绩指标。</p>
           <div v-for="(v,i) in inputs" :key="v.key" class="input-group">
             <div v-if="inputs.length>1" class="group-title">
               <strong>{{ i===0?'主要指标':'附加指标 '+i }}</strong>
@@ -331,7 +389,11 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
               <a-button v-if="!locked" :disabled="inputs.length>=Math.min(sources.length,16)" @click="addInput">添加指标</a-button>
             </div>
           </details>
-          <CommissionFormula :editor="editor" :inputs="variables"/>
+        </fieldset>
+      </section>
+      <section class="editor-card">
+        <h2>提成发给谁</h2>
+        <fieldset class="rule-fields" :disabled="locked || writeBusy">
           <label>分配方式<select v-model="distribution" aria-label="分配方式">
             <option value="" disabled>选择分配方式</option><option value="INDEPENDENT">按人独立计提</option>
             <option value="EQUAL">共享池等额分配</option><option value="WEIGHTED">共享池按确认实播时长分配</option>
@@ -359,7 +421,7 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
           <summary>试算人员<span> · {{ recipients.length }} 人</span></summary>
           <div class="detail-body">
             <div v-for="(p,i) in recipients" :key="p.id" class="person">
-              <div class="group-title"><strong>样例人员 #{{ p.id }}</strong><button v-if="recipients.length>1" type="button" class="text-action" @click="recipients.splice(i,1)">移除此人</button></div>
+              <div class="group-title"><strong>试算人员 {{ p.id }}</strong><button v-if="recipients.length>1" type="button" class="text-action" @click="recipients.splice(i,1)">移除此人</button></div>
               <label v-if="useRank">样例名次<input v-model.number="p.rank" type="number" min="1" step="1"></label>
               <label v-if="distribution==='WEIGHTED'">分配权重<input v-model="p.weight" inputmode="decimal"></label>
             </div>
@@ -400,6 +462,14 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
 .commission-editor :deep(input:focus-visible),.commission-editor :deep(select:focus-visible),.commission-editor :deep(summary:focus-visible),.commission-editor button:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .commission-editor :deep(input::placeholder){color:var(--muted);font-weight:400}
 .rule-fields,.trial-fields,.detail-body,.person,.input-group{display:grid;gap:14px}
+.business-formula{display:grid;gap:12px}
+.business-formula>label:not(.rank-band){max-width:220px}
+.basis-line{display:grid;gap:4px;padding:10px 14px;background:var(--canvas);border-radius:6px;overflow-wrap:anywhere}
+.basis-line span{font-size:13px;color:var(--muted)}.basis-line strong{font-weight:500}
+.business-formula .rank-band{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,120px);align-items:center;max-width:460px}
+.formula-switch{justify-self:start;margin:8px 0}
+.source-list{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0;padding:0;list-style:none;font-size:14px}
+.source-list span{color:var(--muted)}
 .group-title{justify-content:space-between;gap:8px;color:var(--muted);font-size:13px}.group-title strong{font-weight:550}
 .field-note,.inline-note,.publish-note,.notice{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
 .inline-note,.publish-note{color:#855109}.publish-note{border-top:1px solid var(--line);margin-top:16px;padding-top:12px}.notice{padding:10px 14px;background:var(--primary-soft);border-radius:6px}

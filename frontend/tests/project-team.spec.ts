@@ -216,8 +216,11 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await modal.getByLabel('发布备注').fill('运营再次核对七日排班')
   await modal.getByRole('button',{name:'确认发布'}).click()
   await expect(modal).toBeHidden()
-  await expect(page.getByRole('row').filter({hasText:'运营再次核对七日排班'})).toBeVisible()
   await expect(page.getByRole('row').filter({hasText:'项目详情人员联验'})).toHaveCount(2)
   await page.setViewportSize({width:375,height:760})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy()
+  // 手机列表优先显示版本及日期，切回宽屏可核对新版的完整发布备注。
+  await page.setViewportSize({width:1440,height:1000})
+  const revised = page.getByRole('row').filter({hasText:'项目详情人员联验'}).filter({hasText:'运营再次核对七日排班'})
+  await expect(revised.getByRole('cell',{name:'2',exact:true})).toBeVisible()
 })

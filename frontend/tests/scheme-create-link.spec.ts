@@ -1,8 +1,8 @@
 /** 只有 HR 方案菜单的普通账号，创建两份同名方案，用项目备选原单核对选中的那一份。 */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { openWorkflowEntry } from './workflow-navigation'
 
-test('HR 保存后直接选择项目，取消关联保留方案，同名方案绑定准确', async ({page}) => {
+async function openLibrary(page: Page) {
   await page.goto('/login')
   await page.getByLabel('登录名',{exact:true}).fill('browser_scheme_link')
   await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_SCHEME_LINK_PASSWORD!)
@@ -11,6 +11,31 @@ test('HR 保存后直接选择项目，取消关联保留方案，同名方案�
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
   await openWorkflowEntry(nav, '绩效方案')
   await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
+}
+
+test('HR 用同一笔业绩比较全额选档和超额累进，切换规则后重新试算', async ({page}) => {
+  await openLibrary(page)
+  await page.getByRole('button',{name:'新建通用方案',exact:true}).click()
+  const form = page.getByRole('dialog',{name:'新建通用方案'})
+  const kind = form.getByLabel('佣金分配规则')
+  const sample = form.getByLabel('样例GSV（元）')
+  const result = form.locator('output')
+  await kind.selectOption('WHOLE')
+  await form.getByLabel('累计上限（元）').fill('200000')
+  await form.getByLabel('本档比例（%）').nth(0).fill('0.4')
+  await form.getByLabel('本档比例（%）').nth(1).fill('1.2')
+  await sample.fill('250000')
+  await form.getByRole('button',{name:'试算金额'}).click()
+  await expect(result).toHaveText('3,000.00 元')
+  await kind.selectOption('PROGRESSIVE')
+  await expect(result).toHaveCount(0)
+  await sample.fill('250000')
+  await form.getByRole('button',{name:'试算金额'}).click()
+  await expect(result).toHaveText('1,400.00 元')
+})
+
+test('HR 保存后直接选择项目，取消关联保留方案，同名方案绑定准确', async ({page}) => {
+  await openLibrary(page)
   const title='联验同名个人绩效'
   const create=page.getByRole('dialog',{name:'新建通用方案',exact:true})
   const binding=page.getByRole('dialog',{name:'关联项目 · '+title,exact:true})
@@ -19,11 +44,12 @@ test('HR 保存后直接选择项目，取消关联保留方案，同名方案�
     await create.getByLabel('方案名称').fill(title)
     await create.getByLabel('第 1 名佣金比例').fill(rate)
     const receipt=page.waitForResponse(r=>r.url().endsWith('/api/hr/performance-schemes/') && r.request().method()==='POST')
-    await create.getByRole('button',{name:'保存并选择项目'}).click()
+    await create.getByLabel('保存后选择项目').check()
+    await create.getByRole('button',{name:'保存方案',exact:true}).click()
     const location=await (await receipt).headerValue('Location')
     expect(location).toMatch(/^\/api\/hr\/performance-schemes\/\d+\/$/)
     await expect(binding.getByLabel('项目',{exact:true})).toBeEnabled()
-    await expect(binding).toContainText('第 1 名 '+rate+'%')
+    await expect(binding).toContainText('第 1 名 '+Number(rate).toFixed(2)+'%')
     return Number(location!.split('/').at(-2))
   }
   async function links(project:string) {
@@ -53,8 +79,13 @@ test('HR 保存后直接选择项目，取消关联保留方案，同名方案�
   await binding.getByRole('button',{name:/Close|关闭/}).click()
   // 两份同名方案分别回查，以保存回执里的编号定位方案卡片。
   for(const id of [first,second]) {
-    const card=page.locator('article').filter({hasText:'方案 #'+id+' ·'}).filter({hasText:title})
-    await card.getByRole('button',{name:'查看已关联项目'}).click()
+    const card=page.locator('article').filter({hasText:'方案编号 '+id+' ·'}).filter({hasText:title})
+    const direct=card.getByRole('button',{name:'查看已关联项目'})
+    if(await direct.isVisible()) await direct.click()
+    else {
+      await card.getByRole('button',{name:'更多',exact:true}).click()
+      await page.getByRole('menuitem',{name:'查看已关联项目'}).click()
+    }
     const review=page.getByRole('dialog',{name:'已关联项目 · '+title})
     await expect(review).toContainText('方案 #'+id)
     if(id===first) await expect(review).toContainText('当前可见范围内没有已关联项目')
