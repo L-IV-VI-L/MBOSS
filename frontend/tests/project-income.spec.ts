@@ -3,7 +3,8 @@ import { expect, test } from '@playwright/test'
 import { openWorkflowEntry } from './workflow-navigation'
 
 test('普通财务从项目月结登记基础成本和比例，重开看金额与依据',async({page},info)=>{
-  await page.setViewportSize({width:390,height:844})
+  const desktop=process.env.MBOSS_E2E_JOB_PRESETS==='1'
+  if(!desktop) await page.setViewportSize({width:390,height:844})
   await page.goto('/login')
   await page.getByLabel('登录名',{exact:true}).fill('browser_income_finance')
   await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_INCOME_FINANCE_PASSWORD!)
@@ -32,7 +33,7 @@ test('普通财务从项目月结登记基础成本和比例，重开看金额�
   await open()
   await expect(dialog.getByLabel('登记依据')).toHaveValue('核对项目九月成本表')
   await expect(dialog.getByText('3,185.00 元',{exact:true})).toBeVisible()
-  await dialog.screenshot({path:info.outputPath('手机主营成本3185元.png'),animations:'disabled'})
+  if(!desktop) await dialog.screenshot({path:info.outputPath('手机主营成本3185元.png'),animations:'disabled'})
 })
 
 test('财务按月份核对项目收入、扣罚和应收原单', async ({ page }) => {
@@ -92,6 +93,12 @@ test('财务按月份核对项目收入、扣罚和应收原单', async ({ page 
   }
   await page.keyboard.press('Escape')
   await expect(drawer).toBeHidden()
+  if (process.env.MBOSS_E2E_JOB_PRESETS === '1') {
+    await month.fill('2026-10')
+    await expect(project.locator('.field-income_status')).toHaveText('待确认')
+    await value('当月扣罚', '0.00')
+    return
+  }
   await page.setViewportSize({width:390,height:844})
   // 手机默认使用双列卡片。核对实际可见的字段，不能依赖视觉隐藏的宽表表头。
   const card = table.locator('tr.ant-table-row').filter({hasText:'FIN02-P9821'})

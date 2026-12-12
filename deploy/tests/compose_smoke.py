@@ -88,7 +88,8 @@ def main():
             run('config', '--quiet')
             run('build', 'web', 'api')
             run('up', '-d', '--wait', 'db')
-            for args in [('migrate','--noinput'), ('sync_modules','--apply'), ('publish_workbench','--apply','--enable')]:
+            for args in [('migrate','--noinput'), ('sync_modules','--apply'), ('publish_workbench','--apply','--enable'),
+                         ('sync_job_roles',), ('sync_job_roles','--apply'), ('sync_job_roles',)]:
                 run('run', '--rm', '-T', 'manage', *args)
             bootstrap(dc + ['run','--rm','manage','bootstrap_admin','--username','install-check'], first)
             run('up', '-d', '--wait', 'web', 'api')

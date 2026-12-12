@@ -6,6 +6,8 @@ MBOSS 是面向电商代运营公司的企业业务支撑平台。项目管理�
 
 [Windows 原生与 Docker Compose 安装指南](docs/deploy-on-another-computer.md)包括首次建库、生成密钥、管理员登录、启动和迁移数据。
 
+[内置岗位与开户授权](docs/plans/account-role-presets.md)列出六个常用岗位和三个专项角色。新装或升级可用 `sync_job_roles` 预检，在目标库显式安装。发布代码不会创建账号或自动授权。
+
 手工触发[容器安装验收](.github/workflows/README.md)可在全新 Linux 主机复测。
 
 ## 项目全貌

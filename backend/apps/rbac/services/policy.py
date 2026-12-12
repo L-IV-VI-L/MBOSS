@@ -14,6 +14,7 @@ from apps.org.models import Department
 from apps.rbac.models import Grant, GrantField, Permission, RoleMenu
 from apps.rbac.services.catalog import published_spec, require_enabled_resource
 from apps.rbac.services.declarations import Catalog, FieldClass, Ownership
+from apps.rbac.services.job_roles import JOB_CODES
 from apps.rbac.services.registry import get_catalog
 
 
@@ -202,11 +203,15 @@ class PolicyContext:
         custom = [grant for grant in grants if grant.scope == Grant.Scope.CUSTOM]
         if custom:
             prefetch_related_objects(custom, "departments")
-        # 全公司与本人范围不依赖部门表。只在存在部门授权时读取当前部门图。
-        tree = DepartmentTree() if any(g.scope in (Grant.Scope.CUSTOM, Grant.Scope.DEPT, Grant.Scope.DEPT_AND_CHILD)
-                                        for g in grants) else None
+        # 内置岗位以有效部门为前提。调离后即使是本人数据或公共目录也不能继续经岗位访问。
+        tree = DepartmentTree() if any(
+            g.scope in (Grant.Scope.CUSTOM, Grant.Scope.DEPT, Grant.Scope.DEPT_AND_CHILD)
+            or (g.role.is_builtin and g.role.code in JOB_CODES) for g in grants
+        ) else None
         qualified = []
         for grant in grants:
+            if grant.role.is_builtin and grant.role.code in JOB_CODES and user.department_id not in tree.valid:
+                continue
             if grant.scope not in spec.scopes_for(action) or (action_spec.is_sensitive and not grant.role.is_protected):
                 continue
             if grant.scope == Grant.Scope.ALL:
@@ -456,8 +461,14 @@ class PolicyContext:
         visible = {}
         rows = RoleMenu.objects.filter(role__users=user, role__is_active=True, permission__kind="MENU",
                                        permission__resource__module__enabled=True).select_related(
-                                           "permission__resource__module", "permission__parent")
+                                           "permission__resource__module", "permission__parent", "role")
+        valid_department = None
         for row in rows:
+            if row.role.is_builtin and row.role.code in JOB_CODES:
+                if valid_department is None:
+                    valid_department = user.department_id in DepartmentTree().valid
+                if not valid_department:
+                    continue
             permission = row.permission
             if permission.code in visible:
                 continue

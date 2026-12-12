@@ -15,6 +15,7 @@ from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import CatalogError
 from apps.rbac.services.policy import DepartmentTree, PolicyDenied, for_user
 from apps.rbac.services.workbench import ROLE_CODE
+from apps.rbac.services.job_roles import JOB_CODES
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,12 +51,13 @@ def _change(actor, *, catalog, superuser=False):
         raise
 
 
-def _role(role_id):
+def _role(role_id, *, members=False):
     """只按内部正整数定位目标，未知目标不暴露存在性差异。"""
     if type(role_id) is not int or role_id <= 0:
         raise PolicyDenied("delegation")
     role = Role.objects.filter(pk=role_id).first()
-    if role is None or role.code == ROLE_CODE:
+    # 岗位预设只开放成员维护。工作台全权角色连成员也只能由系统维护。
+    if role is None or role.code == ROLE_CODE or (role.is_builtin and not members):
         raise PolicyDenied("delegation")
     return role
 
@@ -63,8 +65,11 @@ def _role(role_id):
 def create_role(*, actor, catalog, code, name, protected=True, description=""):
     """超级控制面创建空角色，不复制角色、不默认赋权。"""
     with _change(actor, catalog=catalog, superuser=True) as context:
-        if type(protected) is not bool or not isinstance(code, str) or code.casefold() == ROLE_CODE:
+        if (type(protected) is not bool or not isinstance(code, str) or not isinstance(name, str)
+                or code.strip().casefold() in JOB_CODES | {ROLE_CODE}):
             raise PolicyDenied("delegation")
+        if Role.objects.filter(is_builtin=True, name=name.strip()).exists():
+            raise ValidationError("请勿使用已安装的内置角色名称。")
         role = Role(code=code, name=name, is_protected=protected, description=description)
         role.full_clean()
         role.save()
@@ -81,6 +86,9 @@ def update_role(*, actor, catalog, role_id, changes):
             raise PolicyDenied("delegation")
         role = _role(role_id)
         context.require_delegation(role, "edit", fields=set(changes))
+        if "name" in changes and changes["name"] != role.name:
+            if not isinstance(changes["name"], str) or Role.objects.filter(is_builtin=True, name=changes["name"].strip()).exists():
+                raise ValidationError("请填写有效名称，勿使用已安装的内置角色名称。")
         for field, value in changes.items():
             setattr(role, field, value)
         role.full_clean()
@@ -209,11 +217,13 @@ def assign_role(*, actor, catalog, role_id, user_id, remove=False):
     with _change(actor, catalog=catalog) as context:
         if type(user_id) is not int or type(remove) is not bool:
             raise PolicyDenied("delegation")
-        role = _role(role_id)
+        role = _role(role_id, members=True)
         target = User.objects.filter(pk=user_id).first()
         if target is None or (not remove and (not role.is_active or not target.is_active)):
             raise PolicyDenied("delegation")
         context.require_delegation(role, "assign", target_user=target)
+        if not remove and role.is_builtin and target.department_id not in DepartmentTree().valid:
+            raise ValidationError("分配岗位前请先设置账号权限部门，确保部门和上级均有效。")
         if remove:
             UserRole.objects.filter(role=role, user=target).delete()
         else:
@@ -232,7 +242,7 @@ def change_role_members(*, actor, catalog, role_id, user_ids, operation):
             raise ValidationError("请选择 1 到 100 个账号及成员操作。")
         if any(type(pk) is not int or pk < 1 for pk in user_ids) or len(set(user_ids)) != len(user_ids):
             raise ValidationError("账号清单无效。")
-        role = _role(role_id)
+        role = _role(role_id, members=True)
         context.require_delegation(role, "assign")
         operator = context.current_user()
         targets = User.objects.all()
@@ -245,6 +255,8 @@ def change_role_members(*, actor, catalog, role_id, user_ids, operation):
             if not role.is_active:
                 raise PolicyDenied("delegation")
             targets = targets.filter(is_active=True)
+            if role.is_builtin:
+                targets = targets.filter(department_id__in=DepartmentTree().valid)
         if targets.filter(pk__in=user_ids).values("pk").distinct().count() != len(user_ids):
             raise PolicyDenied("delegation")
         memberships = UserRole.objects.filter(role=role, user_id__in=user_ids)
@@ -262,12 +274,18 @@ def change_role_members(*, actor, catalog, role_id, user_ids, operation):
         return len(changed)
 
 
-def replace_account_roles(*, actor, catalog, user_id, role_ids, expected_role_ids):
+_UNSET = object()
+
+
+def replace_account_roles(*, actor, catalog, user_id, role_ids, expected_role_ids, expected_department_id=_UNSET):
     """锁内用原配置比对并替换人工角色，保护系统绑定和并行管理操作。"""
     with _change(actor, catalog=catalog, superuser=True) as context:
         target = User.objects.filter(pk=user_id).first()
         if target is None:
             raise PolicyDenied("delegation")
+        # 新版分配页还要核对打开时的权限部门，防止调岗后按另一范围意外授权。
+        if expected_department_id is not _UNSET and expected_department_id != target.department_id:
+            raise ValidationError("账号所属部门已变更，请重新读取角色后核对。")
         for values in (role_ids, expected_role_ids):
             if not isinstance(values, list) or any(type(pk) is not int or pk < 1 for pk in values) or len(set(values)) != len(values):
                 raise ValidationError("角色清单无效。")
@@ -277,7 +295,10 @@ def replace_account_roles(*, actor, catalog, user_id, role_ids, expected_role_id
             raise ValidationError("账号角色已变更，请刷新后核对。")
         desired = set(role_ids)
         added, removed = desired - current, current - desired
-        allowed = Role.objects.filter(pk__in=added, is_active=True).exclude(code=ROLE_CODE).count()
+        candidates = Role.objects.filter(pk__in=added, is_active=True).exclude(code=ROLE_CODE)
+        if candidates.filter(is_builtin=True).exists() and target.department_id not in DepartmentTree().valid:
+            raise ValidationError("分配岗位前请先设置账号权限部门，确保部门和上级均有效。")
+        allowed = candidates.count()
         if allowed != len(added) or (added and not target.is_active):
             raise ValidationError("请选择可分配的有效角色和账号。")
         existing.filter(role_id__in=removed).delete()

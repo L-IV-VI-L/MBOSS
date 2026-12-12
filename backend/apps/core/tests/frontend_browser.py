@@ -33,7 +33,7 @@ class FrontendBrowserTests(LiveServerTestCase):
 
     def test_browser_workflows(self):
         # 每组在独立的 LiveServer 测试状态中登录，保留真实账号、会话和来源限流。
-        self.run_workflows(['--grep-invert', r'(workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|multirole-labor|finance-analytics|workspace-nav-groups|cost-analysis|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
+        self.run_workflows(['--grep-invert', r'(job-roles|workspace|workbench-journeys|brand-statements|project-health|department-transfer|project-hierarchy|operating-scope|shift-operating-day|shift-replacement|violation-grading|custom-commission|commission-cost-month|role-month-review|management-labor|multirole-labor|finance-analytics|workspace-nav-groups|cost-analysis|live-duty|self-gsv(?:-ocr-live)?|payroll-processing|feishu-attendance|attendance-file-preview|reimbursement-(roles|applicant)|project-team|scheme-create-link|scheme-member-review|scheme-position|revenue-board|project-income|invoice-progress|invoice-settlement|manual-expenses|manual-payment-match|sales-close|company-report|reward-templates)\.spec\.ts'])
 
     def test_invoice_progress(self):
         self.run_workflows(['invoice-progress.spec.ts'])
@@ -160,6 +160,11 @@ class FrontendBrowserTests(LiveServerTestCase):
             self.skipTest('可见预览由业务联验入口启动。')
         self.run_workflows(['project-team.spec.ts', 'scheme-create-link.spec.ts',
                             'scheme-member-review.spec.ts', 'scheme-position.spec.ts'])
+
+    def test_job_roles(self):
+        self.run_workflows(['job-roles.spec.ts', 'payroll-processing.spec.ts', 'shift-replacement.spec.ts',
+                            'live-duty.spec.ts', 'project-income.spec.ts', 'invoice-settlement.spec.ts',
+                            'role-month-review.spec.ts'])
 
     def run_workflows(self, selectors):
         self.assertRegex(settings.DATABASES['default']['NAME'], r'^mboss_model_test_[a-f0-9]{12}$')
@@ -292,7 +297,7 @@ class FrontendBrowserTests(LiveServerTestCase):
                 department=dept, department_ids=(dept.pk,), rights={'finance.settings':'view assign_cost_month'},
                 menus={'finance.settings'})
             environment.update(MBOSS_E2E_COST_USER=actor.username, MBOSS_E2E_COST_PASSWORD=password)
-        if selectors[0] == 'live-duty.spec.ts':
+        if selectors[0] in ('live-duty.spec.ts', 'job-roles.spec.ts'):
             from apps.pm.tests.live_duty_data import seed_live_duty
             environment.update(seed_live_duty(admin, catalog)[0])
         if selectors[0] in ('self-gsv.spec.ts', 'self-gsv-ocr-live.spec.ts'):
@@ -348,7 +353,7 @@ class FrontendBrowserTests(LiveServerTestCase):
         if 'violation-grading.spec.ts' in selectors:
             from apps.pm.tests.violation_grading_data import seed_grading
             environment.update(seed_grading(admin,catalog))
-        if 'shift-replacement.spec.ts' in selectors:
+        if {'shift-replacement.spec.ts', 'job-roles.spec.ts'}.intersection(selectors):
             from apps.pm.tests.shift_replacement_data import seed_replacement
             environment.update(seed_replacement(admin,catalog))
         if selectors[0] == '--grep-invert':
@@ -405,6 +410,9 @@ class FrontendBrowserTests(LiveServerTestCase):
         environment.update(seed_allocation_preview(admin, catalog, Project.objects.get(project_code='EDGE-P')))
         from apps.finance.tests.approval_browser_data import seed_approval_inbox
         environment.update(seed_approval_inbox(admin, catalog))
+        if 'job-roles.spec.ts' in selectors:
+            from apps.core.tests.job_roles_browser_data import use_job_roles
+            use_job_roles(admin, catalog, environment)
         environment.update({
             'PATH': str(node.parent) + os.pathsep + environment.get('PATH', ''),
             'MBOSS_API_TARGET': self.live_server_url,

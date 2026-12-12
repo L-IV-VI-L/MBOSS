@@ -59,7 +59,8 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await input.click()
   await form.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'FIN02-SET-09'}).click()
   await expect(gross).toHaveValue('6900.25')
-  await page.setViewportSize({width:390,height:844})
+  const desktop = process.env.MBOSS_E2E_JOB_PRESETS === '1'
+  if (!desktop) await page.setViewportSize({width:390,height:844})
   for (const [field,value] of Object.entries({settlement_period_month:'2026-09',issued_on:'2026-10-06',
     subject_code:'EDGE-SALES',issuer_name:'合成销售方',invoice_type:'普通发票',invoice_no:'FIN04-EDGE-OCT',
     source_record_key:'FIN04-EDGE-VOUCHER'})) await form.locator('#business-'+field).fill(value)
@@ -70,6 +71,15 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await form.getByRole('button',{name:'提交'}).click()
   await expect(form).toBeHidden()
   const row = page.getByRole('row').filter({hasText:'FIN04-EDGE-OCT'})
+  if (desktop) {
+    await expect(row).toContainText('6900.25')
+    await expect(row).toContainText('草稿')
+    await expect(row.getByRole('button',{name:'确认开票'})).toHaveCount(0)
+    const result = await page.request.get('/api/finance/invoices/')
+    const invoice = (await result.json()).results.find((item:{invoice_no:string}) => item.invoice_no === 'FIN04-EDGE-OCT')
+    expect(invoice.actions).not.toContain('confirm')
+    return
+  }
   await rowAction(page,row,'确认开票')
   const confirm = page.getByRole('dialog',{name:'确认开票'})
   await expect(confirm).toContainText('6900.25')

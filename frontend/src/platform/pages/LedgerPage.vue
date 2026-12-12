@@ -926,7 +926,12 @@ async function loadChoices() {
       const resource = businessResources.find(r=>r.path === path)
       const expenseChoice = isManualExpense && ((path===relations.project_id && expenseTargets.value.some(code=>['PROJECT','ROOMS'].includes(code)))
         || (path===relations.department_id && expenseTargets.value.includes('DEPARTMENT')))
-        if (!resource || (isAttribution && ['/pm/participants','/pm/live-intervals'].includes(path)) || (!expenseChoice && !session.menus.some(m=>m.code === resource.menu))) return
+      // 目录读权和侧栏菜单独立。岗位可只读下拉所需的部门、项目和人员，接口仍按账号范围投影。
+      const relatedChoice = (props.resource.menu === 'finance.receipt.menu.list' && path === relations.project_id)
+        || (isProject && [relations.department_id, relations.client_id, relations.room_ids, relations.employee_id].includes(path))
+        || (isMember && path === relations.employee_id)
+      if (!resource || (isAttribution && ['/pm/participants','/pm/live-intervals'].includes(path))
+          || (!expenseChoice && !relatedChoice && !session.menus.some(m=>m.code === resource.menu))) return
       try {
         // 已被更正的旧凭据也可能保留已确认状态，候选按服务端有效版本查询并沿其分页链接继续读取。
         const allocationReceipts = allocating.value && path===relations.receipt_id

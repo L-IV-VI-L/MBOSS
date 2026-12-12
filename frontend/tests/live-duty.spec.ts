@@ -76,11 +76,12 @@ async function enterAmount(page: Page, trigger: Locator, amount: string, clock: 
 
 test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查确认金额',async({browser}, info)=>{
   test.setTimeout(180000)
+  const desktop=process.env.MBOSS_E2E_JOB_PRESETS==='1'
   const contexts:BrowserContext[]=[]
   const pages={} as Record<Account,Page>
   try {
     for(const account of accountKeys) {
-      const {context,page}=await openAccount(browser,account,account==='first'||account==='next')
+      const {context,page}=await openAccount(browser,account,!desktop && (account==='first'||account==='next'))
       contexts.push(context)
       pages[account]=page
       if(account==='review') await page.goto('/pm/self-gsv')
@@ -88,7 +89,7 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
       else {
         const shortcut=page.getByRole('link',{name:/直播业绩登记/}).first()
         await expect(shortcut).toBeVisible()
-        if(account==='first') await page.screenshot({path:info.outputPath('390px-员工首页.png'),animations:'disabled'})
+        if(!desktop && account==='first') await page.screenshot({path:info.outputPath('390px-员工首页.png'),animations:'disabled'})
         await shortcut.click()
         await expect(page).toHaveURL(/\/pm\/self-gsv/)
       }
@@ -97,7 +98,7 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
     const action=(page:Page,label:string)=>current(page).getByRole('button',{name:label,exact:true}).first()
     const {host,first,next}=pages
     await expect(action(first,'接班登记')).toBeVisible()
-    await first.screenshot({path:info.outputPath('390px-当前班次.png'),animations:'disabled'})
+    if(!desktop) await first.screenshot({path:info.outputPath('390px-当前班次.png'),animations:'disabled'})
     // 主播排有 A、B 两班，在本人排班详情点入口，明确定位到 A 班。
     await host.goto('/pm/shifts')
     const shift=host.locator('tr[data-row-key="'+process.env.MBOSS_DUTY_A+'"]')
@@ -144,7 +145,7 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
     await expect(acknowledge).toContainText('待我核对')
     await expect(acknowledge.getByAltText('接班凭据预览')).toBeVisible()
     expect(await acknowledge.evaluate(el=>el.getBoundingClientRect().width<=innerWidth)).toBe(true)
-    await next.screenshot({path:info.outputPath('390px-交接核对.png'),animations:'disabled'})
+    if(!desktop) await next.screenshot({path:info.outputPath('390px-交接核对.png'),animations:'disabled'})
     const accepted=next.waitForResponse(r=>/\/readings\/\d+\/ack\/$/.test(r.url()) && r.request().method()==='POST')
     await acknowledge.getByRole('button',{name:'确认',exact:true}).click()
     expect((await accepted).status()).toBe(204)

@@ -463,6 +463,7 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 | core/auth/capabilities/ | GET | 本人当前 platform_control 布尔值，未改密返回 false；只控制导航，不授予业务或后续写权 |
 | rbac/menus/ | GET | 本人当前有效菜单；不从菜单推导动作权限 |
 | rbac/roles/ | GET / POST | 超级分页读取、创建空角色；默认受保护 |
+| rbac/accounts/{user_id}/roles/ | GET / PUT | 超级管理员核对账号所属部门和可分配角色。内置岗位返回 preset、description。电脑端提交 role_ids、expected_role_ids 和读取时的 expected_department_id，部门或角色已变化时整批拒绝。兼容旧调用省略部门基线 |
 | rbac/roles/{role_id}/ | GET / PATCH | GET 仅超级可读；PATCH 由超级或具备 edit 动作、对应写字段及 can_edit 委派者调用 |
 | rbac/roles/{role_id}/protection/ | PUT | 超级提交 protected；仍检查敏感能力及委派约束 |
 | rbac/roles/{role_id}/authorizations/ | GET / PUT | 超级读取或完整替换 menus、grants，非法项整体回滚 |

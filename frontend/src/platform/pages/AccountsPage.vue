@@ -37,9 +37,10 @@ async function edit(kind: typeof mode.value, account: Account | null = null) {
   try { departments.value = await allPages<Department>('/api/org/departments/'); open.value = true }
   catch (reason) { error.value = errorMessage(reason) }
 }
-async function save() {
+async function save(assign = false) {
   if (saving.value || !canSave.value) return
   saving.value = true; formError.value = ''
+  let created: Account | undefined
   try {
     if (mode.value === 'password') await request(`/api/core/accounts/${target.value!.id}/password/`, 'POST', { password: form.password })
     else {
@@ -47,12 +48,17 @@ async function save() {
       const creating = mode.value === 'create'
       const saved = await request<Account>(creating ? accountPath : `${accountPath}${target.value!.id}/`,
         creating ? 'POST' : 'PATCH', creating ? { ...data, password: form.password, login_kind: form.login_kind } : data)
+      if (creating && assign) created = saved
       // 直接返回本次开户或改号的账号，立即可见其角色操作，不受原列表页码影响。
       if (creating || saved.username !== target.value?.username) {
         searchText.value = activeSearch.value = saved.username
       }
     }
-    open.value = false; message.success('账号已保存'); await load(activeSearch.value ? 1 : page.value)
+    // 开户与授权各自提交。直接使用返回的账号，取消授权后仍可从列表继续分配。
+    open.value = false
+    message.success(created ? '账号已创建，请选择岗位' : '账号已保存')
+    if (created) roleAccount.value = created
+    await load(activeSearch.value ? 1 : page.value)
   } catch (reason) { formError.value = errorMessage(reason) }
   finally { form.password = ''; saving.value = false }
 }
@@ -80,7 +86,12 @@ function close() { open.value = false; form.password = ''; formError.value = '' 
     </a-table><div class="pagination"><a-pagination :current="page" :total="total" :page-size="20" :show-size-changer="false" @change="load" /></div>
   </section>
   <AccountRoles v-if="roleAccount" :account="roleAccount" @close="roleAccount = null" />
-  <a-modal :open="open" :title="mode === 'create' ? '新建账号' : mode === 'edit' ? '编辑账号' : '重置密码'" :confirm-loading="saving" :ok-button-props="{ disabled: !canSave }" ok-text="保存账号" @ok="save" @cancel="close">
+  <a-modal :open="open" :title="mode === 'create' ? '新建账号' : mode === 'edit' ? '编辑账号' : '重置密码'" :mask-closable="!saving" :closable="!saving" @cancel="close">
+    <template #footer>
+      <a-button :disabled="saving" @click="close">取消</a-button>
+      <a-button :type="mode === 'create' ? 'default' : 'primary'" :loading="saving && mode !== 'create'" :disabled="saving || !canSave" @click="save()">保存账号</a-button>
+      <a-button v-if="mode === 'create'" type="primary" :loading="saving" :disabled="!canSave || !form.department_id" @click="save(true)">保存并分配角色</a-button>
+    </template>
     <a-alert v-if="formError" :message="formError" type="error" show-icon class="form-alert" role="alert" />
     <a-form layout="vertical">
       <a-form-item v-if="mode === 'create'" label="登录方式" html-for="account-login-kind">
@@ -98,7 +109,7 @@ function close() { open.value = false; form.password = ''; formError.value = '' 
           <a-input id="account-username" v-model:value="form.username" aria-label="账号登录名" :maxlength="64" autocomplete="off" />
         </a-form-item>
         <a-form-item label="显示名称"><a-input v-model:value="form.display_name" aria-label="显示名称" :maxlength="64" /></a-form-item>
-        <a-form-item label="所属部门"><a-select v-model:value="form.department_id" aria-label="所属部门" allow-clear :options="departments.map(d => ({ value: d.id, label: d.name }))" @clear="form.department_id = null" /></a-form-item>
+        <a-form-item label="所属部门" :help="mode === 'create' ? '选择所属部门后可直接分配岗位。' : undefined"><a-select v-model:value="form.department_id" aria-label="所属部门" allow-clear :options="departments.map(d => ({ value: d.id, label: d.name }))" @clear="form.department_id = null" /></a-form-item>
       </template>
       <a-form-item v-if="mode !== 'edit'" label="初始密码" help="至少 12 个字符。首次或重置后登录必须改密。"><a-input-password v-model:value="form.password" aria-label="初始密码" autocomplete="new-password" :maxlength="256" /></a-form-item>
     </a-form>

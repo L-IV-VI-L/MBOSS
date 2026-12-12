@@ -5,8 +5,9 @@ from django.db.models import Case, Q, Value, When
 from apps.core.models import User
 from apps.core.services.guards import current_superuser
 from apps.rbac.models import Module, Permission, Role, RoleDelegation
-from apps.rbac.services.policy import PolicyDenied
+from apps.rbac.services.policy import DepartmentTree, PolicyDenied
 from apps.rbac.services.workbench import ROLE_CODE
+from apps.rbac.services.job_roles import JOBS
 
 
 def roles(*, actor):
@@ -51,6 +52,8 @@ def member_candidates(*, actor, role_id, query):
     rows = User.objects.filter(is_active=True).exclude(roles=target)
     if not target.is_active or target.code == ROLE_CODE:
         return rows.none()
+    if target.is_builtin:
+        rows = rows.filter(department_id__in=DepartmentTree().valid)
     if query:
         return rows.filter(Q(username__icontains=query) | Q(display_name__icontains=query)).order_by(
             Case(When(username=query, then=Value(0)), default=Value(1)), "pk")
@@ -60,7 +63,7 @@ def member_candidates(*, actor, role_id, query):
 def account_roles(*, actor, user_id):
     """为超级控制面的单账号授权页列出角色及其实际覆盖模块。"""
     current_superuser(actor)
-    target = User.objects.filter(pk=user_id).first()
+    target = User.objects.select_related("department").filter(pk=user_id).first()
     if target is None:
         raise PolicyDenied()
     assigned = set(target.roles.values_list("pk", flat=True))
@@ -72,13 +75,18 @@ def account_roles(*, actor, user_id):
             role_modules.setdefault(role_id, set()).add(module_code)
     rows = []
     manual_ids = []
+    presets = {job.code: job for job in JOBS}
     for role in Role.objects.order_by("id").values("id", "code", "name", "is_active", "is_protected", "is_builtin"):
         pk = role["id"]
         managed = role["code"] == ROLE_CODE
+        preset = presets.get(role["code"]) if role["is_builtin"] else None
+        if preset:
+            role.update(preset="special" if preset.special else "job", description=preset.description)
         if pk in assigned and not managed:
             manual_ids.append(pk)
         rows.append({**role, "assigned": pk in assigned, "managed": managed, "modules": sorted(role_modules.get(pk, ()))})
-    return {"roles": rows, "role_ids": manual_ids}
+    return {"roles": rows, "role_ids": manual_ids, "department_id": target.department_id,
+            "department_name": target.department.name if target.department_id in DepartmentTree().valid else None}
 
 
 def delegations(*, actor, role_id):

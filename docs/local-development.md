@@ -58,6 +58,10 @@ $env:MBOSS_API_TARGET = 'http://127.0.0.1:8000'
 
 验证生产配置时使用[本机部署流程](local-deployment.md)：先构建独立清单包，再执行 --deployment --release 模式。它使用回环 HTTPS、真实 Waitress、随机库/临时文件和新库恢复，不复用开发账号或初始化开发库，也不把开发 runserver 当成生产服务。
 
+### 内置岗位
+
+已选定开发库且模块目录已经发布时，在仓库根目录运行 `backend\.venv\Scripts\python.exe backend/manage.py sync_job_roles --settings config.settings.dev` 预检。需要实际安装时再加 `--apply`，完成后重新预检。命令只新增缺少的角色及授权定义和审计，不添加账号或测试数据。正式环境按[部署说明](plans/account-role-presets.md)加载生产配置。
+
 ## 每次开发
 
 在 PowerShell 中执行（第一条脚本须保留开头的点和空格，以启用当前会话的项目工具）：

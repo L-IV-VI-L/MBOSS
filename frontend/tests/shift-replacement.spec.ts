@@ -22,7 +22,7 @@ async function action(page:Page,row:Locator,label:string) {
   }
 }
 
-test('已发布班次更换场控，手机独立核准，重新发布后可分别查看两版人员',async({page,browser,baseURL})=>{
+test('已发布班次更换场控，经理独立核准，重新发布后可分别查看两版人员',async({page,browser,baseURL})=>{
   test.setTimeout(115000)
   const release=process.env.MBOSS_E2E_SWAP_RELEASE!
   const row=(p:Page)=>p.locator('tr[data-row-key="'+process.env.MBOSS_E2E_SWAP_SHIFT+'"]')
@@ -36,18 +36,22 @@ test('已发布班次更换场控，手机独立核准，重新发布后可分�
   await form.getByLabel('换人原因').fill('运营补记已发布班次的人员变更')
   await form.getByRole('button',{name:'提交换人申请'}).click()
   await expect(form).toBeHidden()
-  const phone=await browser.newContext({baseURL,viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2})
+  const desktop=process.env.MBOSS_E2E_JOB_PRESETS==='1'
+  const reviewer=await browser.newContext(desktop ? {baseURL,viewport:{width:1440,height:960}}
+    : {baseURL,viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2})
   try {
-    const review=await phone.newPage()
-    await enter(review,'REVIEW',true)
+    const review=await reviewer.newPage()
+    await enter(review,'REVIEW',!desktop)
     await action(review,row(review),'通过改班申请')
     const sheet=review.getByRole('dialog')
     await expect(sheet.locator('section').filter({hasText:'原计划'})).toContainText('交班场控')
     await expect(sheet.locator('section').filter({hasText:'拟改计划'})).toContainText('接班场控')
     await sheet.getByLabel('审核说明').fill('已与交接双方核对')
-    await sheet.getByRole('button',{name:/确认通过|通过改班申请|确定/}).tap()
+    const approve=sheet.getByRole('button',{name:/确认通过|通过改班申请|确定/})
+    if(desktop) await approve.click()
+    else await approve.tap()
     await expect(sheet).toBeHidden()
-  } finally {await phone.close()}
+  } finally {await reviewer.close()}
   await page.reload()
   await openWorkflowEntry(page.getByRole('navigation',{name:'主导航'}), '排班发布')
   const first=page.getByRole('row').filter({hasText:'换班验收初版 '+release})

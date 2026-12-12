@@ -17,7 +17,7 @@ class KnowledgeTest(unittest.TestCase):
         self.articles = knowledge.load_manual(MANUAL)
 
     def test_short_terms_and_citations(self):
-        for query, match in {"工资条":"own-payroll", "回款原单":"cash-receipt",
+        for query, match in {"如何分配角色":"roles-and-accounts", "工资条":"own-payroll", "回款原单":"cash-receipt",
                              "导入考勤":"attendance-upload", "主播截图":"gsv-entry"}.items():
             answer, sources = knowledge.lookup(query, [self.articles[match]])
             self.assertEqual(sources[0]["id"], match)

@@ -11,7 +11,7 @@ import { drawerTitle as vDrawerTitle } from '../shared/drawerTitle'
 
 const props = defineProps<{ role: Role }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
-const active = ref('metadata'), loading = ref(false), saving = ref(false), error = ref('')
+const active = ref(props.role.is_builtin ? 'members' : 'metadata'), loading = ref(false), saving = ref(false), error = ref('')
 const loaded = ref(new Set(['metadata', 'members']))
 const memberSaving = ref(false)
 const locked = computed(() => saving.value || memberSaving.value)
@@ -148,16 +148,17 @@ watch(active, load)
 
 <template>
   <a-drawer open width="min(800px, 100vw)" :destroy-on-close="true" :mask-closable="false" :closable="!locked" :keyboard="!locked" @close="emit('close')">
-    <template #title><span :id="'role-title-'+role.id" v-drawer-title>配置角色 · {{ role.name }}</span></template>
+    <template #title><span :id="'role-title-'+role.id" v-drawer-title>{{ role.is_builtin ? '管理成员' : '配置角色' }} · {{ role.name }}</span></template>
     <a-alert v-if="error" :message="error" type="error" class="form-alert" show-icon role="alert" />
     <a-spin :spinning="loading">
       <a-button v-if="!ready && !loading" @click="load">重新加载配置</a-button>
+      <a-alert v-if="role.is_builtin" type="info" :message="role.description" description="内置岗位仅维护成员。分配前请先在账号管理设置所属部门。" />
       <a-tabs v-model:active-key="active">
-        <a-tab-pane key="metadata" tab="基本信息" :disabled="locked">
+        <a-tab-pane v-if="!role.is_builtin" key="metadata" tab="基本信息" :disabled="locked">
           <a-form layout="vertical"><a-form-item label="角色名称"><a-input v-model:value="meta.name" aria-label="配置角色名称" :maxlength="64" /></a-form-item><a-form-item label="说明"><a-input v-model:value="meta.description" aria-label="配置角色说明" :maxlength="255" /></a-form-item><a-form-item label="有效状态"><a-switch v-model:checked="meta.is_active" aria-label="角色有效状态" /></a-form-item><a-button type="primary" :loading="saving" :disabled="!meta.name.trim()" @click="mutate(() => request(path, 'PATCH', meta))">保存基本信息</a-button></a-form>
           <div class="form-divider"></div><h3>保护级别</h3><p class="muted">敏感管理能力必须由受保护角色承载。更改级别需满足已有授权和委派约束。</p><div class="inline-form"><a-checkbox v-model:checked="protectedRole">受保护角色</a-checkbox><a-popconfirm title="确认修改角色保护级别？" @confirm="mutate(() => request(path + 'protection/', 'PUT', { protected: protectedRole }))"><a-button :loading="saving">更新保护级别</a-button></a-popconfirm></div>
         </a-tab-pane>
-        <a-tab-pane key="grants" tab="动作与字段" :disabled="locked"><template v-if="loaded.has('grants')">
+        <a-tab-pane v-if="!role.is_builtin" key="grants" tab="动作与字段" :disabled="locked"><template v-if="loaded.has('grants')">
           <a-alert message="每项动作独立配置范围及字段。保存将替换此角色的全部动作和菜单授权。" type="info" show-icon class="form-alert" />
           <div v-if="assistantAvailable" class="inline-form">
             <a-button :disabled="saving" @click="addAssistantAccess">添加本地助手授权</a-button>
@@ -198,7 +199,7 @@ watch(active, load)
           <a-popconfirm title="确认完整替换该角色的动作和菜单授权？移除项将立即撤回。" @confirm="saveGrants"><a-button type="primary" :loading="saving" :disabled="grants.some(g => !g.action)">保存全部授权</a-button></a-popconfirm>
         </template></a-tab-pane>
         <a-tab-pane key="members" tab="角色成员" :disabled="locked"><RoleMembers v-if="active === 'members'" :role-id="role.id" @saving="memberSaving = $event" @saved="emit('saved')" /></a-tab-pane>
-        <a-tab-pane key="delegations" tab="管理委派" :disabled="locked"><template v-if="loaded.has('delegations')">
+        <a-tab-pane v-if="!role.is_builtin" key="delegations" tab="管理委派" :disabled="locked"><template v-if="loaded.has('delegations')">
           <p class="muted">允许本角色的成员分配或维护指定的普通角色。委派还需匹配对应的管理动作和字段写权限。</p>
           <a-form layout="vertical"><a-form-item label="目标普通角色" html-for="delegation-role"><a-select id="delegation-role" v-model:value="delegationRole" :options="roles.filter(r => !r.is_protected && !r.is_builtin && r.id !== role.id).map(r => ({ value: r.id, label: r.name }))" /></a-form-item><div class="inline-form"><a-checkbox v-model:checked="canAssign">可分配成员</a-checkbox><a-checkbox v-model:checked="canEdit">可编辑元信息</a-checkbox><a-button type="primary" :disabled="!delegationRole" :loading="saving" @click="delegate">保存委派</a-button></div></a-form>
           <ul class="member-list"><li v-for="delegation in delegations" :key="delegation.target_role_id"><div><strong>{{ roles.find(r => r.id === delegation.target_role_id)?.name || `角色 #${delegation.target_role_id}` }}</strong><div><a-tag v-if="delegation.can_assign">分配成员</a-tag><a-tag v-if="delegation.can_edit">编辑元信息</a-tag></div></div><a-popconfirm title="确认撤回此委派？" @confirm="mutate(async () => { await request(path + `delegations/${delegation.target_role_id}/`, 'PUT', { can_assign: false, can_edit: false }); await refreshLinks() })"><a-button type="link" danger :loading="saving">撤回委派</a-button></a-popconfirm></li></ul><a-empty v-if="!delegations.length" description="暂无管理委派" />

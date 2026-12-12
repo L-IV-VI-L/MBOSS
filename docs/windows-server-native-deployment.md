@@ -129,9 +129,14 @@ $env:DJANGO_SETTINGS_MODULE = 'config.settings.prod'
 & $Python "$Release\backend\manage.py" sync_modules
 & $Python "$Release\backend\manage.py" sync_modules --apply
 & $Python "$Release\backend\manage.py" publish_workbench --apply --enable
+& $Python "$Release\backend\manage.py" sync_job_roles
+& $Python "$Release\backend\manage.py" sync_job_roles --apply
+& $Python "$Release\backend\manage.py" sync_job_roles
 ```
 
-`sync_modules` 首次只验证声明，带 `--apply` 才写入权限目录；`publish_workbench --apply --enable` 会发布工作台受保护角色并显式启用业务模块与审计模块。它们不会代替数据库迁移。
+`sync_modules` 首次只验证声明，带 `--apply` 才写入权限目录。`publish_workbench --apply --enable` 会发布工作台受保护角色并显式启用业务模块与审计模块。它们不会代替数据库迁移。
+
+逐条检查返回值，任一命令出错就停止。若是已有服务器安装[九个岗位](plans/account-role-presets.md)，加载本次发布环境并核对目录后只执行上述三条 `sync_job_roles` 命令，保留现有模块开关。预检遇到冲突不覆盖，写入只补缺项，复查应显示「待新增 0，已一致 9，分配账号 0」。账号与员工绑定单独办理。
 
 在支持隐藏输入的受信维护终端中创建首次超级账号：
 

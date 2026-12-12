@@ -44,6 +44,7 @@ class AccountRolesInput(StrictSerializer):
     """账号页提交新的角色集合和打开编辑时看到的原集合。"""
     role_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), max_length=1000)
     expected_role_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), max_length=1000)
+    expected_department_id = serializers.IntegerField(min_value=1, allow_null=True, required=False)
 
 
 class FieldInput(StrictSerializer):

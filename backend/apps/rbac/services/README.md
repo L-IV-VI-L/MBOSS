@@ -25,3 +25,5 @@ policy.assignable_users 统一排除本人、超级身份和受保护角色成�
 资源门禁只检查已注册、已同步及模块启用，不能取代账号、动作、范围、字段和业务状态检查。目录变更与成功审计同事务，失败后单独记录固定分类；数据库和锁异常不能降级放行。
 
 workbench.py 在目录发布与身份变更的控制锁内维护统一工作台专用角色。普通账号的跨系统角色绑定使用 authorization.replace_account_roles，分配范围可从 management.account_roles 查看。
+
+job_roles.py 定义六个常用岗位和三个专项角色的固定编码、菜单、动作、范围和字段。job_provisioning.py 对照已发布目录预检和补缺。两者不维护账号和成员。内置岗位的成员由超级管理员显式分配。

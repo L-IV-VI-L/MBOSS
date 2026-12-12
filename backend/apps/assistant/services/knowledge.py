@@ -11,6 +11,7 @@ from pathlib import Path
 LINK = re.compile(r"\[[^\]\n]+\]\((/[a-z][a-z0-9/-]*|/)\)")
 KEY = re.compile(r"<!--\s*kb:([a-z][a-z0-9-]{1,60})\s*-->")
 ALIASES = {
+    "/accounts": ("分配角色", "内置岗位", "保存并分配角色", "专项授权", "账号开户"),
     "/pm/self-gsv": ("gsv", "带货业绩", "主播截图", "场控", "读数"),
     "/hr/attendance-months": ("考勤", "飞书出勤", "导入考勤", "调岗"),
     "/hr/payroll": ("工资条", "薪资明细", "查看工资", "工资结果"),

@@ -32,7 +32,11 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
     await dialog.locator('#business-'+field).click()
     await dialog.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:label}).first().click()
   }
-  await login('browser_round_hr',process.env.MBOSS_E2E_ROUND_HR_PASSWORD!)
+  const splitRoles = process.env.MBOSS_E2E_JOB_PRESETS === '1'
+  if (splitRoles) {
+    await login('browser_job_hr',process.env.MBOSS_E2E_JOB_HR_PASSWORD!)
+    expect((await page.request.get('/api/hr/payroll-runs/')).status()).toBe(403)
+  } else await login('browser_round_hr',process.env.MBOSS_E2E_ROUND_HR_PASSWORD!)
   await open('人力资源','月度出勤')
   await page.getByRole('button',{name:'登记月度出勤'}).click()
   await dialog.getByLabel('所属月份').fill('2024-11')
@@ -59,6 +63,12 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await attendance.getByRole('button',{name:'确认出勤'}).click()
   await save()
   await expect(attendance).toContainText('已确认')
+  if (splitRoles) {
+    await logout()
+    await login('browser_round_hr',process.env.MBOSS_E2E_ROUND_HR_PASSWORD!)
+    await open('人力资源','月度出勤')
+    await expect(page.getByRole('button',{name:'登记月度出勤'})).toHaveCount(0)
+  }
   await open('人力资源','工资奖扣')
   for(const [kind,key,amount] of [['奖励','WEBPAY-奖励行','12.50'],['扣罚','WEBPAY-扣罚行','8.00'],['其他扣罚','WEBPAY-其他行','4.50']]) {
     await page.getByRole('button',{name:'登记工资奖扣',exact:true}).click()
@@ -138,7 +148,7 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
     await expect(matched.getByRole('cell').nth(index)).toHaveText(amount)
   }
   await expect(filters.getByLabel('性别')).toHaveCount(0)
-  await expect(filters.getByLabel('参与项目')).toHaveCount(0)
+  await expect(filters.getByLabel('参与项目')).toHaveCount(splitRoles ? 1 : 0)
   await matched.getByRole('button',{name:'明细与来源',exact:true}).click()
   const detail = page.locator('.ant-drawer-content:visible')
   for(const [label,amount] of [['确认应发（元）','1000.00'],['本笔实扣个人社保（元）','100.00'],
@@ -180,6 +190,8 @@ test('HR、财务与项目负责人按各自权限签收同月工资、结算和
   await row.getByRole('button',{name:'确认成本',exact:true}).click()
   await save()
   await logout()
+  // 内置岗位联验到本部门人员成本为止。后续跨部门分摊单独使用专项联验授权。
+  if (splitRoles) return
 
   await login('browser_round_finance',process.env.MBOSS_E2E_ROUND_FINANCE_PASSWORD!)
   expect((await page.request.get('/api/hr/payroll-runs/')).status()).toBe(403)

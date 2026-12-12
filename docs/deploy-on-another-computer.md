@@ -32,6 +32,9 @@ docker @dc run --rm manage migrate --noinput
 docker @dc run --rm manage sync_modules
 docker @dc run --rm manage sync_modules --apply
 docker @dc run --rm manage publish_workbench --apply --enable
+docker @dc run --rm manage sync_job_roles
+docker @dc run --rm manage sync_job_roles --apply
+docker @dc run --rm manage sync_job_roles
 docker @dc run --rm manage bootstrap_admin --username admin
 docker @dc up -d --wait web api
 docker @dc ps
@@ -88,10 +91,15 @@ $Run = @('-B', "$Release\deploy\native.py", '--config', $Config)
 & $Py @Run manage sync_modules
 & $Py @Run manage sync_modules --apply
 & $Py @Run manage publish_workbench --apply --enable
+& $Py @Run manage sync_job_roles
+& $Py @Run manage sync_job_roles --apply
+& $Py @Run manage sync_job_roles
 & $Py @Run manage bootstrap_admin --username admin
 & $Py @Run serve --check
 & $Py @Run serve
 ```
+
+   安装[内置岗位](plans/account-role-presets.md)的三条 `sync_job_roles` 命令依次预检、补缺和复查。Windows 与容器都应逐条确认成功。升级已有库时使用新版本的管理入口，目录一致后仅执行这三条，保留原模块开关。若提示同名或定义不一致，先核对原角色，整批不会自动覆盖。复查应显示「待新增 0，已一致 9，分配账号 0」。
 
 4. 保持上个终端运行，在**第二个终端**启动 Caddy。示例使用本机私有 CA；选择公司证书的域名按公司流程配置信任。Caddy 站点目录必须只指向 `web`。
 
