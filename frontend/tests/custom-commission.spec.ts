@@ -354,6 +354,8 @@ test('普通经办人发布主播方案并按真实参与段确认个人绩效',
   const drawer=page.locator('.ant-drawer-content:visible')
   await expect(drawer).toContainText('2026-11 · 主播')
   const host=drawer.getByRole('listitem').filter({hasText:'测试主播'})
+  // 建档名单与实际房间都包含同一主播，候选和绩效只能各出现一次。
+  await expect(host).toHaveCount(1)
   await host.getByRole('button',{name:'核对当月来源'}).click()
   const review=page.getByRole('dialog',{name:'核对月度角色绩效'})
   await expect(review.getByLabel('业务月')).toHaveValue('2026-11')

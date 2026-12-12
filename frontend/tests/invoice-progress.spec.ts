@@ -17,7 +17,8 @@ test('从组合查询办理跨月冲红、重开和分次补开并回查千川�
   const code=process.env.MBOSS_E2E_INVOICE_PROGRESS_CODE!, month='2026-10'
   const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date())
   const origin=code+'-FIRST', red=code+'-RED', reissued=code+'-NEW', last=code+'-REST'
-  const exactRow=(p:Page, no:string)=>p.getByRole('row').filter({has:p.getByRole('cell',{name:no,exact:true})})
+  // 卡片的读屏名称带字段标题，单据号需按完整文本精确匹配。
+  const exactRow=(p:Page, no:string)=>p.getByRole('row').filter({has:p.getByText(no,{exact:true})})
   async function submit(dialog:Locator){
     await dialog.getByRole('button',{name:'提交',exact:true}).click()
     await expect(dialog).toBeHidden()
@@ -39,8 +40,7 @@ test('从组合查询办理跨月冲红、重开和分次补开并回查千川�
     expect((await loaded).ok()).toBeTruthy()
     const row=exactRow(p,code)
     await expect(row).toContainText(stage)
-    const column=await p.getByRole('columnheader',{name:'剩余应开',exact:true}).evaluate(el=>(el as HTMLTableCellElement).cellIndex)
-    await expect(row.getByRole('cell').nth(column)).toHaveText(left)
+    await expect(row.locator('.field-remaining_invoice_amount')).toHaveText(left)
     return row
   }
   await page.goto('/login')

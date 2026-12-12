@@ -61,7 +61,7 @@ test('从财务首页跨页查询同一品牌和两个月，刷新及返回仍�
   const name = page.getByLabel('项目名称',{exact:true})
   await name.fill('青禾品牌')
   await page.getByRole('button',{name:'查询',exact:true}).click()
-  await expect(page.locator('.query-status')).toContainText('2026-09 至 2026-10')
+  await expect(page.getByRole('region',{name:'期间款项汇总'}).getByRole('status')).toContainText('2026-09 至 2026-10')
   await name.fill('未提交的输入')
   await page.locator('main').getByRole('link',{name:'项目月收入台账',exact:true}).click()
   const project = page.getByRole('region',{name:'项目月收入台账表格'}).getByRole('row').filter({hasText:'青禾品牌'})

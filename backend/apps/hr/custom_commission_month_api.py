@@ -218,7 +218,12 @@ class CommissionMonth(ResourceAPIView):
         with transaction.atomic(), control_transaction():
             policy = for_user(request.user)
             member = self._member(policy, data["member_id"])
-            def authorize(row):
+
+            def authorize(row, *, roster_host=False):
+                # 两个入口均须能读取项目主播名单和实际房间的项目关联。
+                if roster_host:
+                    _plain(policy, "pm.project", row.project, ("host_ids",))
+                    _plain(policy, "pm.project_room", row.project_room, ("id", "project_id"))
                 if not data.keys() - {"expected_rule_id"} <= set(_rights(policy, row)):
                     raise PolicyDenied("field")
             authorize(member)

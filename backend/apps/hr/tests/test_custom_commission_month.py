@@ -88,6 +88,80 @@ class CommissionMonthTests(TestCase):
     def setUpTestData(cls):
         fx.PerformanceInputTests.setUpTestData.__func__(cls)
 
+    def test_roster_host_and_room_member_use_one_confirmed_personal_source(self):
+        """同一主播可从项目名单或房间核对，最终只保存房间归因对应的一份应发。"""
+        project = self.projects[0]
+        roster = project.members.create(employee_id=self.host.employee_id, role_code="HOST",
+            role_name_snapshot="主播", valid_from=MONTH, status_code="CONFIRMED", confirmed_at=timezone.now())
+        _, source = fx.PerformanceInputTests._attribution(self)
+        rule = publish(self.room_member, "1", source="PERSONAL_GSV")
+        admin = User.objects.create_superuser("scope-admin", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        rights = {"hr.project_plan": "view review_month", "hr.commission_scheme": "view", "hr.scheme_choice": "view",
+                  "pm.project": "view", "pm.project_room": "view", "pm.member": "view", "pm.attribution": "view"}
+        rules = "/api/hr/custom-commission-rules/"
+        choices = f"{rules}{rule.pk}/review-members/"
+        review = "/api/hr/custom-commission/month-review/"
+        query = {"project_id": project.pk, "period_month": "2026-11"}
+        selected = {"member_id": self.room_member.pk, "period_month": "2026-11", "expected_rule_id": rule.pk}
+        direct = {"member_id": roster.pk, "period_month": "2026-11"}
+        for index, limited in enumerate(({"pm.attribution": ("id",)}, {"pm.project_room": ("id",)},
+                                         {"pm.project": ("id", "name")}, {})):
+            actor = create_operator(admin=admin, catalog=catalog, username=f"scope-{index}", password=PASSWORD,
+                department=project.department, department_ids=(project.department_id,), rights=rights, menus=(),
+                read_fields=limited)
+            client = Client(enforce_csrf_checks=True)
+            sign_in(client, actor.username)
+            row, = client.get(rules, query).json()["results"]
+            self.assertEqual(row["can_review_month"], not limited, limited)
+            candidates = client.get(choices, query | {"role_code": "HOST"})
+            if limited:
+                self.assertEqual(candidates.status_code, 403)
+                self.assertEqual(submit(client, review, selected).status_code, 403)
+                self.assertEqual(submit(client, review, direct).status_code, 403)
+                room = {"member_id": self.room_member.pk, "period_month": "2026-11"}
+                self.assertEqual(submit(client, review, room).status_code, 403)
+                continue
+            self.assertEqual(candidates.status_code, 200, candidates.content)
+            self.assertEqual([r["id"] for r in candidates.json()["members"]], [self.room_member.pk])
+            preview = submit(client, review, selected)
+            self.assertEqual(preview.status_code, 200, preview.content)
+            self.assertEqual(preview.json()["amount"], "0.42")
+            self.assertEqual(preview.json()["evidence"]["attributions"], [source.pk])
+            self.assertEqual(submit(client, review, direct).json()["version"], preview.json()["version"])
+            for data in (selected, direct):
+                self.assertEqual(submit(client, review, data | {"version": preview.json()["version"]}).status_code, 204)
+        self.assertEqual(PerformanceInput.objects.get().member_id, self.room_member.pk)
+        self.assertEqual(PerformanceItem.objects.count(), 1)
+
+    def test_roster_host_cannot_replace_missing_or_partial_room_membership(self):
+        """整月的项目名单不能补足缺失的房间或月中才生效的成员关系。"""
+        project = self.projects[1]
+        roster = project.members.create(employee_id=self.host.employee_id, role_code="HOST",
+            role_name_snapshot="主播", valid_from=MONTH, status_code="CONFIRMED", confirmed_at=timezone.now())
+        publish(roster, "1", source="PERSONAL_GSV")
+        with self.assertRaisesMessage(ValidationError, "直播间成员关系"):
+            review_month(roster, MONTH)
+        room = ProjectRoom.objects.create(project=project, room=LiveRoom.objects.create(room_code="13", name="月中加入"),
+            valid_from=MONTH, status_code="CONFIRMED", confirmed_at=timezone.now())
+        record_project_member(project_id=project.pk, project_room_id=room.pk, employee_id=self.host.employee_id,
+                              role_code="HOST", valid_from=MONTH + timedelta(days=1))
+        with self.assertRaisesMessage(ValidationError, "整月参与资格"):
+            review_month(roster, MONTH)
+        self.assertFalse(CommissionRun.objects.exists())
+
+    def test_two_real_rooms_still_require_personal_reconciliation(self):
+        """第二个真实房间不能用任意一间的归因代替。"""
+        room = ProjectRoom.objects.create(project=self.projects[0], room=LiveRoom.objects.create(room_code="12", name="另一间"),
+            valid_from=MONTH, status_code="CONFIRMED", confirmed_at=timezone.now())
+        record_project_member(project_id=room.project_id, project_room_id=room.pk, employee_id=self.host.employee_id,
+                              role_code="HOST", valid_from=MONTH)
+        publish(self.room_member, "1", source="PERSONAL_GSV")
+        with self.assertRaisesMessage(ValidationError, "多个直播间"):
+            review_month(self.room_member, MONTH)
+        self.assertFalse(CommissionRun.objects.exists())
+
     def test_cross_project_roles_pay_7400_and_reject_competing_old_entry(self):
         host = self.room_member
         room = ProjectRoom.objects.create(project=self.projects[1], room=LiveRoom.objects.create(room_code="11", name="乙间"),

@@ -35,12 +35,13 @@ test('按结算开票可保存首次调额理由，并分别核对收入和净�
   await basis.getByRole('button',{name:'查看业务月项目依据'}).click()
   const value = (label:string) => basis.getByText(label,{exact:true}).locator('+ dd')
   await expect(value('项目编号')).toHaveText('FIN02-P9821')
-  await expect(value('实际 GSV（元）')).toHaveText(/^9250\.1250*$/)
+  // 页面金额和比例统一保留两位小数，原始 GSV 9250.125 仍由服务端按原精度取数。
+  await expect(value('实际 GSV（元）')).toHaveText('9250.13')
   await expect(value('确认收入（元）')).toHaveText('6800.00')
   await expect(value('项目扣罚（元）')).toHaveText('60.50')
   await expect(value('已回款（元）')).toHaveText('1800.00')
   await expect(value('剩余应收（元）')).toHaveText('5000.00')
-  await expect(basis.getByText('合同佣金率',{exact:true}).locator('+ dd')).toHaveText(['5%','6.25%'])
+  await expect(basis.getByText('合同佣金率',{exact:true}).locator('+ dd')).toHaveText(['5.00%','6.25%'])
   await expect(basis).toContainText('FIN02-GSV')
   await expect(gross).toHaveValue('7100.00')
   // 经办人已填写票面金额后改变业务月，旧来源清空，手工金额继续保留。

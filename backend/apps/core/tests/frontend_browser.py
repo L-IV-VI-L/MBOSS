@@ -301,6 +301,10 @@ class FrontendBrowserTests(LiveServerTestCase):
         if selectors[0] == 'custom-commission.spec.ts':
             from apps.core.tests.workbench_role_fixtures import create_operator
             from apps.pm.services.operations import confirm_live_participant, record_live_participant, record_project_member
+            # 项目建档会保留主播名单，实播归因则指向其直播间成员关系。
+            roi_seed.projects[0].members.create(employee_id=roi_seed.host.employee_id, role_code='HOST',
+                role_name_snapshot='主播', valid_from=date(2026, 11, 1), status_code='CONFIRMED',
+                confirmed_at=roi_seed.start)
             # 场控在同一场次实际参与半小时，独立测试其时薪，不沿用主播的一小时。
             control = record_project_member(project_id=roi_seed.projects[0].pk, project_room_id=roi_seed.room.pk,
                 employee_id=roi_seed.manager.employee_id, role_code='CONTROL', valid_from=date(2026, 11, 1))

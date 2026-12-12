@@ -13,7 +13,7 @@ from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .custom_commission_month_api import member_review_fields
 from .project_plan_declaration import RESOURCE
-from .services.custom_commission_month import review_distribution
+from .services.custom_commission_month import monthly_recipient, review_distribution
 from .services.performance_inputs import SETTLEMENT_AMOUNTS
 from .services.monthly_roi_workbench import month_end
 from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
@@ -141,15 +141,11 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
                 continue
         if not project_allowed(codes):
             continue
-        personal = any(code.startswith("personal_") and code not in ("personal_substitute_seconds", "personal_regular_seconds") for code in codes)
         for assignments in employees.values():
-            member = assignments[0]  # 正式核算按相同顺序选择整体来源的唯一领取人。
             try:
-                partial=not all(_contains(month,end,row.valid_from,row.valid_to) for row in assignments)
-                if not special and ((personal and len(assignments)!=1) or (partial and not duty_only)):
-                    raise PolicyDenied()
                 if not all(roster_relation_visible(row,project_fields,room_ids) for row in assignments):
                     raise PolicyDenied()
+                member = monthly_recipient(assignments, month, end, codes=codes, has_basis=special)
                 if not special and not duty_only and member.project_room_id and not _contains(
                     month, end, member.project_room.valid_from, member.project_room.valid_to
                 ):
@@ -159,7 +155,7 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
                     raise PolicyDenied("field")
                 if not person_allowed(codes, member):
                     raise PolicyDenied("field")
-            except PolicyDenied:
+            except (ValidationError, PolicyDenied):
                 if pooled:
                     accepted[role].clear()
                     break

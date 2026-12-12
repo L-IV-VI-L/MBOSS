@@ -1,6 +1,7 @@
 """把已发布的项目角色规则和已确认经营原单转换成可追溯的月度个人绩效。"""
 
 import json
+from collections import defaultdict
 from hashlib import sha256
 
 from django.core.exceptions import ValidationError
@@ -65,7 +66,31 @@ def member_scope(member):
     return dict(scope_code="PROJECT", project=member.project, role_code=member.role_code)
 
 
-def _members(member, mode, month, end, personal, bases, duty_only):
+def monthly_recipient(assignments, month, end, *, codes, has_basis, authorize_member=None):
+    """为同项目、同角色的一个人选定计薪关系，候选、预览和确认共用。"""
+    personal = any(code.startswith("personal_") and code not in work.DUTY_SECONDS for code in codes)
+    roster_host = False
+    if personal and not has_basis:
+        # 仅剔除建档主播名单。真实的多房间或分段关系不能任选一条。
+        if assignments[0].role_code == "HOST":
+            rooms = [row for row in assignments if row.project_room_id is not None]
+            roster_host = len(rooms) != len(assignments)
+            assignments = rooms
+        if not assignments:
+            raise ValidationError("请先核对该角色当月的直播间成员关系。")
+        if len(assignments) > 1:
+            raise ValidationError("同人同角色有多个直播间，需先核对各房间的个人业绩。")
+    if not has_basis and codes != {work.SUB} and any(
+        not _contains(month, end, row.valid_from, row.valid_to) for row in assignments
+    ):
+        raise ValidationError("整月参与资格尚待核对，请先核实成员有效期。")
+    # 项目整体指标和已签认的分配依据仍按原有顺序每人领取一份。
+    if authorize_member:
+        authorize_member(assignments[0], roster_host=roster_host)
+    return assignments[0]
+
+
+def _members(member, mode, month, end, codes, bases, authorize_member):
     members = ProjectMember.objects.filter(project_id=member.project_id, role_code=member.role_code,
                                            status_code="CONFIRMED", valid_from__lt=end).filter(
         Q(valid_to__isnull=True) | Q(valid_to__gt=month))
@@ -74,15 +99,11 @@ def _members(member, mode, month, end, personal, bases, duty_only):
     rows = list(members.select_related("project", "project_room").order_by("employee_id", "pk"))
     if member.pk not in {row.pk for row in rows}:
         raise ValidationError("请选择当月已确认的项目成员。")
-    by_person = {}
+    by_person = defaultdict(list)
     for row in rows:
-        if not bases and not duty_only and not _contains(month, end, row.valid_from, row.valid_to):
-            raise ValidationError("整月参与资格尚待核对，请先核实成员有效期。")
-        if row.employee_id in by_person and personal and not bases:
-            raise ValidationError("同人同角色有多个直播间，需先核对各房间的个人业绩。")
-        # 整体数据按员工去重，一个人进多个房间不会多领一份。
-        by_person.setdefault(row.employee_id, row)
-    return list(by_person.values())
+        by_person[row.employee_id].append(row)
+    return [monthly_recipient(group, month, end, codes=codes, has_basis=bool(bases), authorize_member=authorize_member)
+            for group in by_person.values()]
 
 
 def _binding_for_month(rule, member, month, end, actor):
@@ -129,16 +150,13 @@ def review_month(member, month, settlement_id=None, note=None, *, version=None, 
     if salary_selection is not None and not codes & work.SALARY:
         raise ValidationError("本方案不使用项目底薪名单。")
     bases=distribution.originals(rule,mode,month,settlement_id)
-    members = _members(member, mode, month, end, any(c.startswith("personal_") and c not in work.DUTY_SECONDS for c in codes),
-                       bases, codes == {work.SUB})
+    members = _members(member, mode, month, end, codes, bases, authorize_member)
     employees = {row.employee_id for row in members}
     if codes & work.SALARY:
         employees.update(row.employee_id for row in work.salary_members(member.project_id, month, end, salary_selection))
     list(Employee.objects.select_for_update().filter(pk__in=employees).order_by("pk").values_list("pk", flat=True))
     rows = []
     for row in members:
-        if authorize_member:
-            authorize_member(row)
         lower,upper=distribution.dates(bases, row, month, end, duty_only=codes == {work.SUB})
         if not _contains(lower, upper, row.project.starts_on, _project_end(row.project)) or (
             row.project_room_id and (row.project_room.status_code != "CONFIRMED" or

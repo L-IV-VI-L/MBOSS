@@ -157,6 +157,24 @@ test('手册检索、项目健康灯提问和绩效方案入口', async ({page},
   await expect(page.getByRole('tab',{name:'通用方案库'})).toHaveAttribute('aria-selected','true')
 })
 
+test('主播绩效和手机月收入问答可打开对应的手册章节和业务入口', async ({page}) => {
+  await login(page,'assistant_qa_admin')
+  const input=page.getByLabel('问一个操作问题',{exact:true})
+  for (const [width, question, title, action, path] of [
+    [1440,'绩效核算找不到主播怎么办','主播月度绩效核算与成员核对','候选人只列一次','/hr/performance-schemes'],
+    [390,'手机上怎么查项目月收入台账的当月扣罚','手机上核对项目月收入、当月扣罚和收入状态','查看依据','/finance/project-income'],
+  ] as const) {
+    await page.setViewportSize({width,height:844})
+    await input.fill(question)
+    await page.getByRole('button',{name:'发送',exact:true}).click()
+    await page.getByRole('button',{name:title,exact:true}).click()
+    const manual=page.getByRole('dialog',{name:'MBOSS 使用手册'})
+    await expect(manual.getByRole('article')).toContainText(action)
+    await expect(manual.getByRole('link',{name:'打开功能页'})).toHaveAttribute('href',path)
+    await manual.getByRole('button',{name:'关闭手册'}).click()
+  }
+})
+
 test('管理员通过角色与权限给选定成员开通本地助手', async ({page,browser}) => {
   await login(page,'assistant_qa_admin')
   await page.goto('/roles')
