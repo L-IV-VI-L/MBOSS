@@ -181,6 +181,9 @@ def normalize_components(components, input_schema, parameter_values):
     # 个人月 ROI 是本人月内已确认归因汇总之比，有别于单段 ROI。
     supported = ATTRIBUTION_FIELDS | PROJECT_METRIC_FIELDS | PROJECT_TARGET_FIELDS | {
         "project_net_profit": (None, "CNY"), "project_net_settlement": (None, "CNY"),
+        "personal_regular_seconds": (None, "RATIO"),
+        "personal_substitute_seconds": (None, "RATIO"), "project_base_salary": (None, "CNY"),
+        "project_salary_multiple": (None, "RATIO"),
         "project_settlement": (None, "CNY"), PERSONAL_MONTH_ROI: (None, "RATIO"), "personal_live_seconds": (None, "RATIO"),
         "personal_settlement": (None, "CNY"), "rank": (None, "RATIO"),
     }

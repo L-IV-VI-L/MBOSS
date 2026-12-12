@@ -17,7 +17,7 @@ from apps.rbac.services.policy import PolicyDenied, for_user
 from .models import ProjectCommissionRule
 from .monthly_roi_api import month_value
 from .scheme_declaration import BIND, CONFIG, SCHEME
-from .services.commission_formula import SOURCES, source_precision
+from .services.commission_formula import source_catalog
 from .services.cooperation_templates import cooperation_templates
 from .special_reward_api import urlpatterns as reward_urls
 from .services.custom_commission_rules import effective_project_rules, publish_rule, resolve_project_rule, save_draft, trial_configuration
@@ -127,9 +127,7 @@ class CustomCommissionRules(ResourceAPIView):
                 result.update(month_status=status, can_review_month=status == "CURRENT" and bool(candidates.get(rule.role_code)))
         response = pagination.get_paginated_response(results)
         response.data.update(can_edit=can_edit, templates=cooperation_templates() if can_edit else [],
-                             sources=[{"code": code, "label": label, "unit": unit,
-                                                          "precision": source_precision(code), "available": available}
-                             for code, (label, unit, available) in SOURCES.items()])
+                             sources=source_catalog())
         response["Cache-Control"] = HEADERS["Cache-Control"]
         return response
 

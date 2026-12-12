@@ -21,6 +21,10 @@ from .monthly_roi_api import month_value
 from .project_plan_declaration import MONTH_FIELDS, RESOURCE
 from .services.custom_commission_month import member_scope, month_rule, review_month
 from .services.commission_distribution import kinds
+from .services import commission_work_sources as work
+from .services.monthly_roi_workbench import month_end
+from .workbench_actions import employee_names, roster_rows
+from . import wage_api
 from .services.performance_hours import LIVE_SECONDS, PARTICIPANT_FIELDS
 from .services.performance_inputs import SETTLEMENT_AMOUNTS, settlement_fields
 
@@ -94,6 +98,20 @@ def _source_rights(policy, keys, evidence, member):
         row = related(policy, "pm.attribution", PerformanceAttribution.objects.all(), pk=pk)
         _plain(policy, "pm.attribution", row, personal_fields)
     require_duty_sources(policy, evidence)
+    top_up = evidence.get("work_sources", {}).get(work.SUB)
+    if top_up is not None:
+        rows = LiveParticipant.objects.filter(pk__in=top_up["participant_ids"]).select_related("session__project_version", "session__project_room__project")
+        for row in list(rows) or [Ownership(department_id=member.project.department_id)]:
+            _plain(policy, "pm.participant", row, PARTICIPANT_FIELDS)
+            _plain(policy, GSV_RESOURCE, row, ("segment", "registration"))
+    normal = evidence.get("work_sources", {}).get(work.REGULAR)
+    if normal is not None:
+        for pk in normal["participant_ids"]:
+            row = related(policy, "pm.participant", LiveParticipant.objects.select_related("session__project_version", "session__project_room__project"), pk=pk)
+            _plain(policy, "pm.participant", row, PARTICIPANT_FIELDS)
+        # 在没有任何实播记录时同样检验范围，避免把无权读取的资料当作零时长。
+        if not normal["participant_ids"]:
+            _plain(policy, "pm.participant", Ownership(department_id=member.project.department_id), PARTICIPANT_FIELDS)
     if LIVE_SECONDS in keys:
         rows = LiveParticipant.objects.filter(pk__in=evidence["live_participant_ids"]).select_related(
             "session__project_version", "session__project_room__project",
@@ -111,6 +129,34 @@ def require_duty_sources(policy, evidence):
     for decision in duty_gsv.confirmed().filter(pk__in=evidence.get("duty_decision_ids", ())).select_related("review"):
         row = related(policy, GSV_RESOURCE, LiveParticipant.objects.all(), pk=decision.review.participant_id)
         _plain(policy, GSV_RESOURCE, row, ("segment", "before", "after", "registration"))
+
+
+def protect_salary(policy, kind, obj):
+    """沿用成员、员工和工资标准页面的原单与字段权限。"""
+    if kind == "member":
+        _plain(policy, "pm.member", obj, ("id", "employee_id", "role_code"))
+        return
+    job, standard = obj
+    current = policy.scope("hr.employee", "view").filter(roster_rows("current") | roster_rows("left")).filter(employment=job).first()
+    if current is None or not wage_api.visible(policy, current).filter(pk=standard.pk).exists():
+        raise PolicyDenied("field")
+    wage_api.check_access(policy, current, "view")
+    wage_api.check_access(policy, wage_api.origin_on(policy, job, standard.valid_from), "view")
+
+
+def salary_options(policy, member, month):
+    """只向有权查看该项目人员及其姓名的经办人列出自选候选。"""
+    rows = policy.scope("pm.member", "view").filter(work.roster(member.project_id, month, month_end(month)))
+    labels = employee_names(policy, {r.employee_id for r in rows})
+    people = {}
+    for row in rows:
+        fields = policy.read_fields("pm.member", "view", row)
+        if row.employee_id not in labels or any(fields.get(f) != "PLAIN" for f in ("employee_id", "role_code")):
+            continue
+        item = people.setdefault(row.employee_id, {"id": row.employee_id, "name": labels[row.employee_id], "roles": []})
+        if row.role_code not in item["roles"]:
+            item["roles"].append(row.role_code)
+    return list(people.values())
 
 
 class CommissionMonth(ResourceAPIView):
@@ -144,8 +190,18 @@ class CommissionMonth(ResourceAPIView):
         needs = bool(amounts)
         if needs and not {"settlement_feedback_id", "coverage_note"}.issubset(fields):
             raise PolicyDenied("field")
+        uses_salary = any(v["code"] in work.SALARY for v in rule.plan_version.input_schema)
+        options = salary_options(self.policy, member, month) if uses_salary and "salary_employee_ids" in fields else []
+        last_selection = None
+        if options:
+            from .models import CommissionShare
+            prior = CommissionShare.objects.filter(run__rule=rule, run__period_month=month, employment__employee_id=member.employee_id).order_by("-run__revision").first()
+            if prior:
+                selected = prior.source.request_snapshot.get("salary_selection")
+                if selected and set(selected) <= {p["id"] for p in options}:
+                    last_selection = selected
         record_read(actor=request.user, resource=RESOURCE, action="commission.month.options", target=member.pk)
-        return Response({"fields": fields, "needs_settlement": needs, "settlement_fields": amounts, "distribution": mode,
+        return Response({"last_salary_selection": last_selection, "uses_salary": uses_salary, "salary_options": options, "fields": fields, "needs_settlement": needs, "settlement_fields": amounts, "distribution": mode,
                          "basis_kinds":basis_kinds(self.policy,member.project,rule,mode)},
                         headers={"Cache-Control": "private, no-store"})
 
@@ -178,6 +234,7 @@ class CommissionMonth(ResourceAPIView):
                 _plain(policy, "finance.income", obj, settlement_fields(rule.plan_version.input_schema) or ("settlement_amount",))
             result = review_month(member, month, settlement, data.get("coverage_note"),
                                   version=data.get("version"), reason=data.get("reason"), actor=request.user.pk, expected_rule_id=expected_rule,
+                                  salary_selection=data.get("salary_employee_ids"), protect=lambda kind, obj: protect_salary(policy, kind, obj),
                                   authorize_member=authorize, authorize_evidence=lambda keys, origins: _source_rights(policy, keys, origins, member))
             if "version" not in data:
                 record_read(actor=request.user, resource=RESOURCE, action="commission.month.preview", target=member.pk)

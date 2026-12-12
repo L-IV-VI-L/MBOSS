@@ -15,8 +15,8 @@ async function openLibrary(page: Page) {
 
 test('HR 用同一笔业绩比较全额选档和超额累进，切换规则后重新试算', async ({page}) => {
   await openLibrary(page)
-  await page.getByRole('button',{name:'新建通用方案',exact:true}).click()
-  const form = page.getByRole('dialog',{name:'新建通用方案'})
+  await page.getByRole('button',{name:'员工备选方案',exact:true}).click()
+  const form = page.getByRole('dialog',{name:'新建员工备选方案'})
   const kind = form.getByLabel('佣金分配规则')
   const sample = form.getByLabel('样例GSV（元）')
   const result = form.locator('output')
@@ -37,10 +37,10 @@ test('HR 用同一笔业绩比较全额选档和超额累进，切换规则后�
 test('HR 保存后直接选择项目，取消关联保留方案，同名方案绑定准确', async ({page}) => {
   await openLibrary(page)
   const title='联验同名个人绩效'
-  const create=page.getByRole('dialog',{name:'新建通用方案',exact:true})
+  const create=page.getByRole('dialog',{name:'新建员工备选方案',exact:true})
   const binding=page.getByRole('dialog',{name:'关联项目 · '+title,exact:true})
   async function save(rate:string) {
-    await page.getByRole('button',{name:'新建通用方案',exact:true}).click()
+    await page.getByRole('button',{name:'员工备选方案',exact:true}).click()
     await create.getByLabel('方案名称').fill(title)
     await create.getByLabel('第 1 名佣金比例').fill(rate)
     const receipt=page.waitForResponse(r=>r.url().endsWith('/api/hr/performance-schemes/') && r.request().method()==='POST')

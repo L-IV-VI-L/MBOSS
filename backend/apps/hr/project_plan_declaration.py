@@ -28,11 +28,12 @@ FIELDS = {
     "month_result": "月度金额及经营依据",
     "period_month": "核算月",
     "settlement_feedback_id": "当月确认结款",
+    "salary_employee_ids": "自选项目底薪人员",
     "coverage_note": "整月结款覆盖依据",
     "version": "来源版本",
     "reason": "更正原因",
 }
-MONTH_FIELDS = ("member_id", "period_month", "settlement_feedback_id", "coverage_note", "version", "reason")
+MONTH_FIELDS = ("member_id", "period_month", "settlement_feedback_id", "coverage_note", "version", "reason", "salary_employee_ids")
 _spec = form_resource(
     "project_plan",
     "项目角色计薪方案",

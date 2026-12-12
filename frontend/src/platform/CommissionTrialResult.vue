@@ -58,7 +58,7 @@ function expression(e:Expression):string {
     }
   }
 }
-const equation=computed(()=>expression(props.config.calculation)+' = '+grouped(props.trial.amount)+' 元')
+const equation=computed(()=>props.trial.details[0]?.rule==='below_gsv_gate' ? '个人 GSV 未达到领取门槛，本次计提 0.00 元' : expression(props.config.calculation)+' = '+grouped(props.trial.amount)+' 元')
 const showShares=computed(()=>pool.value || ranked.value || props.trial.shares.length>1)
 const equalAllocation=computed(()=>{
   if (props.config.distribution.mode!=='EQUAL' || !props.trial.shares.length) return ''
@@ -78,7 +78,7 @@ const equalAllocation=computed(()=>{
   <div class="amount">{{ grouped(trial.amount) }} <small>元</small></div>
   <p class="equation">{{ equation }}</p>
   <template v-if="showShares">
-    <dl><dt>符合资格人数</dt><dd>{{ trial.recipient_count }} 人</dd><dt>合计发放</dt><dd>{{ grouped(trial.total) }} 元</dd></dl>
+    <dl><dt>{{config.gsv_gate?'参与试算人数':'符合资格人数'}}</dt><dd>{{ trial.recipient_count }} 人</dd><dt>合计发放</dt><dd>{{ grouped(trial.total) }} 元</dd></dl>
     <p v-if="equalAllocation" class="split-note">{{ equalAllocation }}</p>
     <p v-if="config.distribution.mode==='WEIGHTED'" class="split-note">按符合资格人员的权重分配到分，尾差优先补给余数较大的人员。</p>
   </template>

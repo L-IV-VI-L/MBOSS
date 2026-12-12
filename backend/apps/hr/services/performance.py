@@ -89,7 +89,7 @@ def _decimal(value, *, max_places=8):
 
 def performance_input_decimal(code, value):
     """月 ROI 保存整月除法的有效精度，以免选档前先舍入跨过费率边界。"""
-    return _decimal(value, max_places=64 if code == PERSONAL_MONTH_ROI else 8)
+    return _decimal(value, max_places=64 if code in (PERSONAL_MONTH_ROI, "project_salary_multiple") else 8)
 
 
 def _code(value, limit=48):

@@ -427,6 +427,16 @@ def assert_performance_input_sources_current(performance_input_id):
     """校验新采用所依赖的 PM 来源，原确认快照可继续查询。"""
     from apps.pm.models import RoleMonthBasis
     from apps.pm.services.role_month_basis import verify
+    from . import commission_work_sources as work
+    snapshot = PerformanceInput.objects.filter(pk=performance_input_id).values_list("extra_source_manifest", flat=True).first() or {}
+    work_codes = snapshot.keys() & work.SOURCES
+    if work_codes:
+        record = PerformanceInput.objects.select_related("member").get(pk=performance_input_id)
+        _, current = work.collect(work_codes, record.member, record.employment_id, record.business_period_start,
+                                  record.business_period_end, record.request_snapshot.get("settlement_feedback_id"),
+                                  record.request_snapshot.get("salary_selection"))
+        if any(snapshot[code] != current[code] for code in work_codes):
+            raise ValidationError("已采用的顶班、项目成员或底薪标准发生变化，请重新核对当月绩效。")
     for basis in RoleMonthBasis.objects.filter(commission_runs__shares__source_id=performance_input_id):
         verify(basis)
     if performance_input_sources_need_review(performance_input_id):
@@ -740,7 +750,8 @@ def _mark_confirmed(record, actor_id):
     from .commission_distribution import dates
     from apps.pm.models import RoleMonthBasis
     bases=list(RoleMonthBasis.objects.filter(commission_runs__shares__source=record))
-    lower,upper=dates(bases,record.member,start,end)
+    from .commission_work_sources import SUB
+    lower, upper = dates(bases, record.member, start, end, duty_only=set(record.extra_source_manifest or {}) == {SUB})
     _employment(record.employee_id, record.employment_id, lower, upper)
     binding = _binding(record.member_plan_id, record.plan_version_id, lower, upper)
     member = _member(binding, record.member_id, record.employee_id, lower, upper)
@@ -823,7 +834,7 @@ def record_performance_input(
     source_file_id=None, employment_id=None, member_plan_id=None, plan_version_id=None, member_id=None,
     attribution_ids=(), monthly_metric_id=None, target_id=None, managed_projects=(), supersedes_id=None,
     correction_reason=None, remark=None, confirm=False, actor_id=None,
-    settlement_feedback_id=None, settlement_coverage_note=None, commission_run=None,
+    settlement_feedback_id=None, settlement_coverage_note=None, commission_run=None, salary_selection=None,
 ):
     """校验并固定采用的权威版本；资料缺失以待补齐状态保存。"""
     period_month = _month(period_month)
@@ -861,6 +872,8 @@ def record_performance_input(
                               item.monthly_metric_id, item.target_id] for item in managed_requests],
         "source_reference": source_reference, "correction_reason": correction_reason, "remark": remark,
     }
+    if salary_selection is not None:
+        requested["salary_selection"] = sorted(salary_selection)
     if settlement_requested:
         requested.update(settlement_feedback_id=settlement_feedback_id, settlement_coverage_note=settlement_coverage_note)
     _lock_requested_source_projects(
@@ -891,7 +904,9 @@ def record_performance_input(
         raise ValidationError({"supersedes_id": "更正须保留原员工、期间和已明确的任用，并填写原因。"})
     from .commission_distribution import dates, inputs as basis_inputs
     bases=list(commission_run.bases.all()) if commission_run is not None else []
-    lower,upper=dates(bases,ProjectMember.objects.get(pk=member_id),start,end) if bases else (start,end)
+    from . import commission_work_sources as work
+    duty_only = commission_run is not None and {s["code"] for s in commission_run.rule.plan_version.input_schema} == {work.SUB}
+    lower, upper = dates(bases, ProjectMember.objects.get(pk=member_id), start, end, duty_only=duty_only) if bases or duty_only else (start, end)
     _employment(employee_id, employment_id, lower, upper)
     binding = _binding(member_plan_id, plan_version_id, lower, upper)
     _check_commission_entry(binding, employment_id, period_month, commission_run, managed_requests)
@@ -924,6 +939,12 @@ def record_performance_input(
         coverage = None
         definitions = _definitions(binding.plan_version.input_schema, parameter=False)
         approved,basis_manifests=basis_inputs(bases,employee_id,definitions)
+        work_codes = work.SOURCES & definitions.keys()
+        if work_codes and (commission_run is None or member is None or managed or not _full_month(start, end)):
+            raise ValidationError("顶班时长和项目底薪须按已发布的品牌岗位方案整月核对。")
+        additional, origins = work.collect(work_codes, member, employment_id, start, end, settlement_feedback_id, salary_selection)
+        approved.update(additional)
+        basis_manifests.update(origins)
         definitions={k:v for k,v in definitions.items() if k not in approved}
         uses_settlement = definitions.keys() & SETTLEMENT_AMOUNTS.keys()
         if (settlement_requested or uses_settlement) and (managed or (not uses_settlement and "personal_settlement" not in approved)):

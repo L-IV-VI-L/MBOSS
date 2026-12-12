@@ -2,6 +2,7 @@
 import type { Expression, Input, Source } from './customCommission'
 
 type SummaryConfig = {
+  gsv_gate?:{operator:string;amount:string}
   inputs?: Input[]
   calculation?: Expression
   distribution?: {mode?: string; rank?: number}
@@ -39,6 +40,7 @@ export function ruleSummary(config: SummaryConfig | undefined, sources: Source[]
   if (!config) return '规则待完善'
   const inputs = Array.isArray(config.inputs) ? config.inputs : []
   const parts = [calculationSummary(config.calculation, inputs, sources)]
+  if(config.gsv_gate)parts.unshift('个人 GSV '+(config.gsv_gate.operator==='GT'?'>':'≥')+' '+config.gsv_gate.amount+' 元')
   const modes: Record<string,string> = {INDEPENDENT:'按人独立计提', EQUAL:'共享池等额分配', WEIGHTED:'共享池按权重分配'}
   parts.push(modes[config.distribution?.mode ?? ''] ?? '分配方式待选')
   for (const input of inputs) {

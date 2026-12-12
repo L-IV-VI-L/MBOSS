@@ -1,5 +1,6 @@
 """方案规则和当前选择。工资、经营数据与既有确认结果不在此处写入。"""
 
+import json
 import re
 from decimal import Decimal
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
@@ -38,6 +39,19 @@ def normalize_rule(rule):
     if not isinstance(rule, dict):
         raise ValidationError("请填写佣金规则。")
     kind = rule.get("kind")
+    if kind == "FORMULA":
+        from .commission_formula import CommissionFormula
+        from .performance import ROOM_ROLES, MANAGEMENT_ROLES
+
+        if (set(rule) != {"kind", "role", "configuration", "sample_inputs"}
+                or not isinstance(rule["role"], str) or rule["role"] not in ROOM_ROLES | MANAGEMENT_ROLES
+                or len(json.dumps(rule, ensure_ascii=False)) > 64000):
+            raise ValidationError("请核对模板角色、公式和试算输入。")
+        # 跨项目复用只存规则定义与示例，项目、结算单和人员绑定在应用时另行指定。
+        CommissionFormula(rule["configuration"])
+        if not isinstance(rule["sample_inputs"], dict):
+            raise ValidationError("请填写方案的试算样例。")
+        return rule
     if kind == "RANK" and set(rule) == {"kind", "rates"}:
         rates = rule["rates"]
         if isinstance(rates, list) and 0 < len(rates) <= 100:
@@ -104,7 +118,7 @@ def scheme_calculation(rule):
 
 
 def validate_basis(basis, kind):
-    required = {"FIXED": "FIXED_AMOUNT", "HOURLY": "LIVE_HOURS"}.get(kind)
+    required = {"FIXED": "FIXED_AMOUNT", "HOURLY": "LIVE_HOURS", "FORMULA": "FORMULA"}.get(kind)
     if not isinstance(basis, str) or (basis != required if required else basis not in MONEY_BASES):
         raise ValidationError("计算依据与规则不匹配。")
 
@@ -121,6 +135,9 @@ def create_scheme(data, actor, key=None):
         raise ValidationError("请核对方案名称与计算方式。")
     rule = normalize_rule(data["rule"])
     validate_basis(data["basis"], rule["kind"])
+    if rule["kind"] == "FORMULA":
+        from .commission_formula import CommissionFormula
+        CommissionFormula(rule["configuration"]).trial(rule["sample_inputs"])
     # 同一账号重送同一次保存不重复建档；同名的新方案仍可独立创建。
     token = uuid4()
     if key is not None:

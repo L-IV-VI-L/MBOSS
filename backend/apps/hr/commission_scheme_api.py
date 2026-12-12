@@ -30,7 +30,8 @@ from .services.commission_schemes import (
     EXTENDED_RULES, MONEY_BASES, scheme_calculation, validate_basis,
 )
 from .services.custom_commission_rules import trial_configuration
-from .services.commission_formula import equal_share_amount
+from .services.commission_formula import equal_share_amount, source_catalog
+from .services.cooperation_templates import cooperation_templates
 
 
 LINK_FIELDS = ("project_id", "scheme_id", "audience")
@@ -159,6 +160,9 @@ class SchemeList(BusinessListView):
         result = super().get(request)
         add_position_labels(self.policy, result.data["results"])
         result["Cache-Control"] = "private, no-store"
+        # 模式目录仅含系统内置定义；个人和项目数据仍由各自的授权接口提供。
+        result.data["templates"] = cooperation_templates()
+        result.data["sources"] = source_catalog()
         result.data["capabilities"]["can_choose_project"] = can_choose_project(self.policy)
         try:
             can_review = linked_project_departments(self.policy).exists()
@@ -204,6 +208,13 @@ class SchemeTrial(ResourceAPIView):
         if not isinstance(data, dict) or not {"basis", "rule", "sample_inputs"} <= set(data):
             raise ValidationError("试算输入无效。")
         check_target(self.policy, SCHEME, None, dict.fromkeys(CONFIG))
+        if isinstance(data["rule"], dict) and data["rule"].get("kind") == "FORMULA":
+            if set(data) != {"basis", "rule", "sample_inputs", "recipients"}:
+                raise ValidationError("请核对公式试算参数。")
+            validate_basis(data["basis"], "FORMULA")
+            rule = normalize_rule(data["rule"])
+            return Response(trial_configuration(rule["configuration"], data["sample_inputs"], data["recipients"]),
+                            headers={"Cache-Control": "private, no-store"})
         rule = normalize_rule(data["rule"])
         kind = rule["kind"]
         required = {"basis", "rule", "sample_inputs"}

@@ -14,8 +14,8 @@ test('HR 在方案内选择跨部门同名岗位并回读佣金比例', async ({
   await expect(nav.getByRole('link',{name:'岗位',exact:true, includeHidden: true })).toHaveCount(0)
 
   await page.setViewportSize({width:390,height:844})
-  await page.getByRole('button',{name:'新建通用方案',exact:true}).click()
-  const dialog=page.getByRole('dialog',{name:'新建通用方案',exact:true})
+  await page.getByRole('button',{name:'员工备选方案',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'新建员工备选方案',exact:true})
   const title='人力同名岗位佣金'
   await dialog.getByLabel('方案名称').fill(title)
   await dialog.getByLabel('计算方式').selectOption('NET_SETTLEMENT')

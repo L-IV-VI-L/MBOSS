@@ -105,8 +105,7 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
     if not rules:
         return accepted
     end = month_end(month)
-    if not _contains(month, end, project.starts_on, _project_end(project)):
-        return accepted
+    full_project = _contains(month, end, project.starts_on, _project_end(project))
     try:
         policy.require_action(RESOURCE, "review_month")
         policy.require_action("pm.member", "view")
@@ -130,6 +129,9 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
         except ValidationError:
             continue
         codes = frozenset(item["code"] for item in rule.plan_version.input_schema)
+        duty_only = codes == {"personal_substitute_seconds"}
+        if not full_project and not duty_only:
+            continue
         partial_role=any(not _contains(month,end,row.valid_from,row.valid_to)
                          for assignments in employees.values() for row in assignments)
         special=bool(basis_types) or (mode=="EQUAL" and partial_role)
@@ -139,16 +141,16 @@ def review_candidates(policy, project, rules, month, *, first_only=False):
                 continue
         if not project_allowed(codes):
             continue
-        personal = any(code.startswith("personal_") for code in codes)
+        personal = any(code.startswith("personal_") and code not in ("personal_substitute_seconds", "personal_regular_seconds") for code in codes)
         for assignments in employees.values():
             member = assignments[0]  # 正式核算按相同顺序选择整体来源的唯一领取人。
             try:
                 partial=not all(_contains(month,end,row.valid_from,row.valid_to) for row in assignments)
-                if not special and ((personal and len(assignments)!=1) or partial):
+                if not special and ((personal and len(assignments)!=1) or (partial and not duty_only)):
                     raise PolicyDenied()
                 if not all(roster_relation_visible(row,project_fields,room_ids) for row in assignments):
                     raise PolicyDenied()
-                if not special and member.project_room_id and not _contains(
+                if not special and not duty_only and member.project_room_id and not _contains(
                     month, end, member.project_room.valid_from, member.project_room.valid_to
                 ):
                     raise PolicyDenied()

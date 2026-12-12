@@ -9,12 +9,13 @@ import { bases, type Scheme } from './commissionSchemes'
 import type { CommissionRuleRow, CooperationTemplate, Source } from './customCommission'
 import { ruleSummary } from './commissionRuleSummary'
 import { session } from './session'
+import SchemeModePicker from './SchemeModePicker.vue'
 import CommissionRuleEditor from './CommissionRuleEditor.vue'
 
 type Project = {id: number; name: string; project_code?: string}
 type MonthStatus = 'CURRENT' | 'DRAFT' | 'FUTURE' | 'HISTORICAL'
 type Version = CommissionRuleRow & {month_status?: MonthStatus; can_review_month?: boolean}
-const props = defineProps<{simpleRules: Scheme[]; simpleLoading: boolean; simpleError: string}>()
+const props = defineProps<{simpleRules: Scheme[]; simpleLoading: boolean; simpleError: string; catalog:CooperationTemplate[]; mayCreate:boolean}>()
 const emit = defineEmits<{loadLibrary: []}>()
 const route = useRoute()
 const router = useRouter()
@@ -40,9 +41,7 @@ const issue = ref('')
 const expanded = ref<string[]>([])
 const copyOpen = ref(false)
 const templates = ref<CooperationTemplate[]>([])
-const templateOpen = ref(false), templateCode = ref('')
-const netBasis = ref('')
-const selectedTemplate = computed(()=>templates.value.find(t=>t.code===(templateCode.value==='net' ? netBasis.value : templateCode.value)))
+const pendingMode=ref(''), targetProject=ref('')
 const simpleId = ref<number>()
 const copyOptions = computed(() => props.simpleRules.filter(s => s.id && s.plan_name && bases[s.basis] && s.rule && typeof s.rule === 'object'))
 const labels: Record<MonthStatus, string> = {CURRENT:'当月适用', DRAFT:'草稿', FUTURE:'待生效', HISTORICAL:'历史版本'}
@@ -73,7 +72,7 @@ const editRequest = computed(() => {
   if (!match) return null
   if (match[1] === 'simple-') {
     const simple = copyOptions.value.find(s => String(s.id) === match[2])
-    return canEdit.value && simple ? {mode:'simple' as const, simple} : null
+    return canEdit.value && simple ? {mode:'simple' as const, simple, defaultMonth:month.value} : null
   }
   const row = rows.value.find(r => String(r.id) === match[2])
   if (!row || (match[1] === 'copy-' && !canEdit.value)) return null
@@ -116,7 +115,7 @@ async function load(clear = true) {
   }
 }
 onMounted(readProjects)
-watch([selected,month], () => { copyOpen.value = false; templateOpen.value=false; void load() })
+watch([selected,month], () => { copyOpen.value = false;  void load() })
 watch(edit, (next, old) => {
   if (old && !next && selected.value) void load(false)
   if (next.startsWith('simple-')) emit('loadLibrary')
@@ -153,10 +152,14 @@ function useTemplate() {
   copyOpen.value = false
   open('simple-'+simpleId.value)
 }
-function useCooperationTemplate() {
-  if (!selectedTemplate.value) return
-  templateOpen.value=false
-  open('template-'+selectedTemplate.value.code)
+function startMode(code:string) {
+  if(selected.value){if(canEdit.value)open('template-'+code);return}
+  targetProject.value='';pendingMode.value=code
+}
+async function chooseModeProject(){
+  if(!pendingMode.value || !targetProject.value)return
+  const code=pendingMode.value;pendingMode.value=''
+  await router.push({query:{...route.query,project:targetProject.value,month:month.value,edit:'template-'+code}})
 }
 function review(row: Version) {
   if (!row.can_review_month || row.month_status !== 'CURRENT' || !mayOpenProjects.value) return
@@ -183,11 +186,11 @@ function review(row: Version) {
           @change="filterBy({month:($event.target as HTMLInputElement).value || defaultMonth})"></label>
       </div>
       <div v-if="canEdit" class="actions">
-        <a-button v-if="templates.length" type="primary" @click="templateCode='';netBasis='';templateOpen=true">按合作模式新建</a-button>
         <a-button @click="chooseTemplate">从通用方案复制</a-button>
-        <a-button :type="templates.length ? 'default' : 'primary'" @click="open('new')">新建项目角色方案</a-button>
+        <a-button type="default" @click="open('new')">新建项目角色方案</a-button>
       </div>
     </div>
+    <SchemeModePicker v-if="canEdit || (!selected && mayCreate && projectOptions.length)" :templates="selected?templates:catalog" @choose="startMode"/>
     <a-alert v-if="projectError || issue" type="error" role="alert" :message="projectError || issue"><template #action>
       <a-button @click="projectError ? readProjects() : load()">重试</a-button></template></a-alert>
     <p v-else-if="projectLoading || loading" class="empty" role="status">正在读取{{ projectLoading ? '项目' : '方案' }}…</p>
@@ -215,23 +218,8 @@ function review(row: Version) {
       </tbody>
     </table></div>
   </section>
-  <a-modal v-model:open="templateOpen" title="按合作模式新建" ok-text="使用模板" cancel-text="取消"
-    :ok-button-props="{disabled:!selectedTemplate}" @ok="useCooperationTemplate">
-    <label class="template-select">合作或岗位模板<select v-model="templateCode" aria-label="合作或岗位模板">
-      <option disabled value="">选择项目或个人的计提方式</option>
-      <optgroup label="按项目经营结果">
-        <option v-if="templates.some(t=>['financial-net','net-after-spend'].includes(t.code))" value="net">项目净结款计提</option>
-        <option v-for="t in templates.filter(v=>['service-gsv','settlement','settlement-spend'].includes(v.code))" :key="t.code" :value="t.code">{{ t.name }}</option>
-      </optgroup>
-      <optgroup label="按个人或岗位">
-        <option v-for="t in templates.filter(v=>!['financial-net','net-after-spend','service-gsv','settlement','settlement-spend'].includes(v.code))" :key="t.code" :value="t.code">{{ t.name }}</option>
-      </optgroup>
-    </select></label>
-    <label v-if="templateCode==='net'" class="template-select net-basis">本项目净结款口径<select v-model="netBasis">
-      <option disabled value="">选择取数口径</option><option value="financial-net">财务确认的净额</option>
-      <option value="net-after-spend">项目结款减已确认消耗</option>
-    </select></label>
-    <p v-if="selectedTemplate">{{ selectedTemplate.description }} 比例和金额均为可修改的试算样例。</p>
+  <a-modal :open="!!pendingMode" title="选择要使用此规则的品牌" ok-text="设置项目方案" cancel-text="取消" :ok-button-props="{disabled:!targetProject}" @cancel="pendingMode=''" @ok="chooseModeProject">
+    <label class="template-select">品牌项目<select v-model="targetProject" aria-label="品牌项目"><option disabled value="">选择品牌项目</option><option v-for="p in projectOptions" :key="p.id" :value="String(p.id)">{{p.name}} · {{p.project_code}}</option></select></label>
   </a-modal>
   <a-modal :open="copyOpen" title="从通用方案复制" ok-text="使用此方案" cancel-text="取消" :ok-button-props="{disabled:!simpleId}"
     @ok="useTemplate" @cancel="copyOpen=false">

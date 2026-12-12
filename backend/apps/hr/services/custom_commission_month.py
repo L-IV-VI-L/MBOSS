@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from . import commission_distribution as distribution
+from . import commission_work_sources as work
 
 from apps.hr.commission_run_models import CommissionRun, CommissionShare
 from apps.hr.models import Employee, MemberPlan, PerformanceInput
@@ -19,8 +20,7 @@ from .performance_inputs import _binding, _contains, _project_end, record_perfor
 from .performance_results import calculate_performance_result, confirm_performance_result
 from .project_pay_review import month_evidence
 
-
-REAL_SOURCES = {
+REAL_SOURCES = work.SOURCES | {
     "personal_gsv", "personal_ad_spend", "personal_month_roi", "project_gsv", "project_settlement",
     "project_ad_spend", "target_gsv", "target_settlement", "personal_live_seconds", "project_net_profit", "project_net_settlement",
     "personal_settlement", "rank",
@@ -65,7 +65,7 @@ def member_scope(member):
     return dict(scope_code="PROJECT", project=member.project, role_code=member.role_code)
 
 
-def _members(member, mode, month, end, personal, bases):
+def _members(member, mode, month, end, personal, bases, duty_only):
     members = ProjectMember.objects.filter(project_id=member.project_id, role_code=member.role_code,
                                            status_code="CONFIRMED", valid_from__lt=end).filter(
         Q(valid_to__isnull=True) | Q(valid_to__gt=month))
@@ -76,7 +76,7 @@ def _members(member, mode, month, end, personal, bases):
         raise ValidationError("请选择当月已确认的项目成员。")
     by_person = {}
     for row in rows:
-        if not bases and not _contains(month, end, row.valid_from, row.valid_to):
+        if not bases and not duty_only and not _contains(month, end, row.valid_from, row.valid_to):
             raise ValidationError("整月参与资格尚待核对，请先核实成员有效期。")
         if row.employee_id in by_person and personal and not bases:
             raise ValidationError("同人同角色有多个直播间，需先核对各房间的个人业绩。")
@@ -117,7 +117,7 @@ def _previous_share(previous, employment_id):
 
 @transaction.atomic
 def review_month(member, month, settlement_id=None, note=None, *, version=None, reason=None, actor=None, expected_rule_id=None,
-                 authorize_member=None, authorize_evidence=None):
+                 authorize_member=None, authorize_evidence=None, salary_selection=None, protect=None):
     """仅确认时写入；同一项目下池、分额和绩效均在同一事务，重复确认返回已有结果。"""
     Project.objects.select_for_update().get(pk=member.project_id)
     member = ProjectMember.objects.select_related("project", "project_room").get(pk=member.pk)
@@ -126,15 +126,20 @@ def review_month(member, month, settlement_id=None, note=None, *, version=None, 
         raise ValidationError("当月方案已更新，请重新选择适用方案。")
     end = month_end(month)
     codes = {item["code"] for item in rule.plan_version.input_schema}
+    if salary_selection is not None and not codes & work.SALARY:
+        raise ValidationError("本方案不使用项目底薪名单。")
     bases=distribution.originals(rule,mode,month,settlement_id)
-    members = _members(member, mode, month, end, any(c.startswith("personal_") for c in codes),bases)
-    employees = [row.employee_id for row in members]
+    members = _members(member, mode, month, end, any(c.startswith("personal_") and c not in work.DUTY_SECONDS for c in codes),
+                       bases, codes == {work.SUB})
+    employees = {row.employee_id for row in members}
+    if codes & work.SALARY:
+        employees.update(row.employee_id for row in work.salary_members(member.project_id, month, end, salary_selection))
     list(Employee.objects.select_for_update().filter(pk__in=employees).order_by("pk").values_list("pk", flat=True))
     rows = []
     for row in members:
         if authorize_member:
             authorize_member(row)
-        lower,upper=distribution.dates(bases,row,month,end)
+        lower,upper=distribution.dates(bases, row, month, end, duty_only=codes == {work.SUB})
         if not _contains(lower, upper, row.project.starts_on, _project_end(row.project)) or (
             row.project_room_id and (row.project_room.status_code != "CONFIRMED" or
             not _contains(lower, upper, row.project_room.valid_from, row.project_room.valid_to))
@@ -142,7 +147,8 @@ def review_month(member, month, settlement_id=None, note=None, *, version=None, 
             raise ValidationError("项目或直播间有效期间未覆盖本月。")
         virtual = MemberPlan(plan_version=rule.plan_version, **member_scope(row))
         job, total, evidence = month_evidence(virtual, row, month, end, settlement_id, note,
-                                             authorize_sources=authorize_evidence,bases=bases)
+                                             authorize_sources=authorize_evidence, bases=bases, salary_selection=salary_selection,
+                                             protect=protect, custom=True)
         evidence.pop("binding_id")
         # 旧链须先对账，避免借助另一个入口为同一人重复记应发。
         legacy = PerformanceInput.objects.filter(
@@ -213,7 +219,7 @@ def review_month(member, month, settlement_id=None, note=None, *, version=None, 
         binding = _binding_for_month(rule, row, bind_from, bind_to, actor)
         key = _digest(["CUSTOM-COMMISSION", row.project_id, row.role_code, month.isoformat(), job.pk])
         source = record_performance_input(
-            commission_run=run,
+            commission_run=run, salary_selection=salary_selection,
             input_key=key, employee_id=row.employee_id, employment_id=job.pk, member_id=row.pk,
             member_plan_id=binding.pk, period_month=month, business_period_start=month, business_period_end=end,
             source_system_code="HR", source_record_key=key, source_version_key=token, source_reference=digest,

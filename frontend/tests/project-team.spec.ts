@@ -13,7 +13,7 @@ test('HR 独立建方案后关联项目、批量绑定并独立改选个人方�
   await page.goto('/hr/performance-schemes')
   await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   for (const name of ['联验排名方案','联验平分方案']) {
-    await page.getByRole('button',{name:'新建通用方案'}).click()
+    await page.getByRole('button',{name:'员工备选方案'}).click()
     const form=page.getByRole('dialog')
     await form.getByLabel('方案名称').fill(name)
     if(name==='联验排名方案') await form.getByLabel('第 1 名佣金比例').fill('5')

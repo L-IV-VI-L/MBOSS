@@ -21,6 +21,10 @@ SOURCES = {
     "PERSONAL_SETTLEMENT": ("本人已归属结款", "CNY", True),
     "PROJECT_NET_SETTLEMENT": ("项目净结款（财务原单净额）", "CNY", True),
     "PROJECT_NET_PROFIT": ("项目计提前利润", "CNY", True),
+    "REGULAR_HOURS": ("本人正常参播时长（扣除顶班）", "HOUR", True),
+    "SUBSTITUTE_HOURS": ("本人已核准顶班时长（小时）", "HOUR", True),
+    "PROJECT_BASE_SALARY": ("项目人员底薪合计", "CNY", True),
+    "PROJECT_SALARY_MULTIPLE": ("结款 ÷ 项目人员底薪合计", "RATIO", True),
     "HOURS": ("本人实际时长（小时）", "HOUR", True),
     "ROI": ("本人月度 ROI（个人 GSV ÷ 个人消耗）", "RATIO", True),
     "RANK": ("项目角色内确认 GSV 名次", "RANK", True),
@@ -28,19 +32,25 @@ SOURCES = {
 }
 
 
+def source_catalog():
+    """通用模板和项目角色编辑器共用同一指标目录。"""
+    return [{"code": code, "label": label, "unit": unit, "precision": source_precision(code), "available": available}
+            for code, (label, unit, available) in SOURCES.items()]
+
+
 def source_code(source):
     """将界面目录编号映射至正式绩效引擎的输入字段。"""
-    return {"ROI": PERSONAL_MONTH_ROI, "HOURS": "personal_live_seconds"}.get(source, source.lower())
+    return {"ROI": PERSONAL_MONTH_ROI, "HOURS": "personal_live_seconds", "REGULAR_HOURS": "personal_regular_seconds", "SUBSTITUTE_HOURS": "personal_substitute_seconds"}.get(source, source.lower())
 
 
 def engine_value(source, number):
     """界面按小时填写。引擎以秒比较边界，并在乘完时薪后才折算成金额。"""
-    return number * 3600 if source == "HOURS" else number
+    return number * 3600 if source in ("HOURS", "SUBSTITUTE_HOURS", "REGULAR_HOURS") else number
 
 
 def source_precision(source):
     """样例的小数位与正式归因、项目月报和结款原单一致。"""
-    if source == "ROI":
+    if source in ("ROI", "PROJECT_SALARY_MULTIPLE"):
         return 64
     if source == "RANK":
         return 0
@@ -137,7 +147,7 @@ class CommissionFormula:
     """保留编辑别名与已确认来源的映射，发布时校验每个来源已接入。"""
 
     def __init__(self, config, *, publish=False):
-        if not isinstance(config, dict) or config.keys() - {"inputs", "calculation", "distribution", "editor_state"}:
+        if not isinstance(config, dict) or config.keys() - {"inputs", "calculation", "distribution", "editor_state", "gsv_gate"}:
             raise ValidationError("自定义方案结构无效。")
         inputs = config.get("inputs")
         if not isinstance(inputs, list) or len(inputs) > 16:
@@ -162,6 +172,8 @@ class CommissionFormula:
                 threshold = format(engine_value(source, Decimal(threshold)), "f")
                 limits.append({"kind": "compare", "operator": "GTE", "left": {"kind": "input", "code": key_code},
                                "right": constant(threshold, self.units[key_code])})
+        if publish and "PROJECT_SALARY_MULTIPLE" in self.inputs.values() and "PROJECT_SETTLEMENT" not in self.inputs.values():
+            raise ValidationError("结款底薪倍数须同时选取项目确认结款，留存同笔结算原单。")
         distribution = config.get("distribution")
         if not isinstance(distribution, dict) or set(distribution) - {"mode", "rank"} or distribution.get("mode") not in (
             "INDEPENDENT", "EQUAL", "WEIGHTED"
@@ -173,7 +185,7 @@ class CommissionFormula:
         if publish and distribution["mode"] == "EQUAL" and not self.inputs:
             raise ValidationError("正式共享池至少需要一个可核对的项目来源。")
         if distribution["mode"] != "INDEPENDENT" and any(
-            source.startswith("PERSONAL_") or source in ("HOURS", "ROI", "RANK", "COMPLETION")
+            source.startswith("PERSONAL_") or source in ("HOURS", "SUBSTITUTE_HOURS", "REGULAR_HOURS", "ROI", "RANK", "COMPLETION")
             for source in self.inputs.values()
         ):
             raise ValidationError("共享池须使用同一项目范围内的公共来源。")
@@ -181,6 +193,18 @@ class CommissionFormula:
         self.node_count = 0
         expr = config.get("calculation")
         self.rules = self._rules(expr)
+        if "gsv_gate" in config:
+            # 明确的领取门槛未达时计零。沿用旧方案的适用域语义，缺少原始数据仍须复核。
+            gate = config["gsv_gate"]
+            if (not isinstance(gate, dict) or set(gate) != {"operator", "amount"}
+                    or gate["operator"] not in ("GT", "GTE") or "PERSONAL_GSV" not in self.inputs.values()):
+                raise ValidationError("个人 GSV 门槛需要本人业务月 GSV、比较方式及金额。")
+            threshold = decimal_text(gate["amount"], nonnegative=True)
+            if Decimal(threshold).as_tuple().exponent < -2 or Decimal(threshold) >= 10**14:
+                raise ValidationError("门槛金额最多 14 位整数、2 位小数。")
+            below = {"kind": "compare", "operator": "LTE" if gate["operator"] == "GT" else "LT",
+                     "left": {"kind": "input", "code": "personal_gsv"}, "right": constant(threshold, "CNY")}
+            self.rules.insert(0, {"code": "below_gsv_gate", "condition": below, "expression": constant("0", "CNY")})
         # 适用域同时编进正式计算条件。业务预期外的原数会进入未命中待核对状态。
         for rule in self.rules:
             for limit in limits:

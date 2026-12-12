@@ -45,11 +45,14 @@ def person(basis, employee):
     return row
 
 
-def dates(bases, member, month, end):
+def dates(bases, member, month, end, *, duty_only=False):
     """月份是结算归属，成员和任用按实际参与时段核验。"""
     from datetime import date
 
     if not bases:
+        # 月中加入的替播按有效成员窗口查任用，金额仍按本品牌业务月内的已核准时段。
+        if duty_only:
+            return max(month, member.valid_from), min(end, member.valid_to or end)
         return month, end
     row = person(bases[0], member.employee_id)
     for pk, start, stop in row["windows"]:

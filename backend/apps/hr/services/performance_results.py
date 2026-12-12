@@ -136,6 +136,9 @@ def _project_snapshot(source):
         "business_period_end": source.business_period_end.isoformat(),
     }
     hours = (source.extra_source_manifest or {}).get("personal_live_seconds")
+    from .commission_work_sources import SOURCES
+    for code in SOURCES & (source.extra_source_manifest or {}).keys():
+        snapshot[code] = source.extra_source_manifest[code]
     if source.profit_basis_result_id:
         snapshot["profit_basis_result_id"] = source.profit_basis_result_id
     if hours:

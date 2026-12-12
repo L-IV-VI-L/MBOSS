@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import UiIcon from '../shared/UiIcon.vue'
-import { request, errorMessage } from './api'
+import { createWithId, request, errorMessage } from './api'
 import { display } from './businessResources'
 import { bases, ruleText, type Scheme } from './commissionSchemes'
 import { calculationSummary, ruleSummary } from './commissionRuleSummary'
@@ -17,7 +17,8 @@ import {
 } from './customCommission'
 
 const props = defineProps<{
-  project:{id:number; name:string}
+  libraryMode?:boolean
+  project?:{id:number; name:string}
   mode:'new'|'edit'|'copy'|'simple'|'template'
   preset?:CooperationTemplate
   defaultMonth?:string
@@ -26,14 +27,18 @@ const props = defineProps<{
   sources:Source[]
   canEdit:boolean
 }>()
-const emit = defineEmits<{close:[]; saved:[row:CommissionRuleRow]}>()
+const emit = defineEmits<{close:[]; saved:[row:CommissionRuleRow]; librarySaved:[]}>()
 const endpoint = '/api/hr/custom-commission-rules/'
+const requestKey=crypto.randomUUID()
+const libraryPath='/api/hr/performance-schemes/' as const
+const gate=ref<CommissionConfiguration['gsv_gate']>()
+const gateSourceKey=ref('')
 const roles = ['HOST','CONTROL','CONTENT','OPERATOR','PM','MANAGER','GENERAL_MANAGER','DEPUTY_GENERAL_MANAGER']
 const scopes = {PERSONAL:'本人', PROJECT:'项目整体', OTHER:'其他'}
 function scopeOf(code:string):SourceScope {
   if (!code) return ''
   if (/^(PROJECT_|TARGET_)/.test(code)) return 'PROJECT'
-  if (/^PERSONAL_/.test(code) || ['HOURS','RANK','ROI'].includes(code)) return 'PERSONAL'
+  if (/^PERSONAL_/.test(code) || ['HOURS','SUBSTITUTE_HOURS','REGULAR_HOURS','RANK','ROI'].includes(code)) return 'PERSONAL'
   return 'OTHER'
 }
 const current = ref<CommissionRuleRow>()
@@ -49,6 +54,7 @@ const showAdvanced = ref(false), showPeople = ref(false), showRank = ref(false),
 const published = computed(()=>current.value?.status==='PUBLISHED')
 const locked = computed(()=>published.value || !props.canEdit)
 const config = computed<CommissionConfiguration>(()=>({
+  ...(gate.value ? {gsv_gate:gate.value} : {}),
   inputs:inputs.value, calculation:compile(editor.value),
   distribution:{mode:distribution.value, ...(rank.value ? {rank:Number(rank.value)} : {})},
   editor_state:{
@@ -57,11 +63,12 @@ const config = computed<CommissionConfiguration>(()=>({
   },
 }))
 const payload = computed(()=>({
-  project_id:props.project.id, name:name.value.trim(), role_code:role.value, effective_month:month.value,
+  project_id:props.project?.id, name:name.value.trim(), role_code:role.value, effective_month:month.value,
   configuration:config.value, sample_inputs:samples.value,
 }))
 const signature = computed(()=>JSON.stringify(payload.value))
 const dirty = computed(()=>!locked.value && signature.value!==savedSignature.value)
+const libraryRule = computed(()=>({kind:'FORMULA',role:role.value,configuration:config.value,sample_inputs:samples.value}))
 const summary = computed(()=>ruleSummary(config.value,props.sources))
 const fullFormula = ref(false)
 // 只简化最外层明确乘以比例的算式。内层运算仍由原规则保存、试算和发布。
@@ -118,9 +125,12 @@ const publishIssue = computed(()=>{
   return ''
 })
 // 通用模板缺少项目角色维度，首次复制必须明确取数与分配；普通草稿仍可分次完善公式。
+const validLibrary = computed(()=>!props.libraryMode || (!missingTerm(config.value.calculation)
+  && !!distribution.value && inputs.value.every(v=>v.source && samples.value[v.key]?.trim())))
 const copyReady = computed(()=>props.mode!=='simple' || !!distribution.value && inputs.value.every(v=>!!v.source))
 const canSave = computed(()=>!locked.value && !writeBusy.value && (!current.value || dirty.value)
-  && !!name.value.trim() && !!role.value && !!month.value && copyReady.value)
+  && !!name.value.trim() && !!role.value && (props.libraryMode || !!month.value) && copyReady.value && validLibrary.value
+  && (!gate.value || /^(0|[1-9]\d{0,13})(\.\d{1,2})?$/.test(gate.value.amount)))
 // 首次保存会从新建页进入持久草稿页。确认弹窗由保存后的页面持有，避免路由切换时消失。
 const canPublish = computed(()=>props.mode==='edit' && !!current.value && !locked.value && !writeBusy.value && !dirty.value && !publishIssue.value)
 function sourceFor(input:Input) { return props.sources.find(s=>s.code===input.source) }
@@ -142,10 +152,17 @@ function initialize(row?:CommissionRuleRow) {
   role.value = simple ? '' : preset?.role || row?.role_code || 'HOST'
   month.value = copy ? '' : props.defaultMonth || row?.effective_month?.slice(0,7) || ''
   // 脱离列表数据引用，切换来源和放弃修改都不会改变已读取的版本。
-  const sourceConfig = preset?.configuration ?? row?.configuration
+  const complete = typeof simple?.rule==='object' && simple.rule.kind==='FORMULA' ? simple.rule : undefined
+  if(complete){
+    role.value=complete.role ?? ''
+    month.value=props.defaultMonth || ''
+  }
+  const sourceConfig = complete?.configuration ?? preset?.configuration ?? row?.configuration
   const cfg:CommissionConfiguration|undefined = sourceConfig ? JSON.parse(JSON.stringify(sourceConfig)) : undefined
+  gate.value=cfg?.gsv_gate
+  gateSourceKey.value=''
   inputs.value = cfg?.inputs ?? [{key:'base',source:simple?'':props.sources[0]?.code || ''}]
-  samples.value = Object.fromEntries(Object.entries(preset?.sample_inputs ?? row?.sample_inputs ?? {}).map(([key,v])=>[key,String(v??'')]))
+  samples.value = Object.fromEntries(Object.entries(complete?.sample_inputs ?? preset?.sample_inputs ?? row?.sample_inputs ?? {}).map(([key,v])=>[key,String(v??'')]))
   editor.value = readEditor(cfg?.calculation,cfg?.editor_state?.formula)
   history.value = cfg?.editor_state?.inputHistory ?? {}
   recipients.value = cfg?.editor_state?.recipients ?? [{id:1,rank:1,weight:'1'}]
@@ -154,17 +171,17 @@ function initialize(row?:CommissionRuleRow) {
   legacy.value = cfg?.editor_state?.legacy ?? ''
   if (simple && typeof simple.rule==='object') {
     legacy.value = '原通用方案：'+simple.plan_name+' · '+bases[simple.basis]+' · '+ruleText(simple)
-    if (simple.calculation) {
+    if (!complete && simple.calculation) {
       // 通用模板与建档试算共用后端算式。固定奖金无需经营指标，时薪只取本人实播时长。
       editor.value = readEditor(simple.calculation)
       if (simple.rule.kind==='FIXED') inputs.value=[]
       else if (simple.rule.kind==='HOURLY') inputs.value=[{key:'base',source:'HOURS'}]
       else if (simple.basis==='NET_SETTLEMENT') inputs.value=[{key:'base',source:'PROJECT_NET_SETTLEMENT'}]
       else if (simple.basis==='NET_PROFIT') inputs.value=[{key:'base',source:'PROJECT_NET_PROFIT'}]
-    } else if (simple.rule.kind==='RANK') {
+    } else if (!complete && simple.rule.kind==='RANK') {
       inputs.value.push({key:'rank',source:'RANK'})
       editor.value = rankEditor(simple.rule.rates ?? [])
-    } else editor.value.percent = simple.rule.rate ?? ''
+    } else if (!complete) editor.value.percent = simple.rule.rate ?? ''
   }
   scopeByInput.value = Object.fromEntries(inputs.value.map(v=>[v.key,scopeOf(v.source) || cfg?.editor_state?.inputScopes?.[v.key] || '']))
   // 从空白或自由编辑开始时不因输入中的算式恰好命中简表而收起当前控件。
@@ -178,7 +195,7 @@ function initialize(row?:CommissionRuleRow) {
   trialError.value=''
   ruleError.value=''
 }
-watch(()=>[props.mode,props.row?.id,props.row?.revision,props.simple?.id,props.project.id],()=>initialize(props.row),{immediate:true})
+watch(()=>[props.mode,props.row?.id,props.row?.revision,props.simple?.id,props.preset?.code,props.project?.id],()=>initialize(props.row),{immediate:true})
 watch([distribution,useRank],()=>{
   if (distribution.value==='EQUAL' || distribution.value==='WEIGHTED' || useRank.value) showPeople.value=true
 })
@@ -190,8 +207,24 @@ watch(signature,()=>{
   trialError.value=''
   ruleError.value=''
 },{flush:'sync'})
+function toggleGate(enabled:boolean) {
+  if(enabled){
+    if(!inputs.value.some(v=>v.source==='PERSONAL_GSV')){
+      let key='gsv';while(inputs.value.some(v=>v.key===key)) key+='x'
+      inputs.value.push({key,source:'PERSONAL_GSV'});scopeByInput.value[key]='PERSONAL'
+      samples.value[key]='250000';gateSourceKey.value=key
+    }
+    gate.value={operator:'GT',amount:'200000'}
+  }else{
+    gate.value=undefined
+    const added=inputs.value.find(v=>v.key===gateSourceKey.value)
+    if(added && !references(config.value.calculation,added.key)) removeInput(added)
+    gateSourceKey.value=''
+  }
+}
 function switchSource(v:Input,code:string) {
   if (v.source===code) return
+  if(gate.value && v.source==='PERSONAL_GSV'){ruleError.value='请先关闭个人 GSV 门槛，再更换指标。';return}
   // 相同变量可以切换到不同口径，各自的样例与下限随草稿保存。
   const cache = history.value[v.key] ??= {}
   if (v.source) cache[v.source]={sample:samples.value[v.key],minimum:v.minimum}
@@ -203,6 +236,7 @@ function switchSource(v:Input,code:string) {
 }
 function switchScope(v:Input,scope:SourceScope) {
   if (scopeByInput.value[v.key]===scope) return
+  if(gate.value && v.source==='PERSONAL_GSV'){ruleError.value='请先关闭个人 GSV 门槛，再更换取数对象。';return}
   scopeByInput.value[v.key]=scope
   switchSource(v,'')
 }
@@ -219,7 +253,7 @@ function references(e:Expression,key:string):boolean {
     || !!e.branches?.some(b=>references(b.calculation,key))
 }
 function removeInput(v:Input) {
-  if (references(config.value.calculation,v.key)) {
+  if (references(config.value.calculation,v.key) || (gate.value && v.source==='PERSONAL_GSV')) {
     ruleError.value='当前公式仍在使用该指标，请先调整公式。'
     return
   }
@@ -249,8 +283,8 @@ async function calculate() {
   trialError.value=''
   trial.value=undefined
   try {
-    const result=await request<CommissionTrial>(endpoint+'trial/','POST',{
-      project_id:props.project.id, configuration:config.value, sample_inputs:samples.value,
+    const result=await request<CommissionTrial>((props.libraryMode?libraryPath:endpoint)+'trial/','POST',{
+      ...(props.libraryMode?{basis:'FORMULA',rule:libraryRule.value}:{project_id:props.project?.id,configuration:config.value}),sample_inputs:samples.value,
       recipients:recipients.value.map(p=>({...p,rank:p.rank || null})),
     })
     if (ticket!==generation) return
@@ -272,9 +306,14 @@ async function save(action:'save'|'publish') {
   writeBusy.value=true
   ruleError.value=''
   try {
+    if(props.libraryMode){
+      await createWithId(libraryPath,{plan_name:name.value.trim(),basis:'FORMULA',rule:libraryRule.value,manual_adjustment:false},requestKey)
+      savedSignature.value=signature.value;writeBusy.value=false
+      message.success('已保存到通用方案库');emit('librarySaved');return
+    }
     const row = action==='save'
       ? await request<CommissionRuleRow>(endpoint,'POST',{...payload.value,...(current.value?{id:current.value.id,revision:current.value.revision}:{})})
-      : await request<CommissionRuleRow>(endpoint+current.value!.id+'/publish/','POST',{project_id:props.project.id,revision:current.value!.revision})
+      : await request<CommissionRuleRow>(endpoint+current.value!.id+'/publish/','POST',{project_id:props.project?.id,revision:current.value!.revision})
     current.value=row
     savedSignature.value=signature.value
     publishConfirm.value=false
@@ -306,38 +345,46 @@ onMounted(()=>window.addEventListener('beforeunload',beforeUnload))
 onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',beforeUnload)})
 </script>
 <template>
-<section class="commission-editor" aria-label="项目角色方案编辑">
+<section class="commission-editor" :aria-label="libraryMode?'通用方案编辑':'项目角色方案编辑'">
   <header class="editor-header">
     <div>
       <button class="back" type="button" :disabled="writeBusy" @click="emit('close')"><UiIcon name="arrow" />方案列表</button>
       <div class="title-line">
-        <h1>{{ current ? current.name : (mode==='template' ? preset?.name : mode==='new'?'新建项目角色方案':'复制为项目角色方案') }}</h1>
-        <span class="state" :class="{published}">{{ stateLabel }}</span>
+        <h1>{{ libraryMode ? '新建通用方案' : current ? current.name : (mode==='template' ? preset?.name : mode==='new'?'新建项目角色方案':'复制为项目角色方案') }}</h1>
+        <span class="state" :class="{published}">{{ libraryMode?'通用模板':stateLabel }}</span>
       </div>
-      <p>{{ project.name }}<template v-if="current"> · 修订 {{ current.revision }}</template></p>
+      <p>{{ libraryMode ? '保存后，可复制到不同品牌，分别选择生效月份。' : project?.name }}<template v-if="current"> · 修订 {{ current.revision }}</template></p>
     </div>
     <div v-if="!locked" class="actions">
-      <a-button :type="canPublish?'default':'primary'" :loading="writeBusy && !publishConfirm" :disabled="!canSave" @click="save('save')">保存草稿</a-button>
+      <a-button :type="canPublish?'default':'primary'" :loading="writeBusy && !publishConfirm" :disabled="!canSave" @click="save('save')">{{libraryMode?'保存通用方案':'保存草稿'}}</a-button>
       <a-button v-if="current" :type="canPublish?'primary':'default'" :disabled="!canPublish" @click="publishConfirm=true">发布方案</a-button>
     </div>
   </header>
   <p v-if="legacy" class="notice">{{ legacy }}</p>
-  <p v-if="preset" class="notice">{{ preset.description }} 下方为可编辑样例，核对角色、取数和比例后保存草稿。</p>
+  <p v-if="preset" class="notice">{{ preset.description }} 比例及样例可调整。</p>
   <p v-if="published" class="notice">已发布版本的规则已锁定。可临时替换样例试算，调整正式规则请从方案列表复制为草稿。</p>
   <a-alert v-if="ruleError" type="error" role="alert" show-icon :message="ruleError" />
   <div class="editor-layout">
     <div class="editor-fields">
       <section class="editor-card">
-        <h2>适用项目与人员</h2>
+        <h2>{{libraryMode?'方案名称与适用角色':'适用项目与人员'}}</h2>
         <fieldset class="field-grid" :disabled="locked || writeBusy">
-          <label>适用项目<input :value="project.name" readonly></label>
+          <label v-if="project">适用项目<input :value="project.name" readonly></label>
           <label>项目角色<select v-model="role" aria-label="项目角色"><option value="" disabled>选择项目角色</option><option v-for="r in roles" :key="r" :value="r">{{ display('role_code',r) }}</option></select></label>
           <label>方案名称<input v-model="name" maxlength="128" placeholder="填写方案名称"></label>
-          <label>生效月份<input v-model="month" type="month"></label>
+          <label v-if="!libraryMode">生效月份<input v-model="month" type="month"></label>
         </fieldset>
       </section>
       <section class="editor-card">
         <h2>提成怎么算</h2>
+        <fieldset v-if="gate || distribution==='INDEPENDENT' && !['MANAGER','GENERAL_MANAGER','DEPUTY_GENERAL_MANAGER'].includes(role)" class="gsv-condition" :disabled="locked || writeBusy">
+          <label class="gate-toggle"><input type="checkbox" :checked="!!gate" @change="toggleGate(($event.target as HTMLInputElement).checked)">设置个人 GSV 领取门槛</label>
+          <div v-if="gate" class="gate-values">
+            <label>个人月 GSV<select v-model="gate.operator" aria-label="门槛比较方式"><option value="GT">大于（&gt;）</option><option value="GTE">大于等于（≥）</option></select></label>
+            <label>门槛金额（元）<input v-model="gate.amount" inputmode="decimal" placeholder="200000"></label>
+            <p>未达标计 0 元。达标后按下方规则计算。</p>
+          </div>
+        </fieldset>
         <fieldset class="rule-fields" :disabled="locked || writeBusy">
           <div v-if="compactFormula && !fullFormula" class="business-formula">
             <template v-if="rateFactor">
@@ -378,12 +425,14 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
               </select></label>
             </div>
             <p v-if="sourceFor(v)?.available===false" class="inline-note">{{ sourceFor(v)?.label }}仅支持试算，待接入正式业绩来源后可发布。</p>
+            <p v-else-if="v.source==='SUBSTITUTE_HOURS'" class="inline-note">只计本人本品牌已核准的临时顶班实际时段，普通排班不计入。</p>
+            <p v-else-if="['PROJECT_SALARY_MULTIPLE','PROJECT_BASE_SALARY'].includes(v.source)" class="inline-note">核算时默认纳入本品牌运营、场控和主播，也可自选当月项目人员。</p>
             <p v-else-if="v.source==='HOURS'" class="inline-note">按场次业务月汇总本人在该角色已确认的实播参与段，重叠时间计一次。试算样例以小时填写。</p>
           </div>
           <details :open="showAdvanced" @toggle="showAdvanced=($event.target as HTMLDetailsElement).open">
             <summary>更多取数设置</summary>
             <div class="detail-body">
-              <label v-for="(v,i) in inputs" :key="v.key">{{ sourceFor(v)?.label || '指标 '+(i+1) }}适用下限
+              <label v-for="(v,i) in inputs" :key="v.key">{{ sourceFor(v)?.label || '指标 '+(i+1) }}原始数据校验下限（未达须复核）
                 <input v-model="v.minimum" :data-testid="'floor-'+v.key" inputmode="decimal" placeholder="不限">
               </label>
               <a-button v-if="!locked" :disabled="inputs.length>=Math.min(sources.length,16)" @click="addInput">添加指标</a-button>
@@ -438,11 +487,16 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
   </div>
   <a-modal v-model:open="publishConfirm" title="发布项目角色方案？" ok-text="确认发布" cancel-text="返回" :confirm-loading="writeBusy" @ok="save('publish')">
     <p>{{ name }}</p>
-    <dl class="publish-review"><dt>适用项目</dt><dd>{{ project.name }}</dd><dt>项目角色</dt><dd>{{ display('role_code',role) }}</dd><dt>生效月份</dt><dd>{{ month }}</dd><dt>提成规则</dt><dd>{{ summary }}</dd></dl>
+    <dl class="publish-review"><dt>适用项目</dt><dd>{{ project?.name }}</dd><dt>项目角色</dt><dd>{{ display('role_code',role) }}</dd><dt>生效月份</dt><dd>{{ month }}</dd><dt>提成规则</dt><dd>{{ summary }}</dd></dl>
   </a-modal>
 </section>
 </template>
 <style scoped>
+.editor-card .gsv-condition{background:var(--el-fill-color-light);border:1px solid var(--line);border-radius:var(--radius-sm);padding:var(--space-3);margin:var(--space-3) 0}
+.gsv-condition .gate-toggle{display:flex;align-items:center;gap:var(--space-2);font-weight:500}
+.gate-toggle input{width:auto;min-height:0}.gate-values{display:flex;gap:var(--space-3);align-items:end;flex-wrap:wrap;margin-top:var(--space-3)}
+.gate-values label{flex:1 1 132px}.gate-values p{width:100%;margin:0;color:var(--muted)}
+
 .commission-editor{display:grid;gap:16px;min-width:0;max-width:1600px;margin:0 auto;color:var(--ink);font-size:14px}
 .editor-header,.title-line,.actions,.group-title,.back{display:flex;align-items:center;gap:10px}
 .editor-header{justify-content:space-between;flex-wrap:wrap;gap:12px 20px}

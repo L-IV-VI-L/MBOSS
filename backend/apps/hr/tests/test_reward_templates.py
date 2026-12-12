@@ -32,7 +32,9 @@ def defaults(fields):
 
 class TemplateFormulaTests(SimpleTestCase):
     def test_cooperation_rates_bases_and_ranked_templates(self):
-        expected = {"service-gsv":"8000.00", "settlement":"3200.00", "settlement-spend":"2240.00",
+        expected = {"whole-gsv":"2500.00", "participation-hours":"200.00", "team-equal":"2500.00", "team-hours":"2500.00",
+                    "tiered-gsv":"1300.00", "roi-band":"1000.00", "gsv-threshold":"2500.00", "host-and-substitute":"150.00", "substitute-hours":"150.00","salary-manager":"2400.00","salary-operator":"1440.00",
+                    "service-gsv":"8000.00", "settlement":"3200.00", "settlement-spend":"2240.00",
                     "financial-net":"2720.00", "net-after-spend":"2800.00", "personal-gsv":"2500.00",
                     "ranked-gsv":"2500.00", "personal-share":"800.00", "fixed-content":"1000.00"}
         for preset in cooperation_templates():

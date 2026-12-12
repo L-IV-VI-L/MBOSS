@@ -54,6 +54,33 @@ class CommissionSchemeTests(TestCase):
         )
         self.assertEqual(CommissionScheme.objects.count(), 1)
 
+    def test_personal_gate_survives_library_copy_and_formal_publication(self):
+        from apps.hr.services.custom_commission_rules import save_draft, publish_rule
+        from apps.hr.services.performance import trial_plan_version
+
+        config = {"inputs": [{"source": "PERSONAL_GSV", "key": "gsv"}],
+                  "gsv_gate": {"operator": "GT", "amount": "200000"},
+                  "calculation": {"type": "PERCENT_OF", "input": "gsv", "percent": "1"},
+                  "distribution": {"mode": "INDEPENDENT"}}
+        for month, operator, at_limit in [("2026-10", "GT", "0.00"), ("2026-11", "GTE", "2000.00")]:
+            config["gsv_gate"]["operator"] = operator
+            rule = {"kind": "FORMULA", "configuration": config, "role": "HOST", "sample_inputs": {"gsv": "250000"}}
+            saved = submit(self.client, self.api, self.data | {"basis": "FORMULA", "rule": rule})
+            self.assertEqual(saved.status_code, 204, saved.content)
+            copy = self.client.get(saved["Location"]).json()["rule"]
+            self.assertEqual(copy, rule)
+            project = self.projects[0]
+            draft = save_draft(project_id=project.pk, actor_id=None, data={
+                "role_code": copy["role"], "name": "门槛提成", "effective_month": month,
+                "sample_inputs": copy["sample_inputs"], "configuration": copy["configuration"]})
+            version = publish_rule(project_id=project.pk, rule_id=draft.pk, revision=draft.revision, actor_id=None).plan_version_id
+            for gsv, expected in [("199999.99", "0.00"), ("200000", at_limit), ("250000", "2500.00")]:
+                preview = submit(self.client, self.api+"trial/", {"basis":"FORMULA", "rule":copy, "sample_inputs":{"gsv":gsv},
+                    "recipients":[{"id":1,"rank":1,"weight":"1"}]})
+                self.assertEqual(preview.status_code, 200, preview.content)
+                self.assertEqual(preview.json()["amount"], expected)
+                self.assertEqual(format(trial_plan_version(version_id=version, inputs={"personal_gsv": gsv}), ".2f"), expected)
+
     def test_reusable_calculations_and_trial_boundaries(self):
         """建档、复制读取与试算共用规则；上下限相等时按经办人选定的端点选档。"""
         bands = [{"upper": "200000", "percent": "0.4"}, {"upper": None, "percent": "1.2"}]

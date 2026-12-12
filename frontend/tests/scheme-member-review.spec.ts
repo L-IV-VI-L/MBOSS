@@ -16,8 +16,8 @@ test('两个入口以方案号和人员编号核对同名方案与同名成员',
   await openWorkflowEntry(page.getByRole('navigation', {name:'主导航'}), '绩效方案')
   await page.getByRole('tab',{name:'通用方案库',exact:true}).click()
   async function create(rate:string,bind:boolean){
-    await page.getByRole('button',{name:'新建通用方案'}).click()
-    const modal=page.getByRole('dialog',{name:'新建通用方案'})
+    await page.getByRole('button',{name:'员工备选方案'}).click()
+    const modal=page.getByRole('dialog',{name:'新建员工备选方案'})
     await modal.getByLabel('方案名称').fill(title)
     await modal.getByLabel('第 1 名佣金比例').fill(rate)
     const receipt=page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/performance-schemes/'))

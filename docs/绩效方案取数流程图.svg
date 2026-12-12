@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="950" viewBox="0 0 1520 950" role="img" aria-labelledby="title desc">
+<title id="title">MBOSS 绩效方案取数流程图</title>
+<desc id="desc">按方案找原始数据登记人，核对确认后由 HR 采用并进入工资。南方管理岗按品牌有效人员底薪合计核对结款倍数。</desc>
+<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M1 1 L6 3.5 L1 6" fill="none" stroke="#8ba4b8" stroke-width="1.4"/></marker></defs>
+<g font-family="'Microsoft YaHei','PingFang SC','Noto Sans CJK SC',sans-serif">
+<rect x="0" y="0" width="1520" height="950" rx="0" fill="#f5f8fb" stroke="none"/>
+<rect x="0" y="0" width="1520" height="112" rx="0" fill="#112f45" stroke="none"/>
+<text x="44" y="51" fill="#fff" font-size="34" font-weight="700">绩效方案取数流程</text>
+<text x="44" y="86" fill="#c8dce6" font-size="19">先按约定选公式，再找到登记人和确认原单。按行从左向右读。</text>
+<text x="1280" y="68" fill="#bad6e0" font-size="18" font-weight="700">MBOSS   /   人力资源</text>
+<text x="46" y="158" fill="#113955" font-size="22" font-weight="700">选择绩效方案</text>
+<text x="380" y="158" fill="#113955" font-size="22" font-weight="700">谁登记、登记什么</text>
+<text x="893" y="158" fill="#113955" font-size="22" font-weight="700">月度核算采用什么</text>
+<rect x="44" y="180" width="294" height="84" rx="12" fill="#e9f2fa" stroke="#c5d9ea"/>
+<rect x="378" y="180" width="472" height="84" rx="12" fill="#ffffff" stroke="#d5e1e8"/>
+<rect x="892" y="180" width="540" height="84" rx="12" fill="#edf7f4" stroke="#c6e1d8"/>
+<path d="M340 222 L368 222" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M851 222 L882 222" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="62" y="214" fill="#124365" font-size="20" font-weight="700">个人 GSV／排名／分段</text>
+<text x="62" y="243" fill="#405e72" font-size="16">阴山主播、养舒悠主播</text>
+<text x="397" y="214" fill="#24394b" font-size="17">主播或场控登记上下播、顶班和同栏读数</text>
+<text x="397" y="242" fill="#24394b" font-size="17">运营核准参与段，部门经理确认个人 GSV</text>
+<text x="910" y="214" fill="#134a41" font-size="17" font-weight="700">个人 GSV 按已确认金额采用</text>
+<text x="910" y="242" fill="#365a54" font-size="17">排名方案另由项目经理签认当月名次</text>
+<path d="M1432 222 L1468 222" fill="none" stroke="#8ba4b8" stroke-width="2"/>
+<rect x="44" y="282" width="294" height="84" rx="12" fill="#e9f2fa" stroke="#c5d9ea"/>
+<rect x="378" y="282" width="472" height="84" rx="12" fill="#ffffff" stroke="#d5e1e8"/>
+<rect x="892" y="282" width="540" height="84" rx="12" fill="#edf7f4" stroke="#c6e1d8"/>
+<path d="M340 324 L368 324" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M851 324 L882 324" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="62" y="316" fill="#124365" font-size="20" font-weight="700">个人 ROI 选档</text>
+<text x="62" y="345" fill="#405e72" font-size="16">南方主播</text>
+<text x="397" y="316" fill="#24394b" font-size="17">运营在同一参与段、经营区间</text>
+<text x="397" y="344" fill="#24394b" font-size="17">登记个人 GSV、个人消耗及区间依据</text>
+<text x="910" y="316" fill="#134a41" font-size="17" font-weight="700">月 ROI = 个人 GSV 合计 ÷ 个人消耗合计</text>
+<text x="910" y="344" fill="#365a54" font-size="17">核齐区间和名次；缺消耗或分母为零须复核</text>
+<path d="M1432 324 L1468 324" fill="none" stroke="#8ba4b8" stroke-width="2"/>
+<rect x="44" y="384" width="294" height="84" rx="12" fill="#e9f2fa" stroke="#c5d9ea"/>
+<rect x="378" y="384" width="472" height="84" rx="12" fill="#ffffff" stroke="#d5e1e8"/>
+<rect x="892" y="384" width="540" height="84" rx="12" fill="#edf7f4" stroke="#c6e1d8"/>
+<path d="M340 426 L368 426" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M851 426 L882 426" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="62" y="418" fill="#124365" font-size="20" font-weight="700">品牌 GSV／目标完成率</text>
+<text x="62" y="447" fill="#405e72" font-size="16">桂格分档、养舒悠管理岗</text>
+<text x="397" y="418" fill="#24394b" font-size="17">部门经理登记品牌月度 GSV 对账单</text>
+<text x="397" y="446" fill="#24394b" font-size="17">预算经办人确认同品牌、同业务月目标</text>
+<text x="910" y="418" fill="#134a41" font-size="17" font-weight="700">按约定选项目或个人计提基数</text>
+<text x="910" y="446" fill="#365a54" font-size="17">结款完成率另取财务确认结款 ÷ 结款目标</text>
+<path d="M1432 426 L1468 426" fill="none" stroke="#8ba4b8" stroke-width="2"/>
+<rect x="44" y="486" width="294" height="84" rx="12" fill="#e9f2fa" stroke="#c5d9ea"/>
+<rect x="378" y="486" width="472" height="84" rx="12" fill="#ffffff" stroke="#d5e1e8"/>
+<rect x="892" y="486" width="540" height="84" rx="12" fill="#edf7f4" stroke="#c6e1d8"/>
+<path d="M340 528 L368 528" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M851 528 L882 528" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="62" y="520" fill="#124365" font-size="20" font-weight="700">结款／结款减消耗</text>
+<text x="62" y="549" fill="#405e72" font-size="16">阴山食品管理岗、抖超美妆</text>
+<text x="397" y="520" fill="#24394b" font-size="17">财务确认品牌结算单；运营核对项目消耗</text>
+<text x="397" y="548" fill="#24394b" font-size="17">个人结款由项目经理在月度业绩归属分到人</text>
+<text x="910" y="520" fill="#134a41" font-size="17" font-weight="700">核对结算月份、覆盖依据和分配方式</text>
+<text x="910" y="548" fill="#365a54" font-size="17">公式用最终结款、原单净额或减消耗的约定值</text>
+<path d="M1432 528 L1468 528" fill="none" stroke="#8ba4b8" stroke-width="2"/>
+<rect x="44" y="588" width="294" height="84" rx="12" fill="#e9f2fa" stroke="#c5d9ea"/>
+<rect x="378" y="588" width="472" height="84" rx="12" fill="#ffffff" stroke="#d5e1e8"/>
+<rect x="892" y="588" width="540" height="84" rx="12" fill="#edf7f4" stroke="#c6e1d8"/>
+<path d="M340 630 L368 630" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M851 630 L882 630" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<text x="62" y="622" fill="#124365" font-size="20" font-weight="700">固定奖／按实播时薪</text>
+<text x="62" y="651" fill="#405e72" font-size="16">拓趣排名奖、抖超替播时薪</text>
+<text x="397" y="622" fill="#24394b" font-size="17">HR 配置固定奖或时薪；运营确认实际参与段</text>
+<text x="397" y="650" fill="#24394b" font-size="17">固定奖设名次条件时，由项目经理签认排名</text>
+<text x="910" y="622" fill="#134a41" font-size="17" font-weight="700">核对有效成员、名次或实际小时</text>
+<text x="910" y="650" fill="#365a54" font-size="17">顶班时薪取本人已核准的临时顶班时长</text>
+<path d="M1432 630 L1468 630" fill="none" stroke="#8ba4b8" stroke-width="2"/>
+<path d="M1468 222 L1468 707" fill="none" stroke="#8ba4b8" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="44" y="709" width="1444" height="113" rx="12" fill="#163f51" stroke="none"/>
+<text x="67" y="742" fill="#c1e1eb" font-size="20" font-weight="700">来源齐全后，HR 办理</text>
+<text x="69" y="789" fill="#fff" font-size="25" font-weight="700">当月适用方案</text>
+<text x="280" y="789" fill="#88c0cc" font-size="25">→</text>
+<text x="351" y="789" fill="#fff" font-size="25" font-weight="700">去项目核算</text>
+<text x="529" y="789" fill="#88c0cc" font-size="25">→</text>
+<text x="596" y="789" fill="#fff" font-size="25" font-weight="700">核对成员与来源</text>
+<text x="854" y="789" fill="#88c0cc" font-size="25">→</text>
+<text x="931" y="789" fill="#fff" font-size="25" font-weight="700">确认绩效</text>
+<text x="1103" y="789" fill="#88c0cc" font-size="25">→</text>
+<text x="1172" y="789" fill="#fff" font-size="25" font-weight="700">工资核算采用</text>
+<rect x="44" y="849" width="1444" height="75" rx="12" fill="#fff4de" stroke="#e9ca8e"/>
+<text x="65" y="881" fill="#835200" font-size="20" font-weight="700">南方管理岗  ·  结款选档</text>
+<text x="353" y="879" fill="#704e12" font-size="18">品牌确认结款 ÷ 项目人员当月底薪合计，按倍数和结款完成率计提。</text>
+<text x="353" y="906" fill="#705a36" font-size="16">默认运营、场控、主播，同人兼岗去重。可自选项目人员，1.3 与 1.6 分别配置等号归属。</text>
+</g></svg>

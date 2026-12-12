@@ -41,7 +41,8 @@ function addBranch(){props.editor.branches.splice(-1,0,{upper:'',inclusive:false
 <template v-if="editor.type==='CONDITIONAL'">
  <fieldset v-for="(branch,i) in editor.branches" :key="i"><legend>第 {{ i+1 }} 档</legend>
  <template v-if="i<editor.branches.length-1"><label>本档上限<input v-model="branch.upper" inputmode="decimal"></label>
- <label class="check"><input v-model="branch.inclusive" type="checkbox">等于上限时计入本档</label></template>
+ <label class="check"><input v-model="branch.inclusive" type="checkbox">等于上限时计入本档</label>
+ <small v-if="branch.upper">等于 {{branch.upper}} 时进入{{branch.inclusive?'本档（≤）':'下一档（≥）'}}。</small></template>
  <span v-else>其余情况</span>
  <CommissionFormula :editor="branch.editor" :inputs="inputs" :depth="depth+1"/>
  <a-button v-if="i<editor.branches.length-1" @click="editor.branches.splice(i,1)">移除此档</a-button></fieldset>

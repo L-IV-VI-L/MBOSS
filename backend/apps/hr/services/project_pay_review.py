@@ -36,10 +36,12 @@ from .performance_results import (
 )
 
 
-def month_evidence(binding, member, month, end, settlement_id, note, *, authorize_sources=None, bases=()):
+def month_evidence(binding, member, month, end, settlement_id, note, *, authorize_sources=None, bases=(), salary_selection=None, protect=None, custom=False):
     """按成员实际参与范围读取当月已确认来源，返回可复核的金额与凭据。"""
     from .commission_distribution import dates, inputs, person
-    lower,upper=dates(bases,member,month,end)
+    from . import commission_work_sources as work
+    definitions = _definitions(binding.plan_version.input_schema, parameter=False)
+    lower, upper = dates(bases, member, month, end, duty_only=custom and definitions.keys() == {work.SUB})
     _member(binding, member.pk, member.employee_id, lower, upper)
     jobs = list(
         Employment.objects.filter(
@@ -49,11 +51,14 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
     if len(jobs) != 1:
         raise ValidationError("整月初审需要该员工唯一且覆盖本月的已确认任用。")
     job = jobs[0]
-    definitions = _definitions(binding.plan_version.input_schema, parameter=False)
     approved,_=inputs(bases,member.employee_id,definitions)
     if any(person(b,member.employee_id)["job"]!=job.pk for b in bases):
         raise ValidationError("任用与项目经理确认的归属单不一致。")
-    definitions={key:value for key,value in definitions.items() if key not in approved}
+    work_codes = work.SOURCES & definitions.keys()
+    if work_codes and not custom:
+        raise ValidationError("顶班及项目底薪请从项目角色方案的当月核算入口办理。")
+    extras, manifests = work.collect(work_codes, member, job.pk, month, end, settlement_id, salary_selection, protect)
+    definitions={key:value for key,value in definitions.items() if key not in approved and key not in extras}
     metric_needed, target_needed = month_source_usage(definitions, managed=False)
     lookup = dict(project_id=member.project_id, period_month=month)
     metric = (
@@ -84,8 +89,10 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
     if LIVE_SECONDS in definitions:
         hours = hours_evidence(member, job.pk, month, end)
         origins["live_participant_ids"] = hours[0]
+    if manifests:
+        origins["work_sources"] = manifests
     if authorize_sources:
-        authorize_sources(definitions.keys(), origins)
+        authorize_sources(definitions.keys() | work_codes, origins)
     if coverage is not None:
         issues = monthly_coverage_issues(coverage, definitions)
         if issues or any(p["member_id"] != member.pk for p in coverage["participants"]):
@@ -96,6 +103,7 @@ def month_evidence(binding, member, month, end, settlement_id, note, *, authoriz
         personal_coverage=coverage, hours=hours, profit=profit
     )
     amounts.update(approved)
+    amounts.update(extras)
     settled_codes = definitions.keys() & SETTLEMENT_AMOUNTS.keys()
     if settled_codes:
         source = _confirmed_project_settlement(settlement_id, member.project_id, month, end)

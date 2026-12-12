@@ -74,11 +74,13 @@ async function act(save:boolean){
 </script>
 <template>
 <section class="panel reward" aria-label="部门专项绩效">
+  <header class="reward-heading"><h2>部门奖金与奖扣</h2><p>按招聘进度、财务奖励池或固定金额设置规则。这里保存版本并试算，发薪时另行确认个人奖扣。</p></header>
+  <div v-if="specs.length" class="reward-types"><button v-for="s in specs" :key="s.code" type="button" :aria-pressed="selected==='new-'+s.code" :disabled="working || loading" @click="select('new-'+s.code)">{{s.name}}</button></div>
   <div class="picker">
-    <label>专项方案<select aria-label="专项方案" :value="selected" :disabled="loading || working" @change="select(($event.target as HTMLSelectElement).value)">
-      <option disabled value="">选择已有方案或从模板新建</option>
+    <label v-if="rows.length">已保存的专项方案<select aria-label="专项方案" :value="selected" :disabled="loading || working" @change="select(($event.target as HTMLSelectElement).value)">
+      <option disabled value="">选择已保存的版本</option>
       <optgroup v-if="rows.length" label="已保存方案"><option v-for="r in rows" :key="r.id" :value="String(r.id)">{{r.name}} · #{{r.id}}</option></optgroup>
-      <optgroup label="专项模板"><option v-for="s in specs" :key="s.code" :value="'new-'+s.code">{{s.name}}</option></optgroup>
+
     </select></label>
     <label v-if="history.length">查看版本<select aria-label="查看版本" :value="version" :disabled="working" @change="chooseVersion(($event.target as HTMLSelectElement).value)">
       <option v-for="r in history" :key="r.id" :value="String(r.id)">第 {{r.revision}} 版{{r.current?' · 当前':''}}</option>
@@ -110,6 +112,10 @@ async function act(save:boolean){
 </section>
 </template>
 <style scoped>
+.reward-heading p{margin:0;color:var(--muted)}.reward-types{display:flex;gap:var(--space-2);flex-wrap:wrap;margin:var(--space-4) 0}
+.reward-types button{border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:var(--radius-sm);padding:var(--space-2) var(--space-3);cursor:pointer;font:inherit}
+.reward-types button[aria-pressed=true],.reward-types button:hover{color:var(--primary);border-color:var(--primary);background:var(--el-color-primary-light-9)}
+
 .reward{padding:20px}.picker,.work,fieldset{display:grid;gap:16px;align-items:start}.picker{grid-template-columns:minmax(200px,360px) minmax(120px,190px)}.work{grid-template-columns:minmax(0,3fr) minmax(230px,2fr);gap:32px;margin-top:24px;border-top:1px solid var(--line);padding-top:20px}
 .work section{min-width:0}.work section+section{border-left:1px solid var(--line);padding-left:24px}.reward label{display:grid;gap:4px;min-width:0}.reward h2{font-size:17px;margin:0 0 12px}.hint{color:var(--muted);margin:0 0 12px}
 .work section:first-child fieldset>label:first-child{grid-column:1/-1}

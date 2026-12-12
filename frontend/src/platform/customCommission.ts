@@ -7,6 +7,7 @@ export type CommissionMode = '' | 'INDEPENDENT' | 'EQUAL' | 'WEIGHTED'
 export type TrialRecipient = {id:number; rank:number|null; weight:string}
 export type SourceHistory = Record<string, Record<string, {sample?:string; minimum?:string}>>
 export interface CommissionConfiguration {
+  gsv_gate?: {operator:"GT"|"GTE";amount:string}
   inputs: Input[]
   distribution: {mode: CommissionMode; rank?:number}
   calculation: Expression
