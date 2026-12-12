@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** 按详情返回的可办动作展示表单。每次提交带入打开时的版本和同一份表单的重试键。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { message, Skeleton as ASkeleton } from 'ant-design-vue'
 import { ApiError, errorMessage, request } from '../api'
 import { session } from '../session'
 import { onVisibleRefresh, temporaryFailure, visibleSnapshot } from '../refresh'

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useLatestQuery } from '../search'
 /** 普通财务按部门、项目和期间查看月报采用的成本，打开当时版本的来源。 */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ApiError, errorMessage, request } from '../api'
+import { ApiError, errorMessage, readQuery, request } from '../api'
 import { businessResources } from '../businessResources'
 import { costLabels, projectBuckets, statusLabels, type CostReport, type CostSource, type SourceSelection } from '../costAnalysis'
 import { money } from '../financeAnalysis'
@@ -58,6 +59,7 @@ function closeSources() {
   sourceError.value = ''
   sourceBusy.value = false
 }
+const reportQuery = useLatestQuery()
 async function load(syncRoute = true, quiet = false) {
   const ticket = ++reportRequest
   if (!quiet) { closeSources(); report.value = undefined; updated.value = '' }
@@ -72,7 +74,7 @@ async function load(syncRoute = true, quiet = false) {
   try {
     if (syncRoute) await router.replace({path:route.path, query:Object.fromEntries(params)})
     if (ticket !== reportRequest) return
-    const result = await request<CostReport>(api + '?' + params)
+    const result = await readQuery<CostReport>(api + '?' + params, reportQuery.begin())
     if (ticket !== reportRequest) return
     report.value = result
     departments.value = result.departments
@@ -172,7 +174,7 @@ onBeforeUnmount(() => { ++reportRequest; ++sourceRequest })
       <label>项目部门<select v-model="filters.department_id"><option value="">全部授权部门</option>
         <option v-for="dept in departments" :key="dept.id" :value="String(dept.id)">{{dept.name}}</option></select></label>
       <label>项目名称<input v-model.trim="filters.project_name" type="search" maxlength="128" placeholder="输入项目名称"></label>
-      <div class="filter-actions"><a-button @click="reset" :disabled="busy">重置</a-button><a-button type="primary" html-type="submit" :loading="busy">查询</a-button></div>
+      <div class="filter-actions"><a-button @click="reset" :disabled="busy">重置</a-button><a-button class="query-action" type="primary" html-type="submit" :loading="busy">查询</a-button></div>
       <p v-if="invalid" role="alert">{{invalid}}</p>
     </form>
 

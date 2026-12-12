@@ -4,6 +4,7 @@ import { Alert, Button, Checkbox, ConfigProvider, Drawer, Empty, Form, Input, In
 import 'ant-design-vue/dist/reset.css'
 import './assets/tokens.css'
 import './assets/main.css'
+import './assets/desktop.css'
 import App from './App.vue'
 import { router } from './platform/router'
 import { tableScroll } from './shared/tableScroll'

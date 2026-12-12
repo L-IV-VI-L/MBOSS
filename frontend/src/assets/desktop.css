@@ -1,0 +1,218 @@
+/* 桌面公共组件。模块只声明业务标识，按钮、控件状态和浮层在此统一。 */
+@media screen and (min-width: 761px) {
+  [data-area="hr"], [data-stage="runs"], [data-metric="invoiced"], [data-metric="labor"] {
+    --area: var(--tone-blue-fg);
+    --area-soft: var(--tone-blue-bg);
+  }
+  [data-area="pm"], [data-stage="results"], [data-metric="cash"], [data-metric="net_cash"], [data-metric="applied"], [data-metric="direct"] {
+    --area: var(--web-teal);
+    --area-soft: var(--web-teal-soft);
+  }
+  [data-area="finance"], [data-stage="costs"], [data-metric="balance"], [data-metric="unapplied"], [data-metric="shared"], [data-metric="pending"] {
+    --area: var(--web-ochre);
+    --area-soft: var(--web-ochre-soft);
+  }
+  [data-area="platform"], [data-area="rbac"], [data-stage="attendance"], [data-metric="income"], [data-metric="total"], [data-metric="company"] {
+    --area: var(--web-blue);
+    --area-soft: var(--web-blue-soft);
+  }
+  [data-area="assistant"], [data-metric="difference"] {
+    --area: var(--web-rose);
+    --area-soft: var(--web-rose-soft);
+  }
+
+  .login-page .login-story {
+    background: var(--web-blue-soft);
+    position: relative;
+    isolation: isolate;
+  }
+  .login-story::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    width: 85%;
+    aspect-ratio: 1;
+    right: -42%;
+    bottom: -27%;
+    border-radius: 50%;
+    border: 1px solid var(--surface);
+  }
+  .login-story .story-copy { padding-block: var(--space-8); }
+  .login-story .story-caption { color: var(--web-blue); font-size: var(--el-font-size-base); font-weight: var(--fw-medium); }
+  .login-story .story-copy h1 { color: var(--ink); font-weight: var(--fw-medium); line-height: var(--line-height-base); }
+  .login-story .story-copy p { font-size: var(--el-font-size-medium); color: var(--muted); }
+  .login-areas {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    max-width: 400px;
+    margin-top: var(--space-8);
+  }
+  .login-areas span { display: flex; gap: var(--space-3); align-items: center; padding: var(--space-3); background: var(--surface); border-radius: var(--radius-lg); font-weight: var(--fw-medium); }
+  .login-areas .ui-icon { box-sizing: content-box; padding: var(--space-2); border-radius: var(--radius-md); background: var(--area-soft); color: var(--area); }
+  .login-page .login-symbol { color: var(--web-blue); background: var(--web-blue-soft); }
+  .login-page .login-card h2 { color: var(--ink); font-weight: var(--fw-medium); }
+  .login-page .login-help { background: var(--web-surface-quiet); border-radius: var(--radius-md); padding: var(--space-3); color: var(--muted); }
+  .unavailable.panel { padding: var(--space-8); border-radius: var(--web-panel-radius); box-shadow: none; }
+  .unavailable .eyebrow, #main-content[data-page="/password"] .eyebrow { font-size: var(--el-font-size-small); color: var(--area); display: flex; align-items: center; gap: var(--space-2); }
+  .unavailable .ui-icon { color: var(--web-ochre); }
+  .app-frame .brand-word, .login-story .brand { font-weight: 700; letter-spacing: -.04em; }
+  :is(.app-frame, .login-story) .brand-icon {
+    background: var(--web-blue);
+    letter-spacing: -.04em;
+  }
+
+  /* 通用控件和原生表单保持相同高度。复合输入框的内层 input 不重复加边。 */
+  body {
+    font: var(--el-font-size-base)/var(--line-height-base) var(--el-font-family);
+    color: var(--ink);
+  }
+  body :is(button, input, select, textarea) { font-family: inherit; }
+  body :is(h1, h2, h3) { line-height: var(--line-height-base); }
+  #main-content h1 { font-size: var(--el-font-size-extra-large); font-weight: var(--fw-medium); }
+  #main-content :is(.table-toolbar, .section-heading, .section-head, .panel, .data-panel) h2,
+  body :is(.ant-modal-title, .ant-drawer-title) { font-weight: var(--fw-medium); }
+  #main-content :is(.page-heading, .schemes-heading, .exception-heading) {
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    align-items: center;
+  }
+  #main-content .page-heading > .ant-space { max-width: 100%; }
+  #main-content .page-heading > .ant-space a { color: var(--primary); }
+  #main-content :is(.panel, .data-panel:not(.chart-panel), .daily-panel, .workspace-card, .bank-panel, .pay-workspace, .home-work) {
+    min-width: 0;
+    background-color: var(--surface);
+    border-radius: var(--web-panel-radius);
+    box-shadow: none;
+  }
+  #main-content :is(.labor-report, .commission-settings, .mappings form.panel) {
+    padding: var(--space-5);
+    border: 1px solid var(--line);
+  }
+  #main-content :is(.labor-report, .commission-settings) .hint {
+    margin-block: var(--space-3);
+    line-height: var(--line-height-loose);
+  }
+  :is(#main-content, .project-tabs) :is(input, select, textarea):not([class*="ant-"], [type="file"], [type="checkbox"], [type="radio"], [type="range"], [type="hidden"], [type="color"]) {
+    color: var(--ink);
+    border: 1px solid var(--control-border);
+    background-color: var(--surface);
+    border-radius: var(--web-control-radius);
+    min-height: var(--web-field-height);
+    padding: var(--space-1) var(--space-2);
+    min-width: 0;
+    max-width: 100%;
+    font-size: var(--el-font-size-base);
+  }
+  :is(#main-content, .project-tabs) :is(input, select, textarea):not([class*="ant-"]):enabled:hover { border-color: var(--primary); }
+  :is(#main-content, .project-tabs) :is(input, select, textarea):not([class*="ant-"]):disabled {
+    color: var(--muted);
+    background-color: var(--control-disabled);
+  }
+  :is(#main-content, .project-tabs) :is(input, select, textarea):not([class*="ant-"])[aria-invalid="true"] { border-color: var(--el-color-danger-text); }
+  :is(#main-content, .project-tabs) :is(input[type="checkbox"], input[type="radio"]) { accent-color: var(--primary); }
+  body :is(.ant-input, .ant-input-affix-wrapper, .ant-input-number, .ant-select-single .ant-select-selector) {
+    border-radius: var(--web-control-radius);
+  }
+  body :is(input, textarea, .ant-input)::placeholder, body .ant-select .ant-select-selection-placeholder {
+    color: var(--muted);
+    opacity: 1;
+  }
+  body :is(a, button, summary, [tabindex], select, textarea, input):focus-visible:not([class*="ant-input"], .ant-select-selection-search-input) {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  body :is(.main-content, .ant-table-content):focus-visible { outline-offset: -2px; }
+
+  /* 按钮用动作语义分类，不能随业务区换色。文字、危险和查询按钮不继承实心主色。 */
+  body .ant-btn,
+  #main-content :is(.daily-finance, .bank-page, .company-report, .mappings, .expense-report) button:not(.ant-btn),
+  #main-content :is(.primary-link, button.primary, .assistant-create, .assistant-feedback-button) {
+    font-size: var(--el-font-size-base);
+    font-weight: var(--fw-medium);
+    border-radius: var(--web-control-radius);
+    min-height: var(--web-field-height);
+    padding-inline: var(--space-4);
+    box-shadow: none;
+    line-height: var(--line-height-base);
+  }
+  body .ant-btn.ant-btn-sm { min-height: var(--el-component-size-small); padding-inline: var(--space-2); font-size: var(--el-font-size-small); }
+  body .ant-btn.ant-btn-lg { min-height: var(--space-10); }
+  body .ant-btn > .ui-icon { width: 16px; height: 16px; margin-right: var(--space-1); vertical-align: -3px; }
+  #main-content :is(.daily-finance, .bank-page, .company-report, .mappings, .expense-report) button:not(.ant-btn, .primary, .query-action, .link, .text-action, [aria-pressed]),
+  #main-content .assistant-feedback-button:not(.destructive) {
+    color: var(--ink);
+    border: 1px solid var(--control-border);
+    background-color: var(--surface);
+  }
+  #main-content button.primary:not(.query-action),
+  #main-content :is(.primary-link, .assistant-create),
+  body .ant-btn-primary:not(.ant-btn-dangerous, .query-action):enabled {
+    border-color: var(--primary);
+    background: var(--primary);
+    color: var(--surface);
+    font-weight: var(--fw-medium);
+  }
+  #main-content :is(.primary-link, button.primary:not(.query-action), .assistant-create):not(:disabled):hover,
+  body .ant-btn-primary:not(.ant-btn-dangerous, .query-action):enabled:hover {
+    background: var(--web-primary-hover);
+    border-color: var(--web-primary-hover);
+    color: var(--surface);
+  }
+  #main-content button.query-action:enabled, body button.ant-btn.query-action:enabled {
+    background: var(--web-teal-soft);
+    color: var(--web-teal);
+    border: 1px solid var(--web-teal);
+    font-weight: var(--fw-medium);
+    text-shadow: none;
+  }
+  #main-content button.query-action:enabled:hover, body button.ant-btn.query-action:enabled:hover {
+    background: var(--web-query-hover);
+  }
+  body .ant-btn-link:not(.ant-btn-dangerous):enabled,
+  #main-content :is(.daily-finance, .bank-page) td button:not(.primary, .destructive):enabled {
+    border-color: transparent;
+    background: transparent;
+    color: var(--primary);
+    padding-inline: var(--space-1);
+  }
+  body .ant-btn-link:enabled:hover, #main-content a:not([class]):hover { text-decoration: underline; text-underline-offset: 3px; }
+  #main-content .destructive, body .ant-btn-dangerous.ant-btn-link:enabled { color: var(--el-color-danger-text); }
+  #main-content :is(.bank-page, .daily-finance, .company-report, .mappings, .expense-report) button:not(.ant-btn):disabled,
+  #main-content button.primary:disabled, body .ant-btn:not(.ant-btn-link, .ant-btn-text):disabled {
+    color: var(--muted);
+    border-color: var(--line);
+    background: var(--control-disabled);
+    cursor: not-allowed;
+    opacity: 1;
+    box-shadow: none;
+  }
+  body .ant-btn-default:enabled:not(.ant-btn-dangerous, .query-action):hover,
+  #main-content :is(.bank-page, .daily-finance, .company-report, .mappings, .expense-report) button:not(.ant-btn, .primary, .query-action, [aria-pressed="true"]):enabled:hover {
+    color: var(--primary);
+    border-color: var(--primary);
+    background-color: var(--primary-soft);
+  }
+
+  /* 浮层内的标题、字段、原单及确认区明确分隔。 */
+  body :is(.ant-modal .ant-modal-header, .ant-drawer .ant-drawer-header) {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: var(--space-4);
+    margin-bottom: 0;
+  }
+  body .ant-modal .ant-modal-header + .ant-modal-body { padding-block: var(--space-4); }
+  body .ant-modal .ant-modal-footer { margin-top: 0; padding-top: var(--space-4); border-top: 1px solid var(--line); }
+  body .ant-drawer .record-fields { gap: var(--space-3) var(--space-5); padding: var(--space-4); background: var(--web-surface-quiet); border-radius: var(--radius-md); }
+  body .ant-drawer .record-fields dd { font-variant-numeric: tabular-nums; }
+  body .ant-form-item .ant-form-item-label > label { color: var(--ink); font-weight: var(--fw-medium); }
+  body .ant-alert { border-radius: var(--web-control-radius); }
+  body .ant-tag { font-size: var(--el-font-size-extra-small); line-height: 20px; border-radius: var(--radius-sm); }
+  body :is(.ant-tag-green, .ant-tag-success) { color: var(--tone-teal-fg); background: var(--tone-teal-bg); border-color: transparent; }
+  body :is(.ant-tag-orange, .ant-tag-warning, .ant-tag-gold) { color: var(--tone-amber-fg); background: var(--tone-amber-bg); border-color: transparent; }
+  body :is(.ant-tag-red, .ant-tag-error) { color: var(--tone-red-fg); background: var(--tone-red-bg); border-color: transparent; }
+  body :is(.ant-tag-blue, .ant-tag-processing) { color: var(--web-blue); background: var(--web-blue-soft); border-color: transparent; }
+}
+@media screen and (min-width: 761px) and (max-width: 1200px) {
+  .login-story .login-areas { grid-template-columns: minmax(0,1fr); gap: var(--space-2); }
+  .login-story .login-areas span { padding-block: var(--space-1); }
+}

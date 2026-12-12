@@ -32,7 +32,7 @@ const workspace = computed(() => monthlyWorkspace(props.systemKey))
     <summary v-if="workspace">全部{{ area.name }}功能</summary>
     <div class="system-directory">
       <section v-for="group in groups" :key="group.name" class="panel workflow" :aria-label="group.name">
-        <h2>{{ group.name }}</h2>
+        <h2>{{ group.name }}<small class="desktop-only">{{ group.links.length }}</small></h2>
         <router-link v-for="entry in group.links" :key="entry.path" :to="financeReportLink(route,entry.path)">
           {{ entry.name }}<UiIcon name="chevron" />
         </router-link>

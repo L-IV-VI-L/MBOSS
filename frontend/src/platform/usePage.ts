@@ -1,9 +1,12 @@
 /** 控制面列表加载器；翻页不合并不同授权状态下的旧数据。 */
 import { onMounted, ref, shallowRef } from 'vue'
 import type { Page } from '../shared/types'
-import { errorMessage, request } from './api'
+import { errorMessage, readQuery } from './api'
+import { useLatestQuery } from './search'
 
-export function usePage<T>(path: string, fetchPage = (page: number) => request<Page<T>>(`${path}?page=${page}&page_size=20`)) {
+export function usePage<T>(path: string, fetchPage = (page: number, signal: AbortSignal) =>
+  readQuery<Page<T>>(`${path}?page=${page}&page_size=20`, signal)) {
+  const query = useLatestQuery()
   const rows = shallowRef<T[]>([])
   const total = ref(0)
   const page = ref(1)
@@ -16,7 +19,7 @@ export function usePage<T>(path: string, fetchPage = (page: number) => request<P
     error.value = ''
     rows.value = []
     try {
-      const data = await fetchPage(next)
+      const data = await fetchPage(next, query.begin())
       if (current !== generation) return
       rows.value = data.results
       total.value = data.count

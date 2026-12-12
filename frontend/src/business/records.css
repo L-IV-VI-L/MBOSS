@@ -1,4 +1,8 @@
 /* 业务表单统一采用现有主题，并保持下拉和录入控件的对齐。 */
+@media screen and (min-width: 761px) {
+  .business-preview .business-panel + .ant-btn { margin-block-start: var(--space-3); }
+  .business-preview .business-panel .business-row { gap: var(--space-3); }
+}
 .business-panel {
   min-width: 0;
   margin-top: 12px;

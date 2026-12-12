@@ -125,7 +125,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-frame" :class="{ 'compact-shell': compact && !mobile }">
+  <div class="app-frame" :data-area="activeArea?.key" :class="{ 'compact-shell': compact && !mobile }">
     <a class="skip-link" href="#main-content">跳到主要内容</a>
     <aside v-if="!mobile" ref="desktopSide" class="sidebar">
       <WorkspaceNav :compact="compact" :mobile="false" :current-system="activeArea?.key"

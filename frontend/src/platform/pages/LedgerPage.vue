@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /** 三系统正式资源共用的列表和操作表单。字段及操作均以本次授权投影为准。 */
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useLatestQuery } from '../search'
+import UiIcon from '../../shared/UiIcon.vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { allPages, ApiError, createProject, errorMessage, request } from '../api'
+import { allPages, ApiError, createProject, errorMessage, readQuery, request } from '../api'
 import { narrowed, onVisibleRefresh, temporaryFailure, updatedTime, visibleSnapshot } from '../refresh'
 import { financeReportLink, reportQueryValue } from '../financeReportLink'
 import { monthlyWorkspace } from '../resourceMenus'
@@ -55,6 +57,7 @@ import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
 import CommissionReviewMembers from '../CommissionReviewMembers.vue'
 import HealthLight from '../HealthLight.vue'
+import ProjectHealth from '../ProjectHealth.vue'
 import InvoiceSettlement from '../InvoiceSettlement.vue'
 import InvoiceProjectBasis from '../InvoiceProjectBasis.vue'
 import AllocationPreview from '../AllocationPreview.vue'
@@ -97,20 +100,20 @@ const monthWorkspaceReturn=computed(()=>({path:'/pm',query:{period_month:route.q
   project_id:route.query.project_id,workspace_ref:route.query.workspace_ref}}))
 type Row = Record<string, any>
 /** 书签中的品牌、账期、列表记录与抽屉原单须对应同一份当前可见月结依据。 */
-async function selectedMonthRecord():Promise<Row|null> {
+async function selectedMonthRecord(signal: AbortSignal):Promise<Row|null> {
   const {period_month:month,workspace_record:id,project_id:project,workspace_ref:reference,view_month_result:detail}=route.query
   if(typeof month!=='string' || !/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(month)
     || typeof id!=='string' || !/^[1-9]\d*$/.test(id) || (detail!==undefined && detail!==id))return null
   type Option={project_id?:number;review?:number;result?:number}
   const base=props.resource.api, review=props.resource.menu==='pm.close_review.menu.manage'
-  const {projects}=await request<{projects:Option[]}>(base+'workspace-projects/?period_month='+month)
+  const {projects}=await readQuery<{projects:Option[]}>(base+'workspace-projects/?period_month='+month,signal)
   // 只见核对或月结编号的岗位，以工作台返回的同一编号匹配，无需额外授予项目档案。
   const matches=projects.some(option=>{
     const sameProject=project!==undefined ? typeof project==='string' && String(option.project_id)===project && !!option.project_id
       : !option.project_id && reference===(option.review?'v'+option.review:'r'+option.result)
     return sameProject && String(review?option.review:option.result)===id
   })
-  return matches ? request<Row>(base+id+'/'+(review?'?period_month='+month:'')) : null
+  return matches ? readQuery<Row>(base+id+'/'+(review?'?period_month='+month:''),signal) : null
 }
 type IncomeFilterOptions = {project_name:boolean; departments:{id:number; name:string}[]}
 const incomeStatusLabels = {income_status:'收入确认状态',invoice_status:'开票状态',payment_status:'回款状态'} as const
@@ -132,7 +135,8 @@ type Choice = {value:number;label:string;department?:number;defaultGrade?:number
 const canCountShare=ref(false), chooseShareDepartments=ref(false)
 const canManageShare=ref(false)
 const violationEntry=ref(false), violationRules=ref(false)
-const rows = ref<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
+// 列表按页整体替换，详情和表单另有草稿。宽表无需给每个嵌套快照创建深层代理。
+const rows = shallowRef<Row[]>([]), total = ref(0), page = ref(1), loading = ref(false), error = ref('')
 const updated = ref(''), refreshWarning = ref(''), refreshing = ref(false)
 const progress = ref<InstanceType<typeof BoardProgress>>()
 const pageSize = ref(20)
@@ -273,6 +277,10 @@ function shiftPersonField(field:string):field is 'host_id'|'second_host_id'|'con
 }
 const isMember = props.resource.menu === 'pm.member.menu.manage'
 const teamProject = ref<number>()
+const healthProject = ref<Row>()
+function syncHealth(project:Record<string,unknown>) {
+  if (healthProject.value && healthProject.value.health_code !== project.health_code) refreshList()
+}
 const projectTab = ref<'overview' | 'people' | 'plans'>('overview')
 function openProject(id:number, tab:'overview'|'people'|'plans') {
   projectTab.value = tab
@@ -498,6 +506,21 @@ const projectIncomeLabels:Record<string,string> = {
 }
 const projectIncomeAmounts = new Set(['planned_gsv','actual_gsv','planned_settlement','actual_settlement',
   'penalty_amount','recognized_income','received_amount','remaining_amount','effective_invoice_amount','remaining_invoice_amount','independent_invoice_amount'])
+// 色彩只辅助已经授权的状态文字，未识别或已脱敏的值不做状态推断。
+const stateTones: Record<string,string> = {
+  ACTIVE:'positive', APPROVED:'positive', CONFIRMED:'positive', PUBLISHED:'positive',
+  ONGOING:'info', FINANCE:'pending', GENERAL:'pending', DEPARTMENT:'pending', LEADER:'pending',
+  PENDING:'pending', INCOMPLETE:'pending', RETURNED:'pending',
+  REJECTED:'danger', VOID:'danger', DISCARDED:'danger', CANCELLED:'danger',
+}
+function cellTone(key:string, value:unknown) {
+  if (value == null || value === '***' || value === '') return
+  if (key === 'status_code') return stateTones[String(value)] ?? 'neutral'
+  if (typeof value !== 'boolean') return
+  if (key === 'is_active' || key === 'is_effective') return value ? 'positive' : 'neutral'
+  if (key === 'requires_source_review' || key === 'needs_review') return value ? 'pending' : 'positive'
+}
+
 function displayedValue(key:string, value:unknown) {
   if (isProjectIncome && projectIncomeAmounts.has(key)) return formatDecimal(value, {grouping:true})
   return display(key, value)
@@ -552,7 +575,8 @@ function listColumnTitle(k:string) {
 const columns = computed(() => orderedKeys.value.map(k=>({
   title:listColumnTitle(k), customCell:()=>({'data-label':listColumnTitle(k)}),
   dataIndex:k, key:k, className:'field-'+k+(pageLayout.value?.wide?.includes(k)?' full-field':''), width:isRoom ? roomColumnWidths[k] : undefined,
-  align:(/(?:^|_)(?:amount|balance|cost|gmv|gsv|total)$/.test(k) || ['month_cash','month_income','month_invoiced','month_applied','received_unbilled'].includes(k))
+  align:isProject && k==='health_code' && !phoneView.value ? 'center' as const
+    : (/(?:^|_)(?:amount|balance|cost|gmv|gsv|total)$/.test(k) || ['month_cash','month_income','month_invoiced','month_applied','received_unbilled'].includes(k))
     || (isMonthMetric && ['total_gmv','total_ad_spend','final_gsv','implied_refund_rate'].includes(k))
     || (isPayroll && Object.hasOwn(payrollAmountLabels,k)) || (isProjectIncome && projectIncomeAmounts.has(k))
     || (isBudget && k.startsWith('target_')) ? 'right' as const : undefined,
@@ -563,7 +587,7 @@ const hasDetail = props.resource.system === 'finance' || isProject || isEmployee
 const actionColumn = computed(() => rows.value.some(r => Number.isSafeInteger(r.id) && (hasDetail || r.actions?.length)))
 const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.value,{
   key:'operation',title:'操作',dataIndex:'operation',className:'ledger-operation',
-  fixed:compact.value ? 'right' as const : undefined,
+  fixed:'right' as const,
   width:isRoom ? '1%' : compact.value ? 84 : undefined,
 }] : columns.value)
 const title = computed(() => action.value === 'create' ? props.resource.createLabel : activeSpec.value?.label ?? commandNames[action.value] ?? '')
@@ -676,7 +700,9 @@ function saveIncomeLocation(params:URLSearchParams) {
   if (router.resolve(location).fullPath !== route.fullPath) void router.replace(location)
 }
 
+const listQuery = useLatestQuery()
 async function load(target = page.value, background = false) {
+  const signal = listQuery.begin()
   target = Math.max(1, target)
   const token = ++generation
   refreshing.value = background
@@ -713,13 +739,13 @@ async function load(target = page.value, background = false) {
     if (isManualAdjustment) for (const [key, value] of Object.entries(adjustmentFilter.value)) query.set(key, value)
     let result:Page
     if(monthWorkspaceSource.value){
-      const record=await selectedMonthRecord()
+      const record=await selectedMonthRecord(signal)
       if(!record){
         if(token===generation){rows.value=[];total.value=0;error.value='该原单与所选品牌或结算月不匹配，请返回项目月结工作台重新选择。'}
         return
       }
       result={count:1,results:[record],next:null,previous:null}
-    }else result=await request<Page>(props.resource.api + '?' + query)
+    }else result=await readQuery<Page>(props.resource.api + '?' + query,signal)
     if (token !== generation) return
     violationEntry.value=result.register_violation===true;violationRules.value=result.view_violation_rules===true
     canCountShare.value=result.count_share===true
@@ -766,13 +792,13 @@ async function load(target = page.value, background = false) {
     }
     if (isPosition) {
       // 按完整岗位目录分组，跨服务端分页的同一部门只出现一次。
-      const positions = await allPages<Row>(props.resource.api, result)
+      const positions = await allPages<Row>(props.resource.api, result, signal)
       if (token !== generation) return
       const readDepartment = session.menus.some(m => m.code === 'hr.department.menu.manage')
       const names = new Map<number, string>()
       if (readDepartment && positions.some(r => Number.isSafeInteger(r.department_id))) {
         try {
-          const departments = await allPages<Row>('/api/hr/departments/')
+          const departments = await allPages<Row>('/api/hr/departments/', undefined, signal)
           for (const dept of departments) {
             if (Number.isSafeInteger(dept.id) && typeof dept.name === 'string' && dept.name !== '***') names.set(dept.id, dept.name)
           }
@@ -1356,6 +1382,8 @@ watch(pendingOnly, () => {
 watch(approvalSummary, summary => {
   if (!pendingOnly.value || !summary) return
   if (!summary.count) {
+    listQuery.cancel()
+    refreshing.value = false
     ++generation
     rows.value = []; total.value = 0; page.value = 1; loading.value = false; error.value = ''
   } else if (!loading.value) {
@@ -1529,7 +1557,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-alert>
   <section ref="panel" class="panel table-panel ledger-panel" :class="{'compact-ledger':compact}"><div class="table-toolbar"><h2>{{ pendingOnly ? '待我审批' : pageLayout?.list ?? (isPosition ? '部门岗位' : isProjectIncome ? '项目（金额单位：元）' : '记录') }} <span v-if="!loading && !error" class="count-badge">{{ total }}</span></h2>
     <div class="ledger-filters">
-      <a-button v-if="canChooseColumns" size="small" :aria-pressed="!allShown" @click="chooseAll=!allShown">{{allShown?'仅看关键字段':'显示全部字段'}}</a-button>
+      <a-button v-if="canChooseColumns" class="field-toggle" size="small" :aria-pressed="!allShown" @click="chooseAll=!allShown"><UiIcon class="desktop-only" name="columns" />{{allShown?'仅看关键字段':'显示全部字段'}}</a-button>
+      <div class="ledger-scope">
       <router-link v-if="pendingOnly" :to="resource.path">全部报销</router-link>
       <template v-if="budgetProject"><span>项目 #{{ budgetProject }}</span><router-link :to="resource.path">查看全部项目</router-link></template>
       <AttendanceFilters v-if="isAttendance && attendanceFields.length" :fields="fromPayrollWorkspace ? attendanceFields.filter(f=>f!=='period_month') : attendanceFields" :applied="attendanceFilter" @apply="applyAttendanceFilter" />
@@ -1541,7 +1570,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </label>
       <label v-if="isProjectIncome">回款截至日期（留空取业务月末） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
 
-      <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label><small v-if="updated">上次更新 {{ updated }}</small><a-button :loading="loading || refreshing" @click="refreshList">刷新</a-button></div></div>
+      <label v-if="isReceivable">截至日期（留空取今天） <input type="date" :value="asOf" @change="changeFilter($event,'asOf')"></label>
+      </div>
+      <small v-if="updated" class="update-time">上次更新 {{ updated }}</small>
+      <a-button class="refresh-list" :loading="loading || refreshing" @click="refreshList"><UiIcon v-if="!loading && !refreshing" class="desktop-only" name="refresh" />刷新</a-button>
+    </div></div>
     <RosterFilters v-if="isEmployee" @apply="applyRosterFilter" />
     <PayrollFilters v-if="isPayroll && payrollFields.length" :fields="fromPayrollWorkspace ? payrollFields.filter(f=>!['period_month','end_month'].includes(f)) : payrollFields" @apply="applyPayrollFilter" />
     <form v-if="isManualAdjustment && adjustmentFields.length" class="ledger-filters adjustment-search"
@@ -1552,7 +1585,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <label v-if="adjustmentFields.includes('status_code')">审批状态 <select :value="adjustmentDraft.status_code || ''" @change="adjustmentDraft.status_code=($event.target as HTMLSelectElement).value">
         <option value="">全部</option><option value="DRAFT">待确认</option><option value="CONFIRMED">已确认</option>
       </select></label>
-      <div class="adjustment-query-actions"><a-button html-type="submit" type="primary">查询</a-button>
+      <div class="adjustment-query-actions"><a-button class="query-action" html-type="submit" type="primary">查询</a-button>
         <a-button @click="searchAdjustments(true)">清除筛选</a-button></div>
     </form>
     <p v-if="isPayroll && payrollFilter.project_id && rows.some(row=>Object.hasOwn(row,'employee_month_gross') || Object.hasOwn(row,'employee_month_net'))" class="month-total-note">个人整月金额按可查看的工资单和币种合计。同一人同月有多笔工资单时，整月金额只计一次。</p>
@@ -1565,7 +1598,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <template v-for="key in statusKeys" :key="key"><label v-if="incomeStatuses[key]">{{incomeStatusLabels[key]}} <select v-model="incomeDraft[key]">
         <option value="">全部</option><option v-for="(name,value) in incomeStatuses[key]" :key="value" :value="value">{{name}}</option>
       </select></label></template>
-      <a-button html-type="submit">查询</a-button>
+      <a-button class="query-action" html-type="submit">查询</a-button>
       <a-button :disabled="!hasIncomeFilter" @click="searchIncome(true)">清除筛选</a-button>
     </form>
     <ShiftQueryPanel v-if="isShift" :fields="shiftFields" :applied="shiftFilter" @apply="applyShiftFilter" />
@@ -1589,7 +1622,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       </article>
     </div>
     <a-table v-else v-table-scroll="resource.name+'表格'" :columns="tableColumnsWithActions"
-        :class="{'room-table':isRoom,'identity-table':isAttribution,'phone-records':phoneView}" :table-layout="isRoom ? 'auto' : undefined"
+        :class="{'room-table':isRoom,'project-table':isProject,'identity-table':isAttribution,'phone-records':phoneView}" :table-layout="isRoom ? 'auto' : undefined"
       :data-source="rows" :pagination="false" :row-key="ledgerRowKey" :loading="loading"
       :locale="{emptyText}"
       :scroll="{x:isRoom || isAttribution ? '100%' : 'max-content'}">
@@ -1608,7 +1641,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           <button type="button" class="project-name" @click="openProject(record.id,'overview')">{{ displayedValue('name',record.name) }}</button>
           <div><button type="button" @click="openProject(record.id,'people')">项目人员</button><button v-if="record.scheme_binding_link" type="button" @click="openProject(record.id,'plans')">绩效方案</button></div>
         </div>
-        <HealthLight v-else-if="isProject && column.key==='health_code'" :value="record.health_code" />
+        <HealthLight v-else-if="isProject && column.key==='health_code'" :value="record.health_code"
+          :actionable="Number.isSafeInteger(record.id)" @open="healthProject=record" />
         <div v-else-if="isProjectIncome && column.key==='payment_status'" class="income-payment">
           <span v-if="Object.hasOwn(record,'payment_status')" class="payment-state">{{ display('payment_status',record.payment_status) }}</span>
           <dl><template v-if="Object.hasOwn(record,'received_amount')"><dt>已回款</dt><dd>{{ displayedValue('received_amount',record.received_amount) }}</dd></template>
@@ -1624,7 +1658,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </span>
         <span v-else-if="resource.menu==='pm.labor_share.menu.manage' && (column.key==='numerator' || column.key==='denominator')" class="ledger-cell">{{ laborWeight(record[column.key],record.method_code) }}</span>
         <span v-else-if="column.key==='overdue_days' && record.aging_bucket==='SETTLED' && record.overdue_days===0" class="ledger-cell">已结清</span>
-        <span v-else class="ledger-cell">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
+        <span v-else class="ledger-cell" :data-tone="cellTone(column.key,record[column.key])">{{ (isRoiPlan || isMember) && column.key==='role_code' ? roiPlanRoles[record.role_code] ?? display(column.key,record[column.key]) : displayedValue(column.key,record[column.key]) }}</span>
       </template>
     </a-table><div v-if="!isPosition && total > 10" class="pagination"><a-pagination :simple="compact" :current="page" :total="total" :page-size="pageSize" :show-size-changer="!compact" :page-size-options="['10','20','50','100']" @change="turnPage" /></div>
   </section>
@@ -1777,6 +1811,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     <a-button @click="closeCommissionContext">关闭</a-button>
   </a-modal>
   <ProjectTeam v-else-if="isProject && teamProject" :project-id="teamProject" :initial-tab="projectTab" @changed="refreshList" @close="teamProject=undefined" />
+  <a-drawer v-if="healthProject" open title="项目健康灯" width="min(540px,100vw)" @close="healthProject=undefined">
+    <h2 class="health-project">{{ objectLabel(healthProject) }}</h2>
+    <ProjectHealth :key="healthProject.id" :project-id="healthProject.id" standalone @current="syncHealth" />
+  </a-drawer>
   <a-drawer :open="detailOpen" :title="detail?.source_title ?? ((financeSource?.resource.name ?? resource.name)+'详情')" :width="'min(720px, 100vw)'" @close="dismissDetail">
     <p v-if="newerDetail" role="status">单据有更新 <a-button type="link" @click="detail=newerDetail; newerDetail=undefined">查看新版</a-button></p>
     <a-button v-if="sourceParent" type="link" @click="showDetail({id:sourceParent})">返回月结版本</a-button>
@@ -1893,6 +1931,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-drawer>
 </template>
 <style scoped>
+/* 手机沿用原有工具栏流式排列。桌面将账期与状态条件单独成行。 */
+@media(max-width:760px){.ledger-scope {display:contents}}
 /* 每个已配置的手机页面按本页 phone 与 wide 编排字段。原单元格保留操作、来源与授权裁剪。 */
 .compact-ledger .phone-records :deep(.ant-table-content) { max-height:none; overflow:visible!important; }
 .phone-records :deep(table) { display:block; min-width:0!important; width:100%!important; }
@@ -1934,7 +1974,9 @@ details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .ledger-filters {display:flex;flex-wrap:wrap;align-items:center;gap:10px;max-width:100%}
 .ledger-loading > div { display:grid;grid-template-columns:2fr 1fr 1fr;align-items:center;gap:24px;height:44px;padding:0 16px;border-top:1px solid var(--el-border-color-light) }
 .ledger-loading i { height:8px;max-width:70%;background:var(--el-fill-color);border-radius:var(--radius-xs) }
-.ledger-panel :deep(.ant-table-content) {max-height:max(320px,65dvh);overflow:auto}
+/* 表格开启横向滚动时组件会写入内联 overflow-y:hidden，限高区域需独立纵向滚动。 */
+.ledger-panel :deep(.ant-table-content) {max-height:max(320px,65dvh);overflow-y:auto!important;scroll-padding-top:48px}
+.ledger-panel:not(.compact-ledger) .project-table :deep(.ant-table-content) {max-height:clamp(320px,100dvh - 300px,65dvh)}
 .ledger-panel :deep(.ant-table-thead > tr > th) {position:sticky;top:0;z-index:2;background:var(--el-fill-color-light)}
 .ledger-panel :deep(.ant-table-thead > tr > th.ant-table-cell-fix-right) {z-index:3}
 .ledger-filters label {display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:100%}
@@ -1965,7 +2007,8 @@ details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .opening-group:first-child {padding:0;border:0}
 .opening-fields {gap:12px 16px}
 .opening-fields :deep(.ant-form-item) {margin-bottom:0}
-.project-cell {min-width:9rem;display:grid;gap:2px}
+.project-cell {min-width:9rem;max-width:18rem;white-space:normal;overflow-wrap:anywhere;display:grid;gap:2px}
+.health-project {margin:0 0 16px;font-size:18px;overflow-wrap:anywhere}
 .project-cell button {border:0;background:transparent;color:var(--primary);cursor:pointer;text-align:start;padding:4px 0;font:inherit}
 .project-cell button:hover {text-decoration:underline}
 .project-cell .project-name {font-weight:600;color:var(--ink)}

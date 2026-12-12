@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 项目异常按业务月查询；入口带来的原单只在本次有权登记的来源中预选。 */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -117,7 +118,7 @@ onBeforeUnmount(()=>{++revision})
       <label v-if="canFilter('month')">业务月份<input v-model="month" type="month"></label>
       <label v-if="canFilter('status')">异常状态<select v-model="status"><option :value="undefined">全部状态</option>
         <option v-for="(label,code) in exceptionStates" :key="code" :value="code">{{label}}</option></select></label>
-      <a-space><a-button html-type="submit" :loading="busy">查询</a-button><a-button type="text" @click="clear">重置</a-button></a-space>
+      <a-space><a-button class="query-action" html-type="submit" :loading="busy">查询</a-button><a-button type="text" @click="clear">重置</a-button></a-space>
     </form>
     <a-alert v-if="sourceNotice" show-icon type="info" :message="sourceNotice"/>
     <p v-if="warning" role="status">{{warning}}</p>

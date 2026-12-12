@@ -73,7 +73,7 @@ function openSource(row: TrendRow) {
     </a-form-item>
     <a-form-item label="起始月" html-for="trend-start"><a-input id="trend-start" v-model:value="start" type="month" /></a-form-item>
     <a-form-item label="结束月" html-for="trend-end"><a-input id="trend-end" v-model:value="end" type="month" /></a-form-item>
-    <a-button type="primary" html-type="submit" :disabled="!query" :loading="loading">查询 GMV 趋势</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!query" :loading="loading">查询 GMV 趋势</a-button>
   </a-form>
   <template v-if="active && !loading">
     <p class="muted" role="status">{{ active.project_name }} · {{ active.items.length }} 个业务月</p>

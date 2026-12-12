@@ -39,7 +39,7 @@ onBeforeUnmount(()=>{ ++generation })
     <section aria-label="按月查询个人收入">
       <form class="controls" @submit.prevent="read()">
         <label>工资月份<a-input v-model:value="selected" type="month" required /></label>
-        <a-button html-type="submit" :disabled="!selected">查询收入</a-button>
+        <a-button class="query-action" html-type="submit" :disabled="!selected">查询收入</a-button>
       </form>
       <p v-if="busy" role="status">正在读取所选月份的工资…</p>
       <a-alert v-if="error" type="error" :message="error" show-icon role="alert" />

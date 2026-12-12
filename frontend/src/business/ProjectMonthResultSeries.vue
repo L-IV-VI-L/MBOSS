@@ -199,7 +199,7 @@ function closeSnapshot() {
       <a-select id="result-series-grade" v-model:value="grade" aria-label="项目等级" allow-clear show-search option-filter-prop="label"
         :options="grades" placeholder="全部等级" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :disabled="!query" :loading="loading">查询收入与经营利润</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!query" :loading="loading">查询收入与经营利润</a-button>
   </a-form>
   <p v-if="loading" class="series-feedback muted" role="status">正在读取所选月份的经营结果。</p>
   <template v-if="active && !loading">

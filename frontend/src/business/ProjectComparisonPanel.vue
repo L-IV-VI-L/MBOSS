@@ -72,7 +72,7 @@ async function load() {
         placeholder="至少选择两个品牌项目" not-found-content="暂无可选品牌项目" />
     </a-form-item>
     <a-button v-if="projectsError" @click="emit('retryProjects')">重试读取项目</a-button>
-    <a-button type="primary" html-type="submit" :disabled="!canLoad" :loading="loading">查询品牌对比</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!canLoad" :loading="loading">查询品牌对比</a-button>
   </a-form>
 
   <section v-if="result || loading" class="business-panel business-table" aria-label="品牌月度 GSV 对比">

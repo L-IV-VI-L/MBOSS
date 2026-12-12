@@ -3,6 +3,7 @@
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '../api'
+import { systems } from '../resourceMenus'
 import { login, session } from '../session'
 import UiIcon from '../../shared/UiIcon.vue'
 
@@ -24,7 +25,16 @@ async function signIn() {
   <div class="login-page">
     <section class="login-story">
       <div class="brand"><span class="brand-icon" aria-hidden="true">M</span><span translate="no">MBOSS<small>企业业务支撑平台</small></span></div>
-      <div class="story-copy"><span class="story-caption">专注团队的每一天</span><h1>让管理更清晰。<br>让工作更从容。</h1><p>统一登录人力资源、项目管理、财务管理和平台设置。</p><div class="login-diagram" aria-hidden="true"><div class="diagram-heading"><span class="diagram-dot"></span>团队工作空间<span class="diagram-lines"></span></div><div class="diagram-content"><span class="diagram-core">M</span><div class="diagram-items"><span><UiIcon name="accounts" />统一账号<UiIcon name="check" /></span><span><UiIcon name="departments" />组织归属<UiIcon name="check" /></span><span><UiIcon name="roles" />访问权限<UiIcon name="check" /></span></div></div></div></div>
+      <div class="story-copy">
+        <span class="story-caption">团队工作空间</span>
+        <h1>让管理更清晰。<br>让工作更从容。</h1>
+        <p>一个账号，连接团队的日常业务。</p>
+        <div class="login-areas desktop-only" aria-hidden="true">
+          <span v-for="area in systems" :key="area.key" :data-area="area.key">
+            <UiIcon :name="area.icon" />{{ area.name }}
+          </span>
+        </div>
+      </div>
       <div class="story-footer">MBOSS <span>企业管理工作台 / 0.1.0</span></div>
     </section>
     <section class="login-form-region">

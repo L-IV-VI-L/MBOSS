@@ -94,7 +94,7 @@ function finishClose() {
       <a-form-item label="处理进度" html-for="coverage-state">
         <a-select id="coverage-state" v-model:value="state" aria-label="处理进度" :options="choices" :get-popup-container="popup" />
       </a-form-item>
-      <a-button type="primary" html-type="submit" :loading="loading">查询任用</a-button>
+      <a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询任用</a-button>
     </a-form>
     <a-alert v-if="failure" type="error" class="business-alert" show-icon :message="failure" />
     <section v-if="result" aria-label="批次任用覆盖结果">

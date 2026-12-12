@@ -491,7 +491,7 @@ async function submit() {
       </a-form-item>
       <a-form-item label="起始业务日" html-for="schedule-start"><a-input id="schedule-start" v-model:value="dates.start" type="date" /></a-form-item>
       <a-form-item label="截止业务日" html-for="schedule-end"><a-input id="schedule-end" v-model:value="dates.end" type="date" /></a-form-item>
-      <a-button type="primary" html-type="submit" :loading="loading">查询排班</a-button>
+      <a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询排班</a-button>
     </a-form>
 
     <section class="business-panel business-table" aria-label="计划班次列表">

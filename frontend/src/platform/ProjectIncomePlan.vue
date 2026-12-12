@@ -109,7 +109,7 @@ onUnmounted(()=>{ ++generation })
   <section aria-label="项目收入约定" class="income-plan">
     <form class="date-filter" aria-label="按业务日期查询" @submit.prevent="read(day)">
       <label>业务日期<a-input v-model:value="day" type="date" required :disabled="loading || !!editing" /></label>
-      <a-button html-type="submit" :disabled="!day || loading || !!editing">查询</a-button>
+      <a-button class="query-action" html-type="submit" :disabled="!day || loading || !!editing">查询</a-button>
     </form>
     <p v-if="loading" role="status">正在读取收入约定…</p>
     <a-alert v-if="error" type="error" :message="error" show-icon role="alert">

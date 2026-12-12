@@ -244,7 +244,7 @@ function reviewStandard(row: WageImportRow) {
               placeholder="输入姓名或历史任用工号" @search="lookupQuery = $event" @update:value="chooseEmployee" />
           </a-form-item>
         </div>
-        <a-button :loading="lookupLoading" :disabled="!lookupMonth || !lookupEmployee" @click="findStandards">查询工资标准编号</a-button>
+        <a-button class="query-action" :loading="lookupLoading" :disabled="!lookupMonth || !lookupEmployee" @click="findStandards">查询工资标准编号</a-button>
       </a-form>
       <p v-if="hasMoreEmployees" class="muted">请输入更完整的姓名或历史工号缩小范围。</p>
       <a-alert v-if="employeeError || lookupError" class="business-alert" type="warning" show-icon :message="employeeError || lookupError" />

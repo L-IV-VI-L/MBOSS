@@ -2,7 +2,8 @@
 /** 可见条件跟随服务端字段授权，只有点击查询后才改变台账和分页。 */
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Page } from '../shared/types'
-import { allPages, errorMessage, request } from './api'
+import { useLatestQuery } from './search'
+import { allPages, errorMessage, readQuery } from './api'
 type Item = {id:number; name:string}
 type CatalogKey = 'department_id'|'position_id'|'project_id'
 type Access = {position_name:boolean;search:boolean;grade:boolean;hired:boolean;left:boolean;age:boolean;sex:boolean}
@@ -18,12 +19,14 @@ const moreFilters=ref(false)
 const extraCount=computed(()=>Object.entries(draft.value).filter(([key,value])=>key!=='department_id' && key!=='search' && value).length)
 const prefix = '/api/hr/employees/filter-options/'
 const positionNames = ref<string[]>([]), namesError = ref('')
+const catalogsQuery = useLatestQuery(), namesQuery = useLatestQuery()
 let revision = 0, namesRevision = 0
 function clearName() {
   if (draft.value.position_id.startsWith('name:')) draft.value.position_id = ''
 }
 async function loadNames(resetSelection = false) {
   const token = ++namesRevision
+  const signal = namesQuery.begin()
   if (resetSelection) {
     positionNames.value = []
     clearName()
@@ -34,8 +37,8 @@ async function loadNames(resetSelection = false) {
   if (draft.value.department_id) params.set('department_id',draft.value.department_id)
   const path = prefix+'position-names/'
   try {
-    const first = await request<Page<string>>(path+'?'+params)
-    const rows = await allPages<string>(path,first)
+    const first = await readQuery<Page<string>>(path+'?'+params,signal)
+    const rows = await allPages<string>(path,first,signal)
     if (token!==namesRevision) return
     positionNames.value = rows
     const selection = draft.value.position_id
@@ -50,10 +53,11 @@ async function loadNames(resetSelection = false) {
 watch([()=>draft.value.employment_state,()=>draft.value.department_id],()=>void loadNames(true),{flush:'sync'})
 async function load() {
   const token = ++revision
+  const signal = catalogsQuery.begin()
   try {
-    const access = await request<Access & Partial<Record<CatalogKey,boolean>>>(prefix)
+    const access = await readQuery<Access & Partial<Record<CatalogKey,boolean>>>(prefix,signal)
     const lists = await Promise.all(catalogs.filter(item=>access[item.key]).map(async item=>{
-      const rows = await allPages<Item>(prefix+item.key+'/')
+      const rows = await allPages<Item>(prefix+item.key+'/',undefined,signal)
       const counts = new Map<string,number>()
       for (const row of rows) counts.set(row.name,(counts.get(row.name) ?? 0)+1)
       return [item.key,rows.map(row=>({...row,name:counts.get(row.name)!>1 ? row.name+'（#'+row.id+'）' : row.name}))] as const
@@ -107,7 +111,7 @@ onUnmounted(()=>{++revision;++namesRevision;window.removeEventListener('focus',l
       type="button" class="more-roster-filters" :aria-expanded="moreFilters" @click="moreFilters=!moreFilters">
       {{moreFilters?'收起筛选':'更多筛选'}}<template v-if="extraCount">（已选 {{extraCount}}）</template>
     </button>
-    <div class="secondary-fields"><label v-if="options.left || options.hired">任职状态<select v-model="draft.employment_state" aria-label="任职状态">
+    <div class="secondary-fields"><label v-if="options.left || options.hired" class="employment-filter">任职状态<select v-model="draft.employment_state" aria-label="任职状态">
       <option value="">在职</option><option v-if="options.hired" value="pending">待入职</option><option v-if="options.left" value="left">已离职</option>
     </select></label>
     <template v-if="options.grade"><label>最低岗级<input v-model="draft.grade_min" type="number" step="1"></label><label>最高岗级<input v-model="draft.grade_max" type="number" step="1"></label></template>
@@ -117,7 +121,7 @@ onUnmounted(()=>{++revision;++namesRevision;window.removeEventListener('focus',l
       <label>最大年龄（周岁）<input v-model="draft.age_max" type="number" step="1" min="0" max="9999"></label>
     </template>
     <label v-if="options.sex">性别<select v-model="draft.sex" aria-label="性别"><option value="">全部</option><option value="M">男</option><option value="F">女</option></select></label></div>
-    <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+    <div class="buttons"><a-button class="query-action" type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
   </form>
   <p v-if="namesError" role="alert">任职岗位名称加载失败。{{namesError}} <a-button size="small" @click="loadNames()">重试</a-button></p>
   <p v-if="error" role="alert">{{error}}</p>

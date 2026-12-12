@@ -2,13 +2,14 @@
 /** 部门经理可按月登记，旧版依据可在同一项目内回查。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
-import { errorMessage, request } from './api'
+import { ApiError, errorMessage, request } from './api'
+import { formatDateTime } from '../shared/dateTime'
 
 type Entry = { sales_expense:string; sales_reference?:string; expense_version?:number }
 type Report = { expense_month:string; sales_expense:string|null; expense_version?:number; editable:boolean;
   results:Entry[]; previous:string|null; next:string|null }
 const props = defineProps<{projectId:number}>()
-const month = ref(''), report = ref<Report>(), page = ref(1)
+const month = ref(''), report = ref<Report>(), unavailable = ref(false), page = ref(1)
 const editing = ref(false), busy = ref(false), saving = ref(false), failure = ref('')
 const amount = ref(''), basis = ref(''), submitKey = ref('')
 const validAmount = computed(()=>/^\d{1,16}(?:\.\d{1,2})?$/.test(amount.value.trim()))
@@ -21,6 +22,7 @@ async function read(selected = month.value, requested = 1) {
   report.value = undefined
   busy.value = true
   failure.value = ''
+  unavailable.value = false
   try {
     const query = new URLSearchParams({page:String(requested),page_size:'10'})
     if(selected) query.set('expense_month',selected)
@@ -31,7 +33,13 @@ async function read(selected = month.value, requested = 1) {
       page.value = requested
     }
   } catch(err) {
-    if(token === generation) failure.value = errorMessage(err)
+    if(token !== generation) return
+    // 当月缺少可核验的项目版本或账号范围受限时，服务端都可拒绝读取。保留按月重查入口。
+    unavailable.value = err instanceof ApiError && err.status === 403
+    if (unavailable.value && !selected) month.value = formatDateTime(new Date()).slice(0,7)
+    failure.value = unavailable.value
+      ? '当前账号无法查看该月的销售费用。请切换业务月份，或核对项目归属和查看权限。'
+      : errorMessage(err)
   } finally {
     if(token === generation) busy.value = false
   }
@@ -70,11 +78,11 @@ onBeforeUnmount(()=>{ ++generation })
   <section class="sales-panel" aria-label="项目销售费用">
     <form class="row" @submit.prevent="read()">
       <label>业务月份<a-input v-model:value="month" type="month" required :disabled="busy || editing" /></label>
-      <a-button html-type="submit" :disabled="!month || busy || editing">查询</a-button>
+      <a-button class="query-action" html-type="submit" :disabled="!month || busy || editing">查询</a-button>
     </form>
     <p v-if="busy" role="status">正在读取销售费用…</p>
-    <a-alert v-if="failure" type="error" :message="failure" show-icon role="alert">
-      <template #action><a-button size="small" @click="read()">重新查询</a-button></template>
+    <a-alert v-if="failure" :type="unavailable ? 'warning' : 'error'" :message="failure" show-icon role="alert">
+      <template v-if="!unavailable" #action><a-button class="query-action" size="small" @click="read()">重新查询</a-button></template>
     </a-alert>
     <template v-if="active">
       <div class="summary row">

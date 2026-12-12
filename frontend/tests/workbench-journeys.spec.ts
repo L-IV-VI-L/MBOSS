@@ -174,3 +174,58 @@ test('受委派管理员跨页选择两位本部门成员并统一撤回', async
   await expect(choose('01')).toHaveCount(0)
   await expect(choose('21')).toHaveCount(0)
 })
+
+// 使用真实隔离账号，只有模拟慢网的那条 GET 被延迟到下一次查询。
+test('桌面按多个词查找，中文组词不误跳转，方向键和退出键可恢复焦点', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await login(page, 'browser_admin', 'MBOSS_E2E_ADMIN_PASSWORD')
+  await page.keyboard.press('Control+k')
+  const finder = page.getByRole('dialog', { name: '查找功能' })
+  const field = finder.getByRole('searchbox')
+  await expect(field).toBeFocused()
+  await field.fill('不存在的功能示例')
+  await expect(finder.getByText('没有匹配的功能，请更换关键词。')).toBeVisible()
+  await field.fill('月结   项目')
+  const first = finder.getByRole('link').first()
+  await expect(first).toBeVisible()
+  await field.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  await expect(finder).toBeVisible()
+  await field.press('ArrowDown')
+  await expect(first).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: '查找功能' })).toBeFocused()
+  await noOverflow(page)
+})
+
+test('桌面花名册切换条件会取消旧查询，清除后显示最新的数据', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await login(page, 'browser_admin', 'MBOSS_E2E_ADMIN_PASSWORD')
+  await page.goto('/hr/employees')
+  const row = page.locator('tr.ant-table-row').first()
+  await expect(row).toBeVisible()
+  const form = page.getByRole('form', { name: '花名册筛选' })
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href)
+      if (url.pathname !== '/api/hr/employees/' || url.searchParams.get('search') !== 'slow_example') {
+        return original(input, init)
+      }
+      document.body.dataset.slowList = 'pending'
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          document.body.dataset.slowList = 'cancelled'
+          reject(new DOMException('aborted', 'AbortError'))
+        }, { once: true })
+      })
+    }
+  })
+  await form.getByRole('searchbox').fill('slow_example')
+  await form.getByRole('button', { name: '查询', exact: true }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-slow-list', 'pending')
+  await form.getByRole('button', { name: '清除筛选' }).click()
+  await expect(page.locator('body')).toHaveAttribute('data-slow-list', 'cancelled')
+  await expect(row).toBeVisible()
+  await expect(page.locator('.ant-alert-error')).toHaveCount(0)
+  await noOverflow(page)
+})

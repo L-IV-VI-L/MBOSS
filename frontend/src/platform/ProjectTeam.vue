@@ -5,6 +5,7 @@ import { message } from 'ant-design-vue'
 import { allPages, ApiError, errorMessage, request } from './api'
 import { boundSchemeLabel, readProjectBindings } from './schemeBindings'
 import { display, roomMemberRoles } from './businessResources'
+import UiIcon from '../shared/UiIcon.vue'
 import LedgerField from './LedgerField.vue'
 import SchemeBinding from './SchemeBinding.vue'
 import ProjectPayReview from './ProjectPayReview.vue'
@@ -161,7 +162,16 @@ async function save() {
       <template #action><a-button size="small" @click="refresh">重试</a-button></template>
     </a-alert>
     <template v-else-if="detail">
-      <h2 class="project-title">{{ detail.project.name ?? '项目详情' }}</h2>
+      <div class="project-summary" data-area="pm">
+        <span class="project-mark desktop-only"><UiIcon name="project" /></span>
+        <div>
+          <h2 class="project-title">{{ detail.project.name ?? '项目详情' }}</h2>
+          <div v-if="detail.project.project_code || detail.project.department_name" class="project-meta desktop-only">
+            <span v-if="detail.project.project_code">项目编号 {{ detail.project.project_code }}</span>
+            <span v-if="detail.project.department_name">{{ detail.project.department_name }}</span>
+          </div>
+        </div>
+      </div>
       <a-tabs v-model:active-key="tab" class="project-tabs">
       <a-tab-pane key="overview" tab="项目概况">
       <h3>项目信息</h3>
@@ -254,4 +264,33 @@ h3 {margin:0;font-size:1rem}
 .team-list {padding:0;margin:8px 0 24px;list-style:none}
 .team-list li {padding:10px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .team-actions {justify-content:flex-start}
+/* 抽屉挂载到 body，统一各业务标签内的条件区，不影响外层台账和手机布局。 */
+@media screen and (min-width:761px) {
+  .project-summary { display:flex; align-items:center; gap:12px; margin-bottom:12px }
+  .project-mark { display:grid; place-items:center; flex:0 0 44px; height:44px; border-radius:var(--radius-lg); background:var(--area-soft); color:var(--area) }
+  .project-mark .ui-icon { width:24px; height:24px }
+  .project-title { color:var(--ink); font-weight:600; line-height:1.4 }
+  .project-meta { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:13px; color:var(--muted); margin-top:4px; overflow-wrap:anywhere }
+  .project-tabs :deep(.ant-tabs-nav) { margin-bottom:20px }
+  .project-tabs :deep(.ant-tabs-tab + .ant-tabs-tab) { margin-left:24px }
+  .project-tabs :deep(.ant-tabs-tab) { padding-block:10px; font-size:14px }
+  .project-tabs :deep(.ant-tabs-tab-active .ant-tabs-tab-btn) { color:var(--el-color-primary-dark-2); font-weight:var(--fw-medium) }
+  .project-tabs :deep(.ant-tabs-tabpane) { min-width:0 }
+  .project-tabs h3 { font-size:var(--el-font-size-medium); font-weight:600; color:var(--ink) }
+  .project-info { margin:12px 0 16px; padding:16px; gap:16px 24px; border-radius:var(--radius-lg); background:var(--web-surface-quiet) }
+  .project-info dd { font-variant-numeric:tabular-nums }
+  .team-list li { gap:12px; padding:14px 0 }
+  .team-list li > div { flex:1 1 260px; min-width:0 }
+  .team-list li > div > div { margin-top:4px; font-size:13px }
+  .project-tabs :deep(:is(.brand-statement, .income-plan, .penalty-panel, .sales-panel)) { max-width:none }
+  .project-tabs :deep(form:is(.row, .date-filter)) {
+    flex-wrap:wrap; gap:12px; margin-top:0; padding:16px; border-radius:var(--radius-lg); background:var(--web-surface-quiet)
+  }
+  .project-tabs :deep(form:is(.row, .date-filter) label) { min-width:170px; gap:6px }
+  .project-tabs :deep(input.ant-input:is([type=month], [type=date])) { height:var(--web-field-height) }
+  .project-tabs :deep(form.row + .ant-alert) { margin-top:16px }
+  .project-tabs :deep(.binding-form) { background:var(--web-surface-quiet) }
+  .project-tabs :deep(.binding-form > button) { justify-self:end }
+  .project-tabs :deep(.penalty-panel > h3) { margin-block:20px 12px }
+}
 </style>

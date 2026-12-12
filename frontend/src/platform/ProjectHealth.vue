@@ -8,7 +8,7 @@ import { exceptionMenu, exceptionMonth, sourceRoute } from './projectExceptions'
 import { session } from './session'
 import { useRoute } from 'vue-router'
 
-const props = defineProps<{projectId:number}>()
+const props = defineProps<{projectId:number; standalone?:boolean}>()
 const emit = defineEmits<{current:[project:Record<string,unknown>]}>()
 type Action = 'propose_health'|'approve_health'|'reject_health'
 type Item = {health_request_id:number; health_review_status:string; proposed_health_code?:string;
@@ -76,13 +76,21 @@ onMounted(()=>{void refresh(); window.addEventListener('focus',onFocus)})
 onBeforeUnmount(()=>{disposed=true; ++sequence; window.removeEventListener('focus',onFocus)})
 </script>
 <template>
-  <section v-if="!denied" class="health-panel" aria-label="项目健康灯">
+  <a-alert v-if="denied && standalone" type="info" show-icon message="当前账号无权查看提报记录或办理健康灯。" />
+  <section v-else-if="!denied" class="health-panel" :class="{standalone}" aria-label="项目健康灯">
+    <div v-if="standalone && data && 'health_code' in data.project" class="health-current">
+      <span>当前健康灯</span><HealthLight :value="data.project.health_code" />
+    </div>
     <div class="health-heading"><h3>健康灯提报与复核</h3>
-      <a-button v-if="available.includes('propose_health')" @click="start('propose_health')">提报健康灯</a-button>
+      <a-button v-if="available.includes('propose_health')" type="primary" @click="start('propose_health')">提报健康灯</a-button>
     </div>
     <p v-if="loading && !data" role="status">正在读取健康灯…</p>
     <a-alert v-if="error" type="error" :message="error" role="alert"><template #action><a-button @click="refresh()">重试</a-button></template></a-alert>
     <template v-if="data">
+      <p class="health-help">项目负责人提报灯色和原因，部门经理复核后生效。提报人不能自审。</p>
+      <a-alert v-if="!available.length" type="info" show-icon :message="data.pending
+        ? '已有提报待复核。当前账号仅可查看，请由有权限的部门经理复核。'
+        : '当前账号仅可查看。项目进行中时，具备提报权限的项目负责人可以标记健康灯。'" />
       <div v-if="data.pending" class="pending">
         <strong>待复核</strong> <HealthLight v-if="'proposed_health_code' in data.pending" :value="data.pending.proposed_health_code" />
         <p v-if="data.pending.health_reason">{{data.pending.health_reason}}</p>
@@ -125,6 +133,10 @@ onBeforeUnmount(()=>{disposed=true; ++sequence; window.removeEventListener('focu
 </template>
 <style scoped>
 .health-panel{margin-block-start:22px;border-block-start:1px solid var(--line);padding-block-start:16px;overflow-wrap:anywhere}
+.health-panel.standalone{margin:0;border:0;padding:0}
+.health-current{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 16px;margin-bottom:20px;border-radius:var(--radius-md);background:var(--el-fill-color-light)}
+.health-current>span:first-child,.health-help{color:var(--muted)}
+.health-help{margin:8px 0 14px;line-height:1.7}
 .health-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .health-panel h3,.health-panel h4{margin:0}
 .health-panel h4{margin-block:14px 6px}

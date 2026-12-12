@@ -70,7 +70,7 @@ function reset() {draft.value={};apply()}
     </label>
     <label v-for="field in visible" :key="field.key">{{field.label}}<input v-model="draft[field.key]" :type="field.type" maxlength="128" /></label>
     <label v-if="fields.includes('sex')">性别<select v-model="sex" aria-label="性别"><option value="">全部</option><option value="M">男</option><option value="F">女</option></select></label>
-    <div class="filter-buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+    <div class="filter-buttons"><a-button class="query-action" type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
     <p v-if="projectError" role="alert">{{projectError}} <a-button size="small" @click="loadProjects(true)">重新读取项目</a-button></p>
     <p v-if="error" role="alert">{{error}}</p>
   </form>

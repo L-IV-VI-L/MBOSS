@@ -6,11 +6,11 @@ from decimal import Decimal
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from apps.pm.models import Project, ProjectMember
 from .performance import create_plan
-from ..models import CommissionScheme, ProjectSchemeOption, PersonalSchemeChoice
+from ..models import CommissionScheme, PerformancePlan, ProjectSchemeOption, PersonalSchemeChoice
 
 
 MONEY_BASES = {"GSV": "PROJECT_GSV", "NET_SETTLEMENT": "PROJECT_NET_SETTLEMENT", "NET_PROFIT": "PROJECT_NET_PROFIT"}
@@ -123,8 +123,8 @@ def validate_basis(basis, kind):
         raise ValidationError("计算依据与规则不匹配。")
 
 
-@transaction.atomic
-def create_scheme(data, actor, key=None):
+def validated_scheme(data):
+    """创建和编辑共用规则标准化、金额精度和公式试算约束。"""
     name = data["plan_name"]
     if (
         not isinstance(name, str)
@@ -138,6 +138,38 @@ def create_scheme(data, actor, key=None):
     if rule["kind"] == "FORMULA":
         from .commission_formula import CommissionFormula
         CommissionFormula(rule["configuration"]).trial(rule["sample_inputs"])
+    return name.strip(), rule
+
+
+def library_schemes():
+    """仅投影是否允许修改，不能通过全局模板返回其他项目和人员。"""
+    projects = ProjectSchemeOption.objects.filter(scheme_id=OuterRef("pk"))
+    used = PerformancePlan.objects.filter(pk=OuterRef("plan_id")).filter(
+        Q(versions__isnull=False) | Q(member_plans__isnull=False)
+    )
+    return CommissionScheme.objects.select_related("plan").filter(plan__is_active=True).annotate(
+        referenced=Exists(projects) | Exists(used)
+    )
+
+
+def change_scheme(row, actor, data):
+    """调用者已在授权事务中锁定模板与主档。移除保留编号及保存请求键。"""
+    if data is None:
+        row.plan.is_active = False
+    else:
+        row.plan.name, row.rule = validated_scheme(data)
+        row.basis = data["basis"]
+        row.manual_adjustment = data["manual_adjustment"]
+    row.plan.updated_by_id = actor
+    row.plan.save(update_fields=["name", "is_active", "updated_by", "updated_at"])
+    row.revision += 1
+    row.updated_by_id = actor
+    row.save(update_fields=["basis", "rule", "manual_adjustment", "revision", "updated_by", "updated_at"])
+
+
+@transaction.atomic
+def create_scheme(data, actor, key=None):
+    name, rule = validated_scheme(data)
     # 同一账号重送同一次保存不重复建档；同名的新方案仍可独立创建。
     token = uuid4()
     if key is not None:
@@ -152,6 +184,8 @@ def create_scheme(data, actor, key=None):
         .first()
     )
     if existing is not None:
+        if not existing.plan.is_active:
+            raise ValidationError("该方案已移除，请重新建档。")
         if (
             existing.plan.name,
             existing.basis,

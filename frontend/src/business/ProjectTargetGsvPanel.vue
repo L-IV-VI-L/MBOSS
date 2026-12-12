@@ -175,7 +175,7 @@ async function load() {
       <a-input id="target-gsv-month" v-model:value="month" type="month" />
     </a-form-item>
     <a-button v-if="projectsError" @click="emit('retryProjects')">重试读取项目</a-button>
-    <a-button type="primary" html-type="submit" :disabled="!canLoad" :loading="loading">查询分解目标</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!canLoad" :loading="loading">查询分解目标</a-button>
   </a-form>
 
   <a-alert v-if="versionMismatch" class="business-alert" type="warning" show-icon role="status"

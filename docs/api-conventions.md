@@ -395,6 +395,17 @@
 
 HR 独立建方案使用 `POST /api/hr/performance-schemes/`，项目选用方案使用 `POST /api/hr/scheme-bindings/<项目主键>/`。方案创建支持 Idempotency-Key，同一次创建重试应沿用原键和原内容。
 
+Web 端维护已保存的方案时使用下表。各入口均为同源 POST，须通过 CSRF、现有方案保存权限和读取范围检查。成功返回 204，客户端重新读取。移除仅在工作列表和可选范围中生效，保留底层数据及审计。
+
+| 路径（相对 `/api/hr/`） | 请求及约束 |
+|---|---|
+| `performance-schemes/<id>/update/` | 完整建档字段与当前 `revision`。仅原作者且未关联项目、人员方案或正式版本时可原地更新。版本冲突或已引用返回 409。 |
+| `performance-schemes/<id>/archive/` | 只传 `revision`，使用与修改相同的作者、字段、修订和未引用检查。 |
+| `custom-commission-rules/<id>/archive/` | 传 `project_id`、`revision`。校验项目及关联范围，只允许创建人移除未发布草稿。编辑继续向原草稿保存接口传 `id` 和 `revision`。 |
+| `special-reward-templates/<id>/archive/` | 传最新版本的 `revision`。只允许系列创建人以最新一版的编号发起，整组从列表移除。编辑沿用 `previous_id` 新建版本。 |
+
+通用方案对可明读配置的作者返回 `revision`、`can_modify`，草稿和专项列表使用 `can_archive`。客户端同时检查已有的写能力。服务端在事务内校验，禁止通过过期编号重新发布或关联已移除的记录。
+
 历史角色方案试算接口 `POST /api/hr/project-plans/trial/` 接收 member_id、scheme，列出所需输入，另传 sample 返回金额。旧版发布接口 `POST /api/hr/project-plans/` 接收名称、有效期、样例及预期金额，复算相符后返回 204。已有同角色方案通过 `/{绑定编号}/bind/` 复用同一版本。
 
 `POST /api/hr/project-plans/{绑定编号}/month-review/` 接收 member_id、period_month（YYYY-MM）。方案使用结款时同时提供 settlement_feedback_id 和 coverage_note。预览返回金额、来源版本、是否需要更正原因及已确认的绩效结果编号。确认时附预览 version，更正时另附 reason。服务端在项目锁内重新计算，成功返回 204。

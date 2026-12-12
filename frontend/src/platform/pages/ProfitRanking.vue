@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** 驾驶舱按期间比较各项目，通过冻结版本回查当时的部门和等级。 */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { ApiError, errorMessage, request } from '../api'
+import { ApiError, errorMessage, readQuery } from '../api'
+import { useLatestQuery } from '../search'
 import { money } from '../financeAnalysis'
 type Month = {month:string; profit:string|null; id?:number; project_name?:string; department_name?:string; grade_code?:string|null}
 type Project = {project_id:number;rank:number|null;profit:string|null;months:Month[]}
@@ -11,6 +12,7 @@ const now=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new
 const draft=ref({period_month:now,end_month:now,project_name:'',department_name:'',grade_code:''})
 const query=ref({...draft.value}),fields=ref<string[]>([]),report=ref<Report>(),loading=ref(false),error=ref(''),denied=ref(false)
 const page=ref(1),selected=ref<number>(),size=10
+const ranking = useLatestQuery()
 let sequence=0
 const name=(p:Project)=>p.months[p.months.length-1].project_name || '项目 #'+p.project_id
 const magnitude=computed(()=>Math.max(1,...(report.value?.results??[]).map(p=>Math.abs(Number(p.profit)))))
@@ -20,7 +22,7 @@ async function load(n=1){
   report.value=undefined;error.value='';loading.value=true;selected.value=undefined
   const params=new URLSearchParams({page:String(n),page_size:String(size)})
   for(const [key,value] of Object.entries(query.value))if(value)params.set(key,key==='grade_code'&&value==='未分级'?'__ungraded__':value)
-  try {const result=await request<Report>('/api/pm/month-results/ranking/?'+params)
+  try {const result=await readQuery<Report>('/api/pm/month-results/ranking/?'+params,ranking.begin())
     if(seq===sequence){report.value=result;fields.value=result.filter_fields;page.value=n;denied.value=false
       if(result.count===1)selected.value=result.results[0].project_id}}
   catch(e){if(seq===sequence){denied.value=e instanceof ApiError && e.status===403;error.value=errorMessage(e)}}
@@ -37,7 +39,7 @@ onMounted(()=>load());onUnmounted(()=>{sequence++})
       <label v-if="fields.includes('project_name')">品牌项目<input v-model.trim="draft.project_name" maxlength="128"></label>
       <label v-if="fields.includes('department_name')">月结归属部门<input v-model.trim="draft.department_name" maxlength="128"></label>
       <label v-if="fields.includes('grade_code')">历史项目等级<input v-model.trim="draft.grade_code" list="profit-grades" maxlength="32" placeholder="等级或未分级"><datalist id="profit-grades"><option value="未分级"/></datalist></label>
-      <a-button type="primary" html-type="submit">查询排名</a-button>
+      <a-button class="query-action" type="primary" html-type="submit">查询排名</a-button>
     </form>
     <p v-if="error" role="alert">{{error}} <button @click="load(page)">重试</button></p>
     <p v-else-if="loading" role="status">正在核对月结…</p>

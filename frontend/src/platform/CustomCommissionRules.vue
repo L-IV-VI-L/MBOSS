@@ -3,6 +3,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { allPages, errorMessage, request } from './api'
+import SchemeArchive from './SchemeArchive.vue'
 import type { Page } from '../shared/types'
 import { display } from './businessResources'
 import { bases, type Scheme } from './commissionSchemes'
@@ -14,7 +15,7 @@ import CommissionRuleEditor from './CommissionRuleEditor.vue'
 
 type Project = {id: number; name: string; project_code?: string}
 type MonthStatus = 'CURRENT' | 'DRAFT' | 'FUTURE' | 'HISTORICAL'
-type Version = CommissionRuleRow & {month_status?: MonthStatus; can_review_month?: boolean}
+type Version = CommissionRuleRow & {can_archive?:boolean; month_status?: MonthStatus; can_review_month?: boolean}
 const props = defineProps<{simpleRules: Scheme[]; simpleLoading: boolean; simpleError: string; catalog:CooperationTemplate[]; mayCreate:boolean}>()
 const emit = defineEmits<{loadLibrary: []}>()
 const route = useRoute()
@@ -58,7 +59,10 @@ const groups = computed(() => {
     const current = versions.find(v => v.month_status === 'CURRENT')
     const first = current ?? versions.filter(v => v.month_status === 'FUTURE')
       .sort((a,b) => a.effective_month.localeCompare(b.effective_month))[0] ?? versions[0]!
-    return {role, current, first, rest: versions.filter(v => v !== first)}
+    // 草稿始终可见，只折叠其他已发布的版本。
+    const others = versions.filter(v => v !== first)
+    const visible = [first, ...others.filter(v => v.status === 'DRAFT')]
+    return {role, current, visible, rest: others.filter(v => v.status !== 'DRAFT')}
   }).sort((a,b) => display('role_code',a.role).localeCompare(display('role_code',b.role),'zh-CN'))
 })
 const editRequest = computed(() => {
@@ -187,7 +191,7 @@ function review(row: Version) {
       </div>
       <div v-if="canEdit" class="actions">
         <a-button @click="chooseTemplate">从通用方案复制</a-button>
-        <a-button type="default" @click="open('new')">新建项目角色方案</a-button>
+        <a-button type="primary" @click="open('new')">新建项目角色方案</a-button>
       </div>
     </div>
     <SchemeModePicker v-if="canEdit || (!selected && mayCreate && projectOptions.length)" :templates="selected?templates:catalog" @choose="startMode"/>
@@ -200,7 +204,7 @@ function review(row: Version) {
       <colgroup><col class="role-col"><col><col class="month-col"><col class="status-col"><col class="action-col"></colgroup>
       <thead><tr><th>项目角色</th><th>方案名称与规则</th><th>生效月份</th><th>适用状态</th><th>操作</th></tr></thead>
       <tbody v-for="group in groups" :key="group.role">
-        <tr v-for="(row,i) in expanded.includes(group.role) ? [group.first,...group.rest] : [group.first]" :key="row.id" :class="{prior:i>0}">
+        <tr v-for="(row,i) in expanded.includes(group.role) ? [...group.visible,...group.rest] : group.visible" :key="row.id" :class="{prior:i>0}">
           <td data-label="项目角色"><strong v-if="i===0">{{ display('role_code',group.role) }}</strong><span v-else>{{ display('role_code',group.role) }}</span>
             <button v-if="!i && group.rest.length" class="row-link disclosure" :aria-expanded="expanded.includes(group.role)" @click="toggleRole(group.role)">
               {{ expanded.includes(group.role) ? '收起其他版本' : '展开其他版本' }}（{{ group.rest.length }}）</button>
@@ -208,11 +212,14 @@ function review(row: Version) {
           <td data-label="方案与规则"><strong>{{ row.name }}</strong><p class="summary">{{ ruleSummary(row.configuration,sources) }}</p></td>
           <td data-label="生效月份"><time>{{ row.effective_month.slice(0,7) }}</time></td>
           <td data-label="适用状态"><span class="status" :class="{current:row.month_status==='CURRENT'}">{{ row.month_status ? labels[row.month_status] : '待核对' }}</span>
+            <p v-if="row.status==='PUBLISHED' && canEdit" class="summary">已发布，复制后修改</p>
             <p v-if="!group.current && !i" class="summary">当月无适用版本</p></td>
-          <td data-label="操作"><div class="row-actions">
+          <td data-label="操作"><div class="version-actions">
             <button class="row-link" @click="open(String(row.id))">{{ row.status==='DRAFT' && canEdit ? '编辑草稿' : '查看方案' }}</button>
             <button v-if="row.month_status==='CURRENT' && row.can_review_month && mayOpenProjects" class="row-link" @click="review(row)">去项目核算</button>
             <button v-if="canEdit" class="row-link secondary" @click="open('copy-'+row.id)">复制为草稿</button>
+            <SchemeArchive v-if="row.can_archive && row.status==='DRAFT' && canEdit" family="custom-commission-rules"
+              :id="row.id" :project-id="row.project_id" :name="row.name" :revision="row.revision" @removed="load(false)" />
           </div></td>
         </tr>
       </tbody>
@@ -234,14 +241,14 @@ function review(row: Version) {
 <style scoped>
 .role-schemes { overflow:hidden;min-width:0 }
 .controls,.empty,.unavailable { padding:24px }
-.controls,.filters,.actions,.row-actions { display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px }
+.controls,.filters,.actions,.version-actions { display:flex;align-items:flex-end;flex-wrap:wrap;gap:12px }
 .controls { justify-content:space-between;gap:20px;border-bottom:1px solid var(--line) }
 .filters { flex:1;gap:16px }
 .filters label,.template-select { display:grid;gap:6px;min-width:0;font-weight:500 }
 .net-basis { margin-top:16px }
 .filters label:first-child { flex:1 1 220px;max-width:360px }
 .filters select,.filters input,.template-select select { width:100%;height:36px;padding:4px 10px;color:var(--ink);background:var(--surface);border:1px solid #a6b2c3;border-radius:8px;font:inherit }
-.actions,.row-actions { align-items:center;gap:8px }
+.actions,.version-actions { align-items:center;gap:8px }
 .empty { margin:0;color:var(--muted) }
 .role-schemes :deep(.ant-alert) { margin:16px }
 .table-scroll { overflow-x:auto }
@@ -260,7 +267,8 @@ time,.status { white-space:nowrap;font-variant-numeric:tabular-nums }
 .row-link { background:transparent;border:0;padding:2px 0;cursor:pointer;color:var(--primary);font:inherit;text-align:left }
 .row-link:hover { text-decoration:underline }.secondary,.disclosure { color:var(--muted) }
 .disclosure { display:block;margin-top:4px;font-size:13px;white-space:nowrap }
-.row-actions { align-items:baseline;column-gap:12px }
+.version-actions { display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px }
+.version-actions :deep(.ant-btn-link) { padding-inline:0 }
 @media(max-width:760px) {
   .controls,.empty,.unavailable { padding:16px }.controls { align-items:stretch;gap:16px }
   .filters { flex:1 1 100%;align-items:stretch;gap:12px }.filters label:first-child { flex:2 1 145px }
@@ -270,7 +278,7 @@ time,.status { white-space:nowrap;font-variant-numeric:tabular-nums }
   tr { padding:16px;border-bottom:1px solid var(--line) }.prior { background:var(--canvas) }
   td,td:first-child,td:last-child { display:grid;grid-template-columns:78px 1fr;gap:0 8px;border:0;padding:3px 0 }
   td::before { content:attr(data-label);grid-column:1;grid-row:1;color:var(--muted);font-size:13px }
-  td>* { grid-column:2 }.row-actions { flex-wrap:wrap }
-  .row-actions .row-link,.disclosure { min-height:32px }
+  td>* { grid-column:2 }.version-actions { flex-wrap:wrap }
+  .version-actions .row-link,.disclosure { min-height:32px }
 }
 </style>

@@ -234,7 +234,7 @@ function reviewEmployee(id: number) {
       <div v-if="selected" class="social-import-lookup">
         <div class="business-actions">
           <strong>员工编号 {{ selected.id }}</strong><span class="muted" translate="no">CSV employee_id</span>
-          <a-button size="small" :loading="billLoading" :disabled="!period || !!busy" @click="lookupBill">查询本月更正记录</a-button>
+          <a-button class="query-action" size="small" :loading="billLoading" :disabled="!period || !!busy" @click="lookupBill">查询本月更正记录</a-button>
         </div>
         <a-alert v-if="billError" class="business-alert" type="warning" show-icon :message="billError" />
         <p v-else-if="currentBill" class="muted" role="status">

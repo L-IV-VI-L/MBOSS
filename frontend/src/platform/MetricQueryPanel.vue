@@ -51,7 +51,7 @@ const chartRows = computed(() => props.rows.filter(row => Object.hasOwn(row,'tot
     <label v-for="item in visible" :key="item.key">{{ item.label }}
       <input v-model="draft[item.key]" :type="item.type" :maxlength="item.limit">
     </label>
-    <a-button html-type="submit">查询</a-button>
+    <a-button class="query-action" html-type="submit">查询</a-button>
     <a-button :disabled="!Object.keys(applied).length && !Object.values(draft).some(Boolean)" @click="search(true)">清除筛选</a-button>
   </form>
   <p v-if="error" role="alert">{{ error }}</p>

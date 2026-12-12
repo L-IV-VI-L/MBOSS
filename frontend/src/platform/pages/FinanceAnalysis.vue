@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { useLatestQuery } from '../search'
 /** 筛选条件与汇总、趋势、项目和原单共用。翻页保留已查询口径。 */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ApiError, errorMessage, request } from '../api'
+import { ApiError, errorMessage, readQuery, request } from '../api'
 import { collectionMetrics, incomeMetrics, overviewMetrics, metricLabels, money, financeOriginal, type AnalysisKind, type Metric, type Originals, type ProjectAmounts, type Report, type Source } from '../financeAnalysis'
 import FinanceTrend from '../FinanceTrend.vue'
 import UiIcon from '../../shared/UiIcon.vue'
@@ -47,6 +48,7 @@ const filterError=ref('')
 const project=ref<ProjectAmounts>(), docs=ref<Originals>(), docPage=ref(1), docSize=ref(10)
 const docBusy=ref(false), docError=ref(''), docForbidden=ref(false)
 const updatedDocs=ref<Originals>(),updated=ref(''),refreshing=ref(false),warning=ref('')
+const reportQuery = useLatestQuery()
 let generation=0, docGeneration=0
 const fields=computed(()=>metrics.filter(k=>report.value && Object.hasOwn(report.value.totals,k)))
 const cards=computed(()=>fields.value.filter(k=> overview ? k!=='refunds'
@@ -89,7 +91,7 @@ async function load(quiet=false) {
   try {
     if(!quiet)await router.replace({path:route.path,query:Object.fromEntries(query)})
     if(seq!==generation)return
-    const value=await request<Report>(api+'?'+query)
+    const value=await readQuery<Report>(api+'?'+query,reportQuery.begin())
     if(seq===generation){report.value=value;departments.value=value.departments;updated.value=updatedTime()}
   } catch(ex) {
     if(seq!==generation)return
@@ -150,7 +152,7 @@ onBeforeUnmount(()=>{++generation;++docGeneration})
       <label v-if="departments.length || draft.department_id">项目当前部门<select v-model="draft.department_id"><option value="">全部授权部门</option>
         <option v-for="d in departments" :key="d.id" :value="String(d.id)">{{d.name}}</option></select></label>
       <label>项目名称<input v-model.trim="draft.project_name" type="search" placeholder="输入项目名称" maxlength="128"></label>
-      <div class="filter-actions"><a-button @click="reset" :disabled="loading">重置</a-button><a-button type="primary" html-type="submit" :loading="loading">查询</a-button></div>
+      <div class="filter-actions"><a-button @click="reset" :disabled="loading">重置</a-button><a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询</a-button></div>
       <p v-if="filterError" role="alert">{{filterError}}</p>
     </form>
     <p v-if="collection" id="analysis-cutoff" class="explain">到账、退款和净核销按所选期间统计。未核销款和应收余额取截至日，留空取所选期末。</p>

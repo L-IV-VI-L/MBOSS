@@ -41,7 +41,7 @@ function clear() {
       </select>
     </label>
     <div class="query-actions">
-      <a-button html-type="submit" type="primary">查询</a-button>
+      <a-button class="query-action" html-type="submit" type="primary">查询</a-button>
       <a-button :disabled="!canClear" @click="clear">清除筛选</a-button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>

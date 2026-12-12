@@ -5,6 +5,10 @@ from decimal import Decimal
 from hashlib import sha256
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
+from apps.rbac.services.control import control_transaction
+from apps.rbac.services.policy import for_user
+from apps.infra.services.authorization_audit import record_change
 from django.urls import path
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -23,7 +27,7 @@ from .models import (
 from .workbench_actions import employee_labels
 from .scheme_declaration import SCHEME, BIND, CONFIG, BIND_FIELDS
 from .services.commission_schemes import (
-    create_scheme,
+    create_scheme, change_scheme, library_schemes,
     normalize_rule,
     current_members,
     choose_scheme,
@@ -37,7 +41,7 @@ from .services.cooperation_templates import cooperation_templates
 LINK_FIELDS = ("project_id", "scheme_id", "audience")
 
 
-def scheme_details(policy, row):
+def scheme_details(policy, row, actor_id):
     """列表与保存后的回读采用同一字段投影，仅将可读规则恢复为结构。"""
     item = policy.project(SCHEME, "view", row, {
         "id": row.pk, "plan_name": row.plan.name, "basis": row.basis,
@@ -47,6 +51,10 @@ def scheme_details(policy, row):
         item["rule"] = json.loads(item["rule"])
         if item["rule"]["kind"] in EXTENDED_RULES:
             item["calculation"] = scheme_calculation(item["rule"])
+    if (row.created_by_id == actor_id
+            and all(key in item and item[key] != "***" for key in ("id", *CONFIG))):
+        item["revision"] = row.revision
+        item["can_modify"] = not row.referenced
     return item
 
 
@@ -180,21 +188,61 @@ class SchemeList(BusinessListView):
         return {"Location": f"/api/hr/performance-schemes/{record.pk}/"}
 
     def present(self, row):
-        return scheme_details(self.policy, row)
+        return scheme_details(self.policy, row, self.request.user.pk)
 
     def queryset(self):
-        return CommissionScheme.objects.select_related("plan")
+        return library_schemes()
 
     def create(self, context, data):
         check_target(context, SCHEME, None, data)
-        rule = normalize_rule(data["rule"])
-        if rule["kind"] == "POSITION":
-            pk = positive_id(rule["position_id"])
-            if not readable_positions(context, active_only=True).select_for_update().filter(pk=pk).first():
-                raise PolicyDenied()
+        check_position(context, data)
         return create_scheme(
             data, context.current_user().pk, self.request.headers.get("Idempotency-Key")
         )
+
+
+def check_position(context, data):
+    rule = normalize_rule(data["rule"])
+    if rule["kind"] == "POSITION":
+        pk = positive_id(rule["position_id"])
+        if not readable_positions(context, active_only=True).select_for_update().filter(pk=pk).first():
+            raise PolicyDenied()
+
+
+class SchemeChanged(APIException):
+    status_code = 409
+    default_detail = "方案已变更或正在使用。"
+
+
+class SchemeMaintenance(ResourceAPIView):
+    """只受理本人尚未关联的模板，重查读写权限和最新修订。"""
+    resource_code = SCHEME
+    action_map = {"post": "create"}
+    archive = False
+
+    def post(self, request, pk):
+        validate_query(request)
+        required = {"revision"} if self.archive else {"revision", *CONFIG}
+        if not isinstance(request.data, dict) or set(request.data) != required:
+            raise ValidationError("请核对方案字段。")
+        data = dict(request.data)
+        revision = positive_id(data.pop("revision"))
+        with transaction.atomic(durable=True), control_transaction():
+            context = for_user(request.user)
+            check_target(context, SCHEME, None, dict.fromkeys(CONFIG))
+            actor = context.current_user()
+            row = related(context, SCHEME, library_schemes().select_for_update(), pk=pk)
+            states = context.read_fields(SCHEME, "view", row)
+            if row.created_by_id != actor.pk or any(states.get(key) != "PLAIN" for key in ("id", *CONFIG)):
+                raise PolicyDenied()
+            if row.revision != revision or row.referenced:
+                raise SchemeChanged()
+            if not self.archive:
+                check_position(context, data)
+            change_scheme(row, actor.pk, None if self.archive else data)
+            verb = "archive" if self.archive else "update"
+            record_change(actor=actor, resource=f"{SCHEME}.action.{verb}", action="policy.write", target=row)
+        return Response(status=204)
 
 
 class SchemeTrial(ResourceAPIView):
@@ -257,8 +305,8 @@ class SchemeDetail(ResourceAPIView):
 
     def get(self, request, pk):
         validate_query(request)
-        scheme = related(self.policy, SCHEME, CommissionScheme.objects.select_related("plan"), pk=pk)
-        item = scheme_details(self.policy, scheme)
+        scheme = related(self.policy, SCHEME, library_schemes(), pk=pk)
+        item = scheme_details(self.policy, scheme, request.user.pk)
         add_position_labels(self.policy, [item])
         return Response(item, headers={"Cache-Control": "private, no-store"})
 
@@ -272,7 +320,7 @@ class SchemeLinkedProjects(ResourceAPIView):
     def get(self, request, pk):
         pagination = APIPagination()
         validate_query(request, pagination.allowed_query_params)
-        scheme = related(self.policy, SCHEME, CommissionScheme.objects.all(), pk=pk)
+        scheme = related(self.policy, SCHEME, library_schemes(), pk=pk)
         departments = linked_project_departments(self.policy)
         if not departments.exists():
             raise PolicyDenied("field")
@@ -332,7 +380,7 @@ class SchemeProjectOptions(ResourceAPIView):
 
 def readable_scheme(context, pk):
     scheme = related(
-        context, SCHEME, CommissionScheme.objects.all(), pk=positive_id(pk)
+        context, SCHEME, CommissionScheme.objects.select_for_update().filter(plan__is_active=True), pk=positive_id(pk)
     )
     states = context.read_fields(SCHEME, "view", scheme)
     if any(states.get(key) != "PLAIN" for key in ("id", "plan_name", "basis", "rule")):
@@ -389,7 +437,7 @@ class SchemeBindings(BusinessListView):
         options = []
         scheme_ids = (
             self.policy.scope(SCHEME, "view")
-            .filter(CommissionScheme.objects.all())
+            .filter(CommissionScheme.objects.filter(plan__is_active=True))
             .values("pk")
         )
         for option in (
@@ -505,6 +553,8 @@ urlpatterns = [
     path("performance-schemes/project-options/", SchemeProjectOptions.as_view()),
     path("performance-schemes/position-options/", SchemePositionOptions.as_view()),
     path("performance-schemes/<int:pk>/", SchemeDetail.as_view()),
+    path("performance-schemes/<int:pk>/update/", SchemeMaintenance.as_view()),
+    path("performance-schemes/<int:pk>/archive/", SchemeMaintenance.as_view(archive=True)),
     path("performance-schemes/<int:pk>/linked-projects/", SchemeLinkedProjects.as_view()),
     path("scheme-bindings/<int:pk>/", SchemeBindings.as_view()),
 ]

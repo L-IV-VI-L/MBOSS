@@ -3,6 +3,7 @@
 import { computed,nextTick,ref,watch } from 'vue'
 import { useRoute,useRouter } from 'vue-router'
 import { Dropdown as ADropdown, Menu as AMenu, MenuItem as AMenuItem, message } from 'ant-design-vue'
+import { useTextFilter } from '../search'
 import UiIcon from '../../shared/UiIcon.vue'
 import { allPages,createWithId,errorMessage,request } from '../api'
 import CommissionRuleEditor from '../CommissionRuleEditor.vue'
@@ -10,9 +11,10 @@ import SchemeModePicker from '../SchemeModePicker.vue'
 import type { CooperationTemplate, Source } from '../customCommission'
 import CustomCommissionRules from '../CustomCommissionRules.vue'
 import SpecialRewardTemplates from '../SpecialRewardTemplates.vue'
+import SchemeArchive from '../SchemeArchive.vue'
 import SchemeBinding from '../SchemeBinding.vue'
 import SchemeLinkedProjects from '../SchemeLinkedProjects.vue'
-import { bases, moneyBases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition, type SchemeRule } from '../commissionSchemes'
+import { maintenanceError, bases, moneyBases, kinds, positionLabel, ruleText, type Scheme as Row, type SchemePosition, type SchemeRule } from '../commissionSchemes'
 import {ruleSummary} from '../commissionRuleSummary'
 import {display} from '../businessResources'
 import { formatDecimal } from '../../shared/decimal'
@@ -25,8 +27,14 @@ const catalog=ref<CooperationTemplate[]>([]), sources=ref<Source[]>([])
 const libraryEdit=computed(()=>library.value && typeof route.query.edit==='string' ? route.query.edit : '')
 const libraryPreset=computed(()=>catalog.value.find(t=>'template-'+t.code===libraryEdit.value))
 const copied=computed(()=>rows.value.find(s=>'copy-'+s.id===libraryEdit.value && typeof s.rule==='object' && s.rule.kind==='FORMULA'))
+const modifying=computed(()=>rows.value.find(s=>'update-'+s.id===libraryEdit.value && canMaintain(s) && s.basis==='FORMULA'))
+function editScheme(s:Row) {
+  if (!canMaintain(s)) return
+  if (s.basis==='FORMULA') libraryEditor('update-'+s.id)
+  else openCreate(s,true)
+}
 function libraryEditor(key:string){void router.push({query:{...route.query,tab:'library',edit:key || undefined}})}
-async function finishLibrary(){loaded.value=false;await router.replace({query:{...route.query,edit:undefined}});await load()}
+async function finishLibrary(){query.value='';loaded.value=false;await router.replace({query:{...route.query,edit:undefined}});await load()}
 function duplicate(s:Row){if(typeof s.rule==='object' && s.rule.kind==='FORMULA')libraryEditor('copy-'+s.id);else openCreate(s)}
 const editing=computed(()=>!library.value && !special.value && typeof route.query.edit==='string' && !!route.query.edit)
 const roleTab=ref<HTMLButtonElement>(), libraryTab=ref<HTMLButtonElement>()
@@ -63,6 +71,7 @@ const duplicateNames=computed(()=>{
   return duplicates
 })
 const creating=ref(false),binding=ref<Row>(),projectId=ref<number>(),positionId=ref<number>()
+const editingScheme=ref<Row>()
 const linkAfterSave=ref(false)
 // 空库导览和规则选择器使用同一份分组，新增可选规则时两处保持一致。
 const ruleGroups=[
@@ -83,15 +92,17 @@ function summaryOf(s:Row){
 function mayCopy(s:Row){
   return canCreate.value && s.plan_name && bases[s.basis] && typeof s.manual_adjustment==='boolean' && s.rule && typeof s.rule==='object' && kinds[s.rule.kind]
 }
+function canMaintain(s:Row) {
+  return !!(mayCopy(s) && s.id && s.revision && s.can_modify)
+}
 const name=ref(''),basis=ref('GSV'),kind=ref('RANK'),rates=ref(['']),rate=ref(''),manual=ref(false)
 const amount=ref(''), sample=ref(''), trialAmount=ref(''), trialError=ref(''), trying=ref(false)
 const trialRank=ref(1), trialPeople=ref(2), trialShares=ref<{count:number;amount:string}[]>([])
 const bands=ref<{upper:string;percent:string;inclusive:boolean}[]>([])
 const query=ref(''), pendingPosition=ref<number>()
-const filteredRows=computed(()=>{
-  const term=query.value.trim().toLocaleLowerCase()
-  return rows.value.filter(row=>!term || [row.plan_name,bases[row.basis],typeof row.rule==='object' && kinds[row.rule.kind]].some(v=>typeof v==='string' && v.toLocaleLowerCase().includes(term)))
-})
+const filteredRows = useTextFilter(rows, query, row => [
+  row.plan_name, bases[row.basis], typeof row.rule === 'object' && kinds[row.rule.kind],
+])
 const tiered=computed(()=>kind.value==='WHOLE' || kind.value==='PROGRESSIVE')
 const unitPay=computed(()=>kind.value==='FIXED' || kind.value==='HOURLY')
 const effectiveBasis=computed(()=>unitPay.value ? (kind.value==='FIXED'?'FIXED_AMOUNT':'LIVE_HOURS') : basis.value)
@@ -164,11 +175,12 @@ watch([creating,kind], ([open,rule])=>{
   positions.value=[]; positionId.value=undefined; positionError.value=''; loadingPositions.value=false
 })
 function blankBand(){return {upper:'',percent:'',inclusive:true}}
-function openCreate(row?:Row){
+function openCreate(row?:Row,edit=false){
+  editingScheme.value=edit?row:undefined
   const source=typeof row?.rule==='object'?row.rule:undefined
   saveKey.value=crypto.randomUUID();dialogError.value='';sample.value='';trialAmount.value='';trialError.value=''
   linkAfterSave.value=false;trialRank.value=1;trialPeople.value=2
-  name.value=row?row.plan_name.slice(0,124)+'（副本）':'';basis.value=row && moneyBases[row.basis]?row.basis:'GSV'
+  name.value=row?(edit?row.plan_name:row.plan_name.slice(0,124)+'（副本）'):'';basis.value=row && moneyBases[row.basis]?row.basis:'GSV'
   kind.value=source?.kind ?? 'RANK';rates.value=[...(source?.rates??[''])];rate.value=source?.rate??''
   amount.value=source?.amount??'';pendingPosition.value=source?.position_id;positionId.value=undefined
   bands.value=source?.bands?.map(b=>({upper:b.upper??'',percent:b.percent,inclusive:b.inclusive??true}))??[blankBand(),blankBand()]
@@ -193,7 +205,17 @@ async function save(chooseProject=false){
   if(saving.value || !validDraft.value)return
   saving.value=true;dialogError.value=''
   try{
-    const id=await createWithId(endpoint,{plan_name:name.value.trim(),basis:effectiveBasis.value,rule:rule.value,manual_adjustment:manual.value},saveKey.value)
+    const body={plan_name:name.value.trim(),basis:effectiveBasis.value,rule:rule.value,manual_adjustment:manual.value}
+    if (editingScheme.value) {
+      const original=editingScheme.value
+      await request(endpoint+original.id+'/update/','POST',{...body,revision:original.revision})
+      creating.value=false
+      message.success('已保存修改')
+      query.value=''
+      await load()
+      return
+    }
+    const id=await createWithId(endpoint,body,saveKey.value)
     creating.value=false;message.success('已创建通用方案')
     // 后台刷新方案库，办理下一步无需等候整个库的分页回读。
     void load()
@@ -207,7 +229,7 @@ async function save(chooseProject=false){
       } catch(reason) { message.warning('方案已保存。'+errorMessage(reason)) }
     }
   }catch(reason){
-    dialogError.value=errorMessage(reason)
+    dialogError.value=maintenanceError(reason)
     if(kind.value==='POSITION') void loadPositions()
   }finally{saving.value=false}
 }
@@ -219,6 +241,11 @@ async function bind(row:Row){
     if(token===bindingVersion) projects.value=targets
   } catch(reason) { if(token===bindingVersion) dialogError.value=errorMessage(reason) }
   finally { if(token===bindingVersion) loadingProjects.value=false }
+}
+function markBound(id:number) {
+  // 关联后立即收起原地修改和删除入口，保留复制与查阅。
+  const row=rows.value.find(s=>s.id===id)
+  if(row?.revision) row.can_modify=false
 }
 function closeBinding() {
   ++bindingVersion; binding.value=undefined; projectId.value=undefined; projects.value=[]
@@ -265,7 +292,7 @@ function moveTab(event:KeyboardEvent) {
     <a-alert v-if="error" type="error" :message="error" role="alert" show-icon><template #action><a-button @click="load">重试</a-button></template></a-alert>
     <div v-else-if="libraryEdit">
       <p v-if="loading" role="status">正在读取方案…</p>
-      <CommissionRuleEditor v-else-if="canCreate && (libraryPreset || copied || libraryEdit==='custom')" :key="libraryEdit" library-mode :mode="copied?'simple':libraryPreset?'template':'new'" :simple="copied" :preset="libraryPreset" :sources="sources" :can-edit="canCreate" @close="libraryEditor('')" @library-saved="finishLibrary"/>
+      <CommissionRuleEditor v-else-if="canCreate && (libraryPreset || copied || modifying || libraryEdit==='custom')" :key="libraryEdit" library-mode :library-update="!!modifying" :mode="modifying || copied?'simple':libraryPreset?'template':'new'" :simple="modifying || copied" :preset="libraryPreset" :sources="sources" :can-edit="canCreate" @close="libraryEditor('')" @library-saved="finishLibrary"/>
       <div v-else role="status">当前无法编辑这份方案。 <a-button @click="libraryEditor('')">返回通用方案库</a-button></div>
     </div>
     <template v-else>
@@ -285,8 +312,11 @@ function moveTab(event:KeyboardEvent) {
         <div class="scheme-info"><h3>{{ s.plan_name || '通用方案' }}</h3>
           <p class="scheme-meta"><span v-if="repeatedNames.has(s.plan_name) && Number.isSafeInteger(s.id)">方案编号 {{ s.id }} · </span>{{ typeof s.rule==='object' && s.rule.role ? display('role_code',s.rule.role) : bases[s.basis] || '—' }} · {{ s.rule && typeof s.rule==='object' ? kinds[s.rule.kind] : '—' }}</p>
           <p :title="ruleText(s,true)">{{ summaryOf(s) }}<span v-if="s.manual_adjustment===true"> · 允许手工加减</span></p>
+          <p v-if="mayCopy(s) && s.can_modify===false" class="scheme-meta">已关联或用于核算，可复制为新方案后修改。</p>
+          <p v-else-if="mayCopy(s) && s.can_modify===undefined" class="scheme-meta">仅创建人可编辑或删除，其他人可复制为新方案。</p>
         </div>
         <div class="scheme-actions">
+          <a-button v-if="canMaintain(s)" type="link" @click="editScheme(s)">编辑方案</a-button>
           <a-button v-if="canLink && canCreate && typeof s.rule==='object' && s.rule.kind==='FORMULA'" @click="applyToBrand(s)">用于品牌项目</a-button>
           <a-button v-else-if="s.basis!=='FORMULA' && canLink && s.id && s.plan_name && s.basis && s.rule && typeof s.rule==='object'" @click="bind(s)">关联项目</a-button>
           <a-dropdown v-if="mayCopy(s) && canReview && s.id && s.basis!=='FORMULA'" :trigger="['click']" placement="bottomRight">
@@ -295,6 +325,7 @@ function moveTab(event:KeyboardEvent) {
           </a-dropdown>
           <a-button v-else-if="mayCopy(s)" type="link" @click="duplicate(s)">复制为新方案</a-button>
           <a-button v-else-if="canReview && s.id && s.plan_name && s.basis!=='FORMULA'" type="link" @click="reviewing=s">查看已关联项目</a-button>
+          <SchemeArchive v-if="canMaintain(s) && s.revision" family="performance-schemes" :id="s.id" :name="s.plan_name" :revision="s.revision" @removed="load" />
         </div>
       </article>
       </template>
@@ -307,11 +338,11 @@ function moveTab(event:KeyboardEvent) {
     <p v-if="finding" role="status">正在读取品牌项目…</p><p v-else-if="applyError" role="alert">{{applyError}}</p><p v-else-if="!applicable.length" role="status">当前没有可使用的品牌项目。</p>
   </a-modal>
   <SchemeLinkedProjects v-if="reviewing" :scheme-id="reviewing.id" :name="reviewing.plan_name" @close="reviewing=undefined" />
-  <a-modal :open="creating" title="新建员工备选方案" :width="720" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="creating=false">
+  <a-modal :open="creating" :title="editingScheme?'编辑员工备选方案':'新建员工备选方案'" :width="720" :mask-closable="false" :closable="!saving" :keyboard="!saving" @cancel="creating=false">
     <template #footer><div class="save-bar">
-      <label v-if="canLink"><input type="checkbox" v-model="linkAfterSave" :disabled="saving">保存后选择项目</label>
+      <label v-if="canLink && !editingScheme"><input type="checkbox" v-model="linkAfterSave" :disabled="saving">保存后选择项目</label>
       <a-button :disabled="saving" @click="creating=false">取消</a-button>
-      <a-button type="primary" :loading="saving" :disabled="saving || !validDraft" @click="save(canLink && linkAfterSave)">保存方案</a-button>
+      <a-button type="primary" :loading="saving" :disabled="saving || !validDraft" @click="save(canLink && linkAfterSave)">{{editingScheme?'保存修改':'保存方案'}}</a-button>
     </div></template>
     <a-alert v-if="dialogError" type="error" :message="dialogError" role="alert"/>
     <p class="legacy-help">供项目将方案列为员工备选。按已确认业绩自动核算时，从「选择绩效模式」创建项目提成模板。</p>
@@ -364,7 +395,7 @@ function moveTab(event:KeyboardEvent) {
     <a-alert v-if="dialogError" type="error" :message="dialogError" role="alert"/>
     <label class="project-select">项目<select aria-label="项目" v-model="projectId" :disabled="loadingProjects || !projects.length"><option :value="undefined" disabled>选择项目</option><option v-for="p in projects" :key="p.id" :value="p.id">{{ p.name }}{{ duplicateNames.has(p.name) ? ' · '+(p.project_code || '#'+p.id) : '' }}</option></select></label>
     <p v-if="loadingProjects" role="status">正在读取项目…</p><p v-else-if="!projects.length && !dialogError">当前没有可关联的项目。已保存的方案可以稍后关联。</p>
-    <SchemeBinding v-if="projectId && binding" :key="projectId" :project-id="projectId" :scheme="binding"/>
+    <SchemeBinding v-if="projectId && binding" :key="projectId" :project-id="projectId" :scheme="binding" @bound="markBound"/>
   </a-modal>
 </template>
 <style scoped>
@@ -405,7 +436,8 @@ function moveTab(event:KeyboardEvent) {
 .scheme-info{min-width:0;overflow-wrap:anywhere}.scheme-info p,.scheme-form p{margin:var(--space-1) 0 0;color:var(--muted);line-height:1.6}
 .scheme-info .scheme-meta{font-size:var(--el-font-size-small)}
 .scheme-actions,.trial-action{flex-wrap:wrap;gap:var(--space-2)}
-.scheme-actions{flex-shrink:0}.more-action svg{width:12px;height:12px;transform:rotate(90deg)}
+.scheme-actions{max-width:100%;justify-content:flex-end}
+.scheme-actions :deep(.ant-btn-link){padding-inline:4px}.more-action svg{width:12px;height:12px;transform:rotate(90deg)}
 .no-match,.library-loading{display:grid;justify-items:start;gap:var(--space-3);padding:var(--space-6);color:var(--muted)}
 .library-loading i{height:12px;width:min(55%,320px);background:var(--el-fill-color);border-radius:var(--radius-xs)}
 .library-loading i:last-child{width:min(35%,210px)}

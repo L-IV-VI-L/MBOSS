@@ -4,17 +4,17 @@ import { computed, reactive, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { isMainlandMobile } from '../../shared/mobile'
 import type { Account, Department, Page } from '../../shared/types'
-import { allPages, errorMessage, request } from '../api'
+import { allPages, errorMessage, readQuery, request } from '../api'
 import AccountRoles from '../AccountRoles.vue'
 import { usePage } from '../usePage'
 
 const searchText = ref(''), activeSearch = ref('')
 const accountPath = '/api/core/accounts/'
-const { rows, total, page, busy, error, load } = usePage<Account>(accountPath, next => {
+const { rows, total, page, busy, error, load } = usePage<Account>(accountPath, (next, signal) => {
   const pagination = '?page='+next+'&page_size=20'
   return activeSearch.value
-    ? request<Page<Account>>(accountPath+'search/'+pagination, 'POST', {query:activeSearch.value})
-    : request<Page<Account>>(accountPath+pagination)
+    ? readQuery<Page<Account>>(accountPath+'search/'+pagination, signal, {query:activeSearch.value})
+    : readQuery<Page<Account>>(accountPath+pagination, signal)
 })
 function search(value: string) {
   searchText.value = activeSearch.value = value.trim()
@@ -68,7 +68,7 @@ function close() { open.value = false; form.password = ''; formError.value = '' 
   <section class="panel table-panel"><div class="table-toolbar"><h2>{{ activeSearch ? '查询结果' : '全部账号' }} <span class="count-badge">{{ total }}</span></h2><a-button :loading="busy" @click="load()">刷新</a-button></div>
     <form class="account-search" aria-label="账号查询" @submit.prevent="search(searchText)">
       <a-input v-model:value="searchText" aria-label="登录名或显示名称" placeholder="手机号、登录名或显示名称" :maxlength="64" />
-      <a-button html-type="submit">查询</a-button><a-button v-if="activeSearch" @click="search('')">查看全部</a-button>
+      <a-button class="query-action" html-type="submit">查询</a-button><a-button v-if="activeSearch" @click="search('')">查看全部</a-button>
     </form>
     <a-table :columns="columns" :data-source="rows" row-key="id" :loading="busy" :pagination="false" :scroll="{ x: 740 }">
       <template #bodyCell="{ column, record }">

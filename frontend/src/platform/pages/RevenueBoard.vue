@@ -144,7 +144,7 @@ onBeforeUnmount(() => { ++sequence; ++detailSequence })
       <label v-if="fields.includes('project_status')">项目状态<select v-model="draft.project_status">
         <option value="">全部状态</option><option value="ONGOING">存续</option><option value="ENDED">已结束</option>
       </select></label>
-      <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+      <div class="buttons"><a-button class="query-action" type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
     </form>
     <a-alert v-if="warning" type="warning" :message="warning" role="status" show-icon />
     <a-alert v-if="error" type="error" :message="error" role="alert" show-icon />

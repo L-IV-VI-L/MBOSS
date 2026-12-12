@@ -77,7 +77,7 @@ watch(() => props.revisionNo, () => void load(1))
     <a-form-item label="核对时刻（北京时间）" html-for="project-health-as-of">
       <a-input id="project-health-as-of" v-model:value="draft" type="datetime-local" step="1" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :loading="loading">查询健康度</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询健康度</a-button>
   </form>
   <a-alert v-if="failure" class="business-alert" type="error" show-icon :message="failure" />
   <p v-if="loading && !selected" class="muted" role="status">正在读取项目健康度…</p>

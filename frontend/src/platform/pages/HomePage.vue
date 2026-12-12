@@ -8,7 +8,13 @@ import DutyShortcut from './DutyShortcut.vue'
 import TodayWork from './TodayWork.vue'
 import { systemGroups, visibleSystems, workbenchTasks } from '../resourceMenus'
 const health = ref('正在检查…'), error = ref('')
-const entries = computed(visibleSystems)
+const entries = computed(() => visibleSystems().map(area => {
+  const groups = systemGroups(area.key)
+  return {
+    ...area, groups: groups.map(group => group.name).join(' · '),
+    count: groups.reduce((sum, group) => sum + group.links.length, 0),
+  }
+}))
 const tasks = computed(workbenchTasks)
 onMounted(async () => {
   try { const data = await request<{ status: string }>('/api/infra/health/'); health.value = data.status === 'ok' ? '服务在线' : '状态未知' }
@@ -23,18 +29,20 @@ onMounted(async () => {
   <section v-if="tasks.length" class="home-work" aria-labelledby="work-heading">
     <div class="section-heading"><h2 id="work-heading">常用功能</h2></div>
     <div class="home-work-list" :data-count="tasks.length">
-      <router-link v-for="task in tasks" :key="task.path" :to="task.path" class="home-task">
+      <router-link v-for="task in tasks" :key="task.path" :to="task.path" class="home-task" :data-area="task.system">
         <span class="quick-icon" :class="task.icon"><UiIcon :name="task.icon" /></span>
         <div><small>{{ task.area }}</small><strong>{{ task.name }}</strong></div><UiIcon name="chevron" />
       </router-link>
     </div>
   </section>
   <div class="home-columns">
-    <section aria-labelledby="system-heading"><div class="section-heading"><h2 id="system-heading">我的系统</h2></div>
+    <section aria-labelledby="system-heading"><div class="section-heading"><h2 id="system-heading">我的系统</h2>
+      <router-link to="/password" class="desktop-only home-password"><UiIcon name="lock" />修改登录密码</router-link>
+    </div>
       <div v-if="entries.length" class="quick-grid">
-        <router-link v-for="entry in entries" :key="entry.key" :to="entry.path" class="quick-card">
+        <router-link v-for="entry in entries" :key="entry.key" :to="entry.path" class="quick-card" :data-area="entry.key">
           <span class="quick-icon" :class="entry.icon"><UiIcon :name="entry.icon" /></span>
-          <div><h3>{{ entry.name }}</h3><p>{{ systemGroups(entry.key).map(group => group.name).join(' · ') }}</p></div><UiIcon name="arrow" />
+          <div><h3>{{ entry.name }}<small class="desktop-only">{{ entry.count }} 项功能</small></h3><p>{{ entry.groups }}</p></div><UiIcon name="arrow" />
         </router-link>
       </div><div v-else class="panel business-empty">暂无可用业务入口。开通后将在这里显示。</div>
     </section>

@@ -381,7 +381,7 @@ const detailValues = computed(() => {
     <a-form-item label="核算月份" html-for="performance-month">
       <a-input id="performance-month" v-model:value="month" type="month" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :loading="listLoading">查询绩效输入</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :loading="listLoading">查询绩效输入</a-button>
   </a-form>
   <section class="business-panel business-table" aria-label="绩效输入版本">
     <div class="business-actions performance-actions">

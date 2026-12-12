@@ -217,7 +217,7 @@ async function confirm() {
     <a-form-item label="共享费用归属月" html-for="shared-expense-month" required>
       <a-input id="shared-expense-month" v-model:value="month" type="month" />
     </a-form-item>
-    <a-button html-type="submit" :disabled="!month" :loading="loading">查询共享费用</a-button>
+    <a-button class="query-action" html-type="submit" :disabled="!month" :loading="loading">查询共享费用</a-button>
     <a-button type="primary" :disabled="loading || !!error || !newSources.length" @click="open()">登记共享费用分摊</a-button>
   </a-form>
   <p v-if="current && !current.expense_options.length" class="muted">请先在「费用来源」确认一笔共享费用。</p>

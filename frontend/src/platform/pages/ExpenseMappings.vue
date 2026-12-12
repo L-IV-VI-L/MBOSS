@@ -75,7 +75,7 @@ onMounted(catalog)
         <label><span id="mapping-kind">原单类型</span><select v-model="kind" aria-labelledby="mapping-kind"><option value="manual">经营费用补录</option><option value="reimbursement">报销实付</option></select></label>
         <label v-if="kind==='reimbursement'"><span id="mapping-major">一级科目</span><select v-model="major" aria-labelledby="mapping-major"><option v-for="name in groups" :key="name">{{name}}</option></select></label>
         <label><span id="mapping-source">原科目</span><select v-model="source" aria-labelledby="mapping-source" required><option v-for="[id,item] in options" :key="id" :value="id">{{item.label}}</option></select></label>
-        <button type="submit" class="primary" :disabled="loading || !entity.trim()">查询归类</button>
+        <button type="submit" class="query-action primary" :disabled="loading || !entity.trim()">查询归类</button>
       </fieldset>
     </form>
     <p v-if="loading" role="status">正在读取当月归类…</p><p v-if="error" role="alert">{{error}}</p><p v-if="notice" role="status">{{notice}}</p>

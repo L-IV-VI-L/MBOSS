@@ -419,7 +419,7 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
             <button type="button" class="assistant-feedback-button" :disabled="manualLoading" @click="openManual()">使用手册</button>
             <button v-if="status?.can_review" ref="queueTrigger" type="button" class="assistant-feedback-button" @click="openQueue">问题队列</button>
             <button v-if="status?.can_feedback" ref="feedbackTrigger" type="button" class="assistant-feedback-button" :disabled="busy" @click="openFeedback">提交问题</button>
-            <button v-if="active && status?.can_forget" type="button" class="assistant-feedback-button" :disabled="busy" @click="confirmForget=true">删除对话</button>
+            <button v-if="active && status?.can_forget" type="button" class="assistant-feedback-button destructive" :disabled="busy" @click="confirmForget=true">删除对话</button>
           </div>
         </header>
         <div v-if="notice" class="assistant-notice" role="status">{{ notice }}</div>

@@ -149,6 +149,22 @@ class CustomRuleAPITests(TestCase):
         self.client = Client(enforce_csrf_checks=True)
         sign_in(self.client, user.username)
 
+    def test_archive_draft_checks_author_revision_and_cannot_be_reopened(self):
+        self.login("draft_writer", RIGHTS)
+        data = draft() | {"project_id": self.project.pk}
+        saved = submit(self.client, API, data).json()
+        target = API + str(saved["id"])
+        token = {"project_id": self.project.pk, "revision": saved["revision"]}
+        self.assertTrue(saved["can_archive"])
+        self.assertEqual(submit(self.client, target+"/archive/", token | {"revision": 7}).status_code, 400)
+        writer = self.client
+        self.login("draft_other", RIGHTS)
+        self.assertEqual(submit(self.client, target+"/archive/", token).status_code, 403)
+        self.assertEqual(submit(writer, target+"/archive/", token).status_code, 204)
+        self.assertEqual(writer.get(API, {"project_id": self.project.pk}).json()["results"], [])
+        self.assertEqual(submit(writer, target+"/publish/", token).status_code, 400)
+        self.assertEqual(submit(writer, API, data | token | {"id": saved["id"]}).status_code, 400)
+
     def test_reopen_draft_revision_publish_and_matching(self):
         self.login("rule_writer", RIGHTS)
         data = draft(southern()) | {"project_id": self.project.pk, "sample_inputs": {"base": "300000", "roi": "2.3"}}
@@ -170,6 +186,9 @@ class CustomRuleAPITests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         published = response.json()
         self.assertEqual(published["status"], "PUBLISHED")
+        self.assertFalse(published["can_archive"])
+        self.assertEqual(submit(self.client, API + str(saved["id"]) + "/archive/",
+                                {"project_id": self.project.pk, "revision": published["revision"]}).status_code, 400)
         self.assertEqual(resolve_project_rule(self.project.pk, "HOST", MONTH).pk, saved["id"])
         self.assertIsNone(resolve_project_rule(self.project.pk, "OPERATOR", MONTH))
         self.assertIsNone(resolve_project_rule(self.outside.pk, "HOST", MONTH))

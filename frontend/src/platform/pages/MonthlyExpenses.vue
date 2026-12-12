@@ -66,7 +66,7 @@ onBeforeUnmount(()=>{++queryId})
     <form class="filters data-panel" aria-label="查询月度费用" @submit.prevent="search">
       <label>费用月份<input v-model="period" type="month" required></label>
       <label>凭据主体<input v-model="entity" maxlength="128" placeholder="留空查询全部可见主体"></label>
-      <button class="primary" type="submit">查询费用</button>
+      <button class="query-action primary" type="submit">查询费用</button>
     </form>
     <p v-if="busy && !report" class="report-state data-panel" role="status">正在核对费用原单…</p>
     <p v-if="error" role="alert">{{error}} <button type="button" @click="load()">重试</button></p>

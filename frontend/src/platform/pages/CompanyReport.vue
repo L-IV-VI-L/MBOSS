@@ -75,7 +75,7 @@ onBeforeUnmount(()=>{++sequence})
     <header class="page-heading"><h1>公司经营月报</h1></header>
     <form class="data-panel filters" @submit.prevent="search">
       <label>经营月份<input v-model="period" type="month" :max="previous" required :disabled="busy"></label>
-      <button class="primary" type="submit" :disabled="busy">查看月报</button>
+      <button class="query-action primary" type="submit" :disabled="busy">查看月报</button>
       <span>每月 1 日汇总上个月全部项目。</span>
     </form>
     <p v-if="busy" role="status">正在读取月报…</p><p v-if="error" role="alert">{{error}}</p>

@@ -136,7 +136,7 @@ const popup = (trigger: HTMLElement) => trigger.closest<HTMLElement>('.ant-modal
           :loading="optionsLoading" :get-popup-container="popup" show-search allow-clear placeholder="搜索姓名或任用工号"
           @search="search" @update:value="setEmployee" />
       </a-form-item>
-      <a-button type="primary" html-type="submit" :loading="loading" :disabled="!employeeId">查询月度工资</a-button>
+      <a-button class="query-action" type="primary" html-type="submit" :loading="loading" :disabled="!employeeId">查询月度工资</a-button>
     </a-form>
     <p v-if="hasMore" class="muted">请输入姓名或工号缩小候选范围。</p>
     <a-alert v-if="optionsError || failure" class="business-alert" :message="optionsError || failure" type="error" show-icon />

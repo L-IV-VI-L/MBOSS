@@ -63,7 +63,7 @@ onUnmounted(()=>{++generation.value})
   <section class="brand-statement" aria-label="品牌月度对账">
     <form class="row" @submit.prevent="read(month)">
       <label>业务月份<a-input v-model:value="month" type="month" required :disabled="saving || editing || loading" /></label>
-      <a-button html-type="submit" :disabled="saving || editing || loading">查询</a-button>
+      <a-button class="query-action" html-type="submit" :disabled="saving || editing || loading">查询</a-button>
     </form>
     <p v-if="loading" role="status">正在读取月报…</p>
     <a-alert v-if="error" type="error" :message="error" role="alert" show-icon />

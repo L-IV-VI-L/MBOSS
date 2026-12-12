@@ -305,7 +305,7 @@ async function imported() {
   <a-alert v-if="notice" class="business-alert" type="success" show-icon role="status" :message="notice" />
   <a-form class="business-panel business-row" layout="vertical" @submit="reload">
     <a-form-item label="出勤月份" html-for="attendance-month"><a-input id="attendance-month" v-model:value="month" type="month" /></a-form-item>
-    <a-button type="primary" html-type="submit" :loading="loading">查询出勤</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询出勤</a-button>
   </a-form>
   <section class="business-panel business-table" aria-label="出勤版本">
     <div class="business-actions">

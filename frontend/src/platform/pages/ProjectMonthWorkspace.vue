@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 同一业务月中的品牌选择直接关联原核对版本、正式月结及项目异常。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'

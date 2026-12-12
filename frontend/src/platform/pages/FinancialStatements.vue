@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 财报档案以主体和真实报表期间定位，换版沿用原组，旧文件始终按原版本下载。 */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ApiError, errorMessage, financialStatementFile, request, uploadFinancialStatement } from '../api'
@@ -112,7 +113,7 @@ onUnmounted(()=>{sequence++})
       <label>截止日从<input v-model="filters.from_day" type="date"></label>
       <label>截止日至<input v-model="filters.to_day" type="date"></label>
       <label class="history"><input v-model="filters.history" type="checkbox">包含历史版本</label>
-      <a-button html-type="submit">查询</a-button>
+      <a-button class="query-action" html-type="submit">查询</a-button>
     </form>
     <p v-if="notice" role="status">{{notice}}</p>
     <a-alert v-if="error" type="error" :message="error" show-icon><template #action><a-button @click="load(page)">重试</a-button></template></a-alert>

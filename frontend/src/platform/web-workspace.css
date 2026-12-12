@@ -1,0 +1,116 @@
+/* 授权导航及各系统首页使用同一系统色。小屏保持原有布局。 */
+@media screen and (min-width: 761px) {
+  #main-content[data-page="/password"] .security-en { display: none; }
+  #main-content[data-page="/password"] :is(.page-heading, .narrow-panel) { max-width: 520px; margin-inline: auto; }
+  #main-content[data-page="/password"] .ant-btn { width: 100%; }
+
+  /* 标识和系统图标承担分类，当前菜单还有侧边标记与文字字重。 */
+  .app-frame .nav-head { border-bottom: 1px solid var(--line); }
+  .sidebar .workspace-nav { padding-block: var(--space-4); }
+  .sidebar .nav-divider { margin-block: var(--space-3); }
+  .sidebar .nav-group + .nav-group { margin-top: var(--space-1); }
+  .sidebar .nav-entry:not(.group-trigger) { color: var(--ink); font-weight: var(--fw-medium); }
+  .sidebar .nav-entry .ui-icon:not(.disclosure-chevron) { color: var(--area); }
+  .sidebar .nav-home { --area: var(--web-blue); --area-soft: var(--web-blue-soft); }
+  .app-frame .sidebar .workspace-nav :is(.is-current, .group-trigger.is-area, .nav-section.contains-current) { color: var(--area); font-weight: var(--fw-medium); }
+  .app-frame .sidebar .workspace-nav .is-current,
+  .app-frame.compact-shell .sidebar .group-trigger.is-area { background: var(--area-soft); }
+  .app-frame .sidebar .workspace-nav .is-current::before, .app-frame.compact-shell .group-trigger.is-area::before { background: var(--area); }
+  .sidebar .nav-section { font-size: var(--el-font-size-small); color: var(--muted); }
+  .sidebar .section-links .sub-entry:not(.is-current) { color: var(--ink); }
+  .sidebar .nav-entry:focus-visible, .sidebar .sub-entry:focus-visible { outline-offset: -2px; }
+  .app-frame .breadcrumbs strong { font-weight: var(--fw-medium); }
+  .app-frame .account-trigger .avatar { background: var(--primary-soft); color: var(--primary); border-color: var(--primary-soft); }
+  .app-frame .approval-reminder span { background: var(--tone-amber-bg); color: var(--tone-amber-fg); }
+  .topbar .entry-search-button { width: clamp(160px, 19vw, 300px); flex-shrink: 0; border-radius: var(--web-control-radius); background: var(--web-surface-quiet); }
+  .entry-search-button kbd { margin-inline-start: auto; }
+  .entry-search-button:hover { border-color: var(--control-border); color: var(--primary); }
+  .entry-search[open] { width: min(600px, 86vw); margin-block: min(12vh, 100px) auto; max-height: 80dvh; }
+  .entry-search header { justify-content: flex-start; }
+  .entry-search header button { margin-inline-start: auto; }
+  .entry-search .entry-count { color: var(--muted); font-size: var(--el-font-size-small); }
+  .entry-search .entry-results h3 {
+    display: flex; align-items: center; gap: var(--space-2);
+    color: var(--area); padding: var(--space-2); margin: var(--space-2) 0 var(--space-1);
+    border-radius: var(--radius-sm); background: var(--area-soft); font-weight: var(--fw-medium);
+  }
+  .entry-search .entry-results h3 .ui-icon { color: inherit; width: 16px; height: 16px; }
+  .entry-search .entry-results a { padding-inline: var(--space-4); min-height: var(--space-10); }
+  .entry-search .entry-results a:is(:focus-visible, :hover) { color: var(--area); background: var(--web-surface-quiet); outline-offset: -2px; }
+  .entry-search footer { display: flex; gap: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); font-size: var(--el-font-size-extra-small); color: var(--muted); }
+  .entry-search section { padding-bottom: var(--space-3); }
+
+  /* 账号已常驻顶栏。桌面主页将空间让给获准业务，直接保留改密路径。 */
+  #main-content .health-pill { padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); }
+  #main-content .health-pill:not(:has(.offline)) { color: var(--tone-teal-fg); background: var(--tone-teal-bg); border-color: transparent; }
+  #main-content .home-aside { display: none; }
+  #main-content .home-columns { display: block; }
+  #main-content .home-password { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--primary); font-size: var(--el-font-size-small); }
+  #main-content .home-password .ui-icon { width: 16px; }
+  #main-content .home-work { padding: var(--space-5); }
+  #main-content .home-work-list { gap: var(--space-2) var(--space-4); }
+  #main-content .home-task { min-height: 68px; padding: var(--space-3); }
+  #main-content .home-task:hover, #main-content .home-task:focus-visible { background: var(--area-soft); color: var(--area); }
+  #main-content .quick-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: var(--space-4); }
+  #main-content .quick-card {
+    display: grid; grid-template-columns: 1fr auto; gap: var(--space-4);
+    padding: var(--space-5); border-radius: var(--web-panel-radius); align-content: start;
+    border: 1px solid var(--line); box-shadow: none;
+  }
+  #main-content .quick-card > div { grid-area: 2 / 1 / auto / -1; }
+  #main-content .quick-card > .ui-icon { color: var(--area); align-self: center; }
+  #main-content .quick-card h3 { font-size: var(--el-font-size-medium); display: flex; align-items: center; gap: var(--space-2); font-weight: var(--fw-medium); }
+  #main-content .quick-card small { color: var(--area); font-size: var(--el-font-size-extra-small); font-weight: 500; }
+  #main-content .quick-card p { font-size: var(--el-font-size-small); margin-top: var(--space-2); line-height: var(--line-height-loose); }
+  #main-content .quick-card:is(:hover,:focus-visible) { border-color: var(--area); color: var(--area); }
+  #main-content :is(.quick-card, .home-task) .quick-icon,
+  #main-content[data-page="/modules"] .module-card .module-icon { background: var(--area-soft); color: var(--area); }
+  #main-content .today-work h2 { margin-bottom: var(--space-1); }
+  #main-content .today-empty { margin-bottom: 0; }
+  #main-content .duty-shortcut { background: var(--web-teal-soft); border-color: transparent; color: var(--web-teal); }
+  #main-content .duty-shortcut .quick-icon { background: var(--surface); color: inherit; }
+  #main-content .duty-shortcut:hover { border-color: var(--web-teal); }
+  #main-content .system-directory { grid-template-columns: repeat(auto-fit,minmax(min(100%, 245px),1fr)); align-items: start; }
+  #main-content[data-page] .system-directory .workflow h2 {
+    background: transparent; padding: var(--space-1) var(--space-2) var(--space-3); color: var(--area);
+    display: flex; justify-content: space-between; align-items: center; font-size: var(--el-font-size-medium); border-bottom: 1px solid var(--line); border-radius: 0;
+  }
+  #main-content .workflow h2 small { padding: 2px var(--space-2); font-size: var(--el-font-size-extra-small); background: var(--area-soft); border-radius: var(--radius-sm); }
+  #main-content .workflow a:is(:hover,:focus-visible) { color: var(--area); background: var(--area-soft); }
+  #main-content .workspace-directory > summary, #main-content .daily-shortcuts a {
+    padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); color: var(--area); background: var(--area-soft); font-weight: var(--fw-medium);
+  }
+  #main-content .daily-shortcuts { gap: var(--space-2); }
+
+  /* 根据业务含义绑定指标色，阶段或指标缺失时不改变其他指标的含义。 */
+  #main-content[data-page="/hr"] .pay-stages article,
+  #main-content .money-panel .money-cards button,
+  #main-content .analysis .cards .kpi[data-metric],
+  #main-content .finance-overview .amount-strip .amount-tile[data-metric] {
+    background: var(--area-soft); border: 1px solid transparent; border-radius: var(--radius-lg);
+    padding: var(--space-4); min-width: 0; overflow-wrap: anywhere;
+  }
+  #main-content[data-page="/hr"] .pay-count strong,
+  #main-content .money-panel .money-cards strong,
+  #main-content .analysis .cards .kpi[data-metric] strong,
+  #main-content .analysis .company-amounts strong,
+  #main-content .finance-overview .amount-strip .amount-tile .amount-number strong {
+    color: var(--area); font-weight: var(--fw-medium); font-variant-numeric: tabular-nums;
+    font-family: var(--el-font-family); letter-spacing: var(--letter-spacing-tight);
+  }
+  #main-content .money-panel .money-cards button:is(:hover,:focus-visible),
+  #main-content .finance-overview .amount-strip .amount-tile[data-metric]:focus-within { border-color: var(--area); }
+  #main-content .pay-links a, #main-content .amount-link { font-weight: var(--fw-medium); color: var(--area); }
+  #main-content .pay-scope label { max-width: 100%; }
+  #main-content .pay-workspace .pay-head { gap: var(--space-4); }
+  #main-content .pay-links { display: flex; flex-wrap: wrap; }
+  #main-content .settlement-summary .source-state { border-radius: var(--radius-md); }
+  #main-content .metric-grid .metric-value { font-variant-numeric: tabular-nums; }
+  #main-content .metric-grid .pending-value { color: var(--tone-amber-fg); }
+  #main-content .assistant-layout { border-radius: var(--web-panel-radius); box-shadow: none; }
+  #main-content .assistant-rail { background: var(--web-surface-quiet); }
+  #main-content .assistant-prompts button:hover { background: var(--primary-soft); color: var(--primary); }
+}
+@media screen and (min-width: 761px) and (max-width: 1200px) {
+  #main-content .quick-grid, #main-content .home-work-list { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

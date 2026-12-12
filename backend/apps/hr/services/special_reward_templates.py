@@ -3,8 +3,26 @@ from decimal import Decimal, localcontext
 import re
 
 from django.core.exceptions import ValidationError
+from django.utils import timezone
 from kit.money import round_money
+from apps.rbac.services.policy import PolicyDenied
+from apps.hr.special_event_models import SpecialRewardTemplate
 from apps.hr.special_event_models import RECRUITMENT_MILESTONES, SpecialEventType as Kind
+
+
+def archive_template(*, template_id, revision, actor_id):
+    """锁定最新版本，整组移出可选列表，保留各版原始内容。"""
+    row = SpecialRewardTemplate.objects.select_for_update().filter(pk=template_id, archived_at__isnull=True).first()
+    if row is None:
+        raise PolicyDenied()
+    versions = SpecialRewardTemplate.objects.filter(series=row.series)
+    if not versions.filter(previous__isnull=True, created_by_id=actor_id).exists():
+        raise PolicyDenied("scope")
+    if row.revision_no != revision or hasattr(row, "successor"):
+        raise ValidationError("该版本已更新，请重新读取。")
+    now = timezone.now()
+    versions.update(archived_at=now, updated_at=now, updated_by_id=actor_id)
+    return row
 
 
 def field(key, label, default, unit="元", options=()):

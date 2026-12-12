@@ -34,7 +34,7 @@ function clear() {
         <option value="pending_confirmation">待确认出勤</option>
       </select>
     </label>
-    <a-button html-type="submit">查询</a-button>
+    <a-button class="query-action" html-type="submit">查询</a-button>
     <a-button @click="clear">清除筛选</a-button>
   </form>
 </template>

@@ -9,6 +9,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from apps.pm.models import Project
+from apps.rbac.services.policy import PolicyDenied
 from apps.hr.models import ProjectCommissionRule, RecordStatus
 from apps.hr.services.commission_formula import CommissionFormula, eligible_recipients, equal_share_amount, source_code, trial_shares
 from apps.hr.services.performance import (
@@ -38,9 +39,21 @@ def _draft_fields(data):
 def _locked_draft(project_id, rule_id, revision):
     if type(rule_id) is not int or type(revision) is not int or revision < 1:
         raise ValidationError("请重新读取草稿编号及版本。")
-    rule = ProjectCommissionRule.objects.select_for_update().filter(project_id=project_id, pk=rule_id).first()
+    rule = ProjectCommissionRule.objects.select_for_update().filter(project_id=project_id, pk=rule_id, archived_at__isnull=True).first()
     if rule is None or rule.revision != revision or rule.plan_version_id:
         raise ValidationError("该草稿已更改或发布，请重新读取。")
+    return rule
+
+
+def archive_draft(*, project_id, rule_id, revision, actor_id):
+    """复用草稿锁及版本保护，已发布的规则不能移除。"""
+    rule = _locked_draft(project_id, rule_id, revision)
+    if rule.created_by_id != actor_id:
+        raise PolicyDenied("scope")
+    rule.archived_at = timezone.now()
+    rule.updated_by_id = actor_id
+    rule.revision += 1
+    rule.save(update_fields=["archived_at", "updated_by", "revision", "updated_at"])
     return rule
 
 

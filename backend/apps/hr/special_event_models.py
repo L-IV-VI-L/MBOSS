@@ -31,6 +31,7 @@ class SpecialRewardTemplate(HrRecord):
     revision_no = models.PositiveIntegerField()
     request_key = models.UUIDField()
     previous = models.OneToOneField("self", null=True, on_delete=models.PROTECT, related_name="successor")
+    archived_at = models.DateTimeField(null=True)
 
     class Meta:
         db_table = "hr_special_reward_template"

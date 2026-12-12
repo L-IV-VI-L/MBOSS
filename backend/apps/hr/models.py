@@ -580,6 +580,7 @@ class CommissionScheme(HrRecord):
     basis = models.CharField(max_length=24)
     rule = models.JSONField()
     manual_adjustment = models.BooleanField(default=False)
+    revision = models.PositiveIntegerField(default=1)
 
 
 class ProjectSchemeOption(HrRecord):
@@ -616,6 +617,7 @@ class ProjectCommissionRule(HrRecord):
     plan_version = models.OneToOneField(PerformancePlanVersion, null=True, on_delete=models.PROTECT)
     # 草稿可同月并存。发布时以非空月份建立跨数据库可执行的唯一约束。
     published_month = models.DateField(null=True)
+    archived_at = models.DateTimeField(null=True)
 
     class Meta:
         db_table = "hr_project_commission_rule"

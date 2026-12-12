@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 客户月报只读服务端冻结值，办理和下载都使用所选品牌、月份与交付版本。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'

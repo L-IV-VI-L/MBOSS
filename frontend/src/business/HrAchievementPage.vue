@@ -197,7 +197,7 @@ onMounted(async () => {
       <a-select id="achievement-role" v-model:value="filter.role" aria-label="实播角色"
         allow-clear :options="roleOptions" placeholder="全部实播角色" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :disabled="!canSearch" :loading="loading">查询业绩来源</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!canSearch" :loading="loading">查询业绩来源</a-button>
   </a-form>
   <a-alert v-if="failure" class="business-alert" type="error" show-icon :message="failure" />
   <section class="business-panel business-table" aria-label="业绩来源结果">

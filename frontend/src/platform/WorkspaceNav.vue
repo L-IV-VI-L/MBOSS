@@ -130,7 +130,7 @@ onUnmounted(() => {
       <UiIcon name="home" /><span v-if="!compact">工作台</span>
     </router-link>
     <div v-if="groups.length" class="nav-divider"></div>
-    <div v-for="group in groups" :key="group.key" class="nav-group">
+    <div v-for="group in groups" :key="group.key" class="nav-group" :data-area="group.key">
       <div class="system-trigger">
         <router-link v-if="!compact" :to="financeReportLink(route,group.path)" class="nav-entry system-entry" :class="{ 'is-current': currentSystem === group.key }"
           @click="choose($event, group.path)"><UiIcon :name="group.icon" />{{ group.name }}</router-link>

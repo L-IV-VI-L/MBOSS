@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { message, Modal } from 'ant-design-vue'
 import UiIcon from '../shared/UiIcon.vue'
+import { maintenanceError } from './commissionSchemes'
 import { createWithId, request, errorMessage } from './api'
 import { display } from './businessResources'
 import { bases, ruleText, type Scheme } from './commissionSchemes'
@@ -18,6 +19,7 @@ import {
 
 const props = defineProps<{
   libraryMode?:boolean
+  libraryUpdate?:boolean
   project?:{id:number; name:string}
   mode:'new'|'edit'|'copy'|'simple'|'template'
   preset?:CooperationTemplate
@@ -147,7 +149,7 @@ function initialize(row?:CommissionRuleRow) {
   current.value = props.mode==='edit' ? row : undefined
   const simple = props.mode==='simple' ? props.simple : undefined
   const preset = props.mode==='template' ? props.preset : undefined
-  const copy = props.mode==='copy' || !!simple
+  const copy = props.mode==='copy' || (!!simple && !props.libraryUpdate)
   name.value = (preset?.name || simple?.plan_name || row?.name || '')+(copy?'（副本）':'')
   role.value = simple ? '' : preset?.role || row?.role_code || 'HOST'
   month.value = copy ? '' : props.defaultMonth || row?.effective_month?.slice(0,7) || ''
@@ -169,7 +171,7 @@ function initialize(row?:CommissionRuleRow) {
   distribution.value = cfg?.distribution?.mode ?? (simple?'':'INDEPENDENT')
   rank.value = String(cfg?.distribution?.rank ?? '')
   legacy.value = cfg?.editor_state?.legacy ?? ''
-  if (simple && typeof simple.rule==='object') {
+  if (simple && !props.libraryUpdate && typeof simple.rule==='object') {
     legacy.value = '原通用方案：'+simple.plan_name+' · '+bases[simple.basis]+' · '+ruleText(simple)
     if (!complete && simple.calculation) {
       // 通用模板与建档试算共用后端算式。固定奖金无需经营指标，时薪只取本人实播时长。
@@ -307,9 +309,14 @@ async function save(action:'save'|'publish') {
   ruleError.value=''
   try {
     if(props.libraryMode){
-      await createWithId(libraryPath,{plan_name:name.value.trim(),basis:'FORMULA',rule:libraryRule.value,manual_adjustment:false},requestKey)
+      const body={plan_name:name.value.trim(),basis:'FORMULA',rule:libraryRule.value,manual_adjustment:false}
+      if(props.libraryUpdate) {
+        const original=props.simple
+        if(!original?.can_modify || !original.revision) {ruleError.value='方案已变更，请重新读取。'; return}
+        await request(libraryPath+original.id+'/update/','POST',{...body,revision:original.revision,manual_adjustment:original.manual_adjustment})
+      } else await createWithId(libraryPath,body,requestKey)
       savedSignature.value=signature.value;writeBusy.value=false
-      message.success('已保存到通用方案库');emit('librarySaved');return
+      message.success(props.libraryUpdate?'已保存修改':'已保存到通用方案库');emit('librarySaved');return
     }
     const row = action==='save'
       ? await request<CommissionRuleRow>(endpoint,'POST',{...payload.value,...(current.value?{id:current.value.id,revision:current.value.revision}:{})})
@@ -322,7 +329,7 @@ async function save(action:'save'|'publish') {
     emit('saved',row)
   } catch(error) {
     publishConfirm.value=false
-    ruleError.value=errorMessage(error)
+    ruleError.value=maintenanceError(error)
   } finally {writeBusy.value=false}
 }
 let confirmation:Promise<boolean>|undefined
@@ -350,13 +357,13 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('beforeunload',befo
     <div>
       <button class="back" type="button" :disabled="writeBusy" @click="emit('close')"><UiIcon name="arrow" />方案列表</button>
       <div class="title-line">
-        <h1>{{ libraryMode ? '新建通用方案' : current ? current.name : (mode==='template' ? preset?.name : mode==='new'?'新建项目角色方案':'复制为项目角色方案') }}</h1>
+        <h1>{{ libraryUpdate ? '编辑通用方案' : libraryMode ? '新建通用方案' : current ? current.name : (mode==='template' ? preset?.name : mode==='new'?'新建项目角色方案':'复制为项目角色方案') }}</h1>
         <span class="state" :class="{published}">{{ libraryMode?'通用模板':stateLabel }}</span>
       </div>
       <p>{{ libraryMode ? '保存后，可复制到不同品牌，分别选择生效月份。' : project?.name }}<template v-if="current"> · 修订 {{ current.revision }}</template></p>
     </div>
     <div v-if="!locked" class="actions">
-      <a-button :type="canPublish?'default':'primary'" :loading="writeBusy && !publishConfirm" :disabled="!canSave" @click="save('save')">{{libraryMode?'保存通用方案':'保存草稿'}}</a-button>
+      <a-button :type="canPublish?'default':'primary'" :loading="writeBusy && !publishConfirm" :disabled="!canSave" @click="save('save')">{{libraryUpdate?'保存修改':libraryMode?'保存通用方案':'保存草稿'}}</a-button>
       <a-button v-if="current" :type="canPublish?'primary':'default'" :disabled="!canPublish" @click="publishConfirm=true">发布方案</a-button>
     </div>
   </header>

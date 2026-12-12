@@ -297,7 +297,7 @@ onMounted(() => load())
     <a-form-item label="归属月" html-for="pay-input-month">
       <a-input id="pay-input-month" v-model:value="month" type="month" />
     </a-form-item>
-    <a-button html-type="submit" :disabled="!employeeId || !month" :loading="loading">查询记录</a-button>
+    <a-button class="query-action" html-type="submit" :disabled="!employeeId || !month" :loading="loading">查询记录</a-button>
   </a-form>
   <section class="business-panel business-table" aria-label="工资与社保来源">
     <a-tabs v-model:active-key="tab">

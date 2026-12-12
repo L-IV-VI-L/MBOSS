@@ -20,7 +20,7 @@ from .scheme_declaration import BIND, CONFIG, SCHEME
 from .services.commission_formula import source_catalog
 from .services.cooperation_templates import cooperation_templates
 from .special_reward_api import urlpatterns as reward_urls
-from .services.custom_commission_rules import effective_project_rules, publish_rule, resolve_project_rule, save_draft, trial_configuration
+from .services.custom_commission_rules import archive_draft, effective_project_rules, publish_rule, resolve_project_rule, save_draft, trial_configuration
 from .workbench_actions import employee_names
 
 
@@ -62,11 +62,12 @@ def _can_write(context, project):
     check_target(context, BIND, project.department_id, dict.fromkeys(LINK_FIELDS))
 
 
-def _present(rule):
+def _present(rule, actor_id):
     """仅在目标项目及方案规则均可明读后返回完整草稿。"""
     return {"id": rule.pk, "project_id": rule.project_id, "role_code": rule.role_code, "name": rule.name,
             "effective_month": rule.effective_month.strftime("%Y-%m"), "configuration": rule.configuration,
             "sample_inputs": rule.sample_inputs, "revision": rule.revision,
+            "can_archive": actor_id is not None and rule.created_by_id == actor_id and not rule.plan_version_id,
             "status": "PUBLISHED" if rule.plan_version_id else "DRAFT", "plan_version_id": rule.plan_version_id}
 
 
@@ -89,6 +90,7 @@ class CustomCommissionRules(ResourceAPIView):
 
     resource_code = SCHEME
     action_map = {"get": "view", "post": "create"}
+    archive = False
 
     @report_snapshot()
     def get(self, request):
@@ -103,13 +105,13 @@ class CustomCommissionRules(ResourceAPIView):
             can_edit = True
         except PolicyDenied:
             can_edit = False
-        rows = ProjectCommissionRule.objects.filter(project=project).order_by("-effective_month", "role_code", "-pk")
+        rows = ProjectCommissionRule.objects.filter(project=project, archived_at__isnull=True).order_by("-effective_month", "role_code", "-pk")
         month = month_value(request.query_params["period_month"]) if "period_month" in request.query_params else None
         if month:
             current = effective_project_rules(project.pk, month).filter(role_code=OuterRef("role_code"))
             rows = rows.select_related("plan_version").annotate(current_id=Subquery(current.values("pk")[:1]))
         page = pagination.paginate_queryset(rows, request)
-        results = [_present(rule) for rule in page]
+        results = [_present(rule, request.user.pk if can_edit else None) for rule in page]
         if month:
             from .custom_commission_navigation import review_candidates
             candidates = review_candidates(self.policy, project, {
@@ -142,6 +144,12 @@ class CustomCommissionRules(ResourceAPIView):
             _can_write(context, project)
             actor = context.current_user()
             revision = data.pop("revision", None)
+            if self.archive:
+                if data:
+                    raise ValidationError("删除草稿只需项目、版本和草稿编号。")
+                rule = archive_draft(project_id=project.pk, actor_id=actor.pk, rule_id=pk, revision=revision)
+                record_change(actor=actor, resource=f"{SCHEME}.action.archive", action="policy.write", target=rule)
+                return Response(status=204)
             if pk is None:
                 rule_id = data.pop("id", None)
                 rule = save_draft(project_id=project.pk, actor_id=actor.pk, data=data, rule_id=rule_id, revision=revision)
@@ -150,7 +158,7 @@ class CustomCommissionRules(ResourceAPIView):
                     raise ValidationError("发布请求只需项目、版本和草稿编号。")
                 rule = publish_rule(project_id=project.pk, actor_id=actor.pk, rule_id=pk, revision=revision)
             record_change(actor=actor, resource=f"{SCHEME}.action.create", action="policy.write", target=rule)
-        return Response(_present(rule), headers=HEADERS)
+        return Response(_present(rule, actor.pk), headers=HEADERS)
 
 
 class CommissionReviewMembers(ResourceAPIView):
@@ -203,5 +211,6 @@ urlpatterns = [
     path("custom-commission-rules/project-options/", CommissionProjectOptions.as_view()),
     path("custom-commission-rules/trial/", CommissionTrial.as_view()),
     path("custom-commission-rules/<int:pk>/review-members/", CommissionReviewMembers.as_view()),
+    path("custom-commission-rules/<int:pk>/archive/", CustomCommissionRules.as_view(archive=True, action_map={"post": "create"})),
     path("custom-commission-rules/<int:pk>/publish/", CustomCommissionRules.as_view(action_map={"post": "create"})),
 ]

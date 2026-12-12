@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 首页按当前菜单请求相应原单，列表翻页和刷新保留原内容。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../api'

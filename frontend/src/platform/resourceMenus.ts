@@ -1,4 +1,5 @@
 /** 仅将正式页面纳入导航。菜单和控制面能力均来自当前会话。 */
+import { computed } from 'vue'
 import { businessResources } from './businessResources'
 import { session } from './session'
 
@@ -27,8 +28,10 @@ export const financeAnalysisPages = [
   {kind:'collections', path:'/finance/collections-analysis', name:'回款分析看板', menu:'finance.reconciliation.menu.list'},
   {kind:'costs', path:'/finance/cost-analysis', name:'成本分析看板', menu:'finance.project_labor.menu.list'},
 ] as const
+// 导航、首页和查找功能共享本次会话的可见菜单集合，权限更新后由 Vue 同步失效。
+const menuCodes = computed(() => new Set(session.menus.map(menu => menu.code)))
 export function systemLinks(key: string) {
-  const menus = new Set(session.menus.map(m => m.code))
+  const menus = menuCodes.value
   if (key === 'platform') return [
     ...(session.platformControl ? controlMenus : []),
     ...resourceMenus.filter(item => menus.has(item.code)),
@@ -119,6 +122,6 @@ export function workbenchTasks() {
     const preferred = priority[area.key].flatMap(path => links.filter(link => link.path === path))
     return [...new Map([...preferred, ...links].map(link => [link.path, link])).values()]
       .filter(link => link.path !== '/pm/self-gsv').slice(0, 2)
-      .map(link => ({ ...link, area: area.name, icon: area.icon }))
+      .map(link => ({ ...link, area: area.name, system: area.key, icon: area.icon }))
   })
 }

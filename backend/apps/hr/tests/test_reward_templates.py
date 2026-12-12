@@ -78,6 +78,23 @@ class RewardTemplateApiTests(TestCase):
         sign_in(self.client,user.username)
         return user
 
+    def test_archive_latest_series_preserves_versions_and_blocks_replay(self):
+        self.user("reward-author", {"hr.commission_scheme": "view create"})
+        body = {"kind": "MANUAL", "terms": defaults(catalog()["MANUAL"]["terms"]), "name": "专项",
+                "previous_id": None, "request_key": str(uuid4())}
+        first = submit(self.client, API, body).json()
+        second = submit(self.client, API, body | {"previous_id": first["id"], "request_key": str(uuid4())}).json()
+        endpoint = API + str(second["id"]) + "/archive/"
+        self.assertTrue(self.client.get(API).json()["results"][0]["can_archive"])
+        self.assertEqual(submit(self.client, API+str(first["id"])+"/archive/", {"revision": 1}).status_code, 400)
+        self.assertEqual(submit(self.client, endpoint, {"revision": 1}).status_code, 400)
+        self.assertEqual(submit(self.client, endpoint, {"revision": 2}).status_code, 204)
+        self.assertEqual(self.client.get(API).json()["results"], [])
+        self.assertEqual(self.client.get(API, {"series": first["series"]}).json()["results"], [])
+        self.assertEqual(SpecialRewardTemplate.objects.filter(archived_at__isnull=False).count(), 2)
+        self.assertEqual(submit(self.client, API, body).status_code, 400)
+        self.assertEqual(submit(self.client, API, body | {"previous_id": second["id"], "request_key": str(uuid4())}).status_code, 400)
+
     def test_special_version_history_replay_and_field_access(self):
         self.user("reward-hr",{"hr.commission_scheme":"view create"})
         terms=defaults(catalog()["FINANCE_REWARD"]["terms"])

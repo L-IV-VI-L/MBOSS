@@ -3,7 +3,8 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { formatDecimal } from '../shared/decimal'
 import type { Page } from '../shared/types'
-import { allPages, ApiError, errorMessage, request } from './api'
+import { allPages, ApiError, errorMessage, readQuery } from './api'
+import { useLatestQuery, useTextFilter } from './search'
 import { display } from './businessResources'
 
 const props=defineProps<{kind:'performance'|'adjustment';assignment?:number;month?:string;recordId?:number;disabled?:boolean;initial?:string}>()
@@ -31,15 +32,17 @@ const choices=computed(()=>rows.value.flatMap(row=>{
     : row.source_record_key
   return [{id,title,info,amount:amount==='***'?'金额已脱敏':amount==null?'':formatDecimal(amount,{grouping:true})+' 元'}]
 }))
-const visible=computed(()=>{
-  const term=query.value.trim().toLocaleLowerCase()
-  return choices.value.filter(v=>[v.title,v.info,v.amount,String(v.id)].some(s=>s?.toLocaleLowerCase().includes(term)))
-})
-const known=computed(()=>selected.value.filter(id=>!choices.value.some(v=>v.id===id)))
-const allSelected=computed(()=>choices.value.every(row=>selected.value.includes(row.id)))
+const visible = useTextFilter(choices, query, row => [row.title, row.info, row.amount, String(row.id)])
+// 全选与逐行勾选共享编号集合，避免每行遍历全部已选项。
+const selectedIds = computed(() => new Set(selected.value))
+const choiceIds = computed(() => new Set(choices.value.map(row => row.id)))
+const known = computed(() => selected.value.filter(id => !choiceIds.value.has(id)))
+const allSelected = computed(() => choices.value.every(row => selectedIds.value.has(row.id)))
+const lookup = useLatestQuery()
 let generation=0
 async function load() {
   const ticket=++generation
+  const signal = lookup.begin()
   rows.value=[];failure.value='';restricted.value=false;loading.value=false
   if(!ready.value)return
   const path=performance.value
@@ -53,8 +56,8 @@ async function load() {
   }
   loading.value=true
   try{
-    const page=await request<Page<Entry>>(path+'?'+params)
-    const data=await allPages(path,page)
+    const page=await readQuery<Page<Entry>>(path+'?'+params,signal)
+    const data=await allPages(path,page,signal)
     if(ticket===generation)rows.value=data
   }catch(error){
     if(ticket===generation){
@@ -98,7 +101,7 @@ function addKnown(){
       <ul class="choice-list">
         <li v-for="item in visible" :key="item.id">
           <label>
-            <input type="checkbox" :checked="selected.includes(item.id)" :disabled="disabled" @change="toggle(item.id,($event.target as HTMLInputElement).checked)" />
+            <input type="checkbox" :checked="selectedIds.has(item.id)" :disabled="disabled" @change="toggle(item.id,($event.target as HTMLInputElement).checked)" />
             <span class="choice-text"><strong>{{item.title}}</strong><small v-if="item.info">{{item.info}}</small></span>
             <span v-if="item.amount" class="choice-amount">{{item.amount}}</span>
           </label>

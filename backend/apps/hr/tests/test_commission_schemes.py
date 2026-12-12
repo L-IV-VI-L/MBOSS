@@ -35,6 +35,54 @@ class CommissionSchemeTests(TestCase):
             "manual_adjustment": True,
         }
 
+    def test_owner_edits_unbound_template_then_archives_without_resurrection(self):
+        url = submit(self.client, self.api, self.data)["Location"]
+        row = self.client.get(url).json()
+        self.assertTrue(row["can_modify"])
+        changes = self.data | {"revision": row["revision"], "plan_name": "修订方案"}
+        self.assertEqual(submit(self.client, url+"update/", changes | {"basis": "ROI"}).status_code, 400)
+        self.assertEqual(submit(self.client, url+"update/", changes).status_code, 204)
+        self.assertEqual(submit(self.client, url+"update/", changes).status_code, 409)
+        edited = self.client.get(url).json()
+        self.assertEqual((edited["id"], edited["revision"], edited["plan_name"]), (row["id"], 2, "修订方案"))
+        self.assertEqual(submit(self.client, url+"archive/", {"revision": 1}).status_code, 409)
+        self.assertEqual(submit(self.client, url+"archive/", {"revision": 2}).status_code, 204)
+        self.assertFalse(CommissionScheme.objects.get(pk=row["id"]).plan.is_active)
+        self.assertEqual(self.client.get(self.api).json()["results"], [])
+        self.assertEqual(self.client.get(url).status_code, 403)
+        bind = f"/api/hr/scheme-bindings/{self.projects[0].pk}/"
+        self.assertEqual(submit(self.client, bind, {"scheme_id": row["id"], "audience": "PROJECT"}).status_code, 403)
+
+    def test_template_maintenance_requires_full_rule_read_permission(self):
+        dept = self.projects[0].department
+        writer = create_operator(admin=self.admin, catalog=self.catalog, username="partial_writer", password=PASSWORD,
+            department=dept, department_ids=(dept.pk,), rights={"hr.commission_scheme": "view create"}, menus=(),
+            read_fields={"hr.commission_scheme": ("id", "plan_name", "basis", "manual_adjustment")})
+        account = Client(enforce_csrf_checks=True)
+        sign_in(account, writer.username)
+        url = submit(account, self.api, self.data)["Location"]
+        row = account.get(url).json()
+        self.assertNotIn("can_modify", row)
+        self.assertNotIn("revision", row)
+        self.assertEqual(submit(account, url+"update/", self.data | {"revision": 1}).status_code, 403)
+        self.assertEqual(submit(account, url+"archive/", {"revision": 1}).status_code, 403)
+
+    def test_template_maintenance_requires_author_and_no_references(self):
+        url = submit(self.client, self.api, self.data)["Location"]
+        row = self.client.get(url).json()
+        other = User.objects.create_superuser("other_editor", PASSWORD, must_change_password=False)
+        client = Client(enforce_csrf_checks=True)
+        sign_in(client, other.username)
+        self.assertNotIn("revision", client.get(url).json())
+        def verify_locked(account, status):
+            self.assertEqual(submit(account, url+"update/", self.data | {"revision": 1}).status_code, status)
+            self.assertEqual(submit(account, url+"archive/", {"revision": 1}).status_code, status)
+        verify_locked(client, 403)
+        bind = f"/api/hr/scheme-bindings/{self.projects[0].pk}/"
+        self.assertEqual(submit(self.client, bind, {"scheme_id": row["id"], "audience": "PROJECT"}).status_code, 204)
+        self.assertFalse(self.client.get(url).json()["can_modify"])
+        verify_locked(self.client, 409)
+
     def test_independent_library_and_invalid_percent(self):
         self.assertEqual(submit(self.client, self.api, self.data).status_code, 204)
         self.assertEqual(ProjectSchemeOption.objects.count(), 0)

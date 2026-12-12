@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 已确认月结使用冻结的分摊行，待核月份使用当期可采用分摊行。两条路径均由后端裁剪字段。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { errorMessage, request } from '../api'

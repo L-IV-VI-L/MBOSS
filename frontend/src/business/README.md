@@ -1,5 +1,7 @@
 # 业务页面
 
+[隔离预览入口](preview.ts) 引入共享主题和分页组件。[预览工作区](PreviewApp.vue) 按项目运营、人事管理分组加载各业务页。隔离库使用虚构样例，正式 Web 入口由平台路由提供。
+
 [reimbursementAmounts.ts](reimbursementAmounts.ts) 按整数分核对完整费用单，并派生人民币大写。[ReimbursementTotal.vue](ReimbursementTotal.vue) 在正式工作台与隔离预览共用同一合计和错误提示。
 
 [reimbursementSubjects.ts](reimbursementSubjects.ts) 为正式工作台和隔离预览的报销行提供同一份二级科目分组。各表单保留数据源允许的其余科目。

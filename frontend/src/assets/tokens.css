@@ -49,10 +49,10 @@
   --chart-2: #1AC6FF;  --chart-2-soft: #94EFFF;
   --chart-3: #FF8A00;  --chart-3-soft: #FFCE7A;
   --chart-4: #3CC780;  --chart-4-soft: #B9EDCD;
-  --chart-5: #7442D4;  --chart-5-soft: #DDC5FA;
+  --chart-5: #1749BA;  --chart-5-soft: var(--el-color-primary-light-7);
   --chart-6: #FFC400;  --chart-6-soft: #FAE878;
   --chart-7: #304D77;  --chart-7-soft: #8B959E;
-  --chart-8: #B48DEB;  --chart-8-soft: #EFE3FF;
+  --chart-8: var(--el-color-primary-light-3);  --chart-8-soft: var(--el-color-primary-light-9);
   --chart-9: #009488;  --chart-9-soft: #59BAA8;
   --chart-10: #FF7DDA; --chart-10-soft: #FFCFEE;
 
@@ -159,4 +159,35 @@
 
   --el-dialog-padding-primary: 20px;
   --el-card-padding: 20px;
+}
+
+/* 桌面工作区复用基础品牌蓝。分区、动作、状态和图表序列各自引用语义颜色。 */
+@media screen and (min-width: 761px) {
+  :root {
+    --el-text-color-primary: #20283C;
+    --el-text-color-regular: #586479;
+    --el-text-color-secondary: #79869C;
+    --el-bg-color-page: #F4F6FA;
+    --el-border-color: #DFE4EE;
+    --el-table-header-bg-color: #F2F5F9;
+    --el-table-header-text-color: #47556D;
+    --control-border: #79869C;
+    --control-disabled: #EAEFF5;
+    --web-blue: var(--el-color-primary-dark-2);
+    --web-blue-soft: var(--el-color-primary-light-9);
+    --web-teal: #006F65;
+    --web-teal-soft: #E1F6F1;
+    --web-ochre: #9D4B12;
+    --web-ochre-soft: #FFF0DE;
+    --web-rose: #A12E56;
+    --web-rose-soft: #FDEBF2;
+    --web-query-hover: #CCF0E8;
+    --web-primary-hover: var(--el-color-primary-dark-2);
+    --web-surface-quiet: #F8FAFC;
+    --web-panel-radius: var(--radius-xl);
+    --web-control-radius: 8px;
+    --web-field-height: 36px;
+    --area: var(--web-blue);
+    --area-soft: var(--web-blue-soft);
+  }
 }

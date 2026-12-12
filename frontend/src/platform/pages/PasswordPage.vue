@@ -16,7 +16,7 @@ async function save() {
 }
 </script>
 <template>
-  <div class="page-heading"><div><div class="eyebrow">ACCOUNT SECURITY</div><h1>设置你的新密码</h1><p>更新密码后，其他已登录会话将失效。</p></div></div>
+  <div class="page-heading"><div><div class="eyebrow"><span class="desktop-only">账号安全</span><span class="security-en">ACCOUNT SECURITY</span></div><h1>设置你的新密码</h1><p>更新密码后，其他已登录会话将失效。</p></div></div>
   <section class="panel narrow-panel">
     <a-alert v-if="session.user?.must_change_password" type="warning" show-icon message="请先完成密码修改，再进入工作台。" class="form-alert" />
     <a-alert v-if="error" type="error" :message="error" show-icon class="form-alert" role="alert" />

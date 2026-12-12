@@ -18,6 +18,13 @@ async function login(page: Page, username = 'browser_admin', password = adminPas
   expect((await response).status()).toBe(200)
 }
 
+/** 工作台标题和身份分开显示。窄屏顶部收成头像后，由当前账号面板提供全名。 */
+async function expectHome(page: Page, name: string) {
+  await expect(page.getByRole('heading', { name: '工作台', exact: true })).toBeVisible()
+  const identity = page.locator('.account-trigger .account-name:visible, .identity-summary strong:visible')
+  await expect(identity.filter({ hasText: name }).first()).toHaveText(name)
+}
+
 /** 桌面侧栏、折叠浮层和移动抽屉都使用同一个有名称的导航地标。 */
 function mainNav(page: Page) {
   return page.getByRole('navigation', { name: '主导航', exact: true })
@@ -83,10 +90,10 @@ test('登录、真实健康检查、刷新恢复和退出', async ({ page }) => 
     expect(cookies.some(cookie => cookie.name === 'sessionid')).toBe(true)
     expect(cookies.filter(cookie => ['sessionid', 'csrftoken'].includes(cookie.name)).every(cookie => cookie.secure && cookie.httpOnly)).toBe(true)
   }
-  await expect(page.getByRole('heading', { name: '你好，联验管理员' })).toBeVisible()
+  await expectHome(page, '联验管理员')
   await expect(page.getByText('服务在线', { exact: true })).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { name: '你好，联验管理员' })).toBeVisible()
+  await expectHome(page, '联验管理员')
   // 重做导航后仍允许键盘用户直接跳到内容区，不能困在侧栏。
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: '跳到主要内容' })).toBeFocused()
@@ -113,7 +120,7 @@ test('普通账号强制改密、路由拒绝和后端拒绝', async ({ page }) 
   await page.getByLabel('新密码', { exact: true }).fill(newPassword)
   await page.getByLabel('确认新密码', { exact: true }).fill(newPassword)
   await page.getByRole('button', { name: '保存新密码' }).click()
-  await expect(page.getByRole('heading', { name: '你好，联验成员' })).toBeVisible()
+  await expectHome(page, '联验成员')
   await expect(mainNav(page).getByRole('button', { name: '平台设置', exact: true })).toHaveCount(0)
   await page.goto('/accounts')
   await expect(page).toHaveURL(/\/$/)
@@ -150,10 +157,10 @@ test('员工以手机号开户，首次改密后按手机号登录', async ({pag
   await page.getByLabel('新密码', {exact:true}).fill(newPassword)
   await page.getByLabel('确认新密码', {exact:true}).fill(newPassword)
   await page.getByRole('button', {name:'保存新密码'}).click()
-  await expect(page.getByRole('heading', {name:'你好，手机号联验员工'})).toBeVisible()
+  await expectHome(page, '手机号联验员工')
   await logout(page)
   await login(page, number, newPassword)
-  await expect(page.getByRole('heading', {name:'你好，手机号联验员工'})).toBeVisible()
+  await expectHome(page, '手机号联验员工')
   expect((await page.request.get('/api/core/accounts/')).status()).toBe(403)
 })
 
@@ -166,6 +173,8 @@ test('系统名称直达分组首页，移动端可直接选择业务入口', as
     ['财务管理','应收与回款','回款记录','/finance/receipts'],
   ]) {
     await mainNav(page).getByRole('link',{name:system,exact:true}).click()
+    // 具有月结或核薪工作台的账号，从“全部功能”展开系统目录。
+    if (system !== '财务管理') await main.getByText('全部'+system+'功能',{exact:true}).click()
     const item = main.getByRole('region',{name:group}).getByRole('link',{name:entry,exact:true})
     await expect(item).toHaveAttribute('href',path)
     await item.click()
@@ -173,6 +182,7 @@ test('系统名称直达分组首页，移动端可直接选择业务入口', as
   }
   await page.setViewportSize({width:375,height:760})
   await page.goto('/pm')
+  await main.getByText('全部项目管理功能',{exact:true}).click()
   await main.getByRole('region',{name:'排班与实播'}).getByRole('link',{name:'排班',exact:true}).click()
   await expect(page).toHaveURL(/\/pm\/shifts$/)
 })
@@ -390,7 +400,7 @@ test('重置密码后旧浏览器会话立即失效', async ({ page, browser }) 
   const memberPage = await context.newPage()
   try {
     await login(memberPage, 'browser_member', newPassword)
-    await expect(memberPage.getByRole('heading', { name: '你好，联验成员' })).toBeVisible()
+    await expectHome(memberPage, '联验成员')
     await login(page)
     await openEntry(page, '平台设置', '账号管理')
     await page.getByRole('row').filter({ hasText: 'browser_member' }).getByRole('button', { name: '重置密码' }).click()
@@ -434,7 +444,7 @@ test('窄屏登录与工作台可用且无页面横向溢出', async ({ page }) 
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 390, height: 844 })
   await login(page)
-  await expect(page.getByRole('heading', { name: '你好，联验管理员' })).toBeVisible()
+  await expectHome(page, '联验管理员')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.screenshot({ path: '../.cache/frontend-preview/mobile.png', fullPage: true })
   await expect(mainNav(page)).toBeHidden()
@@ -689,6 +699,9 @@ test('核对项目人工分摊的人员分类、项目数、实播秒数及各�
   }
   await expect(page.getByText('均摊外部品牌')).toHaveCount(0)
   await page.setViewportSize({width:390,height:844})
+  // 关键字段保留分摊方式。秒数明细位于完整台账。
+  await expect(host).toContainText('按实播时长')
+  await page.getByRole('button',{name:'显示全部字段',exact:true}).click()
   await expect(host.getByRole('cell',{name:'360 秒',exact:true})).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
@@ -875,7 +888,8 @@ test('统一登录可切四区，按账号分配并限制系统角色', async ({
   await expect(page.getByRole('heading',{name:'我的系统'})).toBeVisible()
   for (const name of ['人力资源','项目管理','财务管理','平台设置']) {
     await mainNav(page).getByRole('link',{name,exact:true}).click()
-    await expect(page.getByRole('heading',{name,level:1,exact:true})).toBeVisible()
+    const title = name === '项目管理' ? '项目月结工作台' : name
+    await expect(page.getByRole('heading',{name:title,level:1,exact:true})).toBeVisible()
   }
   await openEntry(page, '人力资源', '工资结果')
   const payrollFilters = page.getByRole('form', { name: '工资结果筛选' })

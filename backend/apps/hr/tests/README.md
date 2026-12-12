@@ -1,5 +1,7 @@
 # 人力资源测试
 
+[通用方案](test_commission_schemes.py)、[项目草稿](test_custom_commission_rules.py)和[专项版本](test_reward_templates.py)覆盖方案修订、已有引用、越权、移除及旧请求重放。使用临时 MySQL 实例，禁止以生产库运行。
+
 [方案与试算](test_custom_commission_rules.py) 验证草稿、发布权限、分段精度和并列分配。[个人月度 ROI](test_custom_commission_roi.py) 核对已确认时段的选档精度、零消耗和补入时段后的重算。[月度核算](test_custom_commission_month.py) 覆盖跨项目角色、旧新来源防重、共享池更正差额与并发确认。
 
 [scheme_binding_data.py](scheme_binding_data.py) 提供 HR 与项目两个经办账号、同名成员和隔离品牌，配合工作台验证方案软关联及个人改选。

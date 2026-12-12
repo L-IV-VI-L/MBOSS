@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 项目经办人逐岗核定普通人工，再按后端原单预览确认。 */
 import { computed, ref, watch } from 'vue'
 import { cents, money } from '../shared/money'

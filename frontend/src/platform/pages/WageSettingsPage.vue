@@ -122,7 +122,7 @@ onUnmounted(() => {observer?.disconnect();++version;++catalogVersion;++namesVers
         </div>
         <label v-if="rights.grade">最低岗级<input v-model="draft.grade_min" type="text" inputmode="text" pattern="-?[0-9]+" maxlength="11" /></label>
         <label v-if="rights.grade">最高岗级<input v-model="draft.grade_max" type="text" inputmode="text" pattern="-?[0-9]+" maxlength="11" /></label>
-        <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+        <div class="buttons"><a-button class="query-action" type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
       </form>
       <p v-if="rangeError" role="alert">{{rangeError}}</p>
       <p v-if="catalogError && rights" role="alert">部门加载失败。{{catalogError}} <a-button @click="readDepartments(rights)">重读部门</a-button></p>

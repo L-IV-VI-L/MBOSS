@@ -70,7 +70,7 @@ onBeforeUnmount(()=>{++version})
           <option value="">全部归类</option><option value="FULL_TIME">全职</option><option value="PART_TIME">兼职</option><option value="PENDING">待核验</option>
         </select></label>
         <label v-if="canRank">统计方式<select v-model="draft.order"><option value="employee">实播时长明细</option><option value="hourly_gmv">小时均成交排名</option></select></label>
-        <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button>
+        <div class="buttons"><a-button class="query-action" type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button>
           <a-button v-if="available.some(f=>f!=='employee_name')" class="mobile-filters" :aria-expanded="moreFilters" @click="moreFilters=!moreFilters">{{moreFilters?'收起筛选':'更多筛选'}}{{[draft.department_name,draft.project_name,draft.employment_type,draft.employment_group].filter(Boolean).length || ''}}</a-button></div>
       </form>
       <details v-if="applied.order==='hourly_gmv'" class="basis"><summary>排名计算说明</summary>小时均成交 = 已确认个人 GMV ÷ 精确实播小时。归因覆盖全部参播时段且无重叠时入榜，相同金额并列。搜索姓名或员工编号保留榜内名次。</details>

@@ -105,7 +105,7 @@ onUnmounted(()=>{++version;++catalogVersion;++namesVersion})
                 <option v-for="p in positionOptions" :key="p.id" :value="String(p.id)">{{p.label}}</option>
               </optgroup>
             </select></label>
-          <div class="buttons"><a-button type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
+          <div class="buttons"><a-button class="query-action" type="primary" html-type="submit">查询</a-button><a-button @click="reset">清除筛选</a-button></div>
         </form>
         <p v-if="namesLoading" role="status">正在读取当月任职名称…</p>
         <p v-else-if="namesError" role="alert">当月任职名称读取失败。{{namesError}} <a-button @click="loadNames">重新读取岗位</a-button></p>

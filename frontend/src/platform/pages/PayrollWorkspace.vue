@@ -76,7 +76,7 @@ onUnmounted(()=>{++version})
     </header>
     <p v-if="badContext" role="alert">请选择有效的工资月和部门。</p>
     <div v-else class="pay-stages" :aria-busy="busy">
-      <article v-for="stage in visible" :key="stage.key">
+      <article v-for="stage in visible" :key="stage.key" :data-stage="stage.key">
         <h3>{{stage.name}}</h3>
         <div v-if="busy" class="pay-loading" aria-label="正在读取"></div>
         <template v-else-if="cards[stage.key]?.summary">

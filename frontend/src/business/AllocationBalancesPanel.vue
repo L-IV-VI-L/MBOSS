@@ -102,7 +102,7 @@ async function load() {
       <a-select id="balance-department" v-model:value="department" aria-label="分摊归属部门" allow-clear
         :options="departments.map(item => ({ value: item.id, label: item.name }))" placeholder="不限部门" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :disabled="!month" :loading="loading">查询分摊余额</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!month" :loading="loading">查询分摊余额</a-button>
   </a-form>
   <p v-if="loading" class="balance-scope muted" role="status">正在读取分摊余额。</p>
   <template v-if="result">

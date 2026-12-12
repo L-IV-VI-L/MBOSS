@@ -70,7 +70,7 @@ onBeforeUnmount(()=>{active=false;++formToken;++readToken;window.removeEventList
     </header>
     <div class="as-of"><label for="manager-as-of">查看日期</label>
       <a-input id="manager-as-of" v-model:value="date" type="date" @press-enter="read(1)" />
-      <a-button :loading="loading" @click="read(1)">查询</a-button><a-button @click="read(1,'')">今天</a-button>
+      <a-button class="query-action" :loading="loading" @click="read(1)">查询</a-button><a-button @click="read(1,'')">今天</a-button>
     </div>
     <p v-if="loading && !data" role="status">正在读取管理关系…</p>
     <a-alert v-if="error" type="error" role="alert" :message="error" />

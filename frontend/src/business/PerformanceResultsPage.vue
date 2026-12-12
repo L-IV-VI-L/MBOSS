@@ -479,7 +479,7 @@ async function showDetail(record: Result) {
     <a-tab-pane key="results" tab="结果复核">
       <a-form class="business-panel business-row" layout="vertical" @submit="reload">
         <a-form-item label="核算月份" html-for="performance-result-month"><a-input id="performance-result-month" v-model:value="month" type="month" /></a-form-item>
-        <a-button type="primary" html-type="submit" :loading="loading">查询绩效结果</a-button>
+        <a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询绩效结果</a-button>
       </a-form>
       <section class="business-panel business-table" aria-label="绩效结果列表">
         <div class="business-actions result-actions">

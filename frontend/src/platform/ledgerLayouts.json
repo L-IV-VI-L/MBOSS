@@ -7,7 +7,7 @@
   "/hr/payroll-runs": {"list":"应发与实发核算","first":["employee_name","period_month","status_code","gross_amount","tax_amount","net_amount"],"phone":["employee_name","net_amount","gross_amount","tax_amount","period_month","status_code"],"wide":[]},
   "/hr/payroll": {"list":"已确认工资单","first":["employee_name","employee_no","period_month","gross_amount","net_amount","department_name"],"phone":["employee_name","net_amount","employee_no","period_month","gross_amount","department_name"],"wide":[]},
   "/hr/employee-costs": {"list":"人员成本与来源","first":["employee_name","period_month","cost_amount","status_code","incomplete_reason","revision_no"],"phone":["employee_name","cost_amount","period_month","status_code","incomplete_reason"],"wide":["incomplete_reason"]},
-  "/pm/projects": {"list":"品牌项目档案","first":["name","client_id","department_id","status_code","health_code","starts_on"],"phone":["name","status_code","health_code","client_id","department_id"],"wide":["name"]},
+  "/pm/projects": {"list":"品牌项目档案","first":["name","health_code","status_code","client_id","department_id","starts_on"],"phone":["name","status_code","health_code","client_id","department_id"],"wide":["name"]},
   "/pm/project-rooms": {"list":"项目与直播间归属","first":["project_id","room_id","valid_from","valid_to"],"phone":["project_id","room_id","valid_from","valid_to"],"wide":[]},
   "/pm/members": {"list":"直播间当班成员","first":["employee_id","role_code","project_room_id","valid_from","valid_to"],"phone":["employee_id","role_code","project_room_id","valid_from","valid_to"],"wide":["project_room_id"]},
   "/pm/clients": {"list":"客户名录","first":["name","short_name","status_code","client_code"]},

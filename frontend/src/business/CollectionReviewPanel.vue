@@ -138,7 +138,7 @@ const shortMonth = (value: string) => value.slice(0, 7)
     <a-form-item label="关联状态" html-for="collection-link">
       <a-select id="collection-link" v-model:value="filters.link" aria-label="关联状态" :options="choices(linkLabels)" allow-clear placeholder="全部状态" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :disabled="!query" :loading="loading">查询反馈</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!query" :loading="loading">查询反馈</a-button>
   </form>
 
   <a-alert v-if="failure && applied === query" type="error" :message="failure" class="business-alert" show-icon />

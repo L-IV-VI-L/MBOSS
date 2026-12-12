@@ -217,7 +217,7 @@ onMounted(async () => {
     <a-form-item label="余额截至日" html-for="ar-as-of" required>
       <a-input id="ar-as-of" v-model:value="asOf" type="date" />
     </a-form-item>
-    <a-button html-type="submit" :loading="loading" :disabled="!project || !asOf">查询</a-button>
+    <a-button class="query-action" html-type="submit" :loading="loading" :disabled="!project || !asOf">查询</a-button>
     <a-button type="primary" :disabled="!project || !asOf" @click="openAction('create')">登记应收</a-button>
     <ProjectReceiptsPanel :project-id="project" :project-name="catalog?.projects.find(p => p.id === project)?.name" :today="catalog?.today" />
   </a-form>

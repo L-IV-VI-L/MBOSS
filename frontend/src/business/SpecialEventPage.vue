@@ -279,7 +279,7 @@ onMounted(initialize)
     <a-form-item label="归属月" html-for="special-month">
       <a-input id="special-month" v-model:value="month" type="month" />
     </a-form-item>
-    <a-button type="primary" html-type="submit" :loading="loading" :disabled="!month">查询专项</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :loading="loading" :disabled="!month">查询专项</a-button>
   </a-form>
   <section class="business-panel business-table" aria-label="专项事实记录">
     <a-table row-key="id" :columns="columns" :data-source="records" :loading="loading" size="middle"

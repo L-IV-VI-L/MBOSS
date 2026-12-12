@@ -291,7 +291,7 @@ async function showPenaltyReview(record: Summary) {
     <a-form-item label="预估月份" html-for="estimate-month">
       <a-input id="estimate-month" v-model:value="month" type="month" />
     </a-form-item>
-    <a-button html-type="submit" :disabled="!projectId || !month" :loading="action === 'load'">查询收费分段</a-button>
+    <a-button class="query-action" html-type="submit" :disabled="!projectId || !month" :loading="action === 'load'">查询收费分段</a-button>
   </a-form>
 
   <template v-if="context">

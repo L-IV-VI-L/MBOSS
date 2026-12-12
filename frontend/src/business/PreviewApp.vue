@@ -3,12 +3,11 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import UiIcon from '../shared/UiIcon.vue'
-import { mbossTheme } from '../shared/theme'
-import ProjectsPage from './ProjectsPage.vue'
+import { useWorkspaceTheme } from '../shared/theme'
 import './records.css'
 
 const sections = [
-  { id: 'projects', name: '项目管理', icon: 'modules', component: ProjectsPage },
+  { id: 'projects', name: '项目管理', icon: 'modules', component: defineAsyncComponent(() => import('./ProjectsPage.vue')) },
   { id: 'schedule', name: '计划排班', icon: 'departments', component: defineAsyncComponent(() => import('./SchedulePage.vue')) },
   { id: 'operating', name: '实播与经营', icon: 'home', component: defineAsyncComponent(() => import('./OperatingPage.vue')) },
   { id: 'monthly-metrics', name: '月度经营', icon: 'check', component: defineAsyncComponent(() => import('./MonthlyMetricsPage.vue')) },
@@ -32,8 +31,8 @@ const sections = [
 ] as const
 const hrStart = sections.findIndex(entry => entry.id === 'roster')
 const groups = [
-  { id: 'project-navigation', label: '项目运营', icon: 'modules', entries: sections.slice(0, hrStart) },
-  { id: 'hr-navigation', label: '人事管理', icon: 'accounts', entries: sections.slice(hrStart) },
+  { id: 'project-navigation', area: 'pm', label: '项目运营', icon: 'modules', entries: sections.slice(0, hrStart) },
+  { id: 'hr-navigation', area: 'hr', label: '人事管理', icon: 'accounts', entries: sections.slice(hrStart) },
 ]
 const sectionFromHash = () => sections.find(entry => location.hash === `#/${entry.id}`)
 const section = shallowRef(sectionFromHash() ?? sections[0])
@@ -61,6 +60,7 @@ function selectSection(event: HashChangeEvent) {
 }
 onMounted(() => window.addEventListener('hashchange', selectSection))
 onUnmounted(() => window.removeEventListener('hashchange', selectSection))
+const mbossTheme = useWorkspaceTheme()
 </script>
 
 <template>
@@ -70,7 +70,7 @@ onUnmounted(() => window.removeEventListener('hashchange', selectSection))
       <aside class="sidebar business-sidebar">
         <div class="brand"><span class="brand-icon" aria-hidden="true">M</span><span translate="no">MBOSS</span></div>
         <div class="business-nav">
-          <div v-for="group in groups" :key="group.id" class="business-nav-group">
+          <div v-for="group in groups" :key="group.id" class="business-nav-group" :data-area="group.area">
             <button :id="group.id + '-label'" type="button" class="business-nav-toggle"
               :class="{ 'current-group': activeGroup.id === group.id }" :aria-controls="group.id"
               :aria-expanded="!!expanded[group.id]" @click="toggleGroup(group.id)">
@@ -90,7 +90,7 @@ onUnmounted(() => window.removeEventListener('hashchange', selectSection))
           <div class="breadcrumbs"><span>{{ activeGroup.label }}</span><UiIcon name="chevron" /><strong>{{ section.name }}</strong></div>
           <span class="preview-status"><UiIcon name="lock" />隔离预览 · 样例数据</span>
         </header>
-        <main ref="content" id="main-content" class="main-content" tabindex="-1">
+        <main ref="content" id="main-content" class="main-content" :data-area="activeGroup.area" tabindex="-1">
           <component :is="section.component" ref="currentPage" />
         </main>
       </div>
@@ -138,6 +138,24 @@ onUnmounted(() => window.removeEventListener('hashchange', selectSection))
   color: var(--muted); background: var(--canvas); font-size: 12px; line-height: 1.5;
 }
 .preview-status .ui-icon { width: 14px; height: 14px; }
+@media screen and (min-width: 761px) {
+  .business-sidebar { padding: var(--space-3); }
+  .business-sidebar .brand { padding-inline: var(--space-2); margin-bottom: var(--space-4); }
+  .business-nav .nav-link {
+    display: flex;
+    align-items: center;
+    border-radius: var(--radius-md);
+    font-size: var(--el-font-size-base);
+  }
+  .business-nav .nav-link:not(.active):hover {
+    color: var(--area);
+    background-color: var(--web-surface-quiet);
+  }
+  .business-nav-group .business-nav-toggle.current-group,
+  .business-nav-group .nav-link.active { background: var(--area-soft); color: var(--area); }
+  .business-nav-group .nav-link.active::before { background: var(--area); }
+  .business-nav-group .business-nav-toggle .ui-icon:first-child { color: var(--area); }
+}
 @media (max-width: 760px) {
   .business-preview { --business-gutter: 16px; }
   /* 手机导航参与页面排版，展开时将业务表单向下推，两个区域随页面一起滚动。 */

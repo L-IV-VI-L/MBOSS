@@ -1,5 +1,7 @@
 # 人力资源服务
 
+[通用方案](commission_schemes.py)集中校验金额、规则和引用状态。[项目角色规则](custom_commission_rules.py)复用草稿锁保护修改、发布与移除。[专项方案](special_reward_templates.py)按最新版本锁定同一系列。上述维护操作由调用方提供授权事务和审计。
+
 [个人月度来源核对](monthly_roi.py)按实际参播段选择经理确认的 GSV，并逐段检查所用凭据的有效性。工资输入保留来源编号。
 
 [实播时间](performance_hours.py) 按业务月、员工、角色和直播间读取已确认的参与段，保留参与段物理版本，供绩效和工资复核采用。

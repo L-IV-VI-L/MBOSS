@@ -2,6 +2,8 @@
 /** 统一线性图标；与文字共同使用时为装饰内容，不重复朗读。 */
 defineProps<{ name: string }>()
 const paths: Record<string, string> = {
+  project: 'M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 7h18v13H3ZM3 12q9 4 18 0M12 13v3',
+  document: 'M6 3h8l5 5v13H5V3Zm8 0v6h5M9 13h6M9 17h4',
   home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',
   accounts: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M16 3a4 4 0 0 1 0 8M22 21v-2a4 4 0 0 0-3-3.87M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
   roles: 'M12 3 3 7v5c0 5 9 9 9 9s9-4 9-9V7ZM8 12l3 3 5-6',
@@ -17,6 +19,8 @@ const paths: Record<string, string> = {
   panelOpen: 'M3 4h18v16H3zM9 4v16m5-11 3 3-3 3',
   close: 'm6 6 12 12M18 6 6 18',
   search: 'M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z',
+  refresh: 'M20 10a8 8 0 1 0-1 6M20 4v6h-6',
+  columns: 'M4 4h16v16H4zM9 4v16M15 4v16',
   menu: 'M3 6h18M3 12h18M3 18h18',
   signOut: 'M10 4H4v16h6m5-12 4 4-4 4m-7-4h11',
 }

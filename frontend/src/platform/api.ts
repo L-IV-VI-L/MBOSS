@@ -27,11 +27,13 @@ function apiPath(path: string): string {
 }
 
 /** JSON 与文件共用身份失效、CSRF 和固定错误处理，不缓存授权结果。 */
-async function send(path: string, method: string, body?: BodyInit, binary = false, idempotencyKey?: string): Promise<Response> {
+async function send(path: string, method: string, body?: BodyInit, binary = false, idempotencyKey?: string, signal?: AbortSignal): Promise<Response> {
   const headers: Record<string, string> = { Accept: binary ? '*/*' : 'application/json' }
   if (!['GET', 'HEAD'].includes(method)) {
     // 每次写入重新获取 token，覆盖登录轮换及多标签页切换，不重放失败写请求。
-    const csrf = await request<{ csrf_token: string }>('/api/core/auth/csrf/')
+    const csrf = signal
+      ? await readQuery<{ csrf_token: string }>('/api/core/auth/csrf/', signal)
+      : await request<{ csrf_token: string }>('/api/core/auth/csrf/')
     headers['X-CSRFToken'] = csrf.csrf_token
     if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
     // 含截图的表单交给浏览器生成 multipart 边界，使读数与文件在同一次写入中提交。
@@ -42,7 +44,7 @@ async function send(path: string, method: string, body?: BodyInit, binary = fals
   try {
     response = await fetch(apiPath(path), {
       method, headers, credentials: 'same-origin', cache: 'no-store',
-      body, signal: AbortSignal.timeout(binary ? 60000 : 20000),
+      body, signal: signal ?? AbortSignal.timeout(binary ? 60000 : 20000),
     })
   } catch {
     throw new ApiError(0, 'service_unavailable')
@@ -75,6 +77,24 @@ export async function request<T>(path: string, method = 'GET', data?: unknown, i
   const response = await send(path, method, data === undefined ? undefined : JSON.stringify(data), false, idempotencyKey)
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
+}
+
+/** 可取消的分页读取。仅账号和成员检索使用 POST，避免把姓名等查询条件写进网址。 */
+export async function readQuery<T>(path: string, signal: AbortSignal, search?: { query: string; page?: number }): Promise<T> {
+  signal.throwIfAborted()
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal.addEventListener('abort', abort, { once: true })
+  const timer = window.setTimeout(abort, 20000)
+  try {
+    const response = search
+      ? await send(path, 'POST', JSON.stringify(search), false, undefined, controller.signal)
+      : await send(path, 'GET', undefined, false, undefined, controller.signal)
+    return await response.json() as T
+  } finally {
+    window.clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
 }
 
 /** 原始 File 由浏览器设置 Content-Length，不编码为 base64 或 multipart。 */
@@ -162,14 +182,14 @@ export async function downloadAttachment(path: string, fallbackName: string, exp
 }
 
 /** 合并当前账号获准读取的分页。调用方已读取首页能力时，沿该响应继续，避免重复读取首页。 */
-export async function allPages<T>(path: string, first?: Page<T>): Promise<T[]> {
+export async function allPages<T>(path: string, first?: Page<T>, signal?: AbortSignal): Promise<T[]> {
   let next: string | null = first ? first.next : path + '?page_size=100'
   const rows: T[] = first ? [...first.results] : []
   const seen = new Set<string>()
   while (next) {
     if (seen.has(next) || seen.size >= 100) throw new Error('选择项过多，请缩小管理范围。')
     seen.add(next)
-    const page: Page<T> = await request<Page<T>>(next)
+    const page: Page<T> = signal ? await readQuery<Page<T>>(next, signal) : await request<Page<T>>(next)
     rows.push(...page.results)
     next = page.next
   }

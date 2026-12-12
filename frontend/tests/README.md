@@ -1,10 +1,14 @@
 # 浏览器联验
 
+[已保存方案与项目档案](scheme-maintenance.spec.ts)验证桌面滚动、入口遮挡、关联锁定、保存后刷新、取消和确认删除。[项目健康灯](project-health.spec.ts)同时覆盖项目概况和列表直达入口。使用后端浏览器夹具提供的临时账号及相应项目。
+
+[月度业绩归属](role-month-review.spec.ts) 验证候选为空、待选结算、切月单次请求及跨角色的归属确认、核薪和票款对账。
+
 [财务看板](finance-analytics.spec.ts) 用独立财务岗位验证两项目的跨月结款、补票、退款与核销，按截至日查应收原单并验证窄屏。对应 Django 用例为 `FrontendBrowserTests.test_finance_analytics`。
 
 [成本分析](cost-analysis.spec.ts) 复用两月业务联验原单。普通财务按项目、月份及公司范围对平已核对成本，回查采用的月报和费用原单。桌面与窄屏流程均由 `FrontendBrowserTests.test_cost_analysis` 运行。
 
-[工作台与岗位权限](workbench-journeys.spec.ts)从实际菜单逐页打开三系统，用六个普通岗位验证入口，并按账号搜索、批量增加与移除角色成员。对应 Django 用例为 `FrontendBrowserTests.test_workbench_redesign`。
+[工作台与岗位权限](workbench-journeys.spec.ts)从实际菜单逐页打开四个工作区，覆盖组合词、中文输入法、键盘焦点及花名册切换条件时的请求取消，用六个普通岗位验证入口，并按账号搜索、批量增加与移除角色成员。对应 Django 用例为 `FrontendBrowserTests.test_workbench_redesign`。
 
 [公司经营月报](company-report.spec.ts) 由普通财务从首页选月出表。桌面核对结款原单，模拟手机核对房租的两笔份额、公司承担的营业外支出及项目月结。
 

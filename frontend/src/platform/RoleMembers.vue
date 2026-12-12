@@ -3,7 +3,8 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import type { Identity } from '../shared/types'
-import { errorMessage, request } from './api'
+import { errorMessage, readQuery, request } from './api'
+import { useLatestQuery } from './search'
 import { usePage } from './usePage'
 
 const props = defineProps<{ roleId: number }>()
@@ -14,6 +15,7 @@ const choices = ref<Identity[]>([]), chosen = ref<number[]>([]), removal = ref<n
 const found = ref(new Map<number, Identity>())
 const term = ref(''), searchPage = ref(0), more = ref(false), fetching = ref(false), saving = ref(false), failure = ref('')
 const menuOpen = ref(false)
+const choicesQuery = useLatestQuery()
 let generation = 0, timer: number | undefined
 const label = (u: Identity) => `${u.display_name || u.username} (${u.username})`
 const options = computed(() => [...new Map([...chosen.value.flatMap(id => {
@@ -26,7 +28,7 @@ async function fetchChoices(next = 1) {
   fetching.value = true; failure.value = ''
   if (next === 1) { choices.value = []; more.value = false }
   try {
-    const data = await request<{ results: Identity[]; more: boolean }>(path + 'search/', 'POST', { query: term.value, page: next })
+    const data = await readQuery<{ results: Identity[]; more: boolean }>(path + 'search/', choicesQuery.begin(), { query: term.value, page: next })
     if (token !== generation) return
     choices.value = next === 1 ? data.results : [...choices.value, ...data.results]
     found.value = new Map([...chosen.value.flatMap(id => {
@@ -39,6 +41,7 @@ async function fetchChoices(next = 1) {
 }
 function search(value: string) {
   generation++; window.clearTimeout(timer)
+  choicesQuery.cancel()
   term.value = value.trim(); choices.value = []; more.value = false
   timer = window.setTimeout(() => void fetchChoices(), 180)
 }

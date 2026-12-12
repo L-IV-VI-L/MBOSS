@@ -257,7 +257,7 @@ onMounted(initialize)
     <a-form-item label="归属月" html-for="month-result-month" required>
       <a-input id="month-result-month" v-model:value="month" type="month" />
     </a-form-item>
-    <a-button html-type="submit" :disabled="!projectId || !month" :loading="loading">查询月度结果</a-button>
+    <a-button class="query-action" html-type="submit" :disabled="!projectId || !month" :loading="loading">查询月度结果</a-button>
   </a-form>
   <section class="business-panel business-table" aria-label="项目月度结果">
     <div class="business-actions month-result-actions">

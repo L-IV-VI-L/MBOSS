@@ -98,7 +98,7 @@ function selectedScope(item: Impact) {
       <a-form-item label="排班业务截止日" html-for="impact-schedule-to">
         <a-input id="impact-schedule-to" v-model:value="dates.to" type="date" />
       </a-form-item>
-      <a-button :loading="loading" @click="submit">查询后续排班</a-button>
+      <a-button class="query-action" :loading="loading" @click="submit">查询后续排班</a-button>
     </div>
     <a-alert v-if="error" class="business-alert" type="error" show-icon role="alert" :message="error" />
     <template v-if="report">

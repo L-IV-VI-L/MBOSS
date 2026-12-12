@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Skeleton as ASkeleton } from 'ant-design-vue'
 /** 同一项目同一自然月直接读取两套已有报表；应收按月末截至日，原单分页不改变汇总。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../api'
@@ -55,7 +56,7 @@ onBeforeUnmount(()=>{current++;detail++})
 <template>
   <section v-if="cards.length||requestError" class="money-panel" aria-label="本月财务票款">
     <h3>本月财务票款</h3>
-    <div class="money-cards"><button v-for="card in cards" :key="card.key" :aria-label="card.label+'，核对原单'" @click="open(card.key)">
+    <div class="money-cards"><button v-for="card in cards" :key="card.key" :data-metric="card.key" :aria-label="card.label+'，核对原单'" @click="open(card.key)">
       <span>{{card.label}}（元）</span><strong>{{card.value}}</strong></button></div>
     <p v-if="requestError" role="status">{{requestError}} <a-button size="small" @click="load(true)">重新读取</a-button></p>
     <a-drawer :open="!!original" :title="original ? metricLabels[original]+' · 原单明细' : ''" :width="'min(540px,100vw)'" @close="close">

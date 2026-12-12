@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import SchemeArchive from './SchemeArchive.vue'
 import type { Page } from '../shared/types'
 import { allPages, errorMessage, request } from './api'
 
 type Values=Record<string,string>
 type Field={key:string;label:string;unit:string;default:string;options:Values}
 type Spec={code:string;name:string;terms:Field[];samples:Field[]}
-type Row={id:number;kind:string;name:string;terms:Values;series:string;revision:number;current:boolean}
+type Row={id:number;kind:string;name:string;terms:Values;series:string;revision:number;current:boolean;can_archive?:boolean}
 type Result={amount:string;shares:{label:string;amount:string}[]}
 type Listing=Page<Row> & {catalog:Spec[];can_edit:boolean}
 const endpoint='/api/hr/special-reward-templates/'
@@ -47,6 +48,10 @@ async function select(value:string){
     history.value=versions;const latest=versions[0], next=specs.value.find(s=>s.code===latest?.kind)
     if(latest && next)fill(next,latest)
   }catch(e){if(token===ticket)error.value=errorMessage(e)}finally{if(token===ticket)loading.value=false}
+}
+async function removed(){
+  await select('')
+  await load()
 }
 function chooseVersion(id:string){
   const row=history.value.find(r=>String(r.id)===id)
@@ -90,6 +95,8 @@ async function act(save:boolean){
   <a-alert v-if="error" type="error" role="alert" :message="error"><template v-if="!spec" #action><a-button @click="selected?select(selected):load()">重试</a-button></template></a-alert>
   <div v-if="spec && !loading" class="work">
     <section><h2>{{spec.name}}</h2>
+      <p v-if="current && editable" class="hint">直接修改下方内容，保存为新版本。旧版本仍可查阅。</p>
+      <p v-else-if="current && !current.current" class="hint">历史版本仅供查阅，切回当前版本后可继续编辑。</p>
       <fieldset :disabled="working || !editable"><label>方案名称<input v-model="name" maxlength="128"></label>
         <template v-for="f in spec.terms" :key="f.key"><label v-if="visible(f)">{{f.label}}{{Object.keys(f.options).length?'':'（'+f.unit+'）'}}
           <select v-if="Object.keys(f.options).length" v-model="terms[f.key]"><option v-for="(label,key) in f.options" :key="key" :value="key">{{label}}</option></select>
@@ -97,6 +104,8 @@ async function act(save:boolean){
         </label></template>
       </fieldset>
       <a-button v-if="editable" type="primary" :disabled="working || !name.trim() || (!!current && !dirty)" @click="act(true)">{{current?'保存新版本':'保存专项方案'}}</a-button>
+      <SchemeArchive v-if="editable && current?.can_archive" family="special-reward-templates"
+        :id="current.id" :name="current.name" :revision="current.revision" :disabled="working" @removed="removed" />
       <p v-if="saved" role="status">{{saved}}</p>
     </section>
     <section><h2>样例试算</h2><p class="hint">样例用于核对方案。发薪采用另行确认的个人来源记录。</p>

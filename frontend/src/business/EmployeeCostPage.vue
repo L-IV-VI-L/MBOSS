@@ -153,7 +153,7 @@ async function showDetails(row: Cost) {
   <a-alert v-if="notice" type="success" class="business-alert" role="status" show-icon :message="notice" />
   <a-form class="business-panel business-row" layout="vertical" @submit="reload">
     <a-form-item label="成本月份" html-for="employee-cost-month"><a-input id="employee-cost-month" v-model:value="month" type="month" /></a-form-item>
-    <a-button type="primary" html-type="submit" :loading="loading">查询人员成本</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :loading="loading">查询人员成本</a-button>
   </a-form>
   <section class="business-panel business-table" aria-label="人员成本版本">
     <div class="business-actions cost-actions">

@@ -6,6 +6,7 @@ import { message } from 'ant-design-vue'
 import { bases, ruleText, type Scheme } from './commissionSchemes'
 import { boundSchemeLabel, readProjectBindings, type ProjectBindings } from './schemeBindings'
 const props=defineProps<{projectId:number;scheme?:Scheme;initialEmployee?:number}>()
+const emit=defineEmits<{bound:[id:number]}>()
 const busy=ref(false), error=ref(''), loaded=ref(false), schemes=ref<Scheme[]>([])
 const state=ref<ProjectBindings>({options:[],choices:[],members:[],all_members_snapshot:null,write_fields:[]})
 const schemeId=ref(props.scheme?.id), employeeId=ref(props.initialEmployee)
@@ -51,6 +52,7 @@ async function save(){
   try{
     await request(api,'POST',{scheme_id:schemeId.value,audience:audience.value,...(audience.value==='PERSON'?{employee_id:employeeId.value}:{}),
       ...(audience.value==='ALL'?{member_snapshot:state.value.all_members_snapshot}:{})})
+    emit('bound',schemeId.value)
     message.success(audience.value==='PROJECT'?'已关联项目':'已保存个人方案')
     await load()
   } catch(reason){
