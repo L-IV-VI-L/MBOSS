@@ -18,7 +18,7 @@ from apps.rbac.services.workbench import sync_user_membership
 
 @sensitive_variables("password")
 def validate_new_password(password, user):
-    """只验证新凭证强度，错误不回显密码；调用方负责哈希及版本维护。"""
+    """验证开户、管理重置和初始化时的临时凭证强度。本人改密由会话服务校验。"""
     if not isinstance(password, str) or len(password) > 256:
         raise ValidationError({"password": ["密码类型或长度不合法。"]})
     try:

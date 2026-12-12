@@ -115,6 +115,38 @@ class AuthenticationTests(TestCase):
         result = sign_in(self.client, password=NEW_PASSWORD)
         self.assertTrue(result.json()["must_change_password"])
 
+    def test_after_reset_accepts_eight_digits_but_not_seven_or_the_current_password(self):
+        """管理员重置后仍须先改密，恰好八位的纯数字新密码可再次登录。"""
+        accounts.reset_password(actor=self.root, target_id=self.staff.pk, password=NEW_PASSWORD)
+        self.assertTrue(sign_in(self.client, password=NEW_PASSWORD).json()["must_change_password"])
+        url = PREFIX + "password/"
+        for rejected in ("1" * 7, "🔑" * 4, NEW_PASSWORD):
+            response = submit(self.client, url, {"old_password": NEW_PASSWORD, "password": rejected})
+            self.assertEqual(response.status_code, 400)
+            self.assertTrue(self.client.get(PREFIX + "me/").json()["must_change_password"])
+        changed = "1" * 8
+        self.assertEqual(submit(self.client, url, {"old_password": NEW_PASSWORD, "password": changed}).status_code, 200)
+        fresh = Client(enforce_csrf_checks=True)
+        self.assertEqual(sign_in(fresh, password=NEW_PASSWORD).status_code, 401)
+        self.assertFalse(sign_in(fresh, password=changed).json()["must_change_password"])
+
+    def test_only_self_service_uses_the_eight_character_minimum(self):
+        """本人改密允许八位纯字母，管理端发放临时凭证仍采用原有强度校验。"""
+        sign_in(self.client)
+        password = "abcdefgh"
+        self.assertEqual(submit(self.client, PREFIX + "password/", {
+            "old_password": PASSWORD, "password": password,
+        }).status_code, 200)
+        admin = Client(enforce_csrf_checks=True)
+        sign_in(admin, self.root.username)
+        self.assertEqual(submit(admin, "/api/core/accounts/", {
+            "username": "temp_policy", "password": password,
+        }).status_code, 400)
+        self.assertEqual(submit(admin, f"/api/core/accounts/{self.staff.pk}/password/", {
+            "password": "x" * 8,
+        }).status_code, 400)
+        self.assertEqual(self.client.get(PREFIX + "me/").status_code, 200)
+
     def test_self_password_change_rotates_current_session_and_revokes_others(self):
         other = Client(enforce_csrf_checks=True)
         sign_in(self.client)

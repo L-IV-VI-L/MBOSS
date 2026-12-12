@@ -32,6 +32,7 @@ class KnowledgeTest(unittest.TestCase):
         """核对日常提问、同页面多种操作和权限收窄后的结果。"""
         for question, key, action in (
             ("我第一次登录，应该从哪里开始？", "quick-start", "Ctrl + K"),
+            ("新密码至少要几位", "quick-start", "至少 8 位"),
             ("如何查使用手册？", "assistant-guide", "使用手册"),
             ("手册怎么查", "assistant-guide", "使用手册"),
             ("核对回款", "cash-receipt", "到账凭证号"),

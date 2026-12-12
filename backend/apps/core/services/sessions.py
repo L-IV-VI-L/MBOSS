@@ -15,7 +15,6 @@ from django.views.decorators.debug import sensitive_variables
 
 from apps.core.middleware import SESSION_DEADLINE, SESSION_VERSION
 from apps.core.models import LoginBucket, User
-from apps.core.services.accounts import validate_new_password
 from apps.core.services.guards import current_identity, current_superuser
 from apps.infra.services.identity_audit import record_identity, record_identity_failure
 from apps.rbac.services.control import control_transaction
@@ -168,7 +167,9 @@ def change_own_password(request, *, old_password, password):
                 if not isinstance(old_password, str) or len(old_password) > 256 or not current.check_password(old_password):
                     rejection = PermissionDenied("当前密码不正确。")
                 else:
-                    validate_new_password(password, current)
+                    # 首次登录、重置后登录和本人主动改密共用此规则。管理员签发临时密码仍走账号服务。
+                    if not isinstance(password, str) or not 8 <= len(password) <= 256:
+                        raise ValidationError({"password": ["新密码长度应为 8 至 256 个字符。"]})
                     if current.check_password(password):
                         raise ValidationError({"password": ["新密码必须与当前密码不同。"]})
                     current.set_password(password)

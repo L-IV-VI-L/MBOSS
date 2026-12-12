@@ -458,6 +458,8 @@ HTTP 不开放目录同步。维护人员核对目标库后按开发文档迁移
 | 路径 | 方法 | 授权与行为 |
 |---|---|---|
 | core/accounts/ | GET / POST | 既有超级账号控制面，列表改用公共分页 |
+| core/auth/password/ | POST | 本人提交 `old_password`、`password`。新密码为 8 至 256 个字符，保留空白，须与当前密码不同。首次登录、重置后和主动修改均适用。成功后轮换当前会话，撤销其余会话 |
+| core/accounts/{id}/password/ | POST | 超级管理员重置临时密码，仍使用开户时的强度规则。重置后撤销原会话，账号下次登录须自行改密 |
 | core/auth/capabilities/ | GET | 本人当前 platform_control 布尔值，未改密返回 false；只控制导航，不授予业务或后续写权 |
 | rbac/menus/ | GET | 本人当前有效菜单；不从菜单推导动作权限 |
 | rbac/roles/ | GET / POST | 超级分页读取、创建空角色；默认受保护 |
