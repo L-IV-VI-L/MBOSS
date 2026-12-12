@@ -2,15 +2,21 @@
 from functools import cache
 
 from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef
 from django.urls import path
 
-from apps.infra.api.pagination import APIPagination
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
 from .employee_cost_models import EmployeeMonthCost
 from .adopted_documents import SourceDocuments, cost_documents, payroll_documents
 from .models import Assignment, RecordStatus
+from .attendance_api import query_month
+from .manual_adjustment_declaration import RESOURCE as PERFORMANCE_SOURCE
+from .payroll_models import PayrollAdjustment, PayrollLine
+from apps.pm.models import Project
 from .pay_period_api import PayPeriodAssignments
 from .payroll_models import PayrollRecord
 from .payroll_workspace import ATTENDANCE, COST, PAY, RUN, PayrollWorkspaceStage, filter_context
@@ -18,7 +24,13 @@ from .processing_declaration import COST_CREATE, RUN_COMMANDS, RUN_CREATE
 from .services.employee_costs import confirm_employee_month_cost, get_employee_month_cost_amount, prepare_employee_month_cost
 from .services.payroll import confirm_payroll_gross, confirm_payroll_net, payroll_amounts, tax_feedback_amount
 from .services.wage_entries import require_adoption
-from .services.payroll_processing import enter_tax, latest_social, latest_tax, source_ids, trial_for_assignment, whole_month
+from .services.manual_adjustments import current_results, candidate_departments
+from .services.performance_inputs import performance_sources_need_review
+from .services.performance_results import get_performance_item_amounts
+from .services.payroll_versions import effective_payroll_records
+from .services.payroll_processing import (
+    enter_tax, latest_social, latest_tax, payroll_assignments, source_ids, trial_for_assignment, whole_month, workbench_batch_code,
+)
 
 
 def joined_ids(values):
@@ -123,6 +135,95 @@ class PayrollAssignments(PayPeriodAssignments):
     """可选择该工资月任职的经办人须能填写工资试算的两个必填项。"""
     resource_code = PayrollRuns.resource_code
     required_fields = PayrollRuns.required_fields
+
+
+class PayrollPerformancePagination(APIPagination):
+    allowed_query_params = (*APIPagination.allowed_query_params, "assignment_id", "period_month")
+
+
+class PayrollPerformanceChoices(ResourceAPIView):
+    """按工资任用、月份及原绩效权限筛选候选，采用时仍走工资试算原有校验。"""
+
+    resource_code = PayrollRuns.resource_code
+    action_map = {"get": "create"}
+
+    @report_snapshot()
+    def get(self, request, pk=None):
+        allowed = PayrollPerformancePagination.allowed_query_params if pk is None else APIPagination.allowed_query_params
+        validate_query(request, allowed)
+        policy = self.policy
+        policy.require_action(PERFORMANCE_SOURCE, "view")
+        if pk is None:
+            month = query_month(request.query_params.get("period_month"))
+            raw = request.query_params.get("assignment_id", "")
+            if not raw.isascii() or not raw.isdecimal() or len(raw) > 19:
+                raise ValidationError("请选择计薪任职。")
+            policy.require_query_fields("hr.employee", "view", ("hired_on", "left_on", "effective_on"))
+            assignment = related(policy, "hr.employee", payroll_assignments(month), pk=positive_id(int(raw)))
+            check_target(policy, self.resource_code, assignment.department_id, dict.fromkeys(
+                ("assignment_id", "period_month", "performance_ids")))
+        else:
+            record = policy.scope(self.resource_code, "revise").filter(runs()).filter(pk=pk).first()
+            if not record or "performance_ids" not in policy.object_write_fields(
+                    self.resource_code, "revise", record, ("performance_ids",)):
+                raise PolicyDenied()
+            month, assignment = record.batch.period_month, record.assignment
+            if assignment is None:
+                raise PolicyDenied()
+            policy.require_object("hr.employee", "view", assignment)
+        job = assignment.employment
+        other_batches = PayrollRecord.objects.filter(employment=job).exclude(batch__batch_code=workbench_batch_code(job, month))
+        used = PayrollLine.objects.filter(
+            payroll_record_id__in=effective_payroll_records("gross", other_batches),
+            performance_item__item_key=OuterRef("item_key"),
+        )
+        rows = list(current_results().filter(employment=job, period_month=month)
+                    .filter(~Exists(used), ~performance_sources_need_review("performance_input_id"))
+                    .filter(plan_version__role_merge_policy__isnull=True)
+                    .select_related("member_plan__project", "member_plan__project_room").order_by("category_code", "pk"))
+        departments = candidate_departments(rows, month)
+        candidates = []
+        for item in rows:
+            target = PayrollAdjustment(manual_result=item, employment_id=item.employment_id,
+                                       manual_department_id=departments[item.employment_id])
+            try:
+                policy.require_object(PERFORMANCE_SOURCE, "view", target)
+            except PolicyDenied:
+                continue
+            readable = policy.read_fields(PERFORMANCE_SOURCE, "view", target)
+            if readable.get("result_id") == "PLAIN" and readable.get("business_month") == "PLAIN":
+                candidates.append((item, target))
+        pagination = PayrollPerformancePagination()
+        page = pagination.paginate_queryset(candidates, request)
+        projects = {}
+        # 房间岗位的项目从项目房间取，管理岗位直接取项目；二者都按项目权限展示名称。
+        def project_id(item):
+            binding = item.member_plan
+            if binding is None:
+                return None
+            return binding.project_room.project_id if binding.project_room_id else binding.project_id
+
+        project_ids = {pid for item, _ in page if (pid := project_id(item))}
+        if project_ids:
+            try:
+                for p in policy.scope("pm.project", "view").filter(Project.objects.filter(pk__in=project_ids)):
+                    label = policy.project("pm.project", "view", p, {"name": p.name}).get("name")
+                    if label and label != "***":
+                        projects[p.pk] = label
+            except PolicyDenied:
+                pass
+        options = []
+        for item, target in page:
+            values = policy.project(PERFORMANCE_SOURCE, "view", target, {
+                "result_id": item.pk, "result_kind": item.get_category_code_display(),
+                "result_version": item.revision_no, "original_amount": True,
+            }, plain_loaders={"original_amount": lambda _, result=item: format(get_performance_item_amounts(result).net_amount, ".2f")})
+            if project_id(item) in projects:
+                values["project_name"] = projects[project_id(item)]
+            options.append(values)
+        response = pagination.get_paginated_response(options)
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class PayrollCommand(RowCommand):
@@ -234,6 +335,8 @@ urlpatterns = [
     path("payroll-workspace/costs/", PayrollWorkspaceStage.as_view(resource_code=COST)),
     path("payroll-runs/", PayrollRuns.as_view()),
     path("payroll-runs/assignments/", PayrollAssignments.as_view()),
+    path("payroll-runs/performance-choices/", PayrollPerformanceChoices.as_view()),
+    path("payroll-runs/<int:pk>/performance-choices/", PayrollPerformanceChoices.as_view(action_map={"get": "revise"})),
     path("employee-costs/", EmployeeCosts.as_view()),
 ]
 for slug, handler in (("payroll-runs", PayrollCommand), ("employee-costs", CostCommand)):

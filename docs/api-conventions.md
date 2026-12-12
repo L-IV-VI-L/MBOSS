@@ -100,6 +100,10 @@
 `POST /api/hr/payroll-runs/` 沿用月首日期和任职编号。服务端重新核对计薪起日和确认出勤，月中再入职须使用对应任用的工号及来源。
 
 
+## 工资试算绩效候选
+
+`GET /api/hr/payroll-runs/performance-choices/?assignment_id=…&period_month=YYYY-MM` 按工资月份与计薪任职列当前已确认的可选绩效。`GET /api/hr/payroll-runs/{id}/performance-choices/` 以原工资的月份和任职查更正候选。两处均核对工资办理权限及原绩效范围。绩效类别、版本、金额和项目名按对应字段授权展示。
+
 ## 工资奖扣原单
 
 `GET/POST /api/hr/wage-entries/` 查询、登记工资级手工奖扣。提交工资月首、计薪任职、奖扣类型、正数金额、原单行号和依据。`REWARD` 为奖励，`PENALTY` 为扣罚，`OTHER_PENALTY` 为其他扣罚。后两类在工资中采用负金额，列表保留原类型。按任用及稳定原单行号防重。

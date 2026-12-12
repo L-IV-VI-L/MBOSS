@@ -40,6 +40,50 @@ class ProcessingWorkbenchTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()["results"]
 
+    def test_payroll_performance_picker_requires_source_grant_and_returns_confirmed_month(self):
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.hr.services.performance_results import calculate_performance_result, confirm_performance_result
+        from apps.hr.services.special_events import confirm_special_event, record_special_event
+
+        other_job, other_assignment, _ = create_employee("PICK_OTHER", self.other)
+        def performance(job, month, key, confirmed):
+            event = confirm_special_event(record_special_event(
+                period_month=month, occurred_on=month, source_system_code="MANUAL",
+                source_version_key="v1", source_record_key=key, source_reference="绩效选择验收",
+                beneficiary_employment_id=job.pk, event_type_code="MANUAL", manual_amount="12.34",
+            ).pk)
+            result = calculate_performance_result(special_event_id=event.pk)
+            return confirm_performance_result(result.pk) if confirmed else result
+
+        selected = performance(self.job, MONTH, "PAY-PICK-CURRENT", True)
+        performance(self.job, MONTH, "PAY-PICK-DRAFT", False)
+        performance(other_job, MONTH, "PAY-PICK-OTHER", True)
+        path = "/api/hr/payroll-runs/performance-choices/"
+        query = {"assignment_id": self.assignment.pk, "period_month": "2026-11"}
+        response = self.client.get(path, query)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual([(r["result_id"], r["original_amount"]) for r in response.json()["results"]],
+                         [(selected.pk, "12.34")])
+        self.post("/api/hr/payroll-runs/", {"assignment_id": self.assignment.pk, "period_month": MONTH.isoformat(),
+                                          "performance_ids": [selected.pk]})
+        row, = self.rows("/api/hr/payroll-runs/")
+        revision = self.client.get(f"/api/hr/payroll-runs/{row['id']}/performance-choices/")
+        self.assertEqual(revision.status_code, 200, revision.content)
+        self.assertEqual([item["result_id"] for item in revision.json()["results"]], [selected.pk])
+        operator = create_operator(admin=self.root, catalog=self.catalog, username="picker_own_only", password=PASSWORD,
+            department=self.dept, department_ids=(self.dept.pk,), rights={
+                "hr.employee":"view", "hr.payroll_run":"view create", "hr.performance_adjustment":"view",
+            }, menus=())
+        sign_in(self.client, operator.username)
+        self.assertEqual(self.client.get(path, query).status_code, 200)
+        self.assertEqual(self.client.get(path, {**query, "assignment_id":other_assignment.pk}).status_code, 403)
+        no_source = create_operator(admin=self.root, catalog=self.catalog, username="picker_payroll_only", password=PASSWORD,
+            department=self.dept, department_ids=(self.dept.pk,), rights={
+                "hr.employee":"view", "hr.payroll_run":"view create",
+            }, menus=())
+        sign_in(self.client, no_source.username)
+        self.assertEqual(self.client.get(path, query).status_code, 403)
+
     def test_wage_entry_version_adoption_and_original(self):
         url = "/api/hr/wage-entries/"
         run_url = "/api/hr/payroll-runs/"

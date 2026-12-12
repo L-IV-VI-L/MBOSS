@@ -50,7 +50,7 @@ import AttendanceFilePreview from '../AttendanceFilePreview.vue'
 import ReimbursementApplicant from '../ReimbursementApplicant.vue'
 import ReimbursementPayableLine from '../ReimbursementPayableLine.vue'
 import DepartmentParent from '../DepartmentParent.vue'
-import PayrollAdjustmentChoices from '../PayrollAdjustmentChoices.vue'
+import PayrollSourceChoices from '../PayrollSourceChoices.vue'
 import RoiPlanScope from '../RoiPlanScope.vue'
 import ProjectTeam from '../ProjectTeam.vue'
 import CommissionReviewMembers from '../CommissionReviewMembers.vue'
@@ -1029,7 +1029,7 @@ function cleaned(field:string, value:any):any {
   }
   if (field.endsWith('_ids')) {
     const ids = Array.isArray(value) ? value : String(value).split(/[,，]/).map(v=>Number(v.trim()))
-    if ((!ids.length && field!=='adjustment_ids') || !ids.every(id=>Number.isSafeInteger(id) && id>0)) throw new Error('编号须为正整数。')
+    if ((!ids.length && !['adjustment_ids','performance_ids'].includes(field)) || !ids.every(id=>Number.isSafeInteger(id) && id>0)) throw new Error('编号须为正整数。')
     return ids
   }
   if (field.endsWith('_month')) return String(value) + '-01'
@@ -1706,10 +1706,16 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
         <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'"
           v-model="form.result_id" :initial-month="adjustmentFilter.business_month" :disabled="saving" />
-        <PayrollAdjustmentChoices v-else-if="isPayrollRun && field==='adjustment_ids'" v-model="form.adjustment_ids"
+        <div v-else-if="isPayrollRun && field==='performance_merge_basis'">
+          <LedgerField v-if="(form.performance_ids ?? current?.performance_ids?.match(/\d+/g) ?? []).length>1 || form.performance_merge_basis"
+            v-model="form.performance_merge_basis" field="performance_merge_basis" input-id="business-performance_merge_basis"
+            label="绩效合并依据" :required="(form.performance_ids ?? current?.performance_ids?.match(/\d+/g) ?? []).length>1" :disabled="saving" />
+        </div>
+        <PayrollSourceChoices v-else-if="isPayrollRun && (field==='performance_ids' || field==='adjustment_ids')"
+          v-model="form[field]" :kind="field==='performance_ids'?'performance':'adjustment'"
           :assignment="form.assignment_id ?? current?.assignment_id" :month="form.period_month ?? current?.period_month"
-          :initial="action==='revise' ? current?.adjustment_ids : undefined" :disabled="saving"
-          :can-query="session.menus.some(m=>m.code==='hr.wage_entry.menu.manage')" />
+          :record-id="action==='revise' ? current?.id : undefined"
+          :initial="action==='revise' ? current?.[field] : undefined" :disabled="saving" />
         <AttendanceAssignment v-else-if="(isAttendance || isWageEntry || isPayrollRun) && field==='assignment_id' && action==='create'"
           v-model="form.assignment_id" :month="form.period_month" :department="fromPayrollWorkspace ? scopeDepartment : undefined" :kind="isPayrollRun ? 'payroll' : isWageEntry ? 'wage' : 'attendance'" :disabled="saving" />
         <DepartmentParent v-else-if="isDepartment && field==='parent_id'" v-model="form.parent_id"
