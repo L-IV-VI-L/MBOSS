@@ -107,9 +107,6 @@
   #main-content .settlement-summary .source-state { border-radius: var(--radius-md); }
   #main-content .metric-grid .metric-value { font-variant-numeric: tabular-nums; }
   #main-content .metric-grid .pending-value { color: var(--tone-amber-fg); }
-  #main-content .assistant-layout { border-radius: var(--web-panel-radius); box-shadow: none; }
-  #main-content .assistant-rail { background: var(--web-surface-quiet); }
-  #main-content .assistant-prompts button:hover { background: var(--primary-soft); color: var(--primary); }
 }
 @media screen and (min-width: 761px) and (max-width: 1200px) {
   #main-content .quick-grid, #main-content .home-work-list { grid-template-columns: repeat(2,minmax(0,1fr)); }

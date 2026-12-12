@@ -50,6 +50,14 @@ def bigrams(value):
     return {value[i:i + 2] for i in range(len(value) - 1)}
 
 
+@lru_cache(maxsize=256)
+def _terms(entry):
+    """复用同一版本的手册分词，不缓存用户问题、授权范围或检索结果。"""
+    title = normalized(entry.title)
+    aliases = tuple(normalized(a) for a in ALIASES.get(entry.path, ()))
+    return (title, *aliases), bigrams(title), bigrams(entry.body)
+
+
 @lru_cache(maxsize=4)
 def parse_manual(text):
     """未标识、无应用路径或重复编号均不会静默成为知识条目。"""
@@ -85,11 +93,10 @@ def search(question, allowed):
         return []
     ranked = []
     for entry in allowed:
-        title = normalized(entry.title)
-        keys = [title, *(normalized(a) for a in ALIASES.get(entry.path, ()))]
+        keys, title_grams, body_grams = _terms(entry)
         exact = [len(key) for key in keys if key and (key in query or (len(query) >= 2 and query in key))]
-        primary = len(grams & bigrams(title))
-        body = len(grams & bigrams(entry.body))
+        primary = len(grams & title_grams)
+        body = len(grams & body_grams)
         if exact or primary >= 2 or (primary and body >= 4):
             ranked.append((max(exact, default=0) * 12 + primary * 4 + min(8, body), entry))
     ranked.sort(key=lambda pair: (-pair[0], pair[1].key))

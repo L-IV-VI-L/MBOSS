@@ -2,15 +2,18 @@
 /** 只通过同源接口查询和提交。引用来自本次答复，不执行模型 HTML。 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { Popover as APopover } from 'ant-design-vue'
 import { ApiError, errorMessage, request } from '../api'
 import { onVisibleRefresh } from '../refresh'
+import UiIcon from '../../shared/UiIcon.vue'
+import AssistantManual from './AssistantManual.vue'
+import AssistantArticle from './AssistantArticle.vue'
 import './assistant-page.css'
 
 type Citation = { id: string | number; title: string; path: string }
 type ReplyMode = 'manual' | 'model' | 'chat' | 'general' | 'rag'
 type Message = { role: 'user' | 'assistant'; text: string; citations: Citation[]; mode?: ReplyMode }
 type Thread = { id: number; title: string }
-type ManualSection = Citation & { revision: string | number; body: string }
 type Category = 'usage' | 'missing' | 'bug'
 type Status = { enabled: boolean; provider: string; can_review?: boolean; can_resolve?: boolean; manual_ai?: boolean
   general_chat?: boolean; can_feedback?: boolean; can_forget?: boolean; can_ask?: boolean; suggestions?: string[] }
@@ -37,12 +40,8 @@ const scrollPane = ref<HTMLElement>()
 const input = ref<HTMLTextAreaElement>()
 const historyExpanded = ref(false)
 const manualOpen = ref(false)
-const manualLoading = ref(false)
-const manualProblem = ref('')
-const manualSections = ref<ManualSection[]>([])
 const manualSelected = ref<string>()
-const manualOrigin = ref<HTMLElement>()
-const currentManualSection = computed(() => manualSections.value.find(item => String(item.id) === manualSelected.value))
+const historyHidden = ref(false)
 const queueOpen = ref(false)
 const queueLoading = ref(false)
 const queueProblem = ref('')
@@ -61,10 +60,12 @@ const feedbackProblem = ref('')
 const feedbackTrigger = ref<HTMLButtonElement>()
 // 示例文字只用于填入输入框，不自动发送或执行任何业务。
 const prompts = computed(() => [
-  { label: '首次登录', question: '我第一次登录，应该从哪里开始？' },
+  { label: '标记项目健康灯', question: '项目健康灯在哪里标记？', article: 'project-health' },
+  { label: '修改绩效方案', question: '已保存的绩效方案怎么编辑或删除？', article: 'scheme-library' },
   { label: '核对回款', question: '怎么筛选并核对回款记录？', article: 'cash-receipt' },
   { label: '出勤与工资', question: '工资采用的出勤是哪一版？', article: 'payroll-attendance-basis' },
-].filter(item => !item.article || status.value?.suggestions?.includes(item.article)))
+  { label: '首次登录', question: '我第一次登录，应该从哪里开始？' },
+].filter(item => !item.article || status.value?.suggestions?.includes(item.article)).slice(0, 3))
 let live = true
 let generation = 0
 let statusGeneration = 0
@@ -76,11 +77,6 @@ const pendingTitle = computed(() => threads.value.find(t => t.id === active.valu
 const busy = computed(() => reading.value || asking.value || feedbackSaving.value || deleting.value)
 const manualAI = computed(() => channel.value === 'manual' && status.value?.manual_ai === true && useManualAI.value)
 const welcome = computed(() => !messages.value.length && !reading.value && !asking.value)
-const statusLabel = computed(() => {
-  if (!initialized.value) return '正在连接'
-  if (!ready.value) return '暂不可用'
-  return /deepseek/i.test(status.value?.provider || '') ? 'DeepSeek 已配置' : '手册问答'
-})
 
 function clearIfDenied(cause: unknown) {
   if (cause instanceof ApiError && [401, 403, 404].includes(cause.status)) {
@@ -130,9 +126,16 @@ async function connect(quiet = false) {
     if (live && ticket === statusGeneration) initialized.value = true
   }
 }
-function focusBottom() {
+/** 长回答从本轮问题和第一步读起，短回答滚到最新一轮。 */
+function showLatestTurn() {
   void nextTick(() => {
-    if (scrollPane.value) scrollPane.value.scrollTop = scrollPane.value.scrollHeight
+    const pane = scrollPane.value
+    if (!pane) return
+    const start = pane.querySelector('.assistant-message-user:nth-last-child(2)')
+    if (start) {
+      const padding = parseFloat(getComputedStyle(pane).paddingTop)
+      pane.scrollTop += start.getBoundingClientRect().top - pane.getBoundingClientRect().top - padding
+    } else pane.scrollTop = pane.scrollHeight
   })
 }
 function newThread() {
@@ -165,7 +168,7 @@ async function openThread(id: number) {
     active.value = item.id
     messages.value = item.messages
     historyExpanded.value = false
-    focusBottom()
+    showLatestTurn()
   } catch (cause) {
     if (live && generation === ticket) {
       clearIfDenied(cause)
@@ -219,7 +222,7 @@ async function ask() {
       { role: 'assistant', text: result.answer, citations: result.citations, mode: result.mode })
     question.value = ''
     askKey = undefined
-    focusBottom()
+    showLatestTurn()
   } catch (cause) {
     if (live && generation === ticket) {
       clearIfDenied(cause)
@@ -246,42 +249,30 @@ function choosePrompt(prompt: string) {
 }
 
 /** 不接收跨域或业务 API；站内目标仍由原路由和接口重新授权。 */
-function linkFor(path: string) {
+function linkFor(path: string, chapter?: string | number) {
   if (!path?.startsWith('/') || path.startsWith('//') || /[\\\u0000-\u001f]/.test(path)) return null
   try {
     const url = new URL(path, window.location.origin)
     if (url.origin !== window.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/')) return null
+    // 手册的授权路径不带查询参数。只为系统已支持的两个只读页签补充入口。
+    if (url.pathname === '/hr/performance-schemes') {
+      if (chapter === 'scheme-library') url.searchParams.set('tab','library')
+      if (chapter === 'reward-template') url.searchParams.set('tab','special')
+    }
     const route = router.resolve(url.pathname + url.search + url.hash)
     return route.matched.length && !route.matched.some(record => record.path.includes(':pathMatch')) ? route.fullPath : null
   } catch {
     return null
   }
 }
-async function openManual(id?: string | number) {
-  if (!ready.value || manualLoading.value) return
-  if (!manualOpen.value && document.activeElement instanceof HTMLElement) manualOrigin.value = document.activeElement
-  manualOpen.value = true
-  manualLoading.value = true
-  manualProblem.value = ''
-  manualSections.value = []
+/** 手册每次打开都从当前授权重新读取，引用直接定位至对应章节。 */
+function openManual(id?: string | number) {
+  if (!ready.value) return
   manualSelected.value = id == null ? undefined : String(id)
-  try {
-    const result = await request<{ results: ManualSection[] }>(base + 'manual/')
-    if (!live || !manualOpen.value) return
-    manualSections.value = result.results
-    if (!manualSelected.value && result.results[0]) manualSelected.value = String(result.results[0].id)
-    if (id != null && !currentManualSection.value) manualProblem.value = '此手册章节当前不可见，请选择其他章节。'
-  } catch (cause) {
-    if (live && manualOpen.value) manualProblem.value = errorMessage(cause)
-  } finally {
-    if (live) manualLoading.value = false
-  }
+  manualOpen.value = true
 }
 function closeManual() {
-  if (!manualOpen.value) return
   manualOpen.value = false
-  manualSections.value = []
-  void nextTick(() => manualOrigin.value?.focus())
 }
 async function openQueue() {
   if (!ready.value || !status.value?.can_review || queueLoading.value) return
@@ -382,7 +373,11 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
   <section class="mboss-assistant" aria-labelledby="mboss-assistant-title">
     <header class="assistant-top">
       <h1 id="mboss-assistant-title">MBOSS 使用助手</h1>
-      <span class="assistant-status" :data-online="ready">{{ statusLabel }}</span>
+      <div v-if="ready" class="assistant-head-actions">
+        <button type="button" class="assistant-tool manual-trigger" @click="openManual()"><UiIcon name="book"/>使用手册</button>
+        <button v-if="status?.can_review" ref="queueTrigger" type="button" class="assistant-tool" @click="openQueue"><UiIcon name="document"/>问题队列</button>
+        <button v-if="status?.can_feedback" ref="feedbackTrigger" type="button" class="assistant-tool" :disabled="busy" @click="openFeedback"><UiIcon name="message"/>提交问题</button>
+      </div>
     </header>
 
     <div v-if="!initialized" class="assistant-state" role="status" aria-label="正在读取助手">
@@ -394,16 +389,16 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
       <a-button @click="connect()">重新连接</a-button>
     </div>
 
-    <div v-else class="assistant-layout">
-      <aside class="assistant-rail" aria-label="对话">
+    <div v-else class="assistant-layout" :class="{ 'has-history': threads.length && !historyHidden }">
+      <aside v-if="threads.length && !historyHidden" class="assistant-rail" aria-label="对话">
         <div class="assistant-rail-head">
-          <button type="button" class="assistant-create" :disabled="busy" @click="newThread"><span aria-hidden="true">＋</span>新对话</button>
+          <button type="button" class="assistant-tool new-thread" :disabled="busy" @click="newThread"><UiIcon name="plus"/>新对话</button>
+          <button class="assistant-tool history-hide" type="button" aria-label="收起对话记录" title="收起对话记录" @click="historyHidden=true"><UiIcon name="panelClose"/></button>
           <button type="button" class="assistant-history-toggle" :aria-expanded="historyExpanded" aria-controls="assistant-history" @click="historyExpanded=!historyExpanded">对话记录</button>
         </div>
         <div id="assistant-history" :class="{ 'assistant-history-open': historyExpanded }">
           <h2>对话记录</h2>
-          <p v-if="!threads.length">还没有对话</p>
-          <ul v-else>
+          <ul>
             <li v-for="thread in threads" :key="thread.id">
               <button type="button" :aria-current="active === thread.id ? 'true' : undefined" :disabled="busy"
                 :title="thread.title" @click="openThread(thread.id)">{{ thread.title }}</button>
@@ -413,14 +408,11 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
       </aside>
 
       <div class="assistant-conversation" :class="{ 'assistant-conversation-empty': welcome }">
-        <header class="assistant-conversation-head">
+        <header v-if="historyHidden || (active && status?.can_forget)" class="assistant-conversation-head">
+          <button v-if="historyHidden" type="button" class="assistant-tool" @click="historyHidden=false"><UiIcon name="panelOpen"/>对话记录</button>
+          <button v-if="historyHidden" type="button" class="assistant-tool new-thread" :disabled="busy" @click="newThread"><UiIcon name="plus"/>新对话</button>
           <h2 v-if="!welcome">{{ pendingTitle }}</h2>
-          <div class="assistant-head-actions">
-            <button type="button" class="assistant-feedback-button" :disabled="manualLoading" @click="openManual()">使用手册</button>
-            <button v-if="status?.can_review" ref="queueTrigger" type="button" class="assistant-feedback-button" @click="openQueue">问题队列</button>
-            <button v-if="status?.can_feedback" ref="feedbackTrigger" type="button" class="assistant-feedback-button" :disabled="busy" @click="openFeedback">提交问题</button>
-            <button v-if="active && status?.can_forget" type="button" class="assistant-feedback-button destructive" :disabled="busy" @click="confirmForget=true">删除对话</button>
-          </div>
+          <button v-if="active && status?.can_forget" type="button" class="assistant-tool destructive" :disabled="busy" @click="confirmForget=true">删除对话</button>
         </header>
         <div v-if="notice" class="assistant-notice" role="status">{{ notice }}</div>
         <div v-if="problem" class="assistant-problem" role="alert">{{ problem }}</div>
@@ -429,8 +421,8 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
           :aria-busy="asking || reading">
           <div v-if="reading" class="assistant-wait" role="status">正在打开对话…</div>
           <div v-else-if="welcome" class="assistant-empty">
-            <h2>你想在 MBOSS 里做什么？</h2>
-            <p>按使用手册给出操作步骤和出处。</p>
+            <h2>{{ !status?.can_ask ? '查看使用手册或历史对话' : channel === 'general' ? '想聊点什么？' : '你想在 MBOSS 里做什么？' }}</h2>
+            <button v-if="!status?.can_ask" type="button" class="assistant-tool manual-trigger" @click="openManual()">打开使用手册 <UiIcon name="arrow"/></button>
           </div>
           <ol v-else class="assistant-messages" aria-label="对话消息">
             <li v-for="(item, i) in messages" :key="i" :class="'assistant-message-' + item.role">
@@ -441,11 +433,12 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
                   <small v-else-if="item.mode === 'rag'">AI · 手册引用</small>
                   <small v-else-if="item.citations?.length">手册摘录</small>
                 </header>
-                <p>{{ item.text }}</p>
+                <AssistantArticle v-if="item.role === 'assistant' && item.mode === 'manual' && item.citations?.length" :body="item.text" :cited-title="item.citations[0]?.title" />
+                <p v-else>{{ item.text }}</p>
                 <ul v-if="item.citations?.length" class="assistant-citations" aria-label="手册来源">
                   <li v-for="citation in item.citations" :key="citation.id">
-                    <button type="button" :disabled="manualLoading" @click="openManual(citation.id)">{{ citation.title }}</button>
-                    <RouterLink v-if="linkFor(citation.path)" :to="linkFor(citation.path)!">打开功能页</RouterLink>
+                    <button type="button" @click="openManual(citation.id)"><UiIcon name="book"/>{{ citation.title }}</button>
+                    <RouterLink v-if="citation.path !== '/assistant' && linkFor(citation.path, citation.id)" :to="linkFor(citation.path, citation.id)!">打开功能页 <UiIcon name="arrow"/></RouterLink>
                   </li>
                 </ul>
               </article>
@@ -455,8 +448,8 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
         </div>
 
         <form v-if="status?.can_ask" class="assistant-composer" @submit.prevent="ask">
-          <div class="assistant-modes" role="group" aria-label="问答模式">
-            <button type="button" :aria-pressed="channel === 'manual'" :disabled="busy" @click="channel='manual'">MBOSS 手册</button>
+          <div v-if="status.general_chat || status.manual_ai" class="assistant-modes" role="group" aria-label="问答模式">
+            <button v-if="status.general_chat" type="button" :aria-pressed="channel === 'manual'" :disabled="busy" @click="channel='manual'">MBOSS 手册</button>
             <button v-if="status?.general_chat" type="button" :aria-pressed="channel === 'general'" :disabled="busy" @click="channel='general'">通用聊天</button>
             <label v-if="channel === 'manual' && status?.manual_ai" class="assistant-ai-toggle">
               <input v-model="useManualAI" type="checkbox" :disabled="busy"> AI 辅助
@@ -465,20 +458,25 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
           <label for="assistant-question" class="assistant-composer-label">问一个操作问题</label>
           <div class="assistant-input-row">
             <textarea id="assistant-question" ref="input" v-model="question" rows="2" maxlength="300" autocomplete="off"
-              :placeholder="channel === 'general' ? '例如：给我推荐两本科幻小说' : '例如：如何查回款原单？'" :disabled="asking"
+              :placeholder="channel === 'general' ? '想和 DeepSeek 聊点什么？' : '输入页面名称或操作问题…'" :readonly="asking"
               aria-describedby="assistant-privacy" @keydown="onComposerKey"></textarea>
-            <a-button type="primary" html-type="submit" :loading="asking" :disabled="!question.trim() || busy">发送</a-button>
-          </div>
-          <div class="assistant-composer-footer">
-            <p id="assistant-privacy">{{ channel === 'general' ? '本条消息会发给 DeepSeek，请勿填写公司数据或个人资料。' : manualAI ? 'DeepSeek 可处理本轮问题与相关手册摘录，请勿输入敏感数据。' : '手册问答在本地处理，请勿输入密码或个人资料。' }}</p>
-            <details class="assistant-privacy-details">
-              <summary>隐私说明</summary>
-              <p>关闭 AI 辅助时，手册问答不外发。开启时，仅本轮非敏感问题和你有权查看的相关手册摘录发给 DeepSeek。通用聊天只发送本条消息。不发送聊天历史或账号信息，助手也不代办业务。</p>
-            </details>
+            <div class="assistant-composer-footer">
+              <div id="assistant-privacy">
+                <UiIcon name="lock"/>
+                <span>{{ channel === 'general' ? '本条消息会发给 DeepSeek，请勿填写公司数据或个人资料。' : manualAI ? '本轮问题和手册摘录可发给 DeepSeek，请勿输入敏感数据。' : '本地问答，请勿输入敏感信息' }}</span>
+                <a-popover trigger="click" placement="topLeft">
+                  <template #content><p class="assistant-privacy-copy">关闭 AI 辅助时，手册问答不外发。开启时，仅本轮非敏感问题和你有权查看的相关手册摘录发给 DeepSeek。通用聊天只发送本条消息。不发送聊天历史或账号信息，助手也不代办业务。</p></template>
+                  <button type="button">隐私说明</button>
+                </a-popover>
+              </div>
+              <a-button class="assistant-send" type="primary" html-type="submit" aria-label="发送" title="发送（Enter），换行（Shift + Enter）" :loading="asking" :disabled="!question.trim() || busy">
+                <UiIcon v-if="!asking" name="arrow"/>
+              </a-button>
+            </div>
           </div>
         </form>
-        <div v-if="welcome && status?.can_ask" class="assistant-prompts" role="group" aria-label="常见问题">
-          <button v-for="prompt in prompts" :key="prompt.label" type="button" @click="choosePrompt(prompt.question)">{{ prompt.label }}</button>
+        <div v-if="welcome && status?.can_ask && channel==='manual'" class="assistant-prompts" role="group" aria-label="常见问题">
+          <button v-for="prompt in prompts" :key="prompt.label" type="button" @click="choosePrompt(prompt.question)">{{ prompt.label }} <UiIcon name="arrow"/></button>
         </div>
       </div>
     </div>
@@ -487,26 +485,8 @@ onBeforeUnmount(() => { live = false; generation++; statusGeneration++; queueGen
       :ok-button-props="{ danger: true }" :confirm-loading="deleting" @ok="forgetThread" @cancel="confirmForget=false">
       将清除本次问答记录和办理上下文。已单独提交的问题继续留在反馈队列。
     </a-modal>
-    <a-modal :open="manualOpen" title="MBOSS 使用手册" :footer="null" width="50rem" @cancel="closeManual">
-      <section class="assistant-manual" aria-label="使用手册章节">
-        <p v-if="manualLoading" role="status">正在加载使用手册…</p>
-        <p v-if="manualProblem" class="assistant-problem" role="alert">{{ manualProblem }}</p>
-        <template v-if="manualSections.length">
-          <label for="assistant-manual-section">选择章节</label>
-          <select id="assistant-manual-section" v-model="manualSelected" @change="manualProblem=''">
-            <option v-for="section in manualSections" :key="section.id" :value="String(section.id)">{{ section.title }}</option>
-          </select>
-          <article v-if="currentManualSection" class="assistant-manual-content" aria-live="polite">
-            <header>
-              <div><h2>{{ currentManualSection.title }}</h2><small v-if="currentManualSection.revision">版本 {{ currentManualSection.revision }}</small></div>
-              <RouterLink v-if="linkFor(currentManualSection.path)" :to="linkFor(currentManualSection.path)!" @click="closeManual">打开功能页</RouterLink>
-            </header>
-            <p>{{ currentManualSection.body }}</p>
-          </article>
-        </template>
-        <p v-else-if="!manualLoading && !manualProblem" role="status">当前没有可阅读的手册章节。</p>
-        <div class="assistant-feedback-actions"><a-button @click="closeManual">关闭手册</a-button></div>
-      </section>
+    <a-modal :open="manualOpen" title="MBOSS 使用手册" centered :footer="null" width="60rem" @cancel="closeManual">
+      <AssistantManual v-if="manualOpen" :initial-id="manualSelected" :link-for="linkFor" @close="closeManual"/>
     </a-modal>
 
     <a-modal :open="queueOpen" title="使用问题队列" :footer="null" width="42rem" @cancel="closeQueue">

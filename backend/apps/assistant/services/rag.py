@@ -21,6 +21,20 @@ PRIVATE_AMOUNT = re.compile(r"(?i)(?:[¥￥$]\s*\d|\d+(?:[,.]\d+)*\s*(?:元|万|
 NAMED_CONTEXT = re.compile(r"(?:品牌|项目|客户|员工|合同号|单号|流水号|收款人|付款人)\s*[:：=]\s*\S")
 FOLLOWUP = re.compile(r"^(?:那|刚才|然后|接下来|这个|那笔|那条|上面说的).{1,28}$")
 CUES = (
+    # 同一页面经常有多种任务。按章节定位，避免把“删除草稿”答成“删除通用方案”。
+    (re.compile(r"首次登录|第一次登录|查找功能|搜索功能|ctrl\s*\+?\s*k"), "quick-start"),
+    (re.compile(r"使用手册|使用助手|手册怎么查|查手册|搜索手册|新对话|删除对话|提交问题|隐私说明"), "assistant-guide"),
+    (re.compile(r"健康灯|项目健康|灯色|亮灯|提报.{0,6}灯|灯.{0,6}变色"), "project-health"),
+    (re.compile(r"业绩归属|结款归属|可选结算单|待归属余额|共享池实播|(?:没有|选不到|找不到|没法选).{0,4}结算单"), "project-month-basis"),
+    (re.compile(r"关联人员|项目人员|项目.{0,4}(?:加人|添加成员|关联员工)"), "project-people"),
+    (re.compile(r"品牌对账单|品牌更正单|品牌.{0,6}gsv|月度\s*gsv"), "brand-statement"),
+    (re.compile(r"项目扣罚|扣罚后预估|登记扣罚|更正扣罚"), "project-penalty"),
+    (re.compile(r"销售费用|项目销售费"), "project-sales-expense"),
+    (re.compile(r"收入日历|花名册.{0,10}工资单"), "income-calendar"),
+    (re.compile(r"项目角色方案|复制为草稿|(?:编辑|删除|修改)草稿|(?:绩效|项目|方案).{0,10}(?:草稿|发布)|已发布.{0,8}方案"), "scheme-draft"),
+    (re.compile(r"部门奖金|专项方案|专项绩效|奖扣方案"), "reward-template"),
+    (re.compile(r"手工绩效|绩效调整|绩效增减"), "performance-adjustment"),
+    (re.compile(r"采用绩效|采用奖扣|全选本月奖扣|(?:工资|核薪|试算).{0,12}(?:绩效|奖扣)"), "payroll-sources"),
     (re.compile(r"(?=.*(?:工资|核薪))(?=.*(?:出勤|考勤))(?=.*(?:更正|哪一版|采用))"), "payroll-attendance-basis"),
     (re.compile(r"(?=.*排班)(?=.*(?:选不到|候选|没有人))"), "shift-candidates"),
     (re.compile(r"(?=.*(?:一笔|一条|一起|合并|合打|打了一笔))(?=.*(?:品牌|牌子|两个项目|多项目))"), "bank-receipt-claim"),
@@ -119,6 +133,17 @@ def select(question, visible, prior_ids=()):
         return [visible[key] for key in RECEIPTS if key in visible]
     if hinted:
         return [visible[key] for key in dict.fromkeys(hinted) if key in visible][:2]
+    # 仅在没有具体操作时使用页面级入口，显式主题优先于上轮的模糊追问。
+    for pattern, key in (
+        (r"绩效方案|通用方案|方案库|项目提成模板|(?:删|编辑|修改|保存).{0,10}方案|方案.{0,10}(?:删|编辑|修改|保存)", "scheme-library"),
+        (r"项目档案|查看项目详情|关键字段|显示全部字段", "project-archive"),
+        (r"核对回款|查回款|回款原单|回款记录", "cash-receipt"),
+        (r"(?:出勤|考勤)版本|出勤与工资", "payroll-attendance-basis"),
+        (r"工资条|工资单|查看工资|本人工资|我的工资", "own-payroll"),
+        (r"提交报销|填写报销|报销退回|怎么报销", "expense-submit"),
+    ):
+        if re.search(pattern, q):
+            return [visible[key]] if key in visible else []
     if prior and (FOLLOWUP.fullmatch(q.strip("？?。 ")) or re.search("再问一次|再联系|哪天再问|两个日期", q)):
         return prior[:2]
     words=knowledge.search(question,visible.values())

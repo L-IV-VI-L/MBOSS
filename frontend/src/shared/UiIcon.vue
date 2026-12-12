@@ -2,6 +2,8 @@
 /** 统一线性图标；与文字共同使用时为装饰内容，不重复朗读。 */
 defineProps<{ name: string }>()
 const paths: Record<string, string> = {
+  book: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1Zm0 0v14',
+  message: 'M6 19l-3 2V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3ZM8 9h8M8 13h5',
   project: 'M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 7h18v13H3ZM3 12q9 4 18 0M12 13v3',
   document: 'M6 3h8l5 5v13H5V3Zm8 0v6h5M9 13h6M9 17h4',
   home: 'M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',

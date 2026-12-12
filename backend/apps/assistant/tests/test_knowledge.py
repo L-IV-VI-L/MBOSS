@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from ..services import knowledge, provider
+from ..services import knowledge, provider, rag
 
 MANUAL = Path(__file__).resolve().parents[1] / "manual.md"
 
@@ -26,6 +26,47 @@ class KnowledgeTest(unittest.TestCase):
     def test_no_evidence(self):
         for query in ("飞船发射", "工资", "怎么核销"):
             self.assertEqual(knowledge.lookup(query, [self.articles["quick-start"]])[1], [])
+
+    @patch.object(rag, "engine", return_value=None)
+    def test_web_tasks_point_to_authorized_chapter_and_real_action(self, _engine):
+        """核对日常提问、同页面多种操作和权限收窄后的结果。"""
+        for question, key, action in (
+            ("我第一次登录，应该从哪里开始？", "quick-start", "Ctrl + K"),
+            ("如何查使用手册？", "assistant-guide", "使用手册"),
+            ("手册怎么查", "assistant-guide", "使用手册"),
+            ("核对回款", "cash-receipt", "到账凭证号"),
+            ("出勤版本", "payroll-attendance-basis", "工资原单"),
+            ("请问下如何查看工资", "own-payroll", "工资所属月"),
+            ("怎么报销", "expense-submit", "填写报销单"),
+            ("项目档案里怎么标记健康灯？", "project-health", "提交提报"),
+            ("灯怎么没变色", "project-health", "待复核"),
+            ("项目怎么加人？", "project-people", "关联人员"),
+            ("月度 GSV 怎么更正？", "brand-statement", "登记品牌更正单"),
+            ("项目扣罚怎么登记？", "project-penalty", "保存扣罚"),
+            ("本月销售费用怎么修改", "project-sales-expense", "更正费用"),
+            ("如何打开个人收入日历", "income-calendar", "查询收入"),
+            ("月度业绩归属没法选结算单", "project-month-basis", "财务确认结算"),
+            ("怎么打开项目档案？", "project-archive", "查看项目详情"),
+            ("保存的方案怎么删？", "scheme-library", "确认删除"),
+            ("绩效方案不能编辑", "scheme-library", "复制为新方案"),
+            ("已发布的绩效方案怎么改？", "scheme-draft", "复制为草稿"),
+            ("项目角色方案如何删除草稿", "scheme-draft", "删除草稿"),
+            ("怎么改部门奖金与奖扣方案", "reward-template", "保存新版本"),
+            ("手工绩效调整在哪", "performance-adjustment", "登记绩效调整"),
+            ("工资试算怎么选绩效和奖扣？", "payroll-sources", "全选本月奖扣"),
+        ):
+            with self.subTest(question=question):
+                first = rag.select(question, self.articles)[0]
+                self.assertEqual(first.key, key)
+                self.assertIn(action, first.body)
+                self.assertEqual(rag.select(question, {k:v for k,v in self.articles.items() if k != key}), [])
+
+    def test_cached_terms_respect_scope_and_revision(self):
+        entry = self.articles["project-health"]
+        self.assertEqual(knowledge.search("项目健康灯", [entry]), [entry])
+        self.assertEqual(knowledge.search("项目健康灯", [self.articles["quick-start"]]), [])
+        updated = knowledge.parse_manual("## 最新操作\n<!-- kb:project-health -->\n[页面](/pm/projects)")["project-health"]
+        self.assertEqual(knowledge.search("项目健康灯", [updated]), [])
 
     def test_revisions_change_only_for_edited_chapter(self):
         text = MANUAL.read_text(encoding="utf8")

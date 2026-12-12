@@ -127,7 +127,7 @@
   /* 按钮用动作语义分类，不能随业务区换色。文字、危险和查询按钮不继承实心主色。 */
   body .ant-btn,
   #main-content :is(.daily-finance, .bank-page, .company-report, .mappings, .expense-report) button:not(.ant-btn),
-  #main-content :is(.primary-link, button.primary, .assistant-create, .assistant-feedback-button) {
+  #main-content :is(.primary-link, button.primary) {
     font-size: var(--el-font-size-base);
     font-weight: var(--fw-medium);
     border-radius: var(--web-control-radius);
@@ -139,21 +139,20 @@
   body .ant-btn.ant-btn-sm { min-height: var(--el-component-size-small); padding-inline: var(--space-2); font-size: var(--el-font-size-small); }
   body .ant-btn.ant-btn-lg { min-height: var(--space-10); }
   body .ant-btn > .ui-icon { width: 16px; height: 16px; margin-right: var(--space-1); vertical-align: -3px; }
-  #main-content :is(.daily-finance, .bank-page, .company-report, .mappings, .expense-report) button:not(.ant-btn, .primary, .query-action, .link, .text-action, [aria-pressed]),
-  #main-content .assistant-feedback-button:not(.destructive) {
+  #main-content :is(.daily-finance, .bank-page, .company-report, .mappings, .expense-report) button:not(.ant-btn, .primary, .query-action, .link, .text-action, [aria-pressed]) {
     color: var(--ink);
     border: 1px solid var(--control-border);
     background-color: var(--surface);
   }
   #main-content button.primary:not(.query-action),
-  #main-content :is(.primary-link, .assistant-create),
+  #main-content .primary-link,
   body .ant-btn-primary:not(.ant-btn-dangerous, .query-action):enabled {
     border-color: var(--primary);
     background: var(--primary);
     color: var(--surface);
     font-weight: var(--fw-medium);
   }
-  #main-content :is(.primary-link, button.primary:not(.query-action), .assistant-create):not(:disabled):hover,
+  #main-content :is(.primary-link, button.primary:not(.query-action)):not(:disabled):hover,
   body .ant-btn-primary:not(.ant-btn-dangerous, .query-action):enabled:hover {
     background: var(--web-primary-hover);
     border-color: var(--web-primary-hover);

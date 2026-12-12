@@ -44,7 +44,7 @@ class Status(Base):
         except PermissionDenied:
             ask = False
         visible = service.allowed_articles(self.policy)
-        suggestions = [key for key in ("cash-receipt", "payroll-attendance-basis") if key in visible]
+        suggestions = [key for key in ("project-health", "scheme-library", "cash-receipt", "payroll-attendance-basis") if key in visible]
         manual_ai = ask and service.permitted(self.policy, service.CONVERSATION, "manual_ai") and rag.enabled()
         general = ask and service.permitted(self.policy, service.CONVERSATION, "general_chat")
         return Response({"enabled":True,"provider":provider.MODEL if manual_ai or (general and provider.enabled()) else "manual",

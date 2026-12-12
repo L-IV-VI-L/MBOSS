@@ -1,5 +1,7 @@
 # 页面
 
+[使用助手](AssistantPage.vue) 负责会话、提问和问题反馈。[手册目录](AssistantManual.vue) 打开时按当前权限读取章节，检索标题与正文。[步骤正文](AssistantArticle.vue) 在对话和手册中以纯文本展示操作、提示与出处，样式由 [助手页面样式](assistant-page.css) 和组件局部样式维护。
+
 [客户交付与回执](ClientDeliveryPanel.vue) 嵌入品牌月结，按确认月结生成对客月报并按版本显示回执；点击异议可查看同一张异常单。
 
 [财务报表归档](FinancialStatements.vue) 按主体、报表种类和截止日查询。财务可上传 PDF 或 XLSX，查阅有效版及历史版，并按授权发布、下载和撤销原件。
