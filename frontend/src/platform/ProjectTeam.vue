@@ -41,7 +41,7 @@ function navigate(code:string){
 }
 type Mode = 'member'
 type Choice = {value:number; label:string}
-const detail = ref<ProjectDetail>(), loading = ref(false), failure = ref('')
+const detail = ref<ProjectDetail & {can_choose_employee?:boolean}>(), loading = ref(false), failure = ref('')
 const basisRoles=computed(()=>[...new Set<string>((detail.value?.members??[]).map(r=>r.role_code).filter(v=>typeof v==='string'))])
 const mode = ref<Mode>(), form = ref<Row>({}), choices = ref<Choice[]>([])
 const formError = ref(''), choosing = ref(false), saving = ref(false)
@@ -98,7 +98,35 @@ function knownPeriod(row:Row) {
 }
 const canRoomMember=computed(()=>!!rooms.value.length && detail.value?.member_fields.includes('project_room_id'))
 const canManager=computed(()=>detail.value?.member_fields.includes('project_id') ?? false)
-const canAdd = computed(() => (canRoomMember.value || canManager.value) && canSee('pm.member') && canSee('hr.employee'))
+const canAdd = computed(() => (canRoomMember.value || canManager.value) && canSee('pm.member') && detail.value?.can_choose_employee)
+const removing = ref<Row>(), effectiveOn = ref(''), reason = ref('')
+const calendar = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'})
+const today = ()=>calendar.format(new Date())
+function unlinkedHost(row:Row) {
+  return row.project_room_id===null && row.role_code==='HOST' && Number.isSafeInteger(row.employee_id)
+    && !team.value.some(other=>other.project_room_id && other.role_code==='HOST' && other.employee_id===row.employee_id
+      && (!other.valid_to || other.valid_to>today()))
+}
+function requestRemoval(row:Row) {
+  removing.value=row; formError.value=''; reason.value=''
+  effectiveOn.value=row.valid_from>today() ? row.valid_from : today()
+}
+async function removeMember() {
+  const row=removing.value
+  if(!row || saving.value || !reason.value.trim() || !effectiveOn.value) return
+  if(effectiveOn.value<row.valid_from || (row.valid_to && effectiveOn.value>=row.valid_to)) {
+    formError.value='请选择成员有效期内的生效日期。'; return
+  }
+  saving.value=true; formError.value=''
+  try {
+    await request('/api/pm/members/'+row.id+'/end/','POST',{effective_on:effectiveOn.value,change_reason:reason.value.trim()})
+    message.success('已更新直播间成员有效期')
+    removing.value=undefined
+    await refresh()
+    emit('changed')
+  } catch(error) {formError.value=errorMessage(error,'移出未完成。请核对成员有效期，先处理生效日及以后的排班和实播。')}
+  finally {saving.value=false}
+}
 function paidFor(row:Row){return (detail.value?.paid_plans ?? []).filter(p=>knownPeriod(p) && knownPeriod(row) && p.role_code===row.role_code &&
   p.project_room_id===row.project_room_id && (!row.valid_to || p.valid_from<row.valid_to) && (!p.valid_to || row.valid_from<p.valid_to))}
 const savingDisabled = computed(() => saving.value || choosing.value || !form.value.valid_from || !form.value.employee_id ||
@@ -122,18 +150,25 @@ function updateHealth(project:Record<string,unknown>) {
 function cancel() {
   ++formToken; mode.value=undefined; choices.value=[]; choosing.value=false; formError.value=''
 }
-watch(() => props.projectId, () => { cancel(); void refresh() }, {immediate:true})
+watch(() => props.projectId, () => { cancel(); removing.value=undefined; void refresh() }, {immediate:true})
 onBeforeUnmount(() => { ++readToken; ++formToken })
 
-async function open(next:Mode) {
+async function open(next:Mode, host?:Row) {
   const token = ++formToken
   mode.value=next; formError.value=''; choices.value=[]; choosing.value=true
   form.value={project_room_id:rooms.value.length===1 ? rooms.value[0].value : undefined,
     scope:canRoomMember.value ? 'room' : 'project', valid_from:undefined}
+  if(host) {
+    form.value.role_code='HOST'
+    const room=detail.value?.rooms.find(item=>item.id===form.value.project_room_id)
+    form.value.valid_from=[today(),room?.valid_from,host.valid_from].filter(Boolean).sort().pop()
+    if(room?.valid_to && detail.value?.member_fields.includes('valid_to')) form.value.valid_to=room.valid_to
+  }
   try {
     const rows = await allPages<Row>('/api/hr/employees/')
     if (token===formToken) choices.value=rows.filter(r=>Number.isSafeInteger(r.employee_id)).map(r=>({
         value:r.employee_id, label:[r.full_name, r.employee_no, '#'+r.employee_id].filter(Boolean).join(' · ')}))
+    if(token===formToken && host && choices.value.some(item=>item.value===host.employee_id)) form.value.employee_id=host.employee_id
   } catch (error) { if (token===formToken) formError.value=errorMessage(error) }
   finally { if (token===formToken) choosing.value=false }
 }
@@ -156,7 +191,7 @@ async function save() {
 </script>
 <template>
   <a-drawer open title="项目详情" :width="'min(860px, 100vw)'" :closable="!saving" :mask-closable="!saving"
-    :keyboard="!mode && !payReview && !customReview && !saving" @close="emit('close')">
+    :keyboard="!mode && !removing && !payReview && !customReview && !saving" @close="emit('close')">
     <p v-if="loading" role="status">正在读取项目详情…</p>
     <a-alert v-else-if="failure" type="error" show-icon role="alert" :message="failure">
       <template #action><a-button size="small" @click="refresh">重试</a-button></template>
@@ -199,7 +234,7 @@ async function save() {
       </a-tab-pane>
       <a-tab-pane key="people" tab="项目人员">
       <ProjectManagement v-if="detail.management_link && tab==='people'" :key="projectId" :project-id="projectId"
-        :can-assign="canManager && canSee('pm.member') && canSee('hr.employee')" :can-select-person="canSee('hr.employee')" @changed="refresh" />
+        :can-assign="!!(canManager && canAdd)" :can-select-person="!!detail.can_choose_employee" @changed="refresh" />
       <div class="team-heading"><h3>项目人员</h3>
         <a-button v-if="canAdd" type="primary" @click="open('member')">关联人员</a-button>
       </div>
@@ -218,8 +253,10 @@ async function save() {
           <div v-for="plan in paidFor(row)" :key="'pay'+plan.id">历史计薪方案 · {{ plan.plan_name }}（{{ period(plan) }}）
             <a-button v-if="plan.month_fields?.length" size="small" @click="payReview={member:row,plan}">核对月度绩效</a-button></div>
         </div>
+        <a-button v-if="canAdd && canRoomMember && unlinkedHost(row)" type="link" @click="open('member',row)">关联直播间</a-button>
         <a-button v-if="row.custom_month_review" @click="customReview=row">按项目角色核算</a-button>
         <a-button v-if="detail.scheme_binding_link && selectableEmployees.has(row.employee_id)" @click="selectedEmployee=row.employee_id;tab='plans'">选择绩效方案</a-button>
+        <a-button v-if="row.can_end && knownPeriod(row) && (!row.valid_to || row.valid_to>today())" type="link" danger @click="requestRemoval(row)">移出直播间</a-button>
       </li></ul>
       </a-tab-pane>
       <a-tab-pane v-if="detail.scheme_binding_link" key="plans" tab="绩效方案">
@@ -228,6 +265,21 @@ async function save() {
       </a-tabs>
     </template>
   </a-drawer>
+  <a-modal :open="!!removing" title="移出直播间" ok-text="确认移出" cancel-text="取消" :closable="!saving"
+    :mask-closable="false" :keyboard="!saving" :confirm-loading="saving" :cancel-button-props="{disabled:saving}"
+    :ok-button-props="{danger:true,disabled:!effectiveOn || !reason.trim()}" @ok="removeMember" @cancel="removing=undefined">
+    <template v-if="removing">
+      <strong>{{ removing.employee_name ?? '员工 #'+removing.employee_id }} · {{ display('role_code',removing.role_code) }} · {{ roomLabel(removing.project_room_id) }}</strong>
+      <p>生效日起不再担任该直播间角色，保留员工档案和此前记录。请先处理生效日及以后的排班和实播。</p>
+      <a-alert v-if="formError" type="error" :message="formError" show-icon role="alert" />
+      <a-form layout="vertical">
+        <LedgerField v-model="effectiveOn" field="effective_on" label="生效日期" input-id="team-end-date" required :disabled="saving" />
+        <a-form-item label="移出原因" html-for="team-end-reason" required>
+          <a-input id="team-end-reason" v-model:value="reason" :maxlength="255" :disabled="saving" />
+        </a-form-item>
+      </a-form>
+    </template>
+  </a-modal>
   <a-modal :open="!!mode" title="关联人员" ok-text="保存" cancel-text="取消" :closable="!saving"
     :keyboard="!saving" :mask-closable="false" :cancel-button-props="{disabled:saving}" :confirm-loading="saving"
     :ok-button-props="{disabled:savingDisabled}" @cancel="cancel" @ok="save">

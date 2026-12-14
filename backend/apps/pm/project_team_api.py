@@ -15,6 +15,7 @@ from apps.infra.api.pagination import validate_query
 from apps.org.models import Department
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
+from apps.rbac.api.row_commands import command_projection
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .declaration import MEMBER_WRITE, PROJECT_READ
@@ -23,6 +24,8 @@ from .brand_statement_api import can_open as can_open_statement
 from .role_month_basis_api import can_open as can_open_basis
 from .income_plan_api import ProjectIncomePlan, can_read_plan
 from .models import Client, LiveRoom, Project, ProjectMember, ProjectRoom
+from .workbench_commands import visible_predicate
+from .workbench_specs import specs
 
 
 def visible(policy, resource, query):
@@ -125,6 +128,13 @@ class ProjectDetail(ResourceAPIView):
                 # 自定义计提按成员的实际项目角色校验权限，正式预览和确认再复验。
                 if data.get("id") == member.pk and member.role_code in commission_roles and can_review_member(policy, member):
                     data["custom_month_review"] = True
+                # 与直播间成员台账使用同一套行授权。项目建档名单不可从这里移除。
+                if member.project_room_id and data.get("id") == member.pk:
+                    states = policy.read_fields("pm.member", "view", member)
+                    actions = command_projection(policy, "pm.member", member, {"end": specs("member")["end"]},
+                        available=visible_predicate(policy, "pm.member", member, "member", states))
+                    if "end" in actions["actions"]:
+                        data["can_end"] = True
                 members.append(data)
         employee_ids = {row["employee_id"] for row in members if type(row.get("employee_id")) is int}
         member_names = employee_names(policy, employee_ids) if employee_ids else {}
@@ -154,7 +164,14 @@ class ProjectDetail(ResourceAPIView):
             budget_link = True
         except PolicyDenied:
             budget_link = False
+        # 运营可有员工目录查询权而没有独立的人事菜单。
+        try:
+            policy.require_query_fields("hr.employee", "view", ("employee_id",))
+            can_choose_employee = True
+        except PolicyDenied:
+            can_choose_employee = False
         return Response({"project": info, "rooms": links, "members": members, "plans": plans, "paid_plans": paid,
+            "can_choose_employee": can_choose_employee,
             "scheme_binding_link": bool(binding_departments(policy, (project.department_id,))),
             "budget_link": budget_link, "income_plan_link": can_read_plan(project_fields),
             "brand_statement_link": can_open_statement(policy, project), "role_basis_link":can_open_basis(policy,project),

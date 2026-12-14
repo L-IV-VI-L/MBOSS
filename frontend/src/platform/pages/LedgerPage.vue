@@ -36,6 +36,7 @@ import RosterProjects from '../RosterProjects.vue'
 import RosterGradeHistory from '../RosterGradeHistory.vue'
 import RosterWages from '../RosterWages.vue'
 import ShiftHostField from '../ShiftHostField.vue'
+import OpeningRoomStaff, {type RoomAssignment} from '../OpeningRoomStaff.vue'
 import ShiftLocation from '../ShiftLocation.vue'
 import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import ScheduleCrew from '../ScheduleCrew.vue'
@@ -123,7 +124,7 @@ interface Page extends ApiPage<Row> {
   register_violation?:boolean; view_violation_rules?:boolean
   sync_feishu?:boolean; preview_file?:boolean
   count_share?:boolean; choose_departments?:boolean; manage_share?:boolean
-  capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean }
+  capabilities?:{ can_create:boolean; create_fields:string[]; expense_bearers?:string[]; can_import?:boolean; payroll_imports?:('wage'|'social')[]; can_view_project_basis?:boolean; room_staff_departments?:number[]; dated_staff_departments?:number[] }
   filter_options?:IncomeFilterOptions
   status_filters?:StatusOptions
   filter_fields?:string[]
@@ -291,6 +292,10 @@ const operatingShift = ref<number>()
 const funnelSession = ref<number>()
 const funnelDialogOpen = ref(false)
 const openingStep = ref(1)
+const shiftCrewRevision = ref(0)
+const shiftLocationLabel = ref('')
+const roomStaff = ref<RoomAssignment[]>([])
+const staffDepartments = ref<number[]>([]), datedStaffDepartments = ref<number[]>([])
 const commissionKinds = ['commission_rate','commission_amount','commission_note']
 const commissionField = ref('commission_rate')
 const departmentNames = ref(new Map<number, string>())
@@ -450,6 +455,12 @@ function fieldOptions(field:string) {
   return isMember && field==='role_code' ? roomMemberRoles : activeSpec.value?.options?.[field]
 }
 const openingProject = computed(() => isProject && action.value==='create')
+const canStaff = computed(()=>openingProject.value && form.value.opening_status!=='ENDED' &&
+  (form.value.ends_on ? datedStaffDepartments.value : staffDepartments.value).includes(form.value.department_id))
+const openingHosts = computed<number[]>(()=>form.value.host_ids ?? [])
+watch(()=>[canStaff.value, form.value.department_id, !!form.value.room_ids?.length], ([allowed, , hasRooms], previous)=>{
+  if(!allowed || !hasRooms || previous[1]!==form.value.department_id) roomStaff.value=[]
+})
 const visibleFields = computed(() => openingProject.value ? fields.value.filter(key =>
   key.startsWith('target_') === (openingStep.value===2) && (!commissionKinds.includes(key) || key===commissionField.value)) : rosterForm.value ? rosterVisible.value :
   isManualExpense ? fields.value.filter(key => (key !== 'project_id' || form.value.bearer_code === 'PROJECT'
@@ -596,7 +607,18 @@ const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.
 const title = computed(() => action.value === 'create' ? props.resource.createLabel : activeSpec.value?.label ?? commandNames[action.value] ?? '')
 const objectLabel = (row:Row) => isBudget
   ? [row.project_name ?? ('项目 #'+row.project_id), display('period_month', row.period_month), '版本 '+row.revision_no].join(' · ')
+  : isMember || isShift || props.resource.menu==='pm.project_room.menu.manage'
+    ? [row.object_context?.project_name ?? row.project_name, row.object_context?.room_name, row.object_context?.employee_name,
+      row.role_code && display('role_code',row.role_code), row.business_date, row.shift_code, '#'+row.id].filter(Boolean).join(' · ')
   : row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
+const memberDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'})
+function memberState(row:Row) {
+  if(row.status_code!=='CONFIRMED') return display('status_code',row.status_code)
+  const date=memberDay.format(new Date())
+  if(row.valid_to && row.valid_to<=date) return '已结束'
+  if(row.valid_from && row.valid_from>date) return '待生效'
+  return row.valid_from && row.valid_to!==undefined ? '生效中' : '已确认'
+}
 function rowButtons(row:Row) {
   if (!Number.isSafeInteger(row.id)) return []
   const buttons = (row.actions as string[] ?? []).flatMap(key => {
@@ -828,6 +850,8 @@ async function load(target = page.value, background = false) {
     invoiceBasisAllowed.value = result.capabilities?.can_view_project_basis === true
     payrollImports.value = result.capabilities?.payroll_imports ?? []
     createAllowed.value = result.capabilities?.can_create === true; allowed.value = result.capabilities?.create_fields ?? []
+    staffDepartments.value = result.capabilities?.room_staff_departments ?? []
+    datedStaffDepartments.value = result.capabilities?.dated_staff_departments ?? []
     updated.value = updatedTime()
     if (background && action.value && !saving.value) {
       if (action.value === 'create') {
@@ -991,6 +1015,7 @@ async function open(kind:string, row?:Row) {
   if(fromPayrollWorkspace.value && kind==='create' && (isAttendance || isPayrollRun))form.value.period_month=scopeMonth.value
   if (openingProject.value) {
     openingStep.value=1
+    roomStaff.value=[]
     commissionField.value=commissionKinds.find(k=>fields.value.includes(k)) ?? ''
     if (fields.value.includes('opening_status')) form.value.opening_status='ONGOING'
     form.value.target_month=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit'}).format(new Date())
@@ -1100,6 +1125,7 @@ function payload(keys = fields.value) {
     const value = form.value[field]
     if (isRelease && field==='shift_revisions' && (!Array.isArray(value) || !value.length)) throw new Error('请至少选择一个要发布的班次。')
     if (openingProject.value && field==='host_ids' && (!Array.isArray(value) || !value.length || value.length>5)) throw new Error('请选择 1 至 5 名项目主播。')
+    if (isRoom && field==='room_code' && !/^(?:[1-9]|1[0-9]|20)$/.test(String(value ?? '').trim())) throw new Error('请填写 1 至 20 的直播间编号。')
     if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) {
       if (optional.value.includes(field) && !(openingProject.value && field===commissionField.value)) {
         // 经办人清空原先可读的值才提交 null；受限值或旧表单省略的字段继续沿用。
@@ -1156,6 +1182,7 @@ async function submit() {
       openingStep.value=2; formError.value=''; return
     }
     data=payload(rosterForm.value || isManualExpense ? visibleFields.value : fields.value)
+    if (canStaff.value && roomStaff.value.length) data.room_staff = roomStaff.value
     if (isEmployee && ['create','transfer','rehire'].includes(action.value) && !personalGradeEdited.value) {
       // 由服务端按任职生效日和提交时岗位取默认值，只有人工选定的岗级作为覆盖值。
       delete data.position_grade_level
@@ -1216,7 +1243,9 @@ async function submit() {
     await load(isProjectIncome ? page.value : 1)
     if (isPosition && Number.isSafeInteger(data.department_id)) positionGroups.value?.expand(data.department_id)
   } catch (reason) {
-    formError.value=errorMessage(reason)
+    const hint = action.value==='end' && isMember ? '请核对成员有效期，先处理生效日及以后的排班和实播。'
+      : action.value==='create' && isRoom ? '直播间未保存。请核对名称，并选择 1 至 20 中尚未登记的编号。' : undefined
+    formError.value=errorMessage(reason,hint)
     if (isReimbursement && reason instanceof ApiError && [403,409].includes(reason.status)) {
       void refreshApprovalCount()
       void load(1)
@@ -1636,6 +1665,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       :scroll="{x:isRoom || isAttribution ? '100%' : 'max-content'}">
       <template #bodyCell="{column,record}">
         <LedgerRowActions v-if="column.key==='operation'" :buttons="rowButtons(record)" :compact="compact" @select="cmd=>selectAction(cmd,record)" />
+        <span v-else-if="isMember && column.key==='status_code'" class="ledger-cell"
+          :data-tone="memberState(record)==='已结束' ? 'neutral' : cellTone(column.key,record.status_code)">{{memberState(record)}}</span>
         <AdoptedSource v-else-if="sourceTitle(resource.path,column.key)" :path="resource.path" :field="column.key" :row="record"/>
         <details v-else-if="amountSources(resource.path,column.key,record).length" class="amount-sources">
           <summary :aria-label="fieldLabel(column.key)+' '+displayedValue(column.key,record[column.key])+'，核对来源'">{{displayedValue(column.key,record[column.key])}}</summary>
@@ -1731,7 +1762,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         :key="form.session_id" :path="'/api/pm/live-sessions/'+form.session_id+'/interval-screenshot/'" :existing="form" interval @adopt="applyIntervalScreenshot"/>
       <template v-if="openingProject">
         <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
-        <p v-if="openingStep===2">保存后可关联直播间人员并排班，角色绩效方案可后补。 <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
+        <p v-if="openingStep===2">{{ roomStaff.length ? '保存时将同步建立 '+roomStaff.length+' 条直播间人员关联。' : '本次只保存项目名单，排班前需关联直播间人员。' }} <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
       </template>
       <p v-if="rosterForm && action==='create'">工号在保存后按部门和岗位自动生成。</p>
       <div class="form-grid" :class="{'opening-fields':openingProject || rosterForm}"><template v-for="field in visibleFields" :key="field">
@@ -1742,9 +1773,10 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <ScheduleReleaseFields v-if="isRelease && field==='date_from'" v-model:first="form.date_from" v-model:last="form.date_to"
           v-model:chosen="form.shift_revisions" :project="form.project_id ?? current?.project_id" :batch="current?.id" :disabled="saving || prefillBusy" />
         <ShiftLocation v-else-if="isShift && field==='project_room_id' && action==='create'" v-model="form.project_room_id"
-          :initial-project="shiftProject" :business-date="form.business_date" :disabled="saving" />
+          :initial-project="shiftProject" :business-date="form.business_date" :disabled="saving" @location="shiftLocationLabel=$event" />
         <ShiftHostField v-else-if="isShift && shiftPersonField(field) && action==='create'" v-model="form[field]" :field="field"
           :exclude-id="field==='second_host_id' ? form.host_id : undefined" :room-id="form.project_room_id"
+          :location="shiftLocationLabel" :refresh-key="shiftCrewRevision" @bound="shiftCrewRevision++"
           :business-date="form.business_date" :start="form.planned_start_at" :end="form.planned_end_at" :disabled="saving" />
         <ManualPerformanceResult v-else-if="isManualAdjustment && action==='create' && field==='result_id'"
           v-model="form.result_id" :initial-month="adjustmentFilter.business_month" :disabled="saving" />
@@ -1787,6 +1819,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           </a-form-item>
         </template>
         <LedgerField v-else-if="!(isAttribution && ['participant_id','session_metric_id'].includes(field)) && !(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving || (fromPayrollWorkspace && field==='period_month')" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
+        <OpeningRoomStaff v-if="field==='host_ids' && canStaff && form.room_ids?.length" :key="form.department_id"
+          v-model="roomStaff" :room-ids="form.room_ids" :host-ids="openingHosts" :rooms="fieldChoices('room_ids') ?? []"
+          :employees="fieldChoices('host_ids') ?? []" :disabled="choiceBusy || saving" />
         <small v-if="isManualExpense && field==='source_reference' && form.bearer_code==='COMPANY'">未选项目，此笔归入公司直接支出。请注明支出原因。</small>
         <InvoiceProjectBasis v-if="isInvoice && action==='create' && field==='business_period_month' && invoiceBasisAllowed && form.project_id && form.business_period_month"
           :project-id="form.project_id" :month="form.business_period_month" />

@@ -6,6 +6,7 @@ import LedgerField from './LedgerField.vue'
 
 const props = defineProps<{initialProject?:number; businessDate?:string; disabled?:boolean}>()
 const room = defineModel<number>()
+const emit=defineEmits<{location:[label:string]}>()
 type Project = {id:number; name?:string; project_code?:string}
 type Link = {id:number; room_name?:string; room_id?:number; valid_from?:string; valid_to?:string|null}
 const project = ref<number>(), projects = ref<Project[]>([]), links = ref<Link[]>([])
@@ -55,6 +56,11 @@ async function loadRooms() {
   finally { if (token===generation) roomLoading.value=false }
 }
 watch(project, loadRooms, {flush:'sync'})
+watch([room, links, project, projects],()=>{
+  const link=links.value.find(row=>row.id===room.value)
+  const brand=projectOptions.value.find(item=>item.value===project.value)
+  emit('location',link ? [brand?.label,link.room_name || '直播间关联 #'+link.id].filter(Boolean).join(' / ') : '')
+},{immediate:true})
 watch(roomOptions, options => {
   if (!options.some(option => option.value===room.value)) room.value=options.length===1 ? options[0].value : undefined
 })

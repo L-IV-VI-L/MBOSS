@@ -68,7 +68,7 @@ export const businessResources: Resource[] = [
     'name client_id department_id room_ids leader_id host_ids starts_on ends_on opening_status assessment_note base_service_fee commission_rate commission_amount commission_note target_month target_gsv target_settlement target_roi',
     'ends_on opening_status assessment_note commission_rate commission_amount commission_note','创建项目'),
   entry('pm','project_room','project-rooms','项目直播间','id project_id room_id valid_from valid_to',''),
-  entry('pm','member','members','直播间成员','id project_room_id employee_id role_code valid_from valid_to','project_room_id employee_id role_code valid_from valid_to','valid_to','绑定成员'),
+  entry('pm','member','members','直播间成员','id project_room_id employee_id role_code valid_from valid_to status_code','project_room_id employee_id role_code valid_from valid_to','valid_to','绑定成员'),
   entry('pm','shift','shifts','排班','business_date shift_code project_name project_room_id planned_start_at planned_end_at status_code',
     'project_room_id shift_code business_date planned_start_at planned_end_at host_id second_host_id control_id host_share_percent second_host_share_percent',
     'second_host_id control_id host_share_percent second_host_share_percent','创建排班'),

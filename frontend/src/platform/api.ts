@@ -196,6 +196,8 @@ export async function allPages<T>(path: string, first?: Page<T>, signal?: AbortS
   return rows
 }
 
-export function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown, invalidRequestHint?:string): string {
+  // 表单可按操作给出固定的校验指引，不回显服务原文，也不覆盖权限、登录和网络提示。
+  if (error instanceof ApiError && error.code==='invalid_request' && invalidRequestHint) return invalidRequestHint
   return error instanceof ApiError ? error.message : '操作未完成，请检查输入并重试。'
 }

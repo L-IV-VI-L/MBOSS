@@ -82,6 +82,46 @@ class Projects(BusinessIdentityMixin, PMList):
     required_fields = ("client_id", "department_id", "name", "starts_on", "room_ids", "leader_id", "host_ids",
                        "target_month", "target_gsv", "target_settlement", "target_roi", "base_service_fee")
     read_fields = PROJECT_READ
+    room_fields = ("project_room_id", "employee_id", "role_code", "valid_from")
+
+    def get(self, request):
+        result = super().get(request)
+        capabilities = result.data["capabilities"]
+        if capabilities["can_create"]:
+            # 建档权与成员写权分别计算，且只返回当前账号可查的有效部门。
+            try:
+                directory = self.policy.scope("hr.department", "view")
+                projects = self.policy.departments_with_access(self.resource_code, "create")
+                members = self.policy.departments_with_access("pm.member", "create", writable_fields=self.room_fields)
+                ids = directory.filter(members.filter(is_active=True, pk__in=projects.values("pk")))
+                dated = self.policy.departments_with_access("pm.member", "create",
+                    writable_fields=(*self.room_fields, "valid_to"))
+                capabilities["room_staff_departments"] = list(ids.values_list("pk", flat=True))
+                capabilities["dated_staff_departments"] = list(ids.filter(pk__in=dated.values("pk")).values_list("pk", flat=True))
+            except PolicyDenied:
+                pass
+        return result
+
+    def post(self, request):
+        # 组合提交的关联数据在 create 中独立鉴权，不把成员字段并入项目字段权限。
+        self.writable_fields = (*PROJECT_WRITE, "room_staff")
+        return super().post(request)
+
+    def room_staff(self, context, dept_id, rows, data):
+        if not isinstance(rows, list) or len(rows) > 200:
+            raise ValidationError("请提交有效的直播间人员列表，单次最多分配 200 条。")
+        if not rows:
+            return ()
+        fields = (*self.room_fields, "valid_to") if data.get("ends_on") else self.room_fields
+        check_target(context, "pm.member", dept_id, dict.fromkeys(fields))
+        staff = []
+        for row in rows:
+            if not isinstance(row, dict) or set(row) != {"room_id", "employee_id", "role_code"}:
+                raise ValidationError("直播间人员分配字段无效。")
+            staff.append((positive_id(row["room_id"]), positive_id(row["employee_id"]), row["role_code"]))
+        for eid in sorted({person for _, person, _ in staff} - set(data["host_ids"])):
+            employee(context, eid)
+        return tuple(staff)
 
     def queryset(self):
         return Project.objects.all()
@@ -105,6 +145,7 @@ class Projects(BusinessIdentityMixin, PMList):
 
     def create(self, context, data):
         dept = department(context, data["department_id"])
+        staff = data.pop("room_staff", [])
         check_target(context, self.resource_code, dept.pk, data)
         related(context, "pm.client", Client.objects.all(), pk=positive_id(data["client_id"]))
         for field, minimum, limit in (("room_ids", 1, 20), ("host_ids", 1, 5)):
@@ -121,8 +162,14 @@ class Projects(BusinessIdentityMixin, PMList):
             data["ends_on"] = day(data["ends_on"])
         if "opening_status" in data:
             data["status_code"] = data.pop("opening_status")
-        return create_project(request_key=request_key(self.request, self.resource_code),
-                              opening=ProjectOpening(**data), actor_id=context.current_user().pk)
+        assignments = self.room_staff(context, dept.pk, staff, data)
+        project = create_project(request_key=request_key(self.request, self.resource_code),
+                                 opening=ProjectOpening(**data, room_staff=assignments), actor_id=context.current_user().pk)
+        if assignments:
+            # 批量写入只记条数，项目编号由建档事件记录，不能作为成员主键。
+            record_change(actor=context.current_user(), resource="pm.member.action.create", action="policy.write",
+                          count=len(assignments))
+        return project
 
 
 class ProjectRooms(BusinessIdentityMixin, PMList):

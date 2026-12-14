@@ -9,7 +9,7 @@ from django.db import IntegrityError
 from django.test import TestCase, override_settings
 
 from apps.core.models import User
-from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD
+from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in, submit
 from apps.infra.models import AuditLog
 from apps.org.models import Department
 from apps.rbac.models import Grant, GrantField, Module, Role, RoleMenu, UserRole
@@ -17,7 +17,7 @@ from apps.rbac.services import authorization, job_provisioning
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.declarations import CatalogConflict, Ownership
 from apps.rbac.services.job_provisioning import sync_job_roles
-from apps.rbac.services.job_roles import JOB_CODES
+from apps.rbac.services.job_roles import CONTROL_ACTIONS, JOB_CODES, JOBS, SYSTEM_JOBS
 from apps.rbac.services.policy import for_user
 from apps.rbac.services.registry import get_catalog
 
@@ -33,11 +33,11 @@ class CleanJobInstallTests(TestCase):
         call_command("sync_job_roles", "--apply", stdout=StringIO())
         report = StringIO()
         call_command("sync_job_roles", stdout=report)
-        self.assertIn("待新增 0，已一致 9，分配账号 0", report.getvalue())
+        self.assertIn("待新增 0，已一致 12，分配账号 0", report.getvalue())
         # 只统计岗位，不混入工作台全权角色。清单调整时须复核并同步发布说明。
-        self.assertEqual(RoleMenu.objects.filter(role__code__in=JOB_CODES).count(), 74)
-        self.assertEqual(Grant.objects.filter(role__code__in=JOB_CODES).count(), 206)
-        self.assertEqual(GrantField.objects.filter(grant__role__code__in=JOB_CODES).count(), 2068)
+        self.assertEqual(RoleMenu.objects.filter(role__code__in=JOB_CODES).count(), 131)
+        self.assertEqual(Grant.objects.filter(role__code__in=JOB_CODES).count(), 495)
+        self.assertEqual(GrantField.objects.filter(grant__role__code__in=JOB_CODES).count(), 6979)
         for model in (User, Department, UserRole):
             self.assertFalse(model.objects.exists())
 
@@ -63,15 +63,15 @@ class JobRolesTests(TestCase):
             User, Department, Module, UserRole, Role, Grant, GrantField, RoleMenu, AuditLog)]
 
     def test_preview_install_replay_and_repair_missing(self):
-        self.assertEqual(len(JOB_CODES), 9)
+        self.assertEqual(len(JOB_CODES), 12)
         before = self.snapshot()
         call_command("sync_job_roles", stdout=StringIO())
         self.assertEqual(before, self.snapshot())
         call_command("sync_job_roles", "--apply", stdout=StringIO())
         after = self.snapshot()
         self.assertEqual(before[:4], after[:4])
-        self.assertEqual(Role.objects.filter(is_builtin=True, is_protected=True, code__in=JOB_CODES).count(), 9)
-        self.assertEqual(len(after[-1]), len(before[-1]) + 9)
+        self.assertEqual(Role.objects.filter(is_builtin=True, is_protected=True, code__in=JOB_CODES).count(), 12)
+        self.assertEqual(len(after[-1]), len(before[-1]) + 12)
         self.assertFalse(UserRole.objects.filter(role__code__in=JOB_CODES).exists())
         self.assertEqual(sync_job_roles(apply=True), ())
         self.assertEqual(after, self.snapshot())
@@ -110,6 +110,82 @@ class JobRolesTests(TestCase):
         role = Role.objects.get(code=code)
         authorization.assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.member.pk)
         return role
+
+    def test_upgrade_adds_three_system_roles_without_changing_existing_accounts_or_grants(self):
+        with patch.object(job_provisioning, "JOBS", tuple(job for job in JOBS if not job.system)):
+            self.assertEqual(len(sync_job_roles(apply=True)), 9)
+        self.grant("job_hr")
+        before = self.snapshot()
+        expected = tuple(job.code for job in SYSTEM_JOBS)
+        self.assertEqual(sync_job_roles(), expected)
+        self.assertEqual(before, self.snapshot())
+        self.assertEqual(sync_job_roles(apply=True), expected)
+        for old, new in zip(before, self.snapshot()):
+            self.assertEqual(old, new[:len(old)])
+        self.assertEqual(self.member.roles.get().code, "job_hr")
+        with self.assertRaises(PermissionDenied):
+            for_user(self.member).require_action("hr.department", "create")
+
+    def test_system_roles_cover_their_module_with_only_read_dependencies_and_no_platform_access(self):
+        sync_job_roles(apply=True)
+        for job in SYSTEM_JOBS:
+            role = self.grant(job.code)
+            own = {key: spec for key, spec in self.catalog.resources.items() if key.startswith(job.system + ".")}
+            self.assertEqual(set(role.rolemenu_set.values_list("permission__code", flat=True)),
+                             {f"{key}.menu.{menu.key}" for key, spec in own.items() for menu in spec.menus})
+            self.assertFalse(role.grants.exclude(scope="ALL").exists())
+            self.assertEqual(set(role.grants.values_list("permission__resource__code", "permission__key")),
+                             {(key, action.key) for key, spec in own.items() for action in spec.actions
+                              if action.key not in CONTROL_ACTIONS.get(key, ())} |
+                             {(item.resource, "view") for item in job.resources})
+            self.assertFalse(GrantField.objects.filter(grant__role=role, can_write=True)
+                             .exclude(permission__resource__code__in=own.keys()).exists())
+            context = for_user(self.member)
+            if job.system == "finance":
+                self.assertEqual(sign_in(self.client, self.member.username).status_code, 200)
+                report = self.client.get("/api/finance/company-reports/")
+                self.assertEqual(report.status_code, 200)
+                self.assertTrue(report.json()["can_generate"])
+                self.client.logout()
+            if job.system == "hr":
+                states = context.read_fields("pm.month_result", "view", Ownership(department_id=self.other.pk))
+                self.assertEqual((states["profit_amount"], states["labor_cost"]), ("PLAIN", "PLAIN"))
+            for key in ("hr.department", "pm.project", "finance.invoice"):
+                if key in own:
+                    context.require_object(key, "create", Ownership(department_id=self.other.pk))
+                else:
+                    with self.assertRaises(PermissionDenied):
+                        context.require_action(key, "create")
+            for entry in ("rbac.role.assign", "infra.audit.view", "hr.employee.bind_account", "hr.department.delete"):
+                with self.assertRaises(PermissionDenied):
+                    context.require_action(*entry.rsplit(".", 1))
+            authorization.assign_role(actor=self.root, catalog=self.catalog, role_id=role.pk, user_id=self.member.pk, remove=True)
+        for job in SYSTEM_JOBS:
+            self.grant(job.code)
+        self.assertEqual(len(for_user(self.member).menus()), 57)
+        self.assertFalse(self.member.is_superuser)
+        with self.assertRaises(PermissionDenied):
+            for_user(self.member).require_action("rbac.role", "assign")
+
+    def test_full_hr_department_positions_and_suspension_after_relogin(self):
+        sync_job_roles(apply=True)
+        self.grant("job_full_hr")
+        self.assertEqual(sign_in(self.client, self.member.username).status_code, 200)
+        self.assertEqual(submit(self.client, "/api/hr/departments/",
+                                {"name": "新部门", "parent_id": self.other.pk}).status_code, 204)
+        self.assertEqual(submit(self.client, "/api/hr/positions/",
+                                {"name": "岗位", "department_id": self.other.pk}).status_code, 204)
+        self.client.logout()
+        self.assertEqual(sign_in(self.client, self.member.username).status_code, 200)
+        self.assertEqual(self.client.get("/api/hr/departments/").json()["count"], 3)
+        self.assertEqual(self.client.get("/api/hr/positions/").json()["count"], 1)
+        self.assertTrue(self.client.get("/api/hr/employees/").json()["capabilities"]["can_import"])
+        self.assertTrue(self.client.get("/api/hr/attendance-months/").json()["preview_file"])
+        Department.objects.filter(pk=self.department.pk).update(parent=self.other)
+        for active, count in ((False, 0), (True, 15)):
+            Department.objects.filter(pk=self.other.pk).update(is_active=active)
+            self.assertEqual(len(self.client.get("/api/rbac/menus/").json()["menus"]), count)
+            self.assertEqual(self.member.roles.get().code, "job_full_hr")
 
     def test_preset_is_assignable_but_not_editable_or_delegable(self):
         sync_job_roles(apply=True)

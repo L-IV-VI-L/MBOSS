@@ -8,7 +8,7 @@ import type { Account, Department, Permission } from '../shared/types'
 import RolePermissionPreview, { type PreviewCatalog } from './RolePermissionPreview.vue'
 import { indexPermissions, systemName } from './permissionCatalog'
 
-interface AccessRole { id: number; name: string; code: string; modules: string[]; assigned: boolean; preset?: 'job' | 'special'; description?:string; managed: boolean; is_active: boolean }
+interface AccessRole { id: number; name: string; code: string; modules: string[]; assigned: boolean; preset?: 'job' | 'special' | 'system'; primary_module?: string; description?:string; managed: boolean; is_active: boolean }
 interface RoleSet { roles: AccessRole[]; role_ids: number[]; department_name: string | null; department_id: number | null }
 const props = defineProps<{ account: Account }>()
 const emit = defineEmits<{ close: [] }>()
@@ -26,14 +26,17 @@ function readCatalog() {
     .catch(reason => { previewCatalog = undefined; throw reason })
   return previewCatalog
 }
-const choices = computed(() => roles.value.filter(role => filter.value === 'all' || role.modules.some(module => systemName(module) === filter.value)))
+const choices = computed(() => roles.value.filter(role => filter.value === 'all' ||
+  (role.primary_module ? [role.primary_module] : role.modules).some(module => systemName(module) === filter.value)))
 const department = ref<string | null>(null)
 const departmentId = ref<number | null>(null)
 const groups = computed(() => [
+  {key:'system', name:'系统全功能'},
   {key:'job', name:'常用岗位'}, {key:'special', name:'专项授权'}, {key:'other', name:'其他角色'},
 ].map(group => ({...group, rows:choices.value.filter(role=>(role.preset || 'other') === group.key)}))
   .filter(group => group.rows.length))
 const picked = computed(() => roles.value.filter(role=>selected.value.includes(role.id)))
+const addsSystem = computed(() => picked.value.some(role => role.preset === 'system' && !baseline.value.includes(role.id)))
 const removed = computed(() => roles.value.filter(role=>baseline.value.includes(role.id) && !selected.value.includes(role.id)))
 const changed = computed(() => baseline.value.length !== selected.value.length || baseline.value.some(id => !selected.value.includes(id)))
 async function load() {
@@ -73,7 +76,9 @@ onMounted(load)
     <a-spin :spinning="busy"><div v-if="ready" class="assignment">
       <div class="role-list">
         <section v-for="group in groups" :key="group.key" :aria-label="group.name">
-          <h3 :class="{special:group.key==='special'}">{{ group.name }} <span>{{ group.rows.length }}</span></h3>
+          <h3 :class="{special:group.key==='special'}">{{ group.name }} <span>{{ group.rows.length }}</span>
+            <span v-if="group.key==='system'" class="scope-note">全公司 · 可多选</span>
+          </h3>
       <div v-for="role in group.rows" :key="role.id">
         <div class="role-row">
         <a-checkbox :checked="role.managed ? role.assigned : selected.includes(role.id)" :disabled="saving || role.managed || ((!role.is_active || !account.is_active || (!!role.preset && !department)) && !baseline.includes(role.id))" @change="toggle(role.id, $event.target.checked)">
@@ -91,7 +96,7 @@ onMounted(load)
         <h3>{{ account.display_name || account.username }}</h3>
         <small v-if="account.display_name && account.username !== account.display_name">{{ account.username }}</small>
         <p>{{ department || '缺少有效所属部门' }}</p>
-        <a-alert v-if="!department" type="warning" message="请先编辑账号，选择有效所属部门后再分配内置岗位。" />
+        <a-alert v-if="!department" type="warning" message="内置角色暂不生效。请核对账号所属部门及上级部门是否有效。" />
         <h3>已选角色 · {{ picked.length }}</h3>
         <p v-if="!picked.length" class="muted">尚未选择角色</p>
         <div v-for="role in picked" :key="role.id" class="picked">
@@ -100,6 +105,7 @@ onMounted(load)
         <div v-for="role in removed" :key="role.id" class="picked">
           <span>{{ role.name }}</span><a-tag color="red">移除</a-tag>
         </div>
+        <p v-if="picked.some(r=>r.preset==='system')" class="special">可查看全公司在所选系统的敏感数据并办理业务，不含平台管理权限。</p>
         <p v-if="picked.some(r=>r.preset==='special')" class="special">专项角色涉及薪资或收付，保存前请核对经办范围。</p>
         <p v-if="picked.some(r=>['job_control','job_host'].includes(r.code))">查本人班次需在员工花名册绑定本人账号，再关联直播间成员。</p>
         <small>切换系统筛选会保留已选角色。</small>
@@ -108,7 +114,7 @@ onMounted(load)
     <template #footer>
       <a-popconfirm v-if="changed" title="放弃本次角色变更？" @confirm="emit('close')"><a-button :disabled="saving">取消</a-button></a-popconfirm>
       <a-button v-else :disabled="saving" @click="emit('close')">关闭</a-button>
-      <a-popconfirm title="按当前选择更新此账号的完整角色分配？" :disabled="!changed || !ready" @confirm="save"><a-button type="primary" :loading="saving" :disabled="!changed || !ready">保存角色</a-button></a-popconfirm>
+      <a-popconfirm :title="addsSystem ? '确认授予所选系统全公司的查看和办理权限，并保存角色分配？' : '按当前选择更新此账号的完整角色分配？'" :disabled="!changed || !ready" @confirm="save"><a-button type="primary" :loading="saving" :disabled="!changed || !ready">保存角色</a-button></a-popconfirm>
     </template>
   </a-modal>
 </template>
@@ -126,7 +132,8 @@ onMounted(load)
 .selection h3:not(:first-child) { border-top:1px solid var(--line); padding-top:14px; margin:12px 0 }
 .picked { display:flex; justify-content:space-between; align-items:center; margin-bottom:9px }
 .special { color:var(--warning,#975100) }
-.role-row { display:grid; grid-template-columns:116px minmax(0,1fr) auto; gap:10px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
+.role-list h3 .scope-note { float:right; color:var(--warning,#975100); font-size:13px }
+.role-row { display:grid; grid-template-columns:148px minmax(0,1fr) auto; gap:10px; align-items:center; padding:12px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere }
 .role-row small { color:var(--muted); font-size:13px; line-height:1.55; text-wrap:pretty }
 @media (max-width:600px) {
   .assignment { grid-template-columns:minmax(0,1fr) }

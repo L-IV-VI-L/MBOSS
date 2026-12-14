@@ -64,7 +64,75 @@ test('开户后直接选岗位并核对专项增减，重新打开保留授权',
     await expect(personnel).toBeChecked()
     await expect(payroll).toBeChecked({ checked: keepPayroll })
   }
+  const full = dialog.getByRole('region', { name: '系统全功能' })
+  await expect(full.getByRole('checkbox')).toHaveCount(3)
+  await personnel.uncheck()
+  const systems = ['人力资源', '财务管理', '项目管理']
+  for (const area of systems) {
+    await dialog.locator('.role-filter .ant-select').click()
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').filter({ hasText: area }).click()
+    await expect(full.getByRole('checkbox')).toHaveCount(1)
+    await full.getByRole('checkbox', { name: area + '全功能' }).check()
+  }
+  await expect(summary).toContainText('已选角色 · 3')
+  await expect(summary).toContainText('不含平台管理权限')
+  await save.click()
+  await expect(page.getByText(/确认授予所选系统/)).toBeVisible()
+  await page.getByRole('button', { name: '确定', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await reopen.click()
+  for (const area of systems) await expect(full.getByRole('checkbox', { name: area + '全功能' })).toBeChecked()
+  await expect(personnel).not.toBeChecked()
+  await expect(page.locator('.ant-message-notice')).toHaveCount(0)
+  await dialog.screenshot({ path: test.info().outputPath('系统全功能.png'), animations: 'disabled' })
 })
+
+for (const [code, count, path, button] of [
+  ['hr', 15, '/hr/departments', '新建部门'],
+  ['finance', 19, '/finance/receipts', '添加回款'],
+  ['pm', 23, '/pm/projects', '创建项目'],
+] as const) {
+  test('系统全功能独立登录、跨部门办事与平台隔离 ' + code, async ({ page }) => {
+    await login(page, 'browser_job_full_' + code, env['MBOSS_E2E_JOB_FULL_' + code.toUpperCase() + '_PASSWORD']!)
+    const {menus} = await (await page.request.get('/api/rbac/menus/')).json()
+    expect(menus).toHaveLength(count)
+    expect(menus.every((item: {code: string}) => item.code.startsWith(code + '.'))).toBeTruthy()
+    expect((await page.request.get('/api/rbac/roles/')).status()).toBe(403)
+    await page.goto(path)
+    await page.getByRole('button', {name:button, exact:true}).click()
+    const form = page.getByRole('dialog')
+    await expect(form).toBeVisible()
+    if (code === 'hr') {
+      await form.locator('#business-name').fill('全公司权限联验部门')
+      const parent = form.locator('#business-parent_id')
+      await expect(parent).toBeEnabled()
+      await form.locator('.ant-select-selector').filter({ has: page.locator('#business-parent_id') }).click()
+      await parent.fill('交接演练部')
+      await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'交接演练部'}).first().click()
+      await form.getByRole('button', {name:'提交', exact:true}).click()
+      await expect(form).toBeHidden()
+      await page.goto('/hr/positions')
+      await page.getByRole('button', {name:'新建岗位', exact:true}).click()
+      const department = form.locator('#business-department_id')
+      await department.click()
+      await department.fill('全公司权限联验部门')
+      await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:'全公司权限联验部门'}).first().click()
+      await form.getByLabel('岗位名称', {exact:true}).fill('跨部门排班员')
+      await form.getByLabel('默认岗级', {exact:true}).fill('5')
+      await form.getByRole('button', {name:'提交', exact:true}).click()
+      await expect(form).toBeHidden()
+      await page.goto('/hr/employees')
+      await expect(page.getByRole('button', {name:'批量导入', exact:true})).toBeVisible()
+      await page.goto('/hr/attendance-months')
+      await expect(page.getByRole('button', {name:'上传出勤表', exact:true})).toBeVisible()
+    } else if (code === 'finance') {
+      await pick(page, 'project_id', '青禾品牌')
+    } else {
+      await pick(page, 'department_id', '交接演练部')
+      await pick(page, 'client_id', '交接演练客户')
+    }
+  })
+}
 
 test('内置岗位只能维护成员，添加和移除均落库', async ({ page }) => {
   await page.setViewportSize({ width: 1920, height: 1080 })
@@ -171,6 +239,15 @@ test('运营用可读目录建项目并录入目标，无需授予花名册和�
   await form.locator('#business-starts_on').fill(env.MBOSS_DUTY_DAY!)
   await pick(page, 'leader_id', '场控小李')
   await pick(page, 'host_ids', '主播甲')
+  const roomStaff = form.getByRole('region',{name:'直播间排班人员'})
+  await expect(roomStaff).toContainText('自动关联')
+  const control=roomStaff.locator('input[role="combobox"]')
+  await control.click()
+  await control.fill('场控小李')
+  const popup=form.locator('.ant-select-dropdown:visible').filter({has:page.locator('[id^="opening-controls-"][id$="_list"]')})
+  await popup.locator('.ant-select-item-option').filter({hasText:'场控小李'}).click()
+  await control.press('Escape')
+  await expect(roomStaff).toContainText('场控小李')
   await form.locator('#business-assessment_note').fill('按月目标核对')
   await form.locator('#business-base_service_fee').fill('1')
   await form.locator('#business-commission_rate').fill('0.1')
@@ -180,6 +257,13 @@ test('运营用可读目录建项目并录入目标，无需授予花名册和�
   }
   await form.getByRole('button', { name: '保存项目', exact: true }).click()
   await expect(page.locator('.ant-drawer-content:visible')).toContainText('岗位开项联验')
+  const drawer=page.locator('.ant-drawer-content:visible')
+  await drawer.getByRole('tab',{name:'项目人员',exact:true}).click()
+  await expect(drawer.getByRole('button',{name:'关联人员',exact:true})).toBeVisible()
+  for(const employee of ['主播甲','场控小李']){
+    const member=drawer.locator('.team-list li').filter({hasText:'岗位开项试播间'}).filter({hasText:employee})
+    await expect(member.getByRole('button',{name:'移出直播间'})).toBeVisible()
+  }
 })
 
 for (const [key, name, menu] of [

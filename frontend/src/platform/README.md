@@ -93,7 +93,9 @@
 
 [PayrollFilters.vue](PayrollFilters.vue) 在工资结果中按服务端授权显示月份区间和人员查询条件。
 
-[ShiftHostField.vue](ShiftHostField.vue) 依据房间、时段和岗位读取主播或场控候选。双主播放在同一班次，计划份额用百分数输入。
+[OpeningRoomStaff.vue](OpeningRoomStaff.vue) 管理建档时的直播间分配。单房间随名单同步，多房间逐间勾选。保存前只暂存选择，后端按成员权限与项目一起提交。
+
+[ShiftHostField.vue](ShiftHostField.vue) 依据房间、时段和岗位读取主播或场控候选。获准时能在当前排班中单独关联人员，经候选接口复核后带入。双主播放在同一班次，计划份额用百分数输入。
 
 [ShiftLocation.vue](ShiftLocation.vue) 供排班菜单和项目详情选项目及房间，业务日变化时核对可见的绑定有效期。
 

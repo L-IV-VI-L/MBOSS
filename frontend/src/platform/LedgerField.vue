@@ -5,11 +5,12 @@ import { labels, options, relations } from './businessResources'
 const props = defineProps<{
   field: string; modelValue?: any; inputId: string; required?: boolean
   choices?: {value:number;label:string}[]; disabled?: boolean; label?:string
+  multiple?:boolean; placeholder?:string
   fieldOptions?:Record<string,string> | {label:string; options:{value:string;label:string}[]}[]
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value:any] }>()
 const value = computed({get:() => props.modelValue, set:v => emit('update:modelValue', v)})
-const multi = computed(() => props.field.endsWith('_ids'))
+const multi = computed(() => props.multiple || props.field.endsWith('_ids'))
 const dropdownOpen = ref(false)
 
 /** 先收起当前字段选项；列表已收起时，Escape 继续交给外层表单弹窗。 */
@@ -42,14 +43,14 @@ function popupRoot(node:HTMLElement) { return node.closest<HTMLElement>('.ant-mo
       @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey" :options="selectOptions" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-select v-else-if="field in relations && choices" :id="inputId" v-model:value="value" :mode="multi ? 'multiple' : undefined"
       :open="dropdownOpen" @dropdown-visible-change="dropdownOpen = $event" @input-key-down="handleSelectKey"
-      :placeholder="field==='applicant_id' ? '输入姓名或工号搜索' : undefined"
+      :placeholder="placeholder ?? (field==='applicant_id' ? '输入姓名或工号搜索' : undefined)"
       :options="choices" show-search option-filter-prop="label" :allow-clear="!required" :disabled="disabled" :get-popup-container="popupRoot" />
     <a-input v-else-if="multi" :id="inputId" :value="Array.isArray(value) ? value.join(',') : value" placeholder="填写编号，用逗号分隔" :disabled="disabled" @update:value="(v: string) => value = v" />
     <a-input-number v-else-if="numeric" :id="inputId" v-model:value="value" :min="minimum" :precision="0"
       :placeholder="field.endsWith('_id') ? '填写记录编号' : undefined" :disabled="disabled" style="width:100%" />
 
     <a-input v-else :id="inputId" v-model:value="value" :type="inputType" :step="inputType === 'datetime-local' ? 1 : undefined"
-      :placeholder="inputType==='tel' ? '11 位中国大陆手机号' : undefined"
+      :placeholder="field==='room_code' ? '填写 1 至 20 的直播间编号' : inputType==='tel' ? '11 位中国大陆手机号' : undefined"
       :autocomplete="field==='identity_number' ? 'off' : undefined" :disabled="disabled" />
   </a-form-item>
 </template>

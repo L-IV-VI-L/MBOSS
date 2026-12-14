@@ -11,7 +11,7 @@ from apps.rbac.api.business import check_target, positive_id
 from apps.rbac.models import GrantField
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
-from .models import ConfirmationStatus, ProjectMember
+from .models import ConfirmationStatus, Project, ProjectMember
 from .services.operations import _decimal
 from .services.schedule_staffing import StaffingScope, check_staffing, load_staffing_sources
 from .services.scheduling import _period
@@ -211,4 +211,16 @@ class ShiftHostOptions(ResourceAPIView):
         page = pagination.paginate_queryset(rows, request)
         items = [self.policy.project("hr.employee", "view", row, {"employee_id": row.employment.employee_id,
             "full_name": row.employment.employee.full_name, "employee_no": row.employment.employee_no}) for row in page]
-        return pagination.get_paginated_response(items)
+        response = pagination.get_paginated_response(items)
+        # 只在可写该房间成员的范围内提供快捷关联。真正提交仍走成员接口、复核并审计。
+        if room.project.status_code == Project.Status.ONGOING:
+            fields = dict.fromkeys(("project_room_id", "employee_id", "role_code", "valid_from"))
+            if room.valid_to:
+                fields["valid_to"] = room.valid_to
+            try:
+                check_target(self.policy, "pm.member", room.project.department_id, fields)
+                response.data["can_bind"] = True
+                response.data["bind_until"] = room.valid_to
+            except PolicyDenied:
+                pass
+        return response

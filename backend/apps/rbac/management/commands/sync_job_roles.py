@@ -12,7 +12,7 @@ from apps.rbac.services.job_roles import JOBS
 class Command(BaseCommand):
     """在目标库发布模块目录后执行，默认只读。"""
 
-    help = "核验九个内置岗位。指定 --apply 时只补缺失项，不修改已有角色或分配账号。"
+    help = "核验内置岗位及三个系统全功能角色。指定 --apply 时只补缺失项，不修改已有角色或分配账号。"
 
     def add_arguments(self, parser):
         parser.add_argument("--apply", action="store_true", help="使用控制锁和单个事务创建缺失的岗位。")

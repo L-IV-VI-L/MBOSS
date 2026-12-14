@@ -1,6 +1,6 @@
 # 角色与授权测试
 
-test_job_roles.py 覆盖预检、补缺、冲突回滚、成员分配与权限边界。完整桌面联验见 apps.core.tests.frontend_browser.FrontendBrowserTests.test_job_roles。
+test_job_roles.py 覆盖预检、补缺、冲突回滚、成员分配、旧版升级和三系统授权隔离。完整桌面联验见 apps.core.tests.frontend_browser.FrontendBrowserTests.test_job_roles。
 
 验证模型、目录、当前统一范围/字段、受限委派、模块门禁及并发；不代表真实工资模型或文件任务已交付。
 

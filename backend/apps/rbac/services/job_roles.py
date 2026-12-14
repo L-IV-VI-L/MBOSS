@@ -24,6 +24,8 @@ class Job:
     description: str
     resources: tuple[Access, ...]
     special: bool = False
+    # 系统全功能角色只扩展指定业务模块。resources 中仅列其他模块的只读依赖。
+    system: str | None = None
 
 
 # 以字段名冻结本版权限。新增业务字段不能随目录刷新自动到达已有岗位。
@@ -300,6 +302,50 @@ PROJECT_SOURCES = (
     dependency("pm.self_gsv"), dependency("finance.income"),
 )
 
+# 既有岗位的冻结字段只用于关联查询，跨系统依赖不授菜单和写权。
+def source(resource, fields=None):
+    """只选择明确列出的来源字段。未另列时沿用已核验的原岗位字段清单。"""
+    return dependency(resource, fields if fields is not None else " ".join(FIELDS[resource]), scope="ALL")
+
+
+# 部门树、账号关联、撤销入职会影响平台身份和访问范围，继续由超级管理员办理。
+CONTROL_ACTIONS = {
+    "hr.department": frozenset({"disable", "enable", "delete", "reparent"}),
+    "hr.employee": frozenset({"bind_account", "unbind_account", "withdraw_hire"}),
+}
+
+SYSTEM_JOBS = (
+    Job("job_full_hr", "人力资源全功能",
+        "全公司 · 部门岗位建档、员工导入与任职、出勤、绩效、薪资和个税。可查看敏感人事与工资数据。", (
+            source("pm.project", PROJECT + " leader_id host_ids room_ids"),
+            source("pm.room", "name room_code is_active"), source("pm.project_room"), source("pm.member"),
+            source("pm.participant"), source("pm.attribution"), source("pm.live_session"), source("pm.live_interval"),
+            source("pm.month_metric"), source("pm.monthly_target"), source("pm.role_month_basis"),
+            source("pm.self_gsv"), source("pm.month_result", "project_id period_month revision_no profit_amount labor_cost"),
+            source("finance.income"),
+        ), system="hr"),
+    Job("job_full_finance", "财务管理全功能",
+        "全公司 · 结算、开票、收付款、报销审批、资金核对、成本和财务报表。包含付款办理权限。", (
+            source("hr.department"), source("hr.employee", STAFF + " effective_on"),
+            source("hr.employee_cost", "status_code revision_no"),
+            source("pm.project", FINANCE_PROJECT), source("pm.month_metric"), source("pm.monthly_target"),
+            source("pm.month_result"), source("pm.labor_share", "allocated_amount allocation_batch_id needs_review"),
+        ), system="finance"),
+    Job("job_full_pm", "项目管理全功能",
+        "全公司 · 项目及直播间、排班实播、经营数据、人工分摊、项目月结和利润分析。", (
+            source("hr.department"), source("hr.employee", STAFF + " effective_on employment_type_code"),
+            source("hr.employee_cost", "period_month revision_no employee_name status_code cost_amount"),
+            source("finance.income"), source("finance.settings", "cost_month performance_month revision"),
+            source("finance.manual_expense",
+                   "entity_name voucher_no voucher_line period_month expense_subject amount bearer_code project_id "
+                   "project_name department_name revision_no status_code"),
+            source("finance.reimbursement",
+                   "company_name department_id reimbursement_date voucher_no line_project_id line_amount "
+                   "line_category_code line_subcategory_code paid_on paid_amount project_id share_amount status_code"),
+        ), system="pm"),
+)
+
+
 JOBS = (
     Job("job_control", "场控", "仅本人 · 查班次和经营区间，登记上下班、交接和更正读数。需绑定员工。", (
         *PERSONAL, Access("pm.live_interval", scope="SELF"),
@@ -387,5 +433,6 @@ JOBS = (
                write="approved_line_no paid_on payment_reference paid_amount expense_category_code"),
         Access("finance.payment_queue", "schedule pay"), Access("finance.cash_day", "create reconcile"),
     ), special=True),
+    *SYSTEM_JOBS,
 )
 JOB_CODES = frozenset(job.code for job in JOBS)

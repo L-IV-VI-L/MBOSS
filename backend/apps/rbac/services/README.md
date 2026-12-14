@@ -26,4 +26,4 @@ policy.assignable_users 统一排除本人、超级身份和受保护角色成�
 
 workbench.py 在目录发布与身份变更的控制锁内维护统一工作台专用角色。普通账号的跨系统角色绑定使用 authorization.replace_account_roles，分配范围可从 management.account_roles 查看。
 
-job_roles.py 定义六个常用岗位和三个专项角色的固定编码、菜单、动作、范围和字段。job_provisioning.py 对照已发布目录预检和补缺。两者不维护账号和成员。内置岗位的成员由超级管理员显式分配。
+job_roles.py 定义六个常用岗位、三个专项角色和三个系统全功能角色。系统角色按本系统业务目录展开，跨系统依赖只允许清单中的只读字段。job_provisioning.py 对照已发布目录预检和补缺。两者不维护账号和成员。内置岗位的成员由超级管理员显式分配。

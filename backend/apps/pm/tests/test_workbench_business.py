@@ -89,7 +89,7 @@ class WorkbenchBusinessTests(TestCase):
         self.assertEqual(read(), [])
         self.assertEqual(read(mixed), [])
 
-    def test_hire_create_project_assign_room_role_and_schedule(self):
+    def opening_data(self):
         # 普通账号持有显式授权，用同一登录会话跨系统操作。
         grants = []
         resources = ("hr.department", "hr.position", "hr.employee", "pm.client", "pm.project", "pm.room",
@@ -131,6 +131,50 @@ class WorkbenchBusinessTests(TestCase):
                    "room_ids":[first("pm/rooms")["id"]], "leader_id":employee, "host_ids":[employee],
                    "starts_on":month.isoformat(), "target_month":month.isoformat(), "target_gsv":"10000",
                    "target_settlement":"1000", "target_roi":"2", "base_service_fee":"50", "commission_rate":"0.1"}
+        return project, grants, create, first, month, current, dept, position, employee
+
+    def test_room_assignment_is_atomic_scoped_and_replay_safe(self):
+        project, grants, create, first, _, current, dept, _, employee = self.opening_data()
+        room = project["room_ids"][0]
+        create("pm/rooms", {"room_code": "2", "name": "二号直播间"})
+        other = self.client.get("/api/pm/rooms/").json()["results"][1]["id"]
+        host = {"room_id": room, "employee_id": employee, "role_code": "HOST"}
+        path = "/api/pm/projects/"
+        for rows in ([host, host], [{**host, "room_id": other}], [{**host, "role_code": "PROJECT_LEAD"}], None):
+            self.assertEqual(self.post(path, {**project, "room_staff": rows}).status_code, 400)
+        self.rules([rule for rule in grants if rule.action != "pm.member.action.create"])
+        self.assertEqual(self.post(path, {**project, "room_staff": [host]}).status_code, 403)
+        self.assertNotIn(dept, self.client.get(path).json()["capabilities"].get("room_staff_departments", []))
+        self.assertFalse(Project.objects.exists())
+        self.rules([replace(rule, scope="DEPT") if rule.action=="hr.department.action.view" else rule for rule in grants])
+        self.assertNotIn(self.other.pk, self.client.get(path).json()["capabilities"]["room_staff_departments"])
+        self.rules(grants)
+        self.assertIn(dept, self.client.get(path).json()["capabilities"]["room_staff_departments"])
+        data = {**project, "room_ids": [room, other], "room_staff": [
+            host, {**host, "room_id": other, "role_code": "CONTROL"}]}
+        url = create("pm/projects", data)["Location"]
+        create("pm/projects", data)
+        self.assertEqual(Project.objects.count(), 1)
+        detail = self.client.get(url).json()
+        self.assertTrue(detail["can_choose_employee"])
+        links = {link["room_id"]: link["id"] for link in detail["rooms"]}
+        members = [row for row in detail["members"] if row["project_room_id"]]
+        self.assertCountEqual([(m["project_room_id"], m["role_code"]) for m in members],
+                              [(links[room], "HOST"), (links[other], "CONTROL")])
+        self.assertTrue(all(row["can_end"] for row in members))
+        query = {"business_date": current, "planned_start_at": current+"T10:00:00+08:00",
+                 "planned_end_at": current+"T11:00:00+08:00", "project_room_id": links[room]}
+        options = "/api/pm/shifts/host-options/"
+        self.assertEqual(self.client.get(options, query).json()["count"], 1)
+        empty = self.client.get(options, {**query, "project_room_id": links[other]}).json()
+        self.assertEqual(empty["count"], 0)
+        self.assertTrue(empty["can_bind"])
+        self.rules([rule for rule in grants if rule.action not in ("pm.member.action.create", "pm.member.action.end")])
+        self.assertNotIn("can_bind", self.client.get(options, query).json())
+        self.assertFalse(any(row.get("can_end") for row in self.client.get(url).json()["members"]))
+
+    def test_hire_create_project_assign_room_role_and_schedule(self):
+        project, grants, create, first, month, current, dept, position, employee = self.opening_data()
         for change in ({"leader_id": None}, {"host_ids": []}, {"host_ids": [employee] * 6},
                        {"commission_amount": "50"}, {"opening_status": "ENDED"}):
             denied = self.post("/api/pm/projects/", project | change, key="invalid-project")

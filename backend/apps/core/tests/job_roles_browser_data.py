@@ -33,7 +33,7 @@ def use_job_roles(admin, catalog, environment):
         environment["MBOSS_E2E_ROLE_HR"]: "job_payroll",
         environment["MBOSS_E2E_ROLE_FINANCE"]: "job_accounting",
     }
-    for code in ("job_hr", "job_cashier"):
+    for code in ("job_hr", "job_cashier", "job_full_hr", "job_full_finance", "job_full_pm"):
         password = secrets.token_urlsafe(24)
         user = User.objects.create_user("browser_" + code, password, department=Department.objects.get(code="BROWSER-PAY"),
                                         must_change_password=False)

@@ -52,6 +52,7 @@ class ProjectOpening:
     commission_rate: Decimal | str | None = None
     commission_amount: Decimal | str | None = None
     commission_note: str = ""
+    room_staff: tuple[tuple[int, int, str], ...] = ()
 
 
 def _text(value, label, maximum=None, *, required=False):
@@ -189,6 +190,18 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
     room_ids = _ids(opening.room_ids, "直播间", 20)
     # 允许先建档再配人；已选的建档人员仍逐个验证，房间数量规则保持原样。
     host_ids = [] if opening.host_ids in ([], ()) else _ids(opening.host_ids, "项目主播", 5)
+    # 只落库本次明确分配的房间和角色，旧接口及导入仍可只建立项目名单。
+    staff = set()
+    for room_id, employee_id, role in opening.room_staff:
+        if (type(room_id) is not int or room_id not in room_ids or type(employee_id) is not int
+                or employee_id < 1 or role not in ("HOST", "CONTROL")
+                or (role == "HOST" and employee_id not in host_ids)):
+            raise ValidationError("请核对直播间、项目主播和场控的分配。")
+        staff.add((room_id, employee_id, role))
+    if len(staff) != len(opening.room_staff):
+        raise ValidationError("同一直播间的人员角色不能重复。")
+    if staff and opening.status_code != Project.Status.ONGOING:
+        raise ValidationError("只有进行中的项目可以分配直播间人员。")
     for value, label in (
         (opening.client_id, "客户"),
         (opening.department_id, "所属部门"),
@@ -253,6 +266,7 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
         "room_ids": room_ids,
         "leader_id": opening.leader_id,
         "host_ids": host_ids,
+        **({"room_staff": sorted(staff)} if staff else {}),
         "target_month": opening.target_month.isoformat(),
         "targets": targets,
         "base_service_fee": format(base_fee, ".2f"),
@@ -290,6 +304,7 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
             if opening.leader_id is not None:
                 roster.insert(0, (opening.leader_id, "PROJECT_LEAD", "项目负责人"))
             employee_ids = {employee_id for employee_id, _, _ in roster}
+            employee_ids.update(person for _, person, _ in staff)
             available_employees = Employee.objects.select_for_update().filter(
                 pk__in=employee_ids, record_state_code=Employee.State.ACTIVE,
             ).order_by("pk").values_list("pk", flat=True)
@@ -327,14 +342,22 @@ def create_project(*, request_key, opening: ProjectOpening, actor_id=None):
                 for room_id in room_ids
             ])
             check_project_capacity(employee_ids, project.pk, interval["valid_from"], interval["valid_to"])
-            # 项目主播名单和实际房间角色是两类关系，建档不推导直播间归因。
-            ProjectMember.objects.bulk_create([
+            members = [
                 ProjectMember(
                     project=project, employee_id=employee_id, role_code=role,
                     role_name_snapshot=label, **interval, **confirmed,
                 )
                 for employee_id, role, label in roster
-            ])
+            ]
+            if staff:
+                # MySQL 批量新增不回填主键，按本项目重新读取绑定，禁止跨项目引用。
+                from .operations import ROOM_ROLE_NAMES
+                links = dict(ProjectRoom.objects.filter(project=project).values_list("room_id", "pk"))
+                members.extend(ProjectMember(
+                    project=project, project_room_id=links[room_id], employee_id=person, role_code=role,
+                    role_name_snapshot=ROOM_ROLE_NAMES[role], **interval, **confirmed,
+                ) for room_id, person, role in sorted(staff))
+            ProjectMember.objects.bulk_create(members)
             ProjectTerms.objects.create(
                 project=project, revision_no=1, base_service_fee=base_fee,
                 commission_kind_code=commission_kind, commission_rate=commission_rate,

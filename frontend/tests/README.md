@@ -1,6 +1,6 @@
 # 浏览器联验
 
-[电脑端内置岗位](job-roles.spec.ts)由 `apps.core.tests.frontend_browser.FrontendBrowserTests.test_job_roles` 启动。独立临时库中的经办人只获一个岗位。复用换班、交接、月度归属、工资、开票和项目收入用例时，夹具标志 `MBOSS_E2E_JOB_PRESETS` 选择桌面操作和分岗断言。
+[电脑端内置岗位](job-roles.spec.ts)由 `apps.core.tests.frontend_browser.FrontendBrowserTests.test_job_roles` 启动。独立临时库中分别验证三个全功能角色的单独登录、跨部门办理、平台隔离，以及新账号多选保存后重新打开。复用换班、交接、月度归属、工资、开票和项目收入用例时，夹具标志 `MBOSS_E2E_JOB_PRESETS` 选择桌面操作和分岗断言。
 
 [已保存方案与项目档案](scheme-maintenance.spec.ts)验证桌面滚动、入口遮挡、关联锁定、保存后刷新、取消和确认删除。[项目健康灯](project-health.spec.ts)同时覆盖项目概况和列表直达入口。使用后端浏览器夹具提供的临时账号及相应项目。
 

@@ -18,8 +18,12 @@ from apps.hr.services.employee_profiles import read_employee_contacts
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment
 from apps.hr.services.roster_import import commit_roster_import, preflight_roster_import
 from apps.hr.services.roster_upload import MAX_ROWS, UPLOAD_HEADERS, build_upload_template
+from apps.hr.tests.attendance_file_samples import workbook as attendance_workbook
 from apps.org.models import Department
+from apps.rbac.models import Role
+from apps.rbac.services.authorization import assign_role
 from apps.rbac.services.catalog import synchronize_catalog
+from apps.rbac.services.job_provisioning import sync_job_roles
 from apps.rbac.services.registry import get_catalog
 
 
@@ -152,6 +156,30 @@ class UploadTests(TestCase):
         Department.objects.create(code="ALT", name="运营部")
         self.assertIn("部门重名", str(preflight_roster_import(**params)))
         self.assertFalse(Employment.objects.exists())
+
+    def test_full_hr_imports_another_department_and_previews_attendance(self):
+        """单独分配全功能人事角色，使用另一部门已有的岗位，保留工号前导零。"""
+        admin = User.objects.create_superuser("roster_root", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        sync_job_roles(apply=True)
+        staff = Department.objects.create(name="人事部", code="HR")
+        actor = User.objects.create_user("roster_full", PASSWORD, department=staff, must_change_password=False)
+        assign_role(actor=admin, catalog=catalog, user_id=actor.pk, role_id=Role.objects.get(code="job_full_hr").pk)
+        self.assertEqual(sign_in(self.client, actor.username).status_code, 200)
+        path = "/api/hr/employees/import/"
+        params = workbook(self.child, self.boss)
+        preview = submit(self.client, path + "preflight/", params).json()
+        self.assertTrue(preview.get("ok"), preview)
+        result = submit(self.client, path + "commit/", dict(params, preview_token=preview["preview_token"])).json()
+        self.assertTrue(result.get("committed"), result)
+        self.assertEqual(result["rows"][0]["employee_no"], "0012")
+        self.assertEqual(self.client.get("/api/hr/employees/").json()["count"], 2)
+        sample = attendance_workbook([["月份", "姓名", "工号", "应出勤天数", "实际出勤天数"],
+                                      ["2026-11", "测试成员", "0012", 20, 19]])
+        response = submit(self.client, "/api/hr/attendance-months/file-preview/", {"workbook_data": sample})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["rows"]), 1)
 
     def test_scoped_api_uses_visible_names_and_never_returns_mobile(self):
         admin = User.objects.create_superuser("uploadadmin", PASSWORD, must_change_password=False)

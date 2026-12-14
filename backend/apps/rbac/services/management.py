@@ -81,7 +81,11 @@ def account_roles(*, actor, user_id):
         managed = role["code"] == ROLE_CODE
         preset = presets.get(role["code"]) if role["is_builtin"] else None
         if preset:
-            role.update(preset="special" if preset.special else "job", description=preset.description)
+            role.update(preset="system" if preset.system else "special" if preset.special else "job",
+                        description=preset.description)
+            if preset.system:
+                # 只读依赖也会出现在实际授权模块中，分配页按主系统归类。
+                role["primary_module"] = preset.system
         if pk in assigned and not managed:
             manual_ids.append(pk)
         rows.append({**role, "assigned": pk in assigned, "managed": managed, "modules": sorted(role_modules.get(pk, ()))})

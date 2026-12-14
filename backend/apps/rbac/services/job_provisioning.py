@@ -8,7 +8,7 @@ from apps.infra.models import AuditLog
 from apps.rbac.models import Grant, GrantField, Permission, Role, RoleMenu
 from .control import control_transaction
 from .declarations import CatalogConflict
-from .job_roles import FIELDS, JOBS
+from .job_roles import CONTROL_ACTIONS, FIELDS, JOBS, SYSTEM_JOBS
 from .registry import get_catalog
 
 
@@ -27,12 +27,46 @@ def _definition(job, catalog, permissions):
         return obj.pk
 
     definitions = {}
+    if job.system:
+        # 系统角色只在安装时展开。与已发布目录逐项核对，旧角色有任何差异均不自动重写。
+        if job not in SYSTEM_JOBS or job.system not in {"hr", "pm", "finance"}:
+            raise CatalogConflict("全功能角色必须来自受信任的业务系统清单。")
+        for key, spec in catalog.resources.items():
+            if key.partition(".")[0] != job.system:
+                continue
+            definitions[key] = spec.definition()
+            menus.update(lookup(key, "MENU", menu) for menu in spec.menus)
+            fields = {lookup(key, "FIELD", f): f for f in spec.fields if f.needs_permission}
+            for action in spec.actions:
+                if action.key in CONTROL_ACTIONS.get(key, ()):
+                    continue
+                if "ALL" not in spec.scopes_for(action.key):
+                    raise CatalogConflict(f"系统业务动作不支持全公司范围：{key}.{action.key}")
+                grants[lookup(key, "ACTION", action), "ALL"] = {
+                    pk: ("PLAIN", field.writable and action.allows_write) for pk, field in fields.items()
+                }
+        if not menus or not grants:
+            raise CatalogConflict(f"系统业务目录为空：{job.system}")
     for item in job.resources:
         key = item.resource
         spec = catalog.resources.get(key)
-        if not spec or key in definitions or key not in FIELDS:
+        if not spec or key in definitions or (not job.system and key not in FIELDS):
             raise CatalogConflict(f"岗位资源缺失或重复：{key}")
         definitions[key] = spec.definition()
+        if job.system:
+            # 例如财务报表要读取项目月结，但关联查询不能获得项目菜单或改写项目。
+            if (key.partition(".")[0] not in {"hr", "pm", "finance"} or item.menu or item.actions
+                    or item.write or item.scope != "ALL" or not item.read or "ALL" not in spec.scopes_for("view")):
+                raise CatalogConflict(f"跨系统依赖只能按字段查看：{key}")
+            action = next((a for a in spec.actions if a.key == "view"), None)
+            fields = {f.key: f for f in spec.fields if f.needs_permission}
+            read = set(item.read.split())
+            if not action or not read <= fields.keys():
+                raise CatalogConflict(f"关联查看字段已变更：{key}")
+            grants[lookup(key, "ACTION", action), "ALL"] = {
+                lookup(key, "FIELD", fields[field]): ("PLAIN", False) for field in sorted(read)
+            }
+            continue
         if item.menu:
             if len(spec.menus) != 1:
                 raise CatalogConflict(f"请核对岗位菜单：{key}")
@@ -101,7 +135,7 @@ def sync_job_roles(*, apply=False):
     with transaction.atomic(durable=True), control_transaction():
         # 只载入清单引用的资源。大段资源声明按资源预取一次，不在每个字段上重复传输。
         permissions = {p.code: p for p in Permission.objects.filter(
-            resource__code__in=FIELDS).prefetch_related("resource__module")}
+            resource__module__code__in={job.system for job in SYSTEM_JOBS}).prefetch_related("resource__module")}
         missing = []
         for job in JOBS:
             menus, grants = _definition(job, catalog, permissions)
