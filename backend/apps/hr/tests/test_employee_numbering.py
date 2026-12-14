@@ -19,6 +19,7 @@ from apps.hr.services.employment import (
 )
 from apps.hr.services.positions import create_position
 from apps.org.models import Department
+from apps.org.services.departments import create_department
 
 
 class EmployeeNumberingTests(TestCase):
@@ -57,6 +58,14 @@ class EmployeeNumberingTests(TestCase):
         self.assertEqual(self.hire().employee_no, "LIVE-OPS.HOST.0001")
         self.assertEqual(self.hire().employee_no, "LIVE-OPS.HOST.0002")
         self.assertEqual(self.hire(assignment=separate_assignment).employee_no, "CONTENT.HOST.0001")
+
+    def test_legacy_occupied_range_and_invalid_grade_do_not_reuse_or_consume_codes(self):
+        Department.objects.bulk_create([Department(code=f"d{i:04d}", name=f"原部门{i}") for i in range(1, 51)])
+        department = create_department(name="新部门")
+        self.assertEqual(department.code, "D0051")
+        with self.assertRaises(ValidationError):
+            create_position(department_id=department.pk, name="主播", default_grade_level="未知")
+        self.assertEqual(create_position(department_id=department.pk, name="主播").code, "P0001")
 
     def test_historical_numbers_are_skipped_including_void_records(self):
         old_employee = Employee.objects.create(full_name="历史测试员工")
@@ -151,6 +160,39 @@ class EmployeeNumberingTests(TestCase):
 
 
 class ConcurrentEmployeeNumberingTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_concurrent_first_departments_get_distinct_codes(self):
+        ready = Barrier(2)
+
+        def create(name):
+            close_old_connections()
+            try:
+                ready.wait(timeout=10)
+                return create_department(name=name).code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            codes = list(workers.map(create, ("直播部", "运营部")))
+        self.assertCountEqual(codes, ["D0001", "D0002"])
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_concurrent_first_positions_get_distinct_codes(self):
+        department = Department.objects.create(code="live", name="直播组")
+        ready = Barrier(2)
+
+        def create(name):
+            close_old_connections()
+            try:
+                ready.wait(timeout=10)
+                return create_position(department_id=department.pk, name=name).code
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            codes = list(workers.map(create, ("主播", "场控")))
+        self.assertCountEqual(codes, ["P0001", "P0002"])
+
     @skipUnlessDBFeature("has_select_for_update")
     def test_concurrent_hires_on_one_position_get_distinct_numbers(self):
         department = Department.objects.create(code="live", name="直播组")

@@ -20,8 +20,9 @@ from .payroll_models import PayrollRecord
 from .workbench_specs import ACTION_LABELS, POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
 
 DEPARTMENT_WRITE = ("code", "name", "parent_id")
-POSITION_REQUIRED = ("department_id", "code", "name")
-POSITION_WRITE = (*POSITION_REQUIRED, "default_grade_level")
+POSITION_REQUIRED = ("department_id", "name")
+# 兼容旧版显式提交编码，继续对该字段做写权限校验。
+POSITION_WRITE = ("department_id", "code", "name", "default_grade_level")
 from .workbench_specs import EMPLOYEE_PROFILE, PRIVATE_PROFILE, VERIFIED_PROFILE
 
 EMPLOYEE_REQUIRED = ("full_name", "hired_on", "department_id", "position_id", "employment_type_code")

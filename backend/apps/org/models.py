@@ -3,6 +3,13 @@ from django.db import models
 from apps.infra.model_base import TimestampedModel
 
 
+class CatalogCodeSequence(models.Model):
+    """保存各组织主档取号范围的进度，删除未使用的主档也不回收已发编号。"""
+
+    scope = models.CharField(max_length=64, primary_key=True)
+    last_value = models.PositiveBigIntegerField(default=0)
+
+
 class Department(TimestampedModel):
     code = models.SlugField(max_length=64, unique=True)
     name = models.CharField(max_length=64)

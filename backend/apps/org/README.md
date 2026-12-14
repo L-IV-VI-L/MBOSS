@@ -4,7 +4,7 @@
 
 ## 内容与使用
 
-- models.py：当前模型定义。
+- models.py：部门及组织主档编码流水。流水只保存取号范围和进度，不改动历史主档。
 - apps.py：Django 应用配置。
 - migrations/：数据库结构迁移。
 - [services/](services/README.md)：超级控制面修改部门，共同控制锁、父链检查及同事务审计。

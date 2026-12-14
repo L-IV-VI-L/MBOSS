@@ -15,10 +15,12 @@ from openpyxl import Workbook, load_workbook
 
 from apps.hr.models import Assignment, Employee, Employment, Position, RosterImportSource
 from apps.hr.services.employment import AssignmentDetails, leave_employment, rehire_employee
+from apps.hr.services.positions import create_position
 from apps.hr.services.roster_import import (
     MAX_ROWS, ROSTER_IMPORT_COLUMNS, ROSTER_IMPORT_SHEET, _register_hire, commit_roster_import, preflight_roster_import,
 )
 from apps.org.models import Department
+from apps.org.services.departments import create_department
 
 
 class RosterImportTests(TestCase):
@@ -173,6 +175,16 @@ class RosterImportTests(TestCase):
         result = commit_roster_import(**params, preview_token=preview["preview_token"])
         self.assertTrue(result["committed"], result)
         return result
+
+    def test_generated_codes_match_the_correct_department_on_import(self):
+        department = create_department(name="新建直播部")
+        position = create_position(department_id=department.pk, name="场控")
+        other_position = create_position(department_id=self.other.pk, name="场控")
+        self.assertEqual(position.code, other_position.code)
+        self._submit(self._inputs(self._row("line1", department_code=department.code, position_code=position.code)))
+        employment = Employment.objects.get()
+        self.assertEqual(employment.employee_no, "D0001.P0001.0001")
+        self.assertEqual(employment.assignments.get().position_id, position.pk)
 
     def test_preflight_does_not_write_and_import_uses_auto_numbers_for_distinct_same_names(self):
         inputs = self._inputs(self._row("00042"), [], self._row("person-02", hired_on=self.start.isoformat()))

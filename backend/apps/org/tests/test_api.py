@@ -32,6 +32,17 @@ class DepartmentAPITests(TestCase):
         detail = self.client.get(f'/api/org/departments/{response.json()["id"]}/')
         self.assertEqual(detail.json(), response.json())
 
+    def test_automatic_code_skips_disabled_legacy_and_stays_fixed(self):
+        Department.objects.create(code="d0001", name="历史部门", is_active=False)
+        created = submit(self.client, "/api/org/departments/", {"name": "运营部"})
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.json()["code"], "D0002")
+        path = f'/api/org/departments/{created.json()["id"]}/'
+        self.assertEqual(submit(self.client, path, {"name": "运营中心", "parent_id": self.parent.pk}, method="patch").status_code, 204)
+        self.assertEqual(submit(self.client, path, {"code": "D7777"}, method="patch").status_code, 400)
+        self.assertEqual(self.client.get(path).json()["code"], "D0002")
+        self.assertEqual(submit(self.client, "/api/org/departments/", {"name": "旧端重复", "code": "D0002"}).status_code, 400)
+
     def test_cycle_is_rejected_and_parent_remains_unchanged(self):
         response = submit(self.client, self.path, {"parent_id": self.child.pk}, method="patch")
         self.assertEqual(response.status_code, 400)

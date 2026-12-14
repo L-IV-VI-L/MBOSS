@@ -7,8 +7,8 @@ from apps.org.models import Department
 
 
 class DepartmentInput(StrictSerializer):
-    """创建必须提供编码和名称，修改通过 partial 仅接受显式提交项。"""
-    code = serializers.SlugField(max_length=64)
+    """新建时可省略编码，旧版客户端可回传原编码。"""
+    code = serializers.SlugField(max_length=64, required=False, allow_blank=True)
     name = serializers.CharField(max_length=64)
     parent_id = serializers.IntegerField(min_value=1, allow_null=True, required=False)
     is_active = serializers.BooleanField(required=False)

@@ -1,8 +1,8 @@
 /** 普通 HR 在正式花名册下载模板，定位错行，整批导入并重复核对同一台账。 */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { openWorkflowEntry } from './workflow-navigation'
 
-test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, testInfo) => {
+async function openRoster(page:Page) {
   await page.goto('/login')
   await page.getByRole('textbox',{name:'登录名',exact:true}).fill('browser_roster_import')
   await page.getByLabel('密码',{exact:true}).fill(process.env.MBOSS_E2E_ROSTER_PASSWORD!)
@@ -10,9 +10,65 @@ test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, t
   const nav = page.getByRole('navigation',{name:'主导航'})
   await nav.getByRole('button',{name:'人力资源',exact:true}).click()
   await openWorkflowEntry(nav, '员工花名册')
+}
+
+test('八列花名册一键上传、校验上级、沿用表内工号并复查', async ({page}, testInfo) => {
+  test.setTimeout(100000)
+  await openRoster(page)
+  const form = page.getByRole('dialog')
+  const open = () => page.getByRole('button',{name:'批量导入',exact:true}).click()
+  const confirm = form.getByRole('button',{name:'确认导入'})
+  const child = form.getByRole('row').filter({hasText:'花名册场控'})
+  const upload = async (kind:'UPLOAD'|'UNKNOWN') => {
+    const chooser = page.waitForEvent('filechooser')
+    await form.getByRole('button',{name:/一键上传 Excel|重新选择文件/}).click()
+    await (await chooser).setFiles({name:'员工花名册.xlsx',
+      mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer:Buffer.from(process.env['MBOSS_E2E_ROSTER_'+kind]!, 'base64')})
+  }
+  await open()
+  await expect(form.getByLabel('来源台账标识')).toHaveCount(0)
+  const download = page.waitForEvent('download')
+  await form.getByRole('button',{name:'下载八列模板'}).click()
+  expect((await download).suggestedFilename()).toBe('mboss-employee-roster.xlsx')
+  await upload('UNKNOWN')
+  await expect(child).toContainText('找不到直属上级')
+  await expect(confirm).toHaveCount(0)
+  await upload('UPLOAD')
+  await expect(child).toContainText('工号 0012')
+  await expect(child).toContainText('花名册主管')
+  await expect(child).toContainText('2024-01-08')
+  await expect(form).not.toContainText('13900000003')
+  await expect(confirm).toBeInViewport()
+  await page.screenshot({path:testInfo.outputPath('roster-upload-web.png'),fullPage:true,animations:'disabled'})
+  await confirm.click()
+  await expect(form.getByText('已建档',{exact:true})).toHaveCount(2)
+  await child.getByRole('button',{name:'查看员工档案'}).click()
+  const details = page.locator('.ant-drawer-content:visible')
+  await expect(details).toContainText('0012')
+  await expect(details).toContainText('13900000003')
+  await expect(details).toContainText('入职导入样例岗位')
+  await page.keyboard.press('Escape')
+  await expect(form.getByText('导入完成')).toBeVisible()
+  await form.getByRole('button',{name:'关闭',exact:true}).last().click()
+  await open()
+  await upload('UPLOAD')
+  await expect(form.getByText('已导入，沿用原任用')).toHaveCount(2)
+  await confirm.click()
+  await expect(form.getByText('导入完成')).toBeVisible()
+  await form.getByRole('button',{name:'关闭',exact:true}).last().click()
+  await page.getByLabel('姓名或工号').fill('花名册场控')
+  await page.getByRole('button',{name:'查询',exact:true}).click()
+  await expect(page.getByRole('row').filter({hasText:'花名册场控'})).toHaveCount(1)
+})
+
+test('首次入职 Excel 逐行预检、建档和重复导入', async ({page}, testInfo) => {
+  test.setTimeout(100000)
+  await openRoster(page)
   const form = page.getByRole('dialog')
   async function open() {
     await page.getByRole('button',{name:'批量导入',exact:true}).click()
+    await form.getByRole('button',{name:'原模板导入'}).click()
     await form.getByLabel('来源台账标识').fill('HR-EDGE')
   }
   async function preview(kind:'VALID'|'INVALID'|'PHONE'|'LEGACY') {

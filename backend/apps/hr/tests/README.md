@@ -32,7 +32,7 @@
 
 [test_wage_settings.py](test_wage_settings.py) 验证薪资设置的关键词与组合查询、实际岗位建议及其分页范围、标准换版和跨部门调动。
 
-[roster_browser_data.py](roster_browser_data.py) 为隔离 Edge 联验建立导入岗位、普通经办人及两份合成工作簿。[test_roster_import.py](test_roster_import.py) 核对旧模板、扩展受限字段、来源重放、字段撤权与整批事务。
+[roster_browser_data.py](roster_browser_data.py) 为隔离 Edge 联验建立导入岗位、普通经办人及合成工作簿。[test_roster_upload.py](test_roster_upload.py) 覆盖沿用表内工号、上级关联、导入权限、异常行及重复导入。[test_roster_import.py](test_roster_import.py) 核对旧模板、扩展受限字段、来源重放、字段撤权与整批事务。
 
 - `test_attendance_workbench.py` 覆盖出勤单位、待补实际数、部门历史、授权及存量回填。`test_processing_workbench.py` 验证薪资采用正式出勤版本。`test_roi_plan_api.py` 从经办账号发布并绑定方案，核对试算、重叠范围及历史记录。
 

@@ -20,6 +20,7 @@ from .roi_plan_api import urlpatterns as roi_plan_urls
 from .project_plan_api import urlpatterns as project_plan_urls
 
 from apps.org.models import Department
+from apps.org.services.departments import create_department
 from apps.infra.api.pagination import APIPagination, report_snapshot
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.api.row_commands import command_projection
@@ -81,7 +82,7 @@ class Departments(CatalogRows):
     resource_code = "hr.department"
     pagination_class = DepartmentPagination
     writable_fields = DEPARTMENT_WRITE
-    required_fields = ("code", "name")
+    required_fields = ("name",)
     read_fields = {field: field for field in ("id", "code", "name", "parent_id", "is_active")}
 
     def queryset(self):
@@ -100,7 +101,7 @@ class Departments(CatalogRows):
             if mode == "create":
                 capabilities["can_create_root"] = self.can_create_root()
             if capabilities["can_create"] and "parent_id" not in capabilities["create_fields"]:
-                # 只能填写名称和编码时，唯一可送出的表单是顶级部门。
+                # 无权选上级时，唯一可送出的表单是顶级部门。
                 capabilities["can_create"] = self.can_create_root()
             response["Cache-Control"] = "private, no-store"
             return response
@@ -108,7 +109,10 @@ class Departments(CatalogRows):
     def prepare_page(self, rows):
         self.hierarchy = hierarchy_for_page(self.policy, rows) if "hierarchy" in self.request.query_params else {}
         if self.request.query_params.get("hierarchy") == "create":
-            targets = self.policy.departments_with_access(self.resource_code, "create", writable_fields=self.writable_fields)
+            # 自动编码不要求经办人手写编码的权限；显式提交仍由 check_target 逐字段检查。
+            targets = self.policy.departments_with_access(
+                self.resource_code, "create", writable_fields=(*self.required_fields, "parent_id"),
+            )
             self.create_parents = set(targets.filter(pk__in=[row.pk for row in rows]).values_list("pk", flat=True))
 
     def present(self, row):
@@ -129,12 +133,7 @@ class Departments(CatalogRows):
     def create(self, context, data):
         parent = department(context, data["parent_id"]) if data.get("parent_id") is not None else None
         check_target(context, self.resource_code, parent.pk if parent else None, data)
-        if any(not isinstance(data[key], str) for key in ("code", "name")):
-            raise ValidationError("部门编码与名称须为文本。")
-        row = Department(code=data["code"].strip(), name=data["name"].strip(), parent=parent)
-        row.full_clean()
-        row.save()
-        return row
+        return create_department(name=data["name"], code=data.get("code", ""), parent_id=parent.pk if parent else None)
 
 
 class Positions(CatalogRows):

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** 花名册和薪资工作簿共用上传、预检和结果表。切换模板时清空本次文件与报告。 */
 import { computed, ref } from 'vue'
+import UiIcon from '../shared/UiIcon.vue'
 import { downloadAttachment, errorMessage, request } from './api'
 import { display } from './businessResources'
 import PayrollImportReview, { type PayrollReviewRow } from './PayrollImportReview.vue'
@@ -12,25 +13,48 @@ const labels = {roster:'首次入职', wage:'工资标准', social:'社保账单
 const payroll = computed(()=>Boolean(props.kinds?.length))
 type Report = {ok:boolean; committed:boolean; preview_token:string|null; file_error:string|null;
   rows:(PayrollReviewRow & {full_name?:string; department_code?:string; position_code?:string;
+    input_employee_no?:string; department_name?:string; position_name?:string; manager_label?:string;
     employment_type_code?:string; hired_on?:string; assignment_id?:number})[]}
 const emit = defineEmits<{ saved:[]; viewEmployee:[assignmentId:number] }>()
 const opened = ref(false), busy = ref(false), source = ref(''), file = ref<File>(), report = ref<Report>(), error = ref('')
+const quick = ref(false), picker = ref<HTMLInputElement>()
+// 原入口也会识别八列表头，回执始终按实际上传的格式展示。
+const byNumber = computed(()=>report.value?.rows[0]?.input_employee_no !== undefined)
+const counts = computed(()=>{
+  const value = {READY:0, REUSE:0, ERROR:0}
+  for (const row of report.value?.rows ?? []) value[row.status]++
+  return value
+})
 const base = computed(()=>kind.value==='roster'?'/api/hr/employees/import/':'/api/hr/payroll-import/'+kind.value+'/')
 function select(value:Kind) {kind.value=value; source.value=''; file.value=undefined; resetPreview()}
 function resetPreview() { report.value = undefined; error.value = '' }
 function changeFile(event:Event) {
   resetPreview()
-  file.value = (event.target as HTMLInputElement).files?.[0]
+  const input = event.target as HTMLInputElement
+  file.value = input.files?.[0]
+  if (quick.value && file.value) {
+    input.value = ''
+    void submit(false)
+  }
+}
+function switchTemplate(useQuick:boolean) {
+  if (busy.value) return
+  select('roster')
+  quick.value = useQuick
 }
 function open() {
-  select(props.kinds?.[0]??'roster'); opened.value=true
+  select(props.kinds?.[0]??'roster')
+  quick.value = !payroll.value && window.matchMedia('(min-width: 761px)').matches
+  opened.value=true
 }
 function close() {
+  if (busy.value) return
   opened.value=false
   select('roster')
 }
 async function download() {
-  try { await downloadAttachment(base.value+'template/', 'mboss-'+kind.value+(payroll.value ? '-v2.xlsx' : '-v4.xlsx'),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') }
+  const name = quick.value ? 'mboss-employee-roster.xlsx' : 'mboss-'+kind.value+(payroll.value ? '-v2.xlsx' : '-v4.xlsx')
+  try { await downloadAttachment(base.value+(quick.value?'upload-template/':'template/'), name,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') }
   catch (err) { error.value = errorMessage(err) }
 }
 async function submit(commit:boolean) {
@@ -56,11 +80,34 @@ async function submit(commit:boolean) {
 </script>
 <template>
   <a-button @click="open">{{ payroll ? '工资社保导入' : '批量导入' }}</a-button>
-  <a-modal :open="opened && !employeeDetailOpen" :title="payroll?'工资社保导入':'批量导入花名册'" :width="680" :destroy-on-close="!opened"
-    @cancel="close"
+  <!-- 查看员工时将焦点交给档案抽屉，避免弹窗退场后把键盘焦点抢回列表。 -->
+  <a-modal :open="opened && !employeeDetailOpen" :title="payroll?'工资社保导入':'批量导入花名册'" :width="quick || byNumber ? 940 : 680" :destroy-on-close="!opened"
+    :focus-trigger-after-close="!employeeDetailOpen" @cancel="close"
     :closable="!busy" :keyboard="!busy" :mask-closable="false">
-    <p v-if="!payroll && report?.committed" class="receipt-source">来源台账 {{ source }} · {{ file?.name }}</p>
+    <p v-if="!payroll && report?.committed" class="receipt-source">{{ byNumber ? '沿用表内工号' : '来源台账 '+source }} · {{ file?.name }}</p>
+    <section v-else-if="quick" class="quick-upload" aria-label="一键上传员工花名册">
+      <div class="upload-heading">
+        <strong>按表内工号入职</strong>
+        <a-button type="link" :disabled="busy" @click="switchTemplate(false)">原模板导入</a-button>
+      </div>
+      <p>姓名、手机号码、工号、人员类型、部门、职务、直属上级、入职日期</p>
+      <div class="upload-actions">
+        <input ref="picker" type="file" hidden accept=".xlsx" aria-label="八列花名册工作簿" :disabled="busy" @change="changeFile" />
+        <a-button :type="report?.ok ? 'default' : 'primary'" :disabled="busy" @click="picker?.click()">
+          <template #icon><UiIcon name="upload" /></template>{{ file ? '重新选择文件' : '一键上传 Excel' }}
+        </a-button>
+        <a-button :disabled="busy" @click="download"><template #icon><UiIcon name="download" /></template>下载八列模板</a-button>
+        <span>{{ file?.name || '支持 .xlsx，每次最多 200 人、512 KiB' }}</span>
+      </div>
+      <details class="upload-help">
+        <summary>填写说明</summary>
+        <p>工号直接用作系统工号，有前导零请将该列设为文本。部门填已启用的部门名称，职务填该部门下的岗位名称。人员类型可填正式员工、试用期、实习生或兼职。</p>
+        <p>手机号码、直属上级可留空。手机号请填 11 位中国大陆手机号。直属上级可填同表或在职人员姓名，重名时填工号。入职日期用 Excel 日期或 YYYY-MM-DD。旧表中的「序列」列会跳过。</p>
+        <p>仅用于首次入职，已导入的相同记录会跳过。再次入职请在离职花名册办理「再入职」。</p>
+      </details>
+    </section>
     <template v-else>
+      <a-button v-if="!payroll" class="desktop-only" type="link" :disabled="busy" @click="switchTemplate(true)">切换到八列上传</a-button>
       <fieldset v-if="payroll" class="kinds"><legend>导入内容</legend>
         <label v-for="k in kinds" :key="k"><input type="radio" :checked="kind===k" :disabled="busy" @change="select(k)" /> {{ labels[k] }}</label>
       </fieldset>
@@ -79,28 +126,48 @@ async function submit(commit:boolean) {
       </div>
     </template>
     <a-alert v-if="error || report?.file_error" type="error" show-icon :message="error || report?.file_error" role="alert" />
-    <div v-if="report?.rows.length" class="results" :class="{'roster-receipt':!payroll && report.committed}" aria-live="polite">
-      <strong>{{ report.committed ? '导入完成' : report.ok ? '预检通过' : '请修正错误行并重新预检' }}</strong>
+    <div v-if="report?.rows.length" class="results" :class="{'roster-receipt':!payroll && report.committed && !byNumber, 'upload-results':byNumber}" aria-live="polite">
+      <div class="result-heading">
+        <strong>{{ report.committed ? '导入完成' : report.ok ? '预检通过' : '请修正错误行并重新预检' }}</strong>
+        <span v-if="byNumber">共 {{ report.rows.length }} 人 · {{ report.committed ? '已建档' : '待建档' }} {{ counts.READY }} · 已导入 {{ counts.REUSE }}<b v-if="counts.ERROR"> · 错误 {{ counts.ERROR }}</b></span>
+      </div>
       <PayrollImportReview v-if="kind!=='roster'" :rows="report.rows" :committed="report.committed" :kind="kind"
         @denied="resetPreview(); error='原单的读取权限已变化，请重新预检。'" />
-      <table v-else class="roster-results"><thead><tr><th scope="col">Excel 行</th><th scope="col">姓名</th>
-        <th scope="col">部门 / 岗位编码</th><th scope="col">用工类型 / 入职日</th>
+      <table v-else class="roster-results"><thead><tr><th scope="col">Excel 行</th><th scope="col">{{ byNumber ? '姓名 / 工号' : '姓名' }}</th>
+        <th scope="col">{{ byNumber ? '部门 / 职务' : '部门 / 岗位编码' }}</th><th scope="col">用工类型 / 入职日</th>
+        <th v-if="byNumber" scope="col">直属上级</th>
         <th scope="col">处理结果</th></tr></thead>
         <tbody><tr v-for="row in report.rows" :key="row.line"><td class="line"><span class="mobile-label" aria-hidden="true">Excel 行 </span>{{ row.line }}</td>
-          <td class="person">{{ row.full_name || '—' }}<small v-if="row.employee_no">工号 {{ row.employee_no }}</small></td>
-          <td><span class="mobile-label" aria-hidden="true">部门 / 岗位编码</span>{{ row.department_code || '—' }}<br/>{{ row.position_code || '—' }}</td>
+          <td class="person">{{ row.full_name || '—' }}<small v-if="row.employee_no || row.input_employee_no">工号 {{ row.employee_no || row.input_employee_no }}</small></td>
+          <td v-if="byNumber">{{ row.department_name || '—' }}<br/>{{ row.position_name || '—' }}</td>
+          <td v-else><span class="mobile-label" aria-hidden="true">部门 / 岗位编码</span>{{ row.department_code || '—' }}<br/>{{ row.position_code || '—' }}</td>
             <td><span class="mobile-label" aria-hidden="true">用工类型 / 入职日</span>{{ display('employment_type_code',row.employment_type_code) }}<br/><time v-if="row.hired_on" :datetime="row.hired_on">{{ row.hired_on }}</time></td>
-          <td class="outcome"><span>{{ row.status==='ERROR' ? row.messages.join(' ') : row.status==='REUSE' ? '已导入，沿用原任用' : report.committed ? '已建档' : '待建档' }}</span>
+          <td v-if="byNumber">{{ row.manager_label || '—' }}</td>
+          <td class="outcome" :data-state="row.status"><span>{{ row.status==='ERROR' ? row.messages.join(' ') : row.status==='REUSE' ? '已导入，沿用原任用' : report.committed ? '已建档' : '待建档' }}</span>
             <a-button v-if="report.committed && row.assignment_id" type="link" size="small"
               @click="emit('viewEmployee', row.assignment_id)">查看员工档案</a-button></td></tr></tbody>
       </table>
     </div>
-    <template #footer><a-button :disabled="busy" @click="close">关闭</a-button>
-      <a-button v-if="!report?.committed" type="primary" :loading="busy" :disabled="!file || !source.trim()"
+    <template #footer>
+      <span v-if="quick && !report?.committed" class="upload-note" role="status">{{ busy ? (report?.ok ? '正在导入…' : '正在预检…') : '确认导入后才会写入花名册' }}</span>
+      <a-button :disabled="busy" @click="close">关闭</a-button>
+      <a-button v-if="!report?.committed && (!quick || report?.ok)" type="primary" :loading="busy" :disabled="!file || (!quick && !source.trim())"
         @click="submit(Boolean(report?.ok))">{{ report?.ok ? '确认导入' : '预检文件' }}</a-button></template>
   </a-modal>
 </template>
 <style scoped>
+.quick-upload{padding:14px 18px;background:var(--canvas);border:1px solid var(--line);border-radius:12px;margin:12px 0}
+.upload-heading,.upload-actions,.result-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.upload-heading,.result-heading{justify-content:space-between}.upload-heading strong{font-size:16px}
+.upload-heading .ant-btn{padding-inline:0}.quick-upload p{margin:4px 0 12px}
+.upload-actions span,.upload-help,.upload-note,.result-heading span{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.upload-help{margin-top:12px}.upload-help summary{cursor:pointer;width:fit-content}.upload-help p{margin:6px 0}
+.upload-note{margin-inline-end:16px}
+.upload-results .roster-results{table-layout:fixed}
+.upload-results th{position:sticky;top:0;background:var(--canvas);z-index:1}
+.upload-results th:first-child{width:84px}.upload-results th:last-child{width:24%}
+.upload-results .outcome[data-state="READY"]{color:var(--success)}
+.upload-results .outcome[data-state="ERROR"],.result-heading b{color:var(--el-color-danger-text,#b42318)}
 .instructions,.inputs,.results{margin-block:16px}.inputs{display:grid;gap:12px}.inputs label{display:grid;gap:4px}
 .results{max-height:38vh;overflow:auto}.results table{width:100%;border-collapse:collapse;margin-top:8px}
 .results th,.results td{text-align:left;vertical-align:top;padding:8px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}

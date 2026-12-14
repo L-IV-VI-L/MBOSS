@@ -573,6 +573,35 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertEqual(self.command("positions", self.pos.pk, "delete"), 204)
         self.assertEqual(self.command("departments", self.dept.pk, "delete"), 204)
 
+    def test_both_department_forms_share_sequence_and_positions_use_their_department(self):
+        path = "/api/hr/departments/"
+        root = submit(self.client, "/api/org/departments/", {"name": "一级"}).json()
+        self.assertEqual(root["code"], "D0001")
+        self.assertEqual(submit(self.client, path, {"name": "二级", "parent_id": root["id"]}).status_code, 204)
+        middle = Department.objects.get(name="二级")
+        self.assertEqual((middle.code, middle.parent_id), ("D0002", root["id"]))
+        self.assertEqual(submit(self.client, path, {"name": "三级", "parent_id": middle.pk}).status_code, 204)
+        leaf = Department.objects.get(name="三级")
+        self.assertEqual(leaf.code, "D0003")
+        self.assertEqual(self.command("departments", leaf.pk, "delete"), 204)
+        self.assertEqual(submit(self.client, path, {"name": "新顶级"}).status_code, 204)
+        self.assertEqual(Department.objects.get(name="新顶级").code, "D0004")
+        self.assertEqual(self.command("departments", middle.pk, "reparent", {}), 204)
+        self.assertEqual(self.command("departments", middle.pk, "edit", {"name": "运营"}), 204)
+        middle.refresh_from_db()
+        self.assertEqual((middle.code, middle.parent_id), ("D0002", None))
+        Position.objects.create(department=middle, name="已停用", code="P0001", is_active=False)
+        for dept_id, expected in ((middle.pk, "P0002"), (root["id"], "P0001")):
+            response = submit(self.client, "/api/hr/positions/", {"department_id": dept_id, "name": "场控"})
+            self.assertEqual(response.status_code, 204)
+            self.assertEqual(Position.objects.get(department_id=dept_id, name="场控").code, expected)
+        position = Position.objects.get(department=middle, name="场控")
+        self.assertEqual(self.command("positions", position.pk, "delete"), 204)
+        self.assertEqual(submit(self.client, "/api/hr/positions/", {
+            "department_id": middle.pk, "name": "主播", "default_grade_level": 5,
+        }).status_code, 204)
+        self.assertEqual(Position.objects.get(department=middle, name="主播").code, "P0003")
+
     def test_department_levels_follow_parent_changes_across_pages(self):
         path = "/api/hr/departments/"
         middle = Department.objects.create(code="D-MIDDLE", name="二级", parent=self.dept)
@@ -638,7 +667,7 @@ class WorkbenchMaintenanceTests(TestCase):
         self.assertFalse(options["capabilities"]["can_create_root"])
         self.assertEqual({row["id"]: row["can_create_child"] for row in options["results"]},
                          {self.dept.pk: True, other.pk: False})
-        body = {"code": "CHILD", "name": "组"}
+        body = {"name": "组"}
         self.assertEqual(submit(self.client, path, body).status_code, 403)
         self.assertEqual(submit(self.client, path, {**body, "parent_id": other.pk}).status_code, 403)
         self.assertEqual(submit(self.client, path, {**body, "parent_id": self.dept.pk}).status_code, 204)
@@ -658,6 +687,19 @@ class WorkbenchMaintenanceTests(TestCase):
         after = self.client.get(path, {"hierarchy": "create"}).json()
         self.assertTrue(after["capabilities"]["can_create_root"])
         self.assertFalse(next(row["can_create_child"] for row in after["results"] if row["id"] == other.pk))
+
+        # 仅授予名称和上级字段时，系统可自动取号，手工指定编码仍须另有写权。
+        assign_auto = GrantRule("hr.department.action.create", "DEPT", fields=tuple(
+            FieldRule("hr.department.field." + key, can_write=True) for key in ("name", "parent_id")))
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=global_role.pk, menus=(), grants=())
+        replace_authorizations(actor=self.actor, catalog=catalog, role_id=role.pk, menus=("hr.department.menu.manage",),
+                               grants=(view, assign_auto))
+        options = self.client.get(path, {"hierarchy": "create"}).json()
+        self.assertTrue(next(row["can_create_child"] for row in options["results"] if row["id"] == self.dept.pk))
+        data = {"name": "场控组", "parent_id": self.dept.pk}
+        self.assertEqual(submit(self.client, path, {**data, "code": "MANUAL"}).status_code, 403)
+        self.assertEqual(submit(self.client, path, data).status_code, 204)
+        self.assertEqual(Department.objects.get(name="场控组").code, "D0002")
 
     def test_roster_lifecycle_does_not_overwrite_previous_assignment(self):
         today = timezone.localdate()

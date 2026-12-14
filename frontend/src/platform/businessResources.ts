@@ -56,8 +56,9 @@ export const businessResources: Resource[] = [
   entry('hr','employee_cost','employee-costs','人员月成本','id period_month employee_name revision_no status_code cost_amount payroll_record_ids social_input_id incomplete_reason','payroll_record_ids social_input_id prior_cost_id change_reason','prior_cost_id change_reason','核算人员成本'),
   { ...entry('pm','close_review','close-reviews','项目月结核对','period_month project_name income_basis labor_basis expense_basis source_issue base_result_id',''), supportsPeriodFilter:true },
   entry('pm','labor_share','labor-shares','项目人工分摊','period_month employee_name personnel_group_code project_name project_id method_code numerator denominator allocated_amount needs_review allocation_batch_id revision_no cost_id cost_version payroll_versions social_versions','cost_id remainder_project_id prior_batch_id change_reason','remainder_project_id prior_batch_id change_reason','按实播确认分摊'),
-  entry('hr','department','departments','组织部门','name code parent_id hierarchy_level is_active','code name parent_id','parent_id','新建部门'),
-  entry('hr','position','positions','岗位管理','name code department_id default_grade_level is_active','department_id code name default_grade_level','default_grade_level','新建岗位'),
+  // 编码由服务端在保存时分配，列表保留只读列，供批量导入时核对。
+  entry('hr','department','departments','组织部门','name code parent_id hierarchy_level is_active','name parent_id','parent_id','新建部门'),
+  entry('hr','position','positions','岗位管理','name code department_id default_grade_level is_active','department_id name default_grade_level','default_grade_level','新建岗位'),
   entry('hr','employee','employees','员工花名册','full_name employee_no account_id hired_on left_on department_id position_name employment_type_code',
     ['full_name','hired_on','department_id','position_id','employment_type_code',...rosterExtras].join(' '),rosterExtras.join(' '),'登记入职','employee_id'),
   { ...entry('hr','payroll','payroll','工资结果','period_month employee_no employee_name department_name batch_code batch_revision gross_amount net_amount currency_code confirmed_at',''), supportsPeriodFilter: true },

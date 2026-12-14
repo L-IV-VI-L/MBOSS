@@ -31,6 +31,9 @@ class KnowledgeTest(unittest.TestCase):
     def test_web_tasks_point_to_authorized_chapter_and_real_action(self, _engine):
         """核对日常提问、同页面多种操作和权限收窄后的结果。"""
         for question, key, action in (
+            ("新建部门没有部门编码怎么填", "department-create", "自动生成的部门编码"),
+            ("如何一键上传员工花名册并沿用原工号", "roster-upload", "工号直接作为系统工号"),
+            ("岗位编码在哪里看", "position-create", "展开所属部门"),
             ("我第一次登录，应该从哪里开始？", "quick-start", "Ctrl + K"),
             ("新密码至少要几位", "quick-start", "至少 8 位"),
             ("如何查使用手册？", "assistant-guide", "使用手册"),

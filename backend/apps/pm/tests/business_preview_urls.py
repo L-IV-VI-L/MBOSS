@@ -29,6 +29,7 @@ from apps.hr.services.roster_search import list_roster_filter_options, search_ro
 from apps.infra.api.protocol import error_payload
 from apps.org.api.serializers import DepartmentOutput
 from apps.org.models import Department
+from apps.org.services.departments import create_department
 from apps.pm.models import Client, ConfirmationStatus, LiveRoom, MonthlyTarget, Project, ProjectRoom
 from apps.pm.services.operations import MANAGEMENT_ROLE_NAMES, ROOM_ROLE_NAMES, record_project_member
 from apps.pm.services.projects import ProjectOpening, create_project
@@ -226,28 +227,27 @@ def departments(request):
     if request.method == "GET":
         return JsonResponse({"departments": DepartmentOutput(Department.objects.all(), many=True).data})
 
-    data = _body(request, {"code", "name"}, {"parent_id", "sort_order", "is_active"})
+    data = _body(request, {"name"}, {"code", "parent_id", "sort_order", "is_active"})
     parent_id = data.get("parent_id")
     sort_order = data.get("sort_order", 0)
     is_active = data.get("is_active", True)
     if type(sort_order) is not int or not 0 <= sort_order <= 2**31 - 1 or type(is_active) is not bool:
         raise PreviewRequestError(400)
-    department = Department(
-        code=_text(data["code"], 64).strip(), name=_text(data["name"], 64).strip(),
-        parent_id=_id(parent_id) if parent_id is not None else None, sort_order=sort_order, is_active=is_active,
-    )
     with transaction.atomic():
-        department.full_clean()
-        department.save()
+        department = create_department(
+            code=_text(data["code"], 64) if "code" in data else "", name=_text(data["name"], 64),
+            parent_id=_id(parent_id) if parent_id is not None else None, sort_order=sort_order, is_active=is_active,
+        )
     return JsonResponse(DepartmentOutput(department).data, status=201)
 
 
 @preview_endpoint("POST")
 def positions(request):
     _query(request, set())
-    data = _body(request, {"department_id", "code", "name"})
+    data = _body(request, {"department_id", "name"}, {"code"})
     position = create_position(
-        department_id=_id(data["department_id"]), code=_text(data["code"], 64), name=_text(data["name"], 64),
+        department_id=_id(data["department_id"]), code=_text(data["code"], 32) if "code" in data else "",
+        name=_text(data["name"], 64),
     )
     return JsonResponse({
         "id": position.pk, "name": position.name, "code": position.code, "department_id": position.department_id,

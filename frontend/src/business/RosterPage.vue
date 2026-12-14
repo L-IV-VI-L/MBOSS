@@ -562,7 +562,7 @@ async function save() {
       <div class="roster-filter">
         <label for="roster-filter-query">姓名或工号</label>
         <a-input id="roster-filter-query" name="employee-search" v-model:value="filters.query"
-          placeholder="例如 GROWTH.CONTROL.0001" autocomplete="off" allow-clear :maxlength="128" />
+          placeholder="例如 D0001.P0001.0001" autocomplete="off" allow-clear :maxlength="128" />
       </div>
       <div class="roster-actions">
         <a-button html-type="submit" :loading="loading" :disabled="!options || !filters.asOf">

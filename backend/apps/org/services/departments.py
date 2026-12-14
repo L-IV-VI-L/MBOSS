@@ -6,6 +6,7 @@ from django.db import DatabaseError, transaction
 from apps.core.services.guards import current_superuser
 from apps.infra.services.authorization_audit import record_change, record_denial
 from apps.org.models import Department
+from apps.org.services.catalog_codes import next_catalog_code
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import CatalogError
 from apps.rbac.services.policy import PolicyDenied
@@ -25,6 +26,20 @@ def get_department(*, actor, department_id):
     return department
 
 
+@transaction.atomic
+def create_department(*, name, code="", parent_id=None, is_active=True, sort_order=0):
+    """两个入口在各自授权后共用部门流水，兼容旧客户端显式提交编码。"""
+    if not isinstance(name, str) or not isinstance(code, str):
+        raise ValidationError("部门编码与名称须为文本。")
+    department = Department(name=name.strip(), code=code.strip(), parent_id=parent_id,
+                            is_active=is_active, sort_order=sort_order)
+    if not department.code:
+        department.code = next_catalog_code(scope="department", prefix="D", records=Department.objects.all())
+    department.full_clean()
+    department.save(force_insert=True)
+    return department
+
+
 def save_department(*, actor, values, department_id=None):
     """超级控制面新建或修改部门；父链循环、状态及成功审计在同一锁内核对。
 
@@ -41,15 +56,20 @@ def save_department(*, actor, values, department_id=None):
                 if value is not None and (type(value) is not int or value <= 0):
                     raise ValidationError("部门关联标识不合法。")
             if department_id is None:
-                department = Department()
+                if "name" not in values:
+                    raise ValidationError("请填写部门名称。")
+                department = create_department(**values)
             else:
                 department = Department.objects.filter(pk=department_id).first()
                 if department is None:
                     raise PolicyDenied()
-            for field, value in values.items():
-                setattr(department, field, value)
-            department.full_clean()
-            department.save()
+                # 旧版编辑表单会回传原编码。改名、调整上级均不得改动工号和导入所用的编码。
+                if "code" in values and values["code"] != department.code:
+                    raise ValidationError({"code": "已创建的部门编码不可修改。"})
+                for field, value in values.items():
+                    setattr(department, field, value)
+                department.full_clean()
+                department.save()
             record_change(actor=current, action="department.update", target=department)
             return department
     except (PermissionDenied, ValidationError, DatabaseError, CatalogError) as error:

@@ -17,18 +17,22 @@ test('花名册登记试用员工，查看并补改受限资料', async ({page})
     await page.locator('.ant-select-item-option-content').filter({hasText:text}).first().click()
   }
   await page.goto('/hr/positions')
-  async function createPosition(code:string, name:string, grade:string) {
+  async function createPosition(name:string, grade:string) {
     await page.getByRole('button',{name:'新建岗位'}).click()
     await pick('department_id',dept.name)
-    await form.getByLabel('编码',{exact:true}).fill(code)
-    await form.getByLabel('名称',{exact:true}).fill(name)
+    await expect(form.locator('#business-code')).toHaveCount(0)
+    await form.getByLabel('岗位名称',{exact:true}).fill(name)
     await form.getByLabel('默认岗级',{exact:true}).fill(grade)
+    await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+    await page.screenshot({path:test.info().outputPath('position-create-web-'+grade+'.png'),fullPage:true})
     await form.getByRole('button',{name:'提交'}).click()
     await expect(form).toBeHidden()
-    await expect(page.getByRole('row').filter({hasText:name}).getByRole('cell',{name:grade,exact:true})).toBeVisible()
+    const row = page.getByRole('row').filter({hasText:name})
+    await expect(row.getByRole('cell',{name:grade,exact:true})).toBeVisible()
+    await expect(row.getByRole('cell',{name:/^P\d{4,}$/})).toBeVisible()
   }
-  await createPosition('ROSTERTEST','花名册联验岗','5')
-  await createPosition('GRADEMOVE','岗级调入岗','9')
+  await createPosition('花名册联验岗','5')
+  await createPosition('岗级调入岗','9')
   await page.goto('/hr/employees')
   await page.getByRole('button',{name:'登记入职'}).click()
   await form.getByLabel('姓名',{exact:true}).fill('花名册浏览器样本')
@@ -206,6 +210,8 @@ test('花名册按当前、离职和待入职的任职岗位分别查人', async
     expect(await response?.finished()).toBeNull()
   }
   await expect(page.getByRole('button',{name:'登记入职'})).toBeVisible()
+  // 清除条件后筛选区会收起，重新展开核对两个选择框的实际值。
+  await filters.getByRole('button',{name:'更多筛选',exact:true}).click()
   await expect(position).toHaveValue('')
   await expect(state).toHaveValue('')
 })

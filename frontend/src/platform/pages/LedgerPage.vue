@@ -483,6 +483,9 @@ const violationLabels:Record<string,string> = {
   treatment_note:'处理说明', correction_reason:'更正原因',
 }
 const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目名称' : undefined)
+  ?? (isDepartment && key==='name' ? '部门名称' : undefined)
+  ?? (isDepartment && key==='code' ? '部门编码' : undefined)
+  ?? (isPosition && key==='name' ? '岗位名称' : undefined)
   ?? (isManualExpense ? expenseLabels[key] : undefined)
   ?? (props.resource.menu==='pm.violation.menu.manage' ? violationLabels[key] : undefined)
   ?? (isPayroll ? payrollAmountLabels[key] : undefined)

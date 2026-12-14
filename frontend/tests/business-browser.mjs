@@ -2011,9 +2011,9 @@ async function rosterWorkflow(page) {
   const dialog = page.getByRole('dialog')
   await button(page, '新建部门').click()
   await button(dialog, '保存部门').click()
-  await check(field(dialog, '部门编码')).toBeFocused()
-  await check(dialog.getByText(/请输入由英文字母、数字、短横线或下划线组成的部门编码/)).toBeVisible()
-  await field(dialog, '部门编码').fill('growth')
+  await check(field(dialog, '部门编码')).toHaveCount(0)
+  await check(field(dialog, '部门名称')).toBeFocused()
+  await check(dialog.getByText('请输入部门名称。')).toBeVisible()
   await field(dialog, '部门名称').fill('联验增长部')
   await select(page, dialog, '上级部门', '样例运营部（yy）')
   await field(dialog, '排序').fill('7')
@@ -2021,7 +2021,7 @@ async function rosterWorkflow(page) {
   await check(dialog.getByRole('listitem').filter({ hasText: '联验增长部' })).toContainText('样例运营部 · 排序 7')
   await dialog.getByRole('tab', { name: '岗位', exact: true }).click()
   await select(page, dialog, '所属部门', '联验增长部')
-  await field(dialog, '岗位编码').fill('control')
+  await check(field(dialog, '岗位编码')).toHaveCount(0)
   await field(dialog, '岗位名称').fill('场控')
   await button(dialog, '保存岗位').click()
   await check(dialog.getByText('场控', { exact: true }).first()).toBeVisible()
@@ -2036,15 +2036,15 @@ async function rosterWorkflow(page) {
   await field(dialog, '入职日期').fill(hiredOn)
   await select(page, dialog, '部门', '联验增长部')
   await select(page, dialog, '岗位', '场控')
-  await check(dialog.getByText('GROWTH.CONTROL.流水号', { exact: true })).toBeVisible()
+  await check(dialog.getByText('D0001.P0001.流水号', { exact: true })).toBeVisible()
   await select(page, dialog, '用工类型', '正式')
   await field(dialog, '岗级').fill('0')
   await button(dialog, '保存并入职').click()
   await check(dialog).toBeHidden()
-  await check(page.getByText(/生成工号：GROWTH\.CONTROL\.0001/)).toBeVisible()
-  await field(page, '姓名或工号').fill('GROWTH.CONTROL.0001')
+  await check(page.getByText(/生成工号：D0001\.P0001\.0001/)).toBeVisible()
+  await field(page, '姓名或工号').fill('D0001.P0001.0001')
   await button(page, '查询').click()
-  const row = page.getByRole('row').filter({ hasText: 'GROWTH.CONTROL.0001' })
+  const row = page.getByRole('row').filter({ hasText: 'D0001.P0001.0001' })
   await check(row).toContainText('场控')
   await check(row.getByRole('cell', { name: '0', exact: true })).toBeVisible()
 
@@ -2075,14 +2075,14 @@ async function rosterWorkflow(page) {
   await check(row).toContainText('内容运营')
   await button(row, '档案').click()
   const profile = page.getByRole('dialog', { name: '员工档案' })
-  await check(profile).toContainText(`GROWTH.CONTROL.0001 · ${hiredOn} 至 ${lastDay}`)
+  await check(profile).toContainText(`D0001.P0001.0001 · ${hiredOn} 至 ${lastDay}`)
   await check(profile).toContainText('岗级 0')
   await check(profile).toContainText('岗级 4')
   await button(profile, 'Close').click()
   await check(profile).toBeHidden()
 
   await button(row, '再入职').click()
-  await check(field(dialog, '原工号')).toHaveValue('GROWTH.CONTROL.0001')
+  await check(field(dialog, '原工号')).toHaveValue('D0001.P0001.0001')
   await check(dialog.getByText('联验员工', { exact: true })).toBeVisible()
   await check(field(dialog, '新工号')).toHaveCount(0)
   await field(dialog, '再入职日期').fill(rehiredOn)
@@ -2093,7 +2093,7 @@ async function rosterWorkflow(page) {
   await check(dialog).toBeHidden()
   await check(row).toContainText('内容运营')
   await button(page, '重置').click()
-  const rehired = page.getByRole('row').filter({ hasText: 'GROWTH.CONTROL.0002' })
+  const rehired = page.getByRole('row').filter({ hasText: 'D0001.P0001.0002' })
   await check(rehired).toContainText('联验员工')
   await check(rehired.getByRole('cell', { name: '—', exact: true })).toBeVisible()
   return { hiredOn, rehiredOn }
@@ -2141,7 +2141,7 @@ async function employeeMonthPayrollWorkflow(page, { hiredOn, rehiredOn }) {
   const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const row = workNo => page.getByRole('row').filter({ hasText: workNo })
-  const jobs = [['GROWTH.CONTROL.0001', hiredOn, '900.00'], ['GROWTH.CONTROL.0002', rehiredOn, '1600.00']]
+  const jobs = [['D0001.P0001.0001', hiredOn, '900.00'], ['D0001.P0001.0002', rehiredOn, '1600.00']]
   const save = async name => {
     await button(dialog, name).click()
     await check(dialog).toBeHidden()
@@ -2272,7 +2272,7 @@ async function employeeMonthPayrollWorkflow(page, { hiredOn, rehiredOn }) {
   await button(page, '员工月度工资').click()
   const monthly = page.getByRole('dialog', { name: '员工月度工资' })
   await monthly.getByRole('combobox', { name: /员工$/ }).fill(jobs[0][0])
-  await select(page, monthly, /员工$/, /^联验员工 · (?=.*GROWTH\.CONTROL\.0001)(?=.*GROWTH\.CONTROL\.0002)/)
+  await select(page, monthly, /员工$/, /^联验员工 · (?=.*D0001\.P0001\.0001)(?=.*D0001\.P0001\.0002)/)
   await button(monthly, '查询月度工资').click()
   const totals = monthly.getByRole('region', { name: '本月确认金额' })
   await check(totals.getByRole('row').filter({ hasText: '常规批次 · CNY' })).toContainText('2500.00')
@@ -2294,7 +2294,7 @@ async function attendancePayrollCorrectionWorkflow(page, { rehiredOn }) {
   const originalBatch = '联验两次任用批次 · V1'
   const supplementBatch = '联验出勤更正补差批次'
   const social = '联验出勤补差社保零额'
-  const jobs = [['GROWTH.CONTROL.0001', '900.00'], ['GROWTH.CONTROL.0002', '1587.50']]
+  const jobs = [['D0001.P0001.0001', '900.00'], ['D0001.P0001.0002', '1587.50']]
   const revisedJob = jobs[1][0]
   const dialog = page.getByRole('dialog')
   const nav = name => openBusinessPage(page, name)
@@ -2350,7 +2350,7 @@ async function attendancePayrollCorrectionWorkflow(page, { rehiredOn }) {
     await field(page, '工资月份').fill(month)
     await button(page, '核对出勤差额').click()
     await field(dialog, '原工资月份').fill(month)
-    await select(page, dialog, '原工资采用的出勤明细', /联验员工 · GROWTH\.CONTROL\.0002 .*联验两次任用批次/)
+    await select(page, dialog, '原工资采用的出勤明细', /联验员工 · D0001\.P0001\.0002 .*联验两次任用批次/)
     const amounts = dialog.getByRole('region', { name: '出勤补差金额' })
     await check(amounts).toContainText('原工资采用的出勤 V2')
     await check(amounts).toContainText(`当前确认出勤 V${revision}`)
@@ -2806,7 +2806,7 @@ async function employeeProfileWorkflow(page) {
   await select(page, dialog, '用工类型', '试用')
   await button(dialog, '保存并入职').click()
   await check(dialog).toBeHidden()
-  const row = page.getByRole('row').filter({ hasText: 'GROWTH.CONTROL.0003' })
+  const row = page.getByRole('row').filter({ hasText: 'D0001.P0001.0003' })
   await check(row).toContainText('试用')
   await button(row, '档案').click()
   await check(field(dialog, '手机号')).toHaveCount(0)

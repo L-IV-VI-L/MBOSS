@@ -244,10 +244,11 @@ def _start_employment(
     hired_on: date,
     assignment: AssignmentDetails,
     actor_id: int | None,
+    preserve_import_number: bool = False,
 ) -> Employment:
     if assignment.position_id is None and employee_no is None:
         raise ValidationError({"position_id": "请选择部门和岗位以生成工号。"})
-    if assignment.position_id is not None and employee_no is not None:
+    if assignment.position_id is not None and employee_no is not None and not preserve_import_number:
         raise ValidationError({"employee_no": "选择岗位后由系统生成工号。"})
     department, position = _assignment_position(assignment, lock=True)
     employment = Employment(
@@ -260,7 +261,8 @@ def _start_employment(
         created_by_id=actor_id,
         updated_by_id=actor_id,
     )
-    if position is not None:
+    # 仅带原工号的花名册导入按表内值登记，不推进岗位流水，仍校验全部历史任用。
+    if position is not None and employee_no is None:
         _allocate_employee_no(employment, department, position)
     elif not _insert_employment(employment, _required_text(employee_no, "employee_no")):
         raise ValidationError({"employee_no": "工号已在任用历史中使用。"})
@@ -289,6 +291,7 @@ def hire_employee(
     assignment: AssignmentDetails,
     employee_no: str | None = None,
     actor_id: int | None = None,
+    preserve_import_number: bool = False,
 ) -> Employment:
     """在一个事务内取号并创建员工身份、首次任用和首次任职。"""
 
@@ -307,6 +310,7 @@ def hire_employee(
         hired_on=hired_on,
         assignment=assignment,
         actor_id=actor_id,
+        preserve_import_number=preserve_import_number,
     )
 
 

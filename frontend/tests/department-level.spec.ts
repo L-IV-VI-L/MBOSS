@@ -20,7 +20,7 @@ test('HR 在二级部门下建组，管理员调整上级后按新层级回查',
   await expect(branch).toContainText('层级演练中心')
   await page.getByRole('button', { name: '新建部门' }).click()
   const form = page.getByRole('dialog')
-  await form.locator('#business-code').fill('HR05-LEAF')
+  await expect(form.locator('#business-code')).toHaveCount(0)
   await form.locator('#business-name').fill('层级直播组')
   await expect(form.getByRole('button', { name: '提交' })).toBeDisabled()
   const parentSelect = form.locator('.ant-select-selector').filter({ has: page.locator('#business-parent_id') })
@@ -30,13 +30,18 @@ test('HR 在二级部门下建组，管理员调整上级后按新层级回查',
   await options.filter({ hasText: 'HR05-BRANCH' }).click()
   await expect(form.getByRole('status')).toHaveText('保存后为第 3 级部门')
   await expect(form.locator('.ant-select-dropdown:visible')).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath('department-create-web.png'), fullPage: true })
+  const desktop = page.viewportSize()!
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(form.locator('#business-name')).toHaveValue('层级直播组')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await form.locator('.ant-modal-content').screenshot({ path: info.outputPath('department-create-mobile.png') })
+  // 窄屏仅显示部门关系；回到桌面完成建档并核对只读的部门编码列。
+  await page.setViewportSize(desktop)
   await form.getByRole('button', { name: '提交' }).click()
   await expect(form).toBeHidden()
-  const leaf = page.getByRole('row').filter({ hasText: 'HR05-LEAF' })
+  const leaf = page.getByRole('row').filter({ hasText: '层级直播组' })
+  await expect(leaf).toContainText(/D\d{4,}/)
   await expect(leaf).toContainText('第 3 级')
   await expect(leaf).toContainText('层级运营部')
   await expect(page.getByRole('button', { name: '调整上级' })).toHaveCount(0)
@@ -58,7 +63,7 @@ test('HR 在二级部门下建组，管理员调整上级后按新层级回查',
     const list = edit.locator('.ant-select-dropdown:visible .ant-select-item-option')
     // 搜索特定编号，避免把下拉框的虚拟滚动区误当作完整候选名单。
     const search = edit.locator('#business-parent_id')
-    for (const excluded of ['HR05-BRANCH', 'HR05-LEAF']) {
+    for (const excluded of ['HR05-BRANCH', '层级直播组']) {
       await search.fill(excluded)
       await expect(edit.locator('.ant-select-dropdown:visible .ant-empty')).toBeVisible()
     }

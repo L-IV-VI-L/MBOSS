@@ -85,7 +85,7 @@
 
 `RosterWages.vue` 从员工详情读取获准的个人工资标准，可登记九项金额、复核草稿和基于已确认版调薪。
 
-[RosterImport.vue](RosterImport.vue) 在员工花名册提供首次入职 Excel 导入。文件或来源标识变动会清除上一次预检。确认后逐行显示获准的工号，可从行内打开员工详情，再返回本批结果。
+[RosterImport.vue](RosterImport.vue) 在员工花名册提供首次入职 Excel 导入。桌面端默认按八列花名册一键上传，自动预检并保留表内工号。原模板入口继续按来源标识预检和自动取号。切换模板、更换文件或来源标识会清除上一次预检。确认后可从行内打开员工详情，再返回本批结果。
 
 [PayrollPerformanceSources.vue](PayrollPerformanceSources.vue) 在已发工资的详情中按工资行展开已采用的手工绩效调整，显示两个月份、增减金额及原单审核依据。
 

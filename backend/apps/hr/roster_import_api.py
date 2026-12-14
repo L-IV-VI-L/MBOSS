@@ -20,6 +20,7 @@ from .models import Position, RecordStatus
 from .services.roster_import import (
     CURRENT_TEMPLATE_FILENAME, build_roster_import_template, commit_roster_import, preflight_roster_import,
 )
+from .services.roster_upload import build_upload_template
 from .workbench_actions import roster_rows
 
 RESOURCE = "hr.employee"
@@ -33,6 +34,15 @@ class ImportAccess:
         policy.require_query_fields("hr.position", "view", ("code", "department_id", "is_active"))
         self.departments = policy.scope("hr.department", "view").filter(Department.objects.all())
         self.positions = policy.scope("hr.position", "view").filter(Position.objects.all())
+
+    def require_upload_catalog(self):
+        self.policy.require_query_fields("hr.department", "view", ("name",))
+        self.policy.require_query_fields("hr.position", "view", ("name",))
+
+    def visible_managers(self):
+        # 已在职上级只能在经办人获准按姓名、工号查询的花名册内匹配。
+        self.policy.require_query_fields(RESOURCE, "view", ("employee_id", "full_name", "employee_no"))
+        return self.policy.scope(RESOURCE, "view").filter(roster_rows("current"))
 
     def require_target(self, department_id, profile):
         target = self.policy.require_create(RESOURCE, {"ownership": Ownership(department_id=department_id)}, action="import")
@@ -110,7 +120,8 @@ class RosterImport(ResourceAPIView):
         else:
             report = preflight_roster_import(**request.data, access=ImportAccess(self.policy))
         # 回显本次上传的任职资料，供经办人逐行核对。历史档案及私密资料从授权花名册查看。
-        echo = ("line", "full_name", "department_code", "position_code", "employment_type_code", "hired_on", "status", "messages")
+        echo = ("line", "full_name", "department_code", "position_code", "employment_type_code", "hired_on", "status",
+                "messages", "input_employee_no", "department_name", "position_name", "manager_label")
         report["rows"] = [{**{k: row[k] for k in echo if k in row}, **receipts.get(row.get("employment_id"), {})}
                           for row in report["rows"]]
         return Response(report, headers={"Cache-Control": "private, no-store"})
@@ -119,17 +130,20 @@ class RosterImport(ResourceAPIView):
 class RosterTemplate(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "import"}
+    upload = False
 
     def get(self, request):
         validate_query(request)
+        filename = "mboss-employee-roster.xlsx" if self.upload else CURRENT_TEMPLATE_FILENAME
         return HttpResponse(
-            build_roster_import_template(with_profile=True, with_grade=True, chinese=True),
+            build_upload_template() if self.upload else build_roster_import_template(with_profile=True, with_grade=True, chinese=True),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            headers={"Content-Disposition": f'attachment; filename="{CURRENT_TEMPLATE_FILENAME}"', "Cache-Control": "private, no-store"},
+            headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "private, no-store"},
         )
 
 
 urlpatterns = [
+    path("employees/import/upload-template/", RosterTemplate.as_view(upload=True)),
     path("employees/import/template/", RosterTemplate.as_view()),
     path("employees/import/preflight/", RosterImport.as_view()),
     path("employees/import/commit/", RosterImport.as_view(commit=True)),

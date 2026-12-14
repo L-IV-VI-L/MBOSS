@@ -1,4 +1,4 @@
-"""仅在浏览器临时库生成普通导入经办账号与两份合成工作簿。"""
+"""仅在浏览器临时库生成普通导入经办账号和新旧两种模板的合成工作簿。"""
 from base64 import b64encode
 from datetime import timedelta
 from io import BytesIO
@@ -11,6 +11,7 @@ from apps.hr.models import Position
 from apps.org.models import Department
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee
 from apps.hr.services.roster_import import build_roster_import_template
+from apps.hr.services.roster_upload import build_upload_template
 
 
 def seed_roster_import(admin, catalog, dept):
@@ -32,9 +33,20 @@ def seed_roster_import(admin, catalog, dept):
     create_operator(admin=admin, catalog=catalog, username="browser_roster_import", password=password,
                     department=dept, department_ids=(dept.pk,), rights=rights, menus=("hr.employee",),
                     read_fields={"hr.employee": {"full_name", "employee_no", "department_id", "position_id",
+                                                 "employee_id", "manager_employee_id", "job_title", "position_name",
                                                  "employment_type_code", "hired_on", "left_on", "mobile", "home_address",
                                                  "identity_type_code", "position_grade_level"}})
     outputs = {"MBOSS_E2E_ROSTER_PASSWORD": password}
+    # 下属在上级之前，验证原表无需按组织层级重排。
+    for suffix, manager in (("UPLOAD", "花名册主管"), ("UNKNOWN", "未入职主管")):
+        book = load_workbook(BytesIO(build_upload_template()))
+        book.active.title = "通讯录导出"
+        book.active.append(("花名册场控", 13900000003, "0012", "全职", dept.name, position.name, manager, "2024/1/8"))
+        book.active.append(("花名册主管", None, "UP-001", "正式员工", dept.name, position.name, None, "2024-01-01"))
+        data = BytesIO()
+        book.save(data)
+        book.close()
+        outputs["MBOSS_E2E_ROSTER_" + suffix] = b64encode(data.getvalue()).decode()
     for suffix, second in (("VALID", "002"), ("INVALID", "001"), ("PHONE", "002"), ("LEGACY", "002")):
         localized = suffix != "LEGACY"
         book = load_workbook(BytesIO(build_roster_import_template(with_profile=True, with_grade=True, chinese=localized)))

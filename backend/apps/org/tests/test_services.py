@@ -37,5 +37,6 @@ class DepartmentServiceTests(TestCase):
 
     def test_audit_failure_rolls_back_department_creation(self):
         with patch("apps.org.services.departments.record_change", side_effect=DatabaseError("测试审计故障")), self.assertRaises(DatabaseError):
-            save_department(actor=self.root, values={"code": "rollback", "name": "拒绝"})
+            save_department(actor=self.root, values={"name": "拒绝"})
         self.assertFalse(Department.objects.exists())
+        self.assertEqual(save_department(actor=self.root, values={"name": "成功"}).code, "D0001")

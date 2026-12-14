@@ -164,7 +164,7 @@ class BusinessBrowserTests(LiveServerTestCase):
                 ["DAY-1", today, datetime.combine(tomorrow, time(3, 30)), 0],
             ])
             _workbook_fixture(attendance_file, "出勤汇总", ["计薪日", "任用编号", "应出勤日", "原单行", "备注"], [
-                [2, "GROWTH.CONTROL.0001", 2, "0001", "=1+1"], [], [2, "GROWTH.CONTROL.0002", 2, "0002", "=1+1"],
+                [2, "D0001.P0001.0001", 2, "0001", "=1+1"], [], [2, "D0001.P0001.0002", 2, "0002", "=1+1"],
             ])
             environment.update(MBOSS_METRIC_WORKBOOK=str(metric_file), MBOSS_ATTENDANCE_WORKBOOK=str(attendance_file),
                                MBOSS_ROOM_WORKBOOK=str(room_file))
@@ -430,8 +430,8 @@ class BusinessBrowserTests(LiveServerTestCase):
                 self.assertEqual((amounts.personal_amount, amounts.employer_amount), (personal, employer))
                 self.assertEqual((bill.source_system_code, bill.detail_level_code), ("IMPORT", "TOTAL_ONLY"))
             self.assertEqual(Violation.objects.get(project=project).status_code, "CONFIRMED")
-            first = Employment.objects.get(employee_no="GROWTH.CONTROL.0001")
-            second = Employment.objects.get(employee_no="GROWTH.CONTROL.0002")
+            first = Employment.objects.get(employee_no="D0001.P0001.0001")
+            second = Employment.objects.get(employee_no="D0001.P0001.0002")
             self.assertEqual(first.employee_id, second.employee_id)
             tax_feedbacks = list(TaxInput.objects.filter(source_record_key="联验批量税额反馈").select_related(
                 "payroll_record__batch",
@@ -472,8 +472,8 @@ class BusinessBrowserTests(LiveServerTestCase):
                              (original_rehire_attendance.pk, review.revised.pk, "200.00"))
             self.assertIsNotNone(first.left_on)
             self.assertEqual(first.assignments.order_by("valid_from").last().position.code.upper(), "CONTENT")
-            self.assertEqual(second.assignments.get().position.department.code.upper(), "GROWTH")
-            trial = Employment.objects.get(employee_no="GROWTH.CONTROL.0003")
+            self.assertEqual(second.assignments.get().position.department.code, "D0001")
+            trial = Employment.objects.get(employee_no="D0001.P0001.0003")
             self.assertEqual(list(trial.assignments.order_by("valid_from").values_list("employment_type_code", flat=True)),
                              [Assignment.EmploymentType.PROBATION, Assignment.EmploymentType.REGULAR])
             self.assertIsNotNone(trial.regularized_on)

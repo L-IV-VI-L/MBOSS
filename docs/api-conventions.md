@@ -75,6 +75,8 @@
 
 `GET /api/hr/departments/?hierarchy=1` 在原分页列表上按可读范围补充直接上级名称 `parent_name`、从根起算的整数级别 `hierarchy_level`。无法确认祖先链时省略级别。创建表单使用 `hierarchy=create`，另返回每个候选的 `can_create_child` 和 `capabilities.can_create_root`。不传参数时继续返回原部门目录。写入仍使用现有的创建或调整上级接口，部门级别由上下级关系得出。
 
+新建部门（`POST /api/hr/departments/`、`POST /api/org/departments/`）和岗位（`POST /api/hr/positions/`）时，Web 不提交 `code`。部门名称 `name` 必填，上级 `parent_id` 按授权选填；岗位必填 `department_id` 和 `name`。部门共用全局 D 流水，岗位在所属部门内使用 P 流水，均从 0001 起、最少四位。流水与主档同事务保存，不回收已下发的自动编号。旧客户端显式提交编码时保留已有校验及字段写权要求。部门修改只接受省略编码或回传原值。自动分配不额外授予编码字段的读写权限。
+
 ## 报销日人员选择
 
 `GET /api/finance/reimbursements/applicants/` 接收单值 `department_id`、`reimbursement_date`（YYYY-MM-DD）与标准分页参数。先按已启用部门、业务日的有效任用及任职范围过滤，再分页。候选返回 `employee_id`，按权限附 `full_name`、当次 `employee_no`。无匹配返回空页，日期或参数格式无效返回 400，权限不足返回 403。报销单列表与详情按独立字段权限返回 `applicant_name_snapshot`、`department_name_snapshot`。这两项由服务端首次登记时保存。
@@ -305,6 +307,10 @@
 `POST /api/hr/employees/` 和 `POST /api/hr/employees/{id}/edit/` 的 `mobile`、`emergency_contact_phone` 选填。新增或修改号码使用 11 位中国大陆手机号，与员工手机号登录名采用相同的格式校验。编辑时省略字段保留原值，显式 `null` 清空相应可写字段。Excel 用文本单元格录入；预检和确认按同一规则核对新行，已导入的相同来源和事实仍按原记录重送。填写花名册联系方式与变更登录名分别办理。
 
 ## 花名册批量导入
+
+`GET /api/hr/employees/import/upload-template/` 下载空白八列花名册 `mboss-employee-roster.xlsx`。表头为姓名、手机号码、工号、人员类型、部门、职务、直属上级、入职日期，按名称映射列，可另带一列不入库的「序列」。手机号码和直属上级的值选填。每批最多 200 人、512 KiB，自动检查可见工作表前十行。
+
+八列模式使用下述预检、确认接口，提交 `source_record_key=""`。后台用独立来源和表内工号去重，保留工号原值。部门、职务按授权内唯一启用的部门名称和部门内岗位名称解析。直属上级按同表或可见在职人员姓名或工号匹配。预检还回显本次提交的 `input_employee_no`、`department_name`、`position_name` 和 `manager_label`，不返回手机号。预检令牌包含所匹配的部门、岗位、默认岗级和上级工号。提交时复核字段写权，按上级先于下属的顺序创建，按原行序返回结果。手工入职、再入职和原模板维持原有取号规则。
 
 `GET /api/hr/employees/import/template/` 下载空白 XLSX。向同目录 `preflight/` POST JSON，提交 `source_record_key` 及 base64 的 `workbook_data`。返回 `ok`、`file_error`、按 Excel 行号的 `rows`，预检成功时返回 `preview_token`。向 `commit/` POST 原输入并附上该令牌，重新核对权限、目录、证件和来源记录，整批成功才返回 `committed=true`。业务预检错误在 200 报告内，权限不足按平台规范返回 403。行状态为 READY、REUSE、ERROR，确认成功时 READY 表示该次建档。预检仅回显工作簿任用字段。整批确认成功时，按本次任用的可见任职返回 `assignment_id`，`employee_no` 按花名册查看权显示明文、脱敏或省略。任职详情使用 `GET /api/hr/employees/{assignment_id}/` 重新鉴权。受限联系方式从授权详情查阅，证件原号只写入。
 
