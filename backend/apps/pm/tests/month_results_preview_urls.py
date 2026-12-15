@@ -12,6 +12,7 @@ from apps.pm.models import ConfirmationStatus, ExpenseInput, MonthlyFinanceInput
 from apps.pm.month_result_models import MonthResult, MonthResultSource
 from apps.pm.services.allocations import current_project_labor_batches
 from apps.pm.services.expense_allocation import ExpenseBalanceConflict, get_confirmed_project_expense_shares
+from apps.pm.services.finance_inputs import operating_settlements
 from apps.pm.services.month_results import (
     _latest_confirmed, _month_end, confirm_month_result, month_result_review_payload, month_result_source_reviews,
     record_month_result,
@@ -82,11 +83,10 @@ def _project_context(request):
         Q(effective_to_at__isnull=True) | Q(effective_to_at__gt=first),
     ).order_by("-revision_no")
     result["project_versions"] = _options(versions, lambda row: f"V{row.revision_no} · {row.department_name_snapshot}")
-    settlements = _latest_confirmed(
-        SettlementFeedback, ("feedback_key",), project_id=project_id, business_period_month=month,
-        feedback_kind_code=SettlementFeedback.Kind.SETTLEMENT, recognized_income_amount__isnull=False,
-    ).order_by("id")
-    result["settlements"] = _options(settlements, lambda row: f"{row.financial_record_key} · ¥{row.recognized_income_amount}")
+    settlements = operating_settlements(
+        SettlementFeedback.objects.filter(project_id=project_id), month,
+    ).filter(settlement_amount__isnull=False).order_by("id")
+    result["settlements"] = _options(settlements, lambda row: f"{row.financial_record_key} · ¥{row.settlement_amount}")
     expenses = _latest_confirmed(
         ExpenseInput, ("expense_key",), project_id=project_id, period_month=month, assignment_code=ExpenseInput.Assignment.DIRECT,
     ).order_by("id")

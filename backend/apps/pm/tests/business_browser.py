@@ -2,6 +2,7 @@
 
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+import json
 import os
 from pathlib import Path
 from shutil import copytree
@@ -16,6 +17,7 @@ from openpyxl import Workbook
 from apps.hr.models import Assignment, AttendanceMonth, Employee, EmployeeMonthCost, EmployeePrivate, Employment, MemberPlan, PayrollAdjustment, PayrollRecord, PerformanceInput, PerformanceItem, RosterImportSource, SocialInput, SpecialEvent, TaxInput, WageStandard
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.hr.services.employee_costs import get_employee_month_cost_handoff
+from apps.hr.services.employee_numbers import number_base
 from apps.hr.services.performance import create_plan, create_plan_version
 from apps.hr.services.performance_results import get_performance_component_snapshot, get_performance_item_amounts
 from apps.hr.services.payroll import _open, payroll_amounts, payroll_line_details, payroll_role_group_snapshot
@@ -71,18 +73,20 @@ class BusinessBrowserTests(LiveServerTestCase):
         operations = Department.objects.create(code="yy", name="样例运营部")
         content = Department.objects.create(code="nr", name="样例内容部")
         create_position(department_id=content.pk, code="content", name="内容运营")
+        self.employee_nos = {}
         for code, name, position_name in (
             ("manager", "样例负责人", "运营经理"),
             ("host", "样例主播", "主播"),
         ):
             position = create_position(department_id=operations.pk, code=code, name=position_name)
-            hire_employee(
+            job = hire_employee(
                 full_name=name, hired_on=start,
                 assignment=AssignmentDetails(
                     department_id=operations.pk, position_id=position.pk,
                     employment_type_code=Assignment.EmploymentType.REGULAR,
                 ),
             )
+            self.employee_nos[code] = job.employee_no
         client = create_client(request_key="preview-client-a", name="样例品牌客户")
         LiveRoom.objects.bulk_create([
             LiveRoom(room_code=str(number), name=f"{number} 号直播间") for number in range(1, 21 if os.environ.get("MBOSS_BUSINESS_VISIBLE") == "1" else 20)
@@ -150,11 +154,23 @@ class BusinessBrowserTests(LiveServerTestCase):
         environment = {**os.environ, "MBOSS_BUSINESS_URL": self.live_server_url}
         visible = environment.get("MBOSS_BUSINESS_VISIBLE") == "1"
         layout_only = environment.get("MBOSS_BUSINESS_LAYOUT_ONLY") == "1"
+        today = timezone.localdate()
+        hired = today.replace(day=1)
+        # 与浏览器中同月两次任用的日期一致。月初前三天改用上月末。
+        rehired = today if today.day > 3 else hired - timedelta(days=1)
+        numbers = {
+            **self.employee_nos,
+            "first": number_base("联验员工", rehired - timedelta(days=3)),
+            "second": number_base("联验员工", rehired),
+            "trial": number_base("联验试用员工", today - timedelta(days=5)),
+            "segmented": number_base("联验分段员工", hired),
+            "imported": number_base("联验导入同名员工", hired),
+        }
+        environment["MBOSS_BUSINESS_EMPLOYEE_NOS"] = json.dumps(numbers)
         if not (visible or layout_only):
             files = Path(self.enterContext(TemporaryDirectory(prefix="mboss_workbook_fixture_")))
             metric_file, attendance_file = files / "live.xlsx", files / "attendance.xlsx"
             room_file = files / "room-day.xlsx"
-            today = timezone.localdate()
             tomorrow = today + timedelta(days=1)
             _workbook_fixture(metric_file, "场次经营", ["导出行", "成交金额", "成交金额", "读取时间", "区间开始", "区间结束", "投放", "备注"], [
                 ["0007", 9999.99, 345.678901, datetime.combine(tomorrow, time(3, 14)), datetime.combine(today, time(22)),
@@ -164,12 +180,11 @@ class BusinessBrowserTests(LiveServerTestCase):
                 ["DAY-1", today, datetime.combine(tomorrow, time(3, 30)), 0],
             ])
             _workbook_fixture(attendance_file, "出勤汇总", ["计薪日", "任用编号", "应出勤日", "原单行", "备注"], [
-                [2, "D0001.P0001.0001", 2, "0001", "=1+1"], [], [2, "D0001.P0001.0002", 2, "0002", "=1+1"],
+                [2, numbers["first"], 2, "0001", "=1+1"], [], [2, numbers["second"], 2, "0002", "=1+1"],
             ])
             environment.update(MBOSS_METRIC_WORKBOOK=str(metric_file), MBOSS_ATTENDANCE_WORKBOOK=str(attendance_file),
                                MBOSS_ROOM_WORKBOOK=str(room_file))
             # 两条同名人员来自不同稳定行，并覆盖 Excel 日期值和 ISO 文本日期。
-            hired = today.replace(day=1)
             for key, filename, first_name, second_position in (
                 ("MBOSS_ROSTER_WORKBOOK", "roster.xlsx", "联验导入同名员工", "HOST"),
                 ("MBOSS_ROSTER_BAD_WORKBOOK", "roster-bad.xlsx", "联验导入同名员工", "MISSING"),
@@ -196,9 +211,9 @@ class BusinessBrowserTests(LiveServerTestCase):
                 sheet = book.active
                 sheet.title = WAGE_IMPORT_SHEET
                 sheet.append(WAGE_IMPORT_COLUMNS)
-                sheet.append(("CURRENT-WAGE", "YY.MANAGER.0001", hired, next_month, "BASE", "联验工资底薪", 6000, "PRORATE"))
-                sheet.append(("CURRENT-WAGE", "YY.MANAGER.0001", hired.isoformat(), next_month.isoformat(), "FIXED", "联验固定补贴", 200, fixed_policy))
-                sheet.append(("NEXT-WAGE", "YY.MANAGER.0001", next_month, None, "BASE", "联验下月工资", 7000, "PRORATE"))
+                sheet.append(("CURRENT-WAGE", numbers["manager"], hired, next_month, "BASE", "联验工资底薪", 6000, "PRORATE"))
+                sheet.append(("CURRENT-WAGE", numbers["manager"], hired.isoformat(), next_month.isoformat(), "FIXED", "联验固定补贴", 200, fixed_policy))
+                sheet.append(("NEXT-WAGE", numbers["manager"], next_month, None, "BASE", "联验下月工资", 7000, "PRORATE"))
                 book.save(path)
                 book.close()
                 environment[key] = str(path)
@@ -293,7 +308,7 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertEqual(rollup.input_manifest["gsv_basis"]["id"], monthly.pk)
             sessions = rollup.input_manifest["rollup"]["days"][0]["sessions"]
             self.assertCountEqual([interval["revision_no"] for row in sessions for interval in row["intervals"]], [1, 2, 2])
-            attendance = AttendanceMonth.objects.get(employment__employee_no="YY.HOST.0001", revision_no=1)
+            attendance = AttendanceMonth.objects.get(employment__employee_no=numbers["host"], revision_no=1)
             revised_attendance = AttendanceMonth.objects.get(supersedes=attendance)
             self.assertEqual((attendance.credited_units, revised_attendance.credited_units), (Decimal("19"), Decimal("18")))
             self.assertEqual((attendance.status_code, revised_attendance.status_code), ("CONFIRMED", "CONFIRMED"))
@@ -360,9 +375,9 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertEqual([(line.source_line_key.upper(), line.first_row_number) for line in roster_imports],
                              [("ROW-1", 2), ("ROW-2", 3)])
             self.assertEqual(len({line.employment.employee_id for line in roster_imports}), 2)
-            self.assertEqual(len({line.employment.employee_no for line in roster_imports}), 2)
+            self.assertEqual([line.employment.employee_no for line in roster_imports],
+                             [numbers["imported"], numbers["imported"] + "-02"])
             for line in roster_imports:
-                self.assertRegex(line.employment.employee_no, r"^YY\.HOST\.\d{4}$")
                 self.assertEqual((line.employment.employee.full_name, line.employment.episode_no), ("联验导入同名员工", 1))
             self.assertFalse(Employee.objects.filter(full_name="联验导入错误覆盖").exists())
             wage_imports = list(WageStandard.objects.filter(
@@ -372,7 +387,7 @@ class BusinessBrowserTests(LiveServerTestCase):
             current_wage, next_wage = wage_imports
             self.assertEqual((current_wage.status_code, next_wage.status_code), ("CONFIRMED", "DRAFT"))
             self.assertEqual((current_wage.employment.employee_no, next_wage.employment_id),
-                             ("YY.MANAGER.0001", current_wage.employment_id))
+                             (numbers["manager"], current_wage.employment_id))
             self.assertEqual(current_wage.valid_to, next_wage.valid_from)
             self.assertCountEqual(current_wage.items.values_list("attendance_policy_code", flat=True), ["PRORATE", "NOT_PRORATE"])
             imported_wage_payroll = PayrollRecord.objects.get(
@@ -398,10 +413,11 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertEqual(SpecialEvent.objects.get(source_record_key="联验专项").status_code, "CONFIRMED")
             original_receipt = SettlementFeedback.objects.get(financial_record_key="联验结算单", revision_no=1)
             revised_receipt = SettlementFeedback.objects.get(financial_record_key="联验结算单", revision_no=2)
-            self.assertEqual(original_receipt.settlement_amount, Decimal("1200.00"))
+            self.assertEqual((original_receipt.settlement_amount, revised_receipt.settlement_amount),
+                             (Decimal("10000.00"), Decimal("10250.00")))
             self.assertEqual((revised_receipt.supersedes_id, revised_receipt.status_code), (original_receipt.pk, "CONFIRMED"))
             self.assertEqual((original_receipt.recognized_income_amount, revised_receipt.recognized_income_amount),
-                             (Decimal("10000.00"), Decimal("10250.00")))
+                             (Decimal("1200.00"), Decimal("1200.00")))
             revised_month = MonthResult.objects.get(project=project, revision_no=4)
             original_month = revised_month.supersedes
             self.assertEqual((revised_month.status_code, original_month.revision_no, original_month.status_code),
@@ -430,8 +446,8 @@ class BusinessBrowserTests(LiveServerTestCase):
                 self.assertEqual((amounts.personal_amount, amounts.employer_amount), (personal, employer))
                 self.assertEqual((bill.source_system_code, bill.detail_level_code), ("IMPORT", "TOTAL_ONLY"))
             self.assertEqual(Violation.objects.get(project=project).status_code, "CONFIRMED")
-            first = Employment.objects.get(employee_no="D0001.P0001.0001")
-            second = Employment.objects.get(employee_no="D0001.P0001.0002")
+            first = Employment.objects.get(employee_no=numbers["first"])
+            second = Employment.objects.get(employee_no=numbers["second"])
             self.assertEqual(first.employee_id, second.employee_id)
             tax_feedbacks = list(TaxInput.objects.filter(source_record_key="联验批量税额反馈").select_related(
                 "payroll_record__batch",
@@ -473,15 +489,15 @@ class BusinessBrowserTests(LiveServerTestCase):
             self.assertIsNotNone(first.left_on)
             self.assertEqual(first.assignments.order_by("valid_from").last().position.code.upper(), "CONTENT")
             self.assertEqual(second.assignments.get().position.department.code, "D0001")
-            trial = Employment.objects.get(employee_no="D0001.P0001.0003")
+            trial = Employment.objects.get(employee_no=numbers["trial"])
             self.assertEqual(list(trial.assignments.order_by("valid_from").values_list("employment_type_code", flat=True)),
                              [Assignment.EmploymentType.PROBATION, Assignment.EmploymentType.REGULAR])
             self.assertIsNotNone(trial.regularized_on)
             restricted = EmployeePrivate.objects.get(employee_id=trial.employee_id)
             self.assertNotIn(b"SAMPLE-00001", bytes(restricted.identity_ciphertext))
-            self.assertNotIn(b"00000000000", bytes(restricted.contact_ciphertext))
+            self.assertNotIn(b"13900000001", bytes(restricted.contact_ciphertext))
             commission = PerformanceItem.objects.get(
-                member_plan__plan__name="联验 GSV 佣金档位", employment__employee_no="YY.MANAGER.0001",
+                member_plan__plan__name="联验 GSV 佣金档位", employment__employee_no=numbers["manager"],
                 revision_no=1,
             )
             self.assertEqual(commission.status_code, "CONFIRMED")
@@ -502,7 +518,7 @@ class BusinessBrowserTests(LiveServerTestCase):
             prior_result = None
             for source, expected_amount, expected_ratio in zip(settlement_feedbacks, ("64.00", "81.00"), ("0.8", "0.9"), strict=True):
                 item = PerformanceItem.objects.get(
-                    member_plan__plan__name="联验品牌结款方案", employment__employee_no="YY.MANAGER.0001",
+                    member_plan__plan__name="联验品牌结款方案", employment__employee_no=numbers["manager"],
                     revision_no=source.revision_no,
                 )
                 self.assertEqual((item.status_code, source.status_code, item.member_plan.scope_code),
@@ -537,11 +553,11 @@ class BusinessBrowserTests(LiveServerTestCase):
                 target_scope_code="EMPLOYEE", member__employee__full_name="样例主播", metric_code="GSV",
             ).target_value, Decimal("8000.000001"))
             self.assertEqual(updated_commission.performance_input.sources.get(source_kind_code="PROJECT_TARGET").target_id, weight_target.pk)
-            configured = PerformanceItem.objects.get(member_plan__plan__name="联验 GSV 组合方案", employment__employee_no="YY.MANAGER.0001")
+            configured = PerformanceItem.objects.get(member_plan__plan__name="联验 GSV 组合方案", employment__employee_no=numbers["manager"])
             self.assertEqual((configured.status_code, configured.member_plan.role_code), ("CONFIRMED", "DEPUTY_GENERAL_MANAGER"))
             self.assertEqual(get_performance_item_amounts(configured).net_amount, Decimal("55.00"))
             self.assertCountEqual([get_performance_component_snapshot(item)["amount"] for item in configured.components.all()], ["50.00", "5.00"])
-            imported_attendance = AttendanceMonth.objects.get(employment__employee_no="NR.CONTENT.0001")
+            imported_attendance = AttendanceMonth.objects.get(employment__employee_no=numbers["segmented"])
             self.assertEqual(imported_attendance.source_record_key, "联验CSV出勤")
             self.assertEqual(imported_attendance.source_line_key, "attendance-1")
             self.assertEqual(imported_attendance.status_code, "CONFIRMED")

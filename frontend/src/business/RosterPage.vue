@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
+import { employeeNumberHint } from '../platform/rosterFields'
 import PositionCatalog, { type CatalogDepartment, type CatalogPosition, type CatalogTab } from './PositionCatalog.vue'
 import EmployeeProfileDialog from './EmployeeProfileDialog.vue'
 import RosterWorkbookImport from './RosterWorkbookImport.vue'
@@ -314,11 +315,6 @@ const departmentOptions = computed(() => options.value?.departments.map(item => 
 const positionOptions = computed(() => options.value?.positions
   .filter(item => item.department_id === form.departmentId)
   .map(item => ({ label: item.name, value: item.id })) ?? [])
-const generatedNumberPattern = computed(() => {
-  const department = options.value?.departments.find(item => item.id === form.departmentId)
-  const position = options.value?.positions.find(item => item.id === form.positionId && item.department_id === department?.id)
-  return department && position ? `${department.code.toUpperCase()}.${position.code.toUpperCase()}.流水号` : ''
-})
 
 function selectDepartment(departmentId: number) {
   form.departmentId = departmentId
@@ -562,7 +558,7 @@ async function save() {
       <div class="roster-filter">
         <label for="roster-filter-query">姓名或工号</label>
         <a-input id="roster-filter-query" name="employee-search" v-model:value="filters.query"
-          placeholder="例如 D0001.P0001.0001" autocomplete="off" allow-clear :maxlength="128" />
+          placeholder="例如 jgzs20261215" autocomplete="off" allow-clear :maxlength="128" />
       </div>
       <div class="roster-actions">
         <a-button html-type="submit" :loading="loading" :disabled="!options || !filters.asOf">
@@ -812,8 +808,7 @@ async function save() {
             <dt>工号 <span>{{ mode === 'transfer' ? '沿用当前工号' : '保存时自动生成' }}</span></dt>
             <dd aria-live="polite">
               <code v-if="mode === 'transfer'">{{ selected?.employee_no }}</code>
-              <template v-else-if="generatedNumberPattern"><code>{{ generatedNumberPattern }}</code><span>保存时分配唯一流水号</span></template>
-              <span v-else>选择部门和岗位后显示编号格式</span>
+              <span v-else>{{ employeeNumberHint }}</span>
             </dd>
           </dl>
         </fieldset>

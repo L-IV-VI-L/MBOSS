@@ -79,7 +79,7 @@ class BusinessPreviewBoundaryTests(SimpleTestCase):
     def test_hire_requires_department_and_position_and_returns_generated_number(self):
         client = Client(enforce_csrf_checks=True)
         token = client.get("/api/core/auth/csrf/").json()["csrf_token"]
-        employment = SimpleNamespace(pk=4, employee_id=8, employee_no="OPS-HOST-0001")
+        employment = SimpleNamespace(pk=4, employee_id=8, employee_no="jgslyg20261101")
         data = {
             "full_name": "示例员工",
             "hired_on": "2026-11-01",
@@ -102,7 +102,7 @@ class BusinessPreviewBoundaryTests(SimpleTestCase):
             )
             response = client.post("/api/preview/employees/", data, **request)
         self.assertEqual(response.status_code, 201)
-        self.assertEqual(response.json(), {"id": 4, "employee_id": 8, "employee_no": "OPS-HOST-0001"})
+        self.assertEqual(response.json(), {"id": 4, "employee_id": 8, "employee_no": "jgslyg20261101"})
         hire.assert_called_once()
         self.assertNotIn("employee_no", hire.call_args.kwargs)
         assignment = hire.call_args.kwargs["assignment"]

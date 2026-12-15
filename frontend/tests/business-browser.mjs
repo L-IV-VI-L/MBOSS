@@ -8,6 +8,7 @@ if (!address || !/^http:\/\/127\.0\.0\.1:\d+$/.test(address)) {
 }
 const visible = process.env.MBOSS_BUSINESS_VISIBLE === '1'
 const layoutOnly = process.env.MBOSS_BUSINESS_LAYOUT_ONLY === '1'
+const numbers = JSON.parse(process.env.MBOSS_BUSINESS_EMPLOYEE_NOS || '{}')
 const check = expect.configure({ timeout: 10000 })
 const field = (scope, name) => scope.getByLabel(name, { exact: true })
 const button = (scope, name) => scope.getByRole('button', { name, exact: true })
@@ -18,7 +19,11 @@ async function openBusinessPage(page, name) {
   const groupId = await link.locator('xpath=ancestor::nav').getAttribute('id')
   const toggle = side.locator(`button[aria-controls=${JSON.stringify(groupId)}]`)
   if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
-  await link.click()
+  // 弹窗刚收起时焦点会回到原按钮。等待路由真正切换，重试仅限导航点击。
+  await check(async () => {
+    await link.click()
+    await expect(link).toHaveAttribute('aria-current', 'page', { timeout: 1500 })
+  }).toPass({ timeout: 10000 })
 }
 
 async function navigationLayoutWorkflow(page) {
@@ -58,9 +63,9 @@ async function navigationLayoutWorkflow(page) {
   for (const width of [2560, 1920, 1440, 1024, 768, 390]) {
     await page.setViewportSize({ width, height: 960 })
     const panel = page.getByRole('region', { name: '品牌项目列表' })
-    const box = await panel.boundingBox()
-    const contentWidth = await page.evaluate(() => document.documentElement.clientWidth)
-    check(Math.abs(contentWidth - (box.x + box.width) - (width <= 760 ? 16 : 24))).toBeLessThanOrEqual(2)
+    await check.poll(() => panel.evaluate((element, gap) =>
+      Math.abs(document.documentElement.clientWidth - element.getBoundingClientRect().right - gap),
+      width <= 760 ? 16 : 24)).toBeLessThanOrEqual(2)
     await check.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0)
   }
   await page.setViewportSize({ width: 1440, height: 960 })
@@ -166,15 +171,17 @@ async function projectWorkflow(page) {
   await check(field(page, '项目名称')).toBeFocused()
   await field(page, '项目名称').fill('联验品牌项目')
   const stay = page.waitForEvent('dialog').then(dialog => dialog.dismiss())
-  await openBusinessPage(page, '计划排班')
+  // 此处刻意取消导航，仍应保留项目管理页与已填草稿。
+  await page.getByRole('complementary').getByRole('link', { name: '计划排班', exact: true }).click()
   await stay
+  await check(page.getByRole('link', { name: '项目管理', exact: true })).toHaveAttribute('aria-current', 'page')
   await check(field(page, '项目名称')).toHaveValue('联验品牌项目')
   await select(page, page, '客户', '联验品牌客户')
   await select(page, page, '所属部门', '样例运营部')
   await select(page, page, '直播间', '1 号直播间 · 1')
   await select(page, page, '直播间', '2 号直播间 · 2')
-  await select(page, page, '项目负责人', '样例负责人 · YY.MANAGER.0001')
-  await select(page, page, '项目主播', '样例主播 · YY.HOST.0001')
+  await select(page, page, '项目负责人', `样例负责人 · ${numbers.manager}`)
+  await select(page, page, '项目主播', `样例主播 · ${numbers.host}`)
   const startsOn = await field(page, '开始日期').inputValue()
   await field(page, '结束日期').fill(dateOffset(startsOn, 7))
   await field(page, '基础服务费').fill('3000.00')
@@ -223,7 +230,7 @@ async function narrowEditorWorkflow(page) {
   const dialog = page.getByRole('dialog', { name: '登记专项' })
   const submit = button(dialog, '保存')
   await check(submit).toBeInViewport()
-  await select(page, dialog, '归属任用', '样例主播 · YY.HOST.0001')
+  await select(page, dialog, '归属任用', `样例主播 · ${numbers.host}`)
   await check(submit).toBeInViewport()
   await button(dialog, '取消').click()
   await check(dialog).toBeHidden()
@@ -337,7 +344,7 @@ async function staffingLifecycleWorkflow(page, day) {
   const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const name = '联验排班任用员工'
-  const firstNo = 'YY.HOST.0002'
+  const firstNo = `jglypbryyg${dateOffset(day, -2).replaceAll('-', '')}`
   const next = dateOffset(day, 1)
   const room = '3 号直播间'
   const row = (date, code) => page.getByRole('row').filter({ hasText: `${date} · ${code} 班` })
@@ -669,7 +676,7 @@ async function attendanceWorkflow(page, day) {
   await openBusinessPage(page, '月度出勤')
   await button(page, '登记出勤').click()
   const dialog = page.getByRole('dialog')
-  await select(page, dialog, '员工及计薪任用', '样例主播 · YY.HOST.0001')
+  await select(page, dialog, '员工及计薪任用', `样例主播 · ${numbers.host}`)
   await select(page, dialog, '出勤单位', '场')
   await field(dialog, '应出勤').fill('20')
   await field(dialog, '计薪出勤').fill('19')
@@ -684,7 +691,7 @@ async function attendanceWorkflow(page, day) {
   await field(dialog, '来源说明').fill('联验出勤台账')
   await button(dialog, '保存出勤').click()
   await check(dialog).toBeHidden()
-  const row = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const row = page.getByRole('row').filter({ hasText: numbers.host })
   await check(row).toContainText('1 条实播证据')
   await button(row, '确认出勤').click()
   await button(page, '确认').click()
@@ -693,7 +700,7 @@ async function attendanceWorkflow(page, day) {
 
 async function attendanceEvidenceHistoryWorkflow(page, day) {
   await openBusinessPage(page, '月度出勤')
-  const rows = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const rows = page.getByRole('row').filter({ hasText: numbers.host })
   const version = (status, number) => rows.filter({ has: page.getByText(`${status} · V${number}`, { exact: true }) })
   const dialog = page.getByRole('dialog')
   await button(version('已确认', 1), '更正').click()
@@ -783,7 +790,7 @@ async function roomDayWorkflow(page, day) {
   await select(page, dialog, '读取时刻来源', '第 3 列 · 读取时间')
   await select(page, dialog, '投放消耗（元）来源', '第 4 列 · 投放额')
   await button(dialog, '预检工作簿').click()
-  await check(dialog.getByRole('list', { name: '工作簿逐行结果' })).toContainText('投放消耗 0（元）')
+  await check(dialog.getByRole('list', { name: '工作簿逐行结果' })).toContainText('投放消耗 0.00（元）')
   await save('提交导入')
   const workbook = page.getByRole('row').filter({ hasText: '联验房间日工作簿 · V1' })
   await button(workbook, '确认记录').click()
@@ -818,7 +825,8 @@ async function roomDayWorkflow(page, day) {
     [day.slice(5) + ' 22:00', refs[1], 2, refs[0], 1],
     [next.slice(5) + ' 01:00', refs[2], 1, refs[1], 2],
   ]) {
-    await button(affected.filter({ hasText: intervalStart }), '更正经营区间').click()
+    // 交接时刻既是上一段结束，也是下一段开始，按左端点锁定唯一一行。
+    await button(affected.filter({ hasText: intervalStart + ' – ' }), '更正经营区间').click()
     await select(page, dialog, /结束读数/, capture(endName, endVersion))
     await select(page, dialog, /基线读数/, capture(baseName, baseVersion))
     await field(dialog, '更正原因').fill('采用已确认的房间日累计新版')
@@ -856,7 +864,7 @@ async function performanceCorrectionWorkflow(page, day) {
   await save('保存并确认')
 
   await nav('绩效输入')
-  const input = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const input = page.getByRole('row').filter({ hasText: numbers.host })
   await check(input).toContainText('原项目来源已有确认更正')
   await button(input, '更正').click()
   await select(page, dialog, /个人归因版本/, /V2 · 个人 GSV 2234\.567891/)
@@ -867,7 +875,7 @@ async function performanceCorrectionWorkflow(page, day) {
   await confirm()
   await nav('绩效结果')
   await button(page, '计算绩效').click()
-  await select(page, dialog, /已确认的绩效来源/, '样例主播 · YY.HOST.0001 · 样例 GSV 计提 · 输入 V2')
+  await select(page, dialog, /已确认的绩效来源/, `样例主播 · ${numbers.host} · 样例 GSV 计提 · 输入 V2`)
   await field(dialog, '更正原因').fill('依据个人归因 V2 复核绩效')
   await save('生成绩效结果')
   const newItem = page.getByRole('row').filter({ hasText: '22.35' })
@@ -880,12 +888,12 @@ async function performanceCorrectionWorkflow(page, day) {
   await check(exported.getByLabel('导出记录统计')).toBeVisible()
   const [performanceHeader, ...currentResults] = await readMonthlyCsv(page, exported, /^performance-results-\d{4}-\d{2}\.csv$/)
   check(performanceHeader).toContain('"net_amount","version_state_code","payroll_adoption_code"')
-  check(currentResults.some(line => line.includes('"YY.HOST.0001"') && line.endsWith('"22.35","CURRENT","NOT_ADOPTED"'))).toBe(true)
-  check(currentResults.some(line => line.includes('"YY.HOST.0001"') && line.includes('"12.35"'))).toBe(false)
+  check(currentResults.some(line => line.includes(`"${numbers.host}"`) && line.endsWith('"22.35","CURRENT","NOT_ADOPTED"'))).toBe(true)
+  check(currentResults.some(line => line.includes(`"${numbers.host}"`) && line.includes('"12.35"'))).toBe(false)
 
   await button(page, '导出绩效结果').click()
   await select(page, exported, '导出范围', '指定确认版本')
-  await select(page, exported, '确认绩效版本', /^样例主播 · YY\.HOST\.0001 · .* · V1 · #\d+$/)
+  await select(page, exported, '确认绩效版本', new RegExp(`^样例主播 · ${numbers.host} · .* · V1 · #\\d+$`))
   await check(exported.getByLabel('导出记录统计')).toContainText('历史确认')
   const [, ...oldResults] = await readMonthlyCsv(page, exported, /^performance-results-\d{4}-\d{2}-result-\d+\.csv$/)
   check(oldResults).toHaveLength(1)
@@ -893,7 +901,7 @@ async function performanceCorrectionWorkflow(page, day) {
 
   await nav('工资核算')
   await button(page, '核对绩效差额').click()
-  await select(page, dialog, /原工资采用的绩效明细/, /^样例主播 · YY\.HOST\.0001 · 联验工资批次 V1 · 绩效 V1 · 明细 #\d+$/)
+  await select(page, dialog, /原工资采用的绩效明细/, new RegExp(`^样例主播 · ${numbers.host} · 联验工资批次 V1 · 绩效 V1 · 明细 #\\d+$`))
   await check(dialog.getByText('¥12.35', { exact: true }).first()).toBeVisible()
   await check(dialog.getByText('¥22.35', { exact: true })).toBeVisible()
   await check(dialog.getByText('¥10.00', { exact: true })).toBeVisible()
@@ -909,10 +917,10 @@ async function performanceCorrectionWorkflow(page, day) {
   await select(page, dialog, /批次类型/, '独立补差')
   await save('创建工资批次')
   await button(page, '试算应发').click()
-  await select(page, dialog, /员工任用/, '样例主播 · YY.HOST.0001')
+  await select(page, dialog, /员工任用/, `样例主播 · ${numbers.host}`)
   await select(page, dialog, /计入调整/, '绩效补差 · 结果 V2')
   await save('试算应发')
-  const supplemental = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const supplemental = page.getByRole('row').filter({ hasText: numbers.host })
   await check(supplemental).toContainText('10.00')
   await button(supplemental, '确认应发').click()
   await save('确认应发')
@@ -928,7 +936,7 @@ async function performanceWorkflow(page, day) {
   await field(dialog, '业绩开始日').fill(day)
   await field(dialog, '业绩截止日（不含）').fill(complete ? end : dateOffset(day, 1))
   await select(page, dialog, '员工', '样例主播')
-  await select(page, dialog, '归属任用', `YY.HOST.0001 · ${day.slice(0, 7)}-01 至 在职`)
+  await select(page, dialog, '归属任用', `${numbers.host} · ${day.slice(0, 7)}-01 至 在职`)
   await select(page, dialog, '绩效适用方案', '联验品牌项目 · 1 号直播间 · 主播 · 样例 GSV 计提 V1')
   await select(page, dialog, '已确认成员关系', '主播')
   if (complete) await select(page, dialog, '个人归因版本', new RegExp(
@@ -973,9 +981,9 @@ async function payrollWorkflow(page, hasPerformance) {
   if (hasPerformance) {
     await nav('绩效结果')
     await button(page, '计算绩效').click()
-    await select(page, dialog, '已确认的绩效来源', '样例主播 · YY.HOST.0001 · 样例 GSV 计提 · 输入 V1')
+    await select(page, dialog, '已确认的绩效来源', `样例主播 · ${numbers.host} · 样例 GSV 计提 · 输入 V1`)
     await save('生成绩效结果')
-    const result = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+    const result = page.getByRole('row').filter({ hasText: numbers.host })
     await check(result).toContainText('12.35')
     await button(result, '确认绩效结果').click()
     await page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
@@ -985,7 +993,7 @@ async function payrollWorkflow(page, hasPerformance) {
   await nav('工资与社保输入')
   await select(page, page, '员工', '样例主播')
   await button(page, '登记工资标准').click()
-  await select(page, dialog, '任用', 'YY.HOST.0001')
+  await select(page, dialog, '任用', numbers.host)
   await field(dialog, '生效起始日').fill(`${(await field(page, '归属月').inputValue())}-01`)
   await field(dialog, '来源记录编号').fill('联验工资标准')
   await field(dialog, '标准金额').fill('6000.00')
@@ -1016,7 +1024,7 @@ async function payrollWorkflow(page, hasPerformance) {
   ]
   for (const origin of adjustmentSources) {
     await button(page, '登记奖扣或补差').click()
-    await select(page, dialog, '员工任用', '样例主播 · YY.HOST.0001')
+    await select(page, dialog, '员工任用', `样例主播 · ${numbers.host}`)
     await select(page, dialog, '来源类型', origin.kind)
     await select(page, dialog, '已确认调整依据', origin.label)
     await check(dialog.getByText(/来源建议金额/)).toBeVisible()
@@ -1031,17 +1039,17 @@ async function payrollWorkflow(page, hasPerformance) {
     await check(adjustment).toContainText('已确认')
   }
   await button(page, '试算应发').click()
-  await select(page, dialog, '员工任用', '样例主播 · YY.HOST.0001')
+  await select(page, dialog, '员工任用', `样例主播 · ${numbers.host}`)
   await select(page, dialog, '确认出勤', /^出勤 V1 ·/)
   if (hasPerformance) await select(page, dialog, '计入绩效', /^项目角色绩效 · #\d+ V1$/)
   await select(page, dialog, '计入调整', '奖励 · ' + adjustmentSources[0].label + ' · 调整 V1')
   await select(page, dialog, '计入调整', '扣罚 · ' + adjustmentSources[1].label + ' · 调整 V1')
   await save('试算应发')
-  const row = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const row = page.getByRole('row').filter({ hasText: numbers.host })
   const gross = hasPerformance ? '5762.35' : '5750.00'
   const net = hasPerformance ? '5262.35' : '5250.00'
   await check(row).toContainText(gross)
-  await payrollReadinessCheck(page, 'YY.HOST.0001', async stage => {
+  await payrollReadinessCheck(page, numbers.host, async stage => {
     await check(stage('确认应发')).toContainText('来源已齐')
     await check(stage('确认实发')).toContainText('确认应发后')
   })
@@ -1082,7 +1090,7 @@ async function payrollWorkflow(page, hasPerformance) {
   check([...csv.subarray(0, 3)]).toEqual([239, 187, 191])
   const [headers, data, trailing] = csv.subarray(3).toString('utf8').split('\r\n')
   check(headers).toBe('"batch_id","batch_code","batch_revision","batch_kind_code","period_month","payroll_record_id","employment_id","employee_no","currency_code","gross_amount","gross_fingerprint"')
-  check(data).toContain(`"YY.HOST.0001","CNY","${gross}","${frozenFingerprint}"`)
+  check(data).toContain(`"${numbers.host}","CNY","${gross}","${frozenFingerprint}"`)
   check(trailing).toBe('')
   await download.delete()
   await check(handoff).toBeHidden()
@@ -1117,7 +1125,7 @@ async function payrollWorkflow(page, hasPerformance) {
   check([...originalArchive.subarray(0, 3)]).toEqual([239, 187, 191])
   const [archiveHeader, archiveRow, archiveEnd] = originalArchive.subarray(3).toString('utf8').split('\r\n')
   check(archiveHeader).toBe('"batch_id","batch_code","batch_revision","batch_kind_code","period_month","payroll_record_id","employment_id","employee_no","currency_code","gross_amount","tax_amount","personal_social_amount","net_amount","closed_at"')
-  check(archiveRow).toContain(`"YY.HOST.0001","CNY","${gross}","0.00","500.00","${net}"`)
+  check(archiveRow).toContain(`"${numbers.host}","CNY","${gross}","0.00","500.00","${net}"`)
   check(archiveEnd).toBe('')
   await button(row, '登记付款回执').click()
   await field(dialog, '实付金额').fill(net)
@@ -1135,7 +1143,7 @@ async function payrollWorkflow(page, hasPerformance) {
   await button(row, '工资核对单').click()
   const slip = page.getByRole('dialog', { name: '工资核对单' })
   const statement = slip.getByRole('article', { name: '已确认工资核对单' })
-  await check(statement).toContainText('样例主播 · YY.HOST.0001')
+  await check(statement).toContainText(`样例主播 · ${numbers.host}`)
   await check(statement).toContainText('已封账 · 已付款')
   await check(statement.getByRole('row').filter({ hasText: '扣罚' })).toContainText('-25.00')
   await check(statement.locator('dl[aria-label="冻结工资金额"] > div').filter({ hasText: '个税' })).toContainText('0.00')
@@ -1173,7 +1181,7 @@ async function supplementWorkflow(page) {
   await check(button(page, '试算应发')).toBeDisabled()
   await button(page, '登记奖扣或补差').click()
   await select(page, dialog, '调整类别', '补差')
-  await select(page, dialog, '已确认原工资', '样例主播 · YY.HOST.0001 · 联验工资批次 V1')
+  await select(page, dialog, '已确认原工资', `样例主播 · ${numbers.host} · 联验工资批次 V1`)
   await field(dialog, '调整金额').fill('75.00')
   await field(dialog, '调整依据').fill('核对后补录原工资漏计金额')
   await field(dialog, '来源记录编号').fill('联验历史补差')
@@ -1185,11 +1193,11 @@ async function supplementWorkflow(page) {
   await page.locator('.ant-popover:visible').getByRole('button', { name: '确认', exact: true }).click()
   await check(adjustment).toContainText('已确认')
   await button(page, '试算应发').click()
-  await select(page, dialog, '员工任用', '样例主播 · YY.HOST.0001')
+  await select(page, dialog, '员工任用', `样例主播 · ${numbers.host}`)
   await check(dialog.getByRole('combobox', { name: '确认出勤' })).toHaveCount(0)
   await select(page, dialog, '计入调整', '历史补差 · 联验历史补差 V1')
   await save('试算应发')
-  const row = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const row = page.getByRole('row').filter({ hasText: numbers.host })
   await check(row).toContainText('75.00')
   await button(row, '确认应发').click()
   await save('确认应发')
@@ -1217,7 +1225,7 @@ async function employeeCostWorkflow(page, hasPerformance) {
   await button(page, '登记人员成本').click()
   const dialog = page.getByRole('dialog')
   await select(page, dialog, '成本员工', '样例主播')
-  await select(page, dialog, '已确认应发工资', 'YY.HOST.0001 · 联验工资批次 V1 · 应发已确认')
+  await select(page, dialog, '已确认应发工资', `${numbers.host} · 联验工资批次 V1 · 应发已确认`)
   await select(page, dialog, '单位社保账单', /^\d{4}-\d{2} · V1 · 单位社保 650\.00$/)
   await button(dialog, '保存成本').click()
   await check(dialog).toBeHidden()
@@ -1340,7 +1348,7 @@ async function sharedExpenseWorkflow(page, day, hasPerformance) {
   await nav('人员成本')
   await button(page, '登记人员成本').click()
   await select(page, dialog, '成本员工', '联验分段员工')
-  await select(page, dialog, '已确认应发工资', 'NR.CONTENT.0001 · 联验分段工资批次 V2 · 应发已确认')
+  await select(page, dialog, '已确认应发工资', `${numbers.segmented} · 联验分段工资批次 V2 · 应发已确认`)
   await select(page, dialog, '单位社保账单', /^\d{4}-\d{2} · V1 · 单位社保 0(?:\.00)?$/)
   await save('保存成本')
   await popConfirm(page.getByRole('row').filter({ hasText: '联验分段员工' }), '确认成本')
@@ -1507,7 +1515,7 @@ async function specialEventWorkflow(page) {
   await openBusinessPage(page, '专项事实')
   await button(page, '登记专项').click()
   const dialog = page.getByRole('dialog')
-  await select(page, dialog, '归属任用', '样例主播 · YY.HOST.0001')
+  await select(page, dialog, '归属任用', `样例主播 · ${numbers.host}`)
   await field(dialog, '来源记录编号').fill('联验专项')
   await field(dialog, '事实说明').fill('联验人工专项事实')
   await field(dialog, '建议金额').fill('75.00')
@@ -1531,8 +1539,9 @@ async function financeWorkflow(page, day) {
   await select(page, dialog, '品牌项目', /^联验品牌项目 · P\d+$/)
   await field(dialog, '事实发生时刻（北京时间）').fill(`${day}T16:00`)
   await field(dialog, '财务单据号').fill('联验结算单')
-  await field(dialog, '确认结款（元）').fill('1200.00')
-  await field(dialog, '确认收入（元）').fill('10000.00')
+  // 两个字段刻意不同，验证月结和更正使用最终结款。
+  await field(dialog, '确认结款（元）').fill('10000.00')
+  await field(dialog, '确认收入（元）').fill('1200.00')
   await button(dialog, '保存登记').click()
   await check(dialog).toBeHidden()
   await confirm(page.getByRole('row').filter({ hasText: '联验结算单' }))
@@ -1770,12 +1779,12 @@ async function hrAchievementWorkflow(page, day) {
   await select(page, page, '品牌项目', /^联验品牌项目 · P\d+$/)
   await select(page, page, '人事岗位', /^样例运营部 · 主播 · HOST$/)
   await select(page, page, '历史部门', /^样例运营部 · yy$/)
-  await select(page, page, '员工', /^样例主播 · YY\.HOST\.0001$/)
+  await select(page, page, '员工', new RegExp(`^样例主播 · ${numbers.host}$`))
   await select(page, page, '用工类型', '全职（正式）')
   await select(page, page, '实播角色', '主播')
   await button(page, '查询业绩来源').click()
   const result = page.getByRole('region', { name: '业绩来源结果' })
-  const row = result.getByRole('row').filter({ hasText: 'YY.HOST.0001' }).filter({ hasText: '1 号直播间' })
+  const row = result.getByRole('row').filter({ hasText: numbers.host }).filter({ hasText: '1 号直播间' })
   await check(row).toHaveCount(1)
   await check(row).toContainText('1234.567891')
   await check(row).toContainText(day)
@@ -1893,7 +1902,7 @@ async function liveFactRevisionWorkflow(page, day) {
   await check(dialog).toBeHidden()
 
   await openBusinessPage(page, '月度出勤')
-  const attendance = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' }).filter({ hasText: '实播依据待复核' })
+  const attendance = page.getByRole('row').filter({ hasText: numbers.host }).filter({ hasText: '实播依据待复核' })
   await check(attendance.first()).toBeVisible()
   await button(attendance.first(), '查看出勤依据').click()
   await check(dialog).toContainText('原采用依据')
@@ -2036,15 +2045,15 @@ async function rosterWorkflow(page) {
   await field(dialog, '入职日期').fill(hiredOn)
   await select(page, dialog, '部门', '联验增长部')
   await select(page, dialog, '岗位', '场控')
-  await check(dialog.getByText('D0001.P0001.流水号', { exact: true })).toBeVisible()
+  await check(dialog.getByText(/jgzs20261215/)).toBeVisible()
   await select(page, dialog, '用工类型', '正式')
   await field(dialog, '岗级').fill('0')
   await button(dialog, '保存并入职').click()
   await check(dialog).toBeHidden()
-  await check(page.getByText(/生成工号：D0001\.P0001\.0001/)).toBeVisible()
-  await field(page, '姓名或工号').fill('D0001.P0001.0001')
+  await check(page.getByText(`生成工号：${numbers.first}`)).toBeVisible()
+  await field(page, '姓名或工号').fill(numbers.first)
   await button(page, '查询').click()
-  const row = page.getByRole('row').filter({ hasText: 'D0001.P0001.0001' })
+  const row = page.getByRole('row').filter({ hasText: numbers.first })
   await check(row).toContainText('场控')
   await check(row.getByRole('cell', { name: '0', exact: true })).toBeVisible()
 
@@ -2075,14 +2084,14 @@ async function rosterWorkflow(page) {
   await check(row).toContainText('内容运营')
   await button(row, '档案').click()
   const profile = page.getByRole('dialog', { name: '员工档案' })
-  await check(profile).toContainText(`D0001.P0001.0001 · ${hiredOn} 至 ${lastDay}`)
+  await check(profile).toContainText(`${numbers.first} · ${hiredOn} 至 ${lastDay}`)
   await check(profile).toContainText('岗级 0')
   await check(profile).toContainText('岗级 4')
   await button(profile, 'Close').click()
   await check(profile).toBeHidden()
 
   await button(row, '再入职').click()
-  await check(field(dialog, '原工号')).toHaveValue('D0001.P0001.0001')
+  await check(field(dialog, '原工号')).toHaveValue(numbers.first)
   await check(dialog.getByText('联验员工', { exact: true })).toBeVisible()
   await check(field(dialog, '新工号')).toHaveCount(0)
   await field(dialog, '再入职日期').fill(rehiredOn)
@@ -2093,7 +2102,7 @@ async function rosterWorkflow(page) {
   await check(dialog).toBeHidden()
   await check(row).toContainText('内容运营')
   await button(page, '重置').click()
-  const rehired = page.getByRole('row').filter({ hasText: 'D0001.P0001.0002' })
+  const rehired = page.getByRole('row').filter({ hasText: numbers.second })
   await check(rehired).toContainText('联验员工')
   await check(rehired.getByRole('cell', { name: '—', exact: true })).toBeVisible()
   return { hiredOn, rehiredOn }
@@ -2102,7 +2111,7 @@ async function rosterWorkflow(page) {
 async function rosterFiltersWorkflow(page, day) {
   await openBusinessPage(page, '人力资源')
   await field(page, '在职日期').fill(day)
-  await field(page, '姓名或工号').fill('YY.HOST.0001')
+  await field(page, '姓名或工号').fill(numbers.host)
   await button(page, '更多筛选').click()
   await select(page, page, '部门筛选', /^样例运营部 · yy$/)
   await select(page, page, '岗位筛选', /^样例运营部 · 主播 · HOST$/)
@@ -2111,7 +2120,7 @@ async function rosterFiltersWorkflow(page, day) {
   await field(page, '入职起始日').fill(hired)
   await field(page, '入职截止日').fill(hired)
   await button(page, '查询').click()
-  const host = page.getByRole('row').filter({ hasText: 'YY.HOST.0001' })
+  const host = page.getByRole('row').filter({ hasText: numbers.host })
   await check(host).toHaveCount(1)
   await check(host).toContainText('样例运营部')
   await check(page.getByText('共 1 条任用', { exact: false })).toBeVisible()
@@ -2141,7 +2150,7 @@ async function employeeMonthPayrollWorkflow(page, { hiredOn, rehiredOn }) {
   const nav = name => openBusinessPage(page, name)
   const dialog = page.getByRole('dialog')
   const row = workNo => page.getByRole('row').filter({ hasText: workNo })
-  const jobs = [['D0001.P0001.0001', hiredOn, '900.00'], ['D0001.P0001.0002', rehiredOn, '1600.00']]
+  const jobs = [[numbers.first, hiredOn, '900.00'], [numbers.second, rehiredOn, '1600.00']]
   const save = async name => {
     await button(dialog, name).click()
     await check(dialog).toBeHidden()
@@ -2272,7 +2281,7 @@ async function employeeMonthPayrollWorkflow(page, { hiredOn, rehiredOn }) {
   await button(page, '员工月度工资').click()
   const monthly = page.getByRole('dialog', { name: '员工月度工资' })
   await monthly.getByRole('combobox', { name: /员工$/ }).fill(jobs[0][0])
-  await select(page, monthly, /员工$/, /^联验员工 · (?=.*D0001\.P0001\.0001)(?=.*D0001\.P0001\.0002)/)
+  await select(page, monthly, /员工$/, new RegExp(`^联验员工 · (?=.*${numbers.first})(?=.*${numbers.second})`))
   await button(monthly, '查询月度工资').click()
   const totals = monthly.getByRole('region', { name: '本月确认金额' })
   await check(totals.getByRole('row').filter({ hasText: '常规批次 · CNY' })).toContainText('2500.00')
@@ -2294,7 +2303,7 @@ async function attendancePayrollCorrectionWorkflow(page, { rehiredOn }) {
   const originalBatch = '联验两次任用批次 · V1'
   const supplementBatch = '联验出勤更正补差批次'
   const social = '联验出勤补差社保零额'
-  const jobs = [['D0001.P0001.0001', '900.00'], ['D0001.P0001.0002', '1587.50']]
+  const jobs = [[numbers.first, '900.00'], [numbers.second, '1587.50']]
   const revisedJob = jobs[1][0]
   const dialog = page.getByRole('dialog')
   const nav = name => openBusinessPage(page, name)
@@ -2350,7 +2359,7 @@ async function attendancePayrollCorrectionWorkflow(page, { rehiredOn }) {
     await field(page, '工资月份').fill(month)
     await button(page, '核对出勤差额').click()
     await field(dialog, '原工资月份').fill(month)
-    await select(page, dialog, '原工资采用的出勤明细', /联验员工 · D0001\.P0001\.0002 .*联验两次任用批次/)
+    await select(page, dialog, '原工资采用的出勤明细', new RegExp(`联验员工 · ${numbers.second} .*联验两次任用批次`))
     const amounts = dialog.getByRole('region', { name: '出勤补差金额' })
     await check(amounts).toContainText('原工资采用的出勤 V2')
     await check(amounts).toContainText(`当前确认出勤 V${revision}`)
@@ -2439,10 +2448,8 @@ async function rosterImportWorkflow(page) {
     if (!file) throw new Error('联验缺少合成花名册工作簿。')
     await field(dialog, '选择花名册 XLSX').setInputFiles(file)
   }
-  const workNo = async key => {
-    await check(row(key)).toContainText(/YY\.HOST\.\d{4}/)
-    return (await row(key).textContent()).match(/YY\.HOST\.\d{4}/)[0]
-  }
+  const first = numbers.imported
+  const second = first + '-02'
 
   await openBusinessPage(page, '人力资源')
   await button(page, '批量导入首次入职').click()
@@ -2465,12 +2472,11 @@ async function rosterImportWorkflow(page) {
   await preview.click()
   await check(row('ROW-1')).toContainText(name)
   await check(row('ROW-2')).toContainText(name)
-  await check(report.getByText(/YY\.HOST\.\d{4}/)).toHaveCount(0)
+  await check(report.getByText(first)).toHaveCount(0)
   await checkNarrowEditor(page, dialog)
   await submit.click()
-  const first = await workNo('ROW-1')
-  const second = await workNo('ROW-2')
-  check(first).not.toBe(second)
+  await check(row('ROW-1').getByText(first, { exact: true })).toBeVisible()
+  await check(row('ROW-2').getByText(second, { exact: true })).toBeVisible()
 
   await preview.click()
   await check(row('ROW-1')).toContainText('复用原入职')
@@ -2489,8 +2495,8 @@ async function rosterImportWorkflow(page) {
   await button(page, '查询').click()
   const imported = page.getByRole('row').filter({ hasText: name })
   await check(imported).toHaveCount(2)
-  await check(imported.filter({ hasText: first })).toBeVisible()
-  await check(imported.filter({ hasText: second })).toBeVisible()
+  await check(imported.getByText(first, { exact: true })).toBeVisible()
+  await check(imported.getByText(second, { exact: true })).toBeVisible()
 }
 
 
@@ -2669,7 +2675,7 @@ async function wageStandardsImportWorkflow(page, day) {
   const firstDay = day.slice(0, 7) + '-01'
   const month = firstDay.slice(0, 7)
   const employee = '样例负责人'
-  const workNo = 'YY.MANAGER.0001'
+  const workNo = numbers.manager
   const source = 'VERIFY-WAGE-XLSX'
   const dialog = page.getByRole('dialog')
   const report = dialog.getByRole('region', { name: '工资标准逐行结果' })
@@ -2806,7 +2812,7 @@ async function employeeProfileWorkflow(page) {
   await select(page, dialog, '用工类型', '试用')
   await button(dialog, '保存并入职').click()
   await check(dialog).toBeHidden()
-  const row = page.getByRole('row').filter({ hasText: 'D0001.P0001.0003' })
+  const row = page.getByRole('row').filter({ hasText: numbers.trial })
   await check(row).toContainText('试用')
   await button(row, '档案').click()
   await check(field(dialog, '手机号')).toHaveCount(0)
@@ -2815,10 +2821,10 @@ async function employeeProfileWorkflow(page) {
   await button(dialog, '保存试用计划').click()
   await check(dialog.getByRole('status').filter({ hasText: /试用/ })).toBeVisible()
   await button(dialog, '查看和编辑受限资料').click()
-  await field(dialog, '手机号').fill('00000000000')
+  await field(dialog, '手机号').fill('13900000001')
   await field(dialog, '家庭住址').fill('仅供联验的样例地址')
   await field(dialog, '紧急联系人').fill('样例联系人')
-  await field(dialog, '紧急联系人电话').fill('00000000001')
+  await field(dialog, '紧急联系人电话').fill('13900000002')
   await button(dialog, '登记或更换证件').click()
   await field(dialog, '证件类型编码').fill('TEST_ID')
   await field(dialog, '证件号码').fill('SAMPLE-00001')
@@ -2838,7 +2844,7 @@ async function employeeProfileWorkflow(page) {
   await check(dialog.getByRole('heading', { name: '任职历史' })).toBeVisible()
   await check(dialog.getByText('联验转正记录', { exact: true })).toBeVisible()
   await button(dialog, '查看和编辑受限资料').click()
-  await check(field(dialog, '手机号')).toHaveValue('00000000000')
+  await check(field(dialog, '手机号')).toHaveValue('13900000001')
   await check(dialog.getByText('证件已登记 · TEST_ID', { exact: true })).toBeVisible()
   await button(dialog, 'Close').click()
   await check(dialog).toBeHidden()
@@ -2943,7 +2949,7 @@ async function wageSegmentWorkflow(page, day) {
   const firstDay = month + '-01'
   const pivot = month + '-16'
   const employee = '联验分段员工'
-  const employeeNo = 'NR.CONTENT.0001'
+  const employeeNo = numbers.segmented
   const save = async label => {
     await button(dialog, label).click()
     await check(dialog).toBeHidden()
@@ -3111,7 +3117,7 @@ async function roleGroupCorrectionWorkflow(page, day) {
   }
   const firstDay = day.slice(0, 7) + '-01'
   const employee = '联验分段员工'
-  const employeeNo = 'NR.CONTENT.0001'
+  const employeeNo = numbers.segmented
   const policy = 'VERIFY_ROOM_ROLES'
   const originalBatch = '联验分段工资批次 · V2'
   const roles = [['内容', '联验合并内容方案', 'VERIFY_ROLE_CONTENT', '60.00'], ['场控', '联验合并场控方案', 'VERIFY_ROLE_CONTROL', '90.00']]
@@ -3302,8 +3308,8 @@ async function commissionWorkflow(page, day) {
   await select(page, page, '所属部门', '样例运营部')
   await select(page, page, '直播间', '3 号直播间 · 3')
   await select(page, page, '直播间', '4 号直播间 · 4')
-  await select(page, page, '项目负责人', manager + ' · YY.MANAGER.0001')
-  await select(page, page, '项目主播', '样例主播 · YY.HOST.0001')
+  await select(page, page, '项目负责人', manager + ` · ${numbers.manager}`)
+  await select(page, page, '项目主播', `样例主播 · ${numbers.host}`)
   await field(page, '开始日期').fill(firstDay)
   await field(page, '基础服务费').fill('3000.00')
   await field(page, '佣金率').fill('0.025')
@@ -3315,7 +3321,7 @@ async function commissionWorkflow(page, day) {
   await check(page.getByRole('heading', { name: '配置绩效方案' })).toBeVisible()
   await select(page, page, '适用范围', '所管品牌项目')
   await select(page, page, '业务角色', '总经理')
-  await select(page, page, '管理人员', manager + ' · YY.MANAGER.0001')
+  await select(page, page, '管理人员', manager + ` · ${numbers.manager}`)
   await button(page, '登记当前品牌管理关系').click()
   await field(page, '管理关系生效日').fill(firstDay)
   await button(page, '保存管理关系').click()
@@ -3349,7 +3355,7 @@ async function commissionWorkflow(page, day) {
     await field(dialog, '业绩开始日').fill(firstDay)
     await field(dialog, '业绩截止日（不含）').fill(afterMonth)
     await select(page, dialog, '员工', manager)
-    await select(page, dialog, '归属任用', `YY.MANAGER.0001 · ${firstDay} 至 在职`)
+    await select(page, dialog, '归属任用', `${numbers.manager} · ${firstDay} 至 在职`)
     await select(page, dialog, '绩效适用方案', `所管品牌项目 · ${role} · ${planName} V1`)
     await select(page, dialog, '管理项目覆盖', /^联验档位品牌 · /)
     const coverage = dialog.getByRole('region', { name: '联验档位品牌来源' })
@@ -3365,10 +3371,10 @@ async function commissionWorkflow(page, day) {
 
     await nav('绩效结果')
     await button(page, '计算绩效').click()
-    await select(page, dialog, '已确认的绩效来源', manager + ' · YY.MANAGER.0001 · ' + planName + ' · 输入 V1')
+    await select(page, dialog, '已确认的绩效来源', manager + ` · ${numbers.manager} · ` + planName + ' · 输入 V1')
     await button(dialog, '生成绩效结果').click()
     await check(dialog).toBeHidden()
-    const result = page.getByRole('row').filter({ hasText: 'YY.MANAGER.0001' }).filter({ hasText: amount })
+    const result = page.getByRole('row').filter({ hasText: numbers.manager }).filter({ hasText: amount })
     await button(result, '确认绩效结果').click()
     await confirm()
     await check(result).toContainText('已确认')
@@ -3417,7 +3423,7 @@ async function commissionWorkflow(page, day) {
   await button(page.getByRole('row').filter({ hasText: project }), '配置绩效').click()
   await select(page, page, '适用范围', '所管品牌项目')
   await select(page, page, '业务角色', '副总经理')
-  await select(page, page, '管理人员', manager + ' · YY.MANAGER.0001')
+  await select(page, page, '管理人员', manager + ` · ${numbers.manager}`)
   await button(page, '登记当前品牌管理关系').click()
   await field(page, '管理关系生效日').fill(firstDay)
   await button(page, '保存管理关系').click()
@@ -3545,14 +3551,14 @@ async function monthlyPerformanceCorrectionWorkflow(page) {
   await confirm()
 
   await nav('绩效结果')
-  const original = page.getByRole('row').filter({ hasText: 'YY.MANAGER.0001' }).filter({ hasText: '50.00' })
+  const original = page.getByRole('row').filter({ hasText: numbers.manager }).filter({ hasText: '50.00' })
   await check(original).toContainText('原项目来源已有确认更正')
   await button(page, '计算绩效').click()
-  await select(page, dialog, /已确认的绩效来源/, `样例负责人 · YY.MANAGER.0001 · ${plan} · 输入 V2`)
+  await select(page, dialog, /已确认的绩效来源/, `样例负责人 · ${numbers.manager} · ${plan} · 输入 V2`)
   await field(dialog, '更正原因').fill('按项目月度目标 V2 复核绩效')
   await button(dialog, '生成绩效结果').click()
   await check(dialog).toBeHidden()
-  const updatedResult = page.getByRole('row').filter({ hasText: 'YY.MANAGER.0001' }).filter({ hasText: '62.50' })
+  const updatedResult = page.getByRole('row').filter({ hasText: numbers.manager }).filter({ hasText: '62.50' })
   await button(updatedResult, '确认绩效结果').click()
   await confirm()
   await check(updatedResult).toContainText('已确认')
@@ -3624,7 +3630,7 @@ async function settlementCompletionWorkflow(page, day) {
   await button(rows(project), '配置绩效').click()
   await select(page, page, '适用范围', '所管品牌项目')
   await select(page, page, '业务角色', role)
-  await select(page, page, '管理人员', manager + ' · YY.MANAGER.0001')
+  await select(page, page, '管理人员', manager + ` · ${numbers.manager}`)
   await button(page, '登记当前品牌管理关系').click()
   await field(page, '管理关系生效日').fill(firstDay)
   await button(page, '保存管理关系').click()
@@ -3670,7 +3676,7 @@ async function settlementCompletionWorkflow(page, day) {
     await nav('绩效结果')
     if (version > 1) await check(revision(resultRows, '已确认', version - 1)).toContainText('原项目来源已有确认更正')
     await button(page, '计算绩效').click()
-    await select(page, dialog, '已确认的绩效来源', `${manager} · YY.MANAGER.0001 · ${plan} · 输入 V${version}`)
+    await select(page, dialog, '已确认的绩效来源', `${manager} · ${numbers.manager} · ${plan} · 输入 V${version}`)
     if (version > 1) await field(dialog, '更正原因').fill('按品牌整月确认结款第 2 版重算')
     await save('生成绩效结果')
     await button(revision(resultRows, '待确认', version), '确认绩效结果').click()
@@ -3689,7 +3695,7 @@ async function settlementCompletionWorkflow(page, day) {
   await field(dialog, '业绩开始日').fill(firstDay)
   await field(dialog, '业绩截止日（不含）').fill(afterMonth)
   await select(page, dialog, '员工', manager)
-  await select(page, dialog, '归属任用', `YY.MANAGER.0001 · ${firstDay} 至 在职`)
+  await select(page, dialog, '归属任用', `${numbers.manager} · ${firstDay} 至 在职`)
   await select(page, dialog, '绩效适用方案', `${project} · ${role} · ${plan} V1`)
   await select(page, dialog, '已确认成员关系', role)
   await chooseSettlement(1, '800.00')
@@ -4000,7 +4006,8 @@ async function monthResultSourceCorrectionWorkflow(page, day, hasPerformance) {
   }
   async function checkUnchangedSummary() {
     await checkSummaryTotal('总成本', totalCost)
-    await checkSummaryTotal('GSV', '7345.123456')
+    // 看板金额按分展示，原单六位精度在服务端断言。
+    await checkSummaryTotal('GSV', '7345.12')
     await check(card('GSV 完成率')).toContainText('4.90%')
   }
   async function openResults() {
@@ -4016,9 +4023,9 @@ async function monthResultSourceCorrectionWorkflow(page, day, hasPerformance) {
 
   await openSettlement()
   await button(settlement(1), '更正').click()
-  await field(dialog, '确认收入（元）').fill('10250.00')
-  await check(field(dialog, '确认结款（元）')).toHaveValue('1200.00')
-  await field(dialog, '更正原因').fill('联验财务确认收入补记 250 元')
+  await field(dialog, '确认结款（元）').fill('10250.00')
+  await check(field(dialog, '确认收入（元）')).toHaveValue('1200.00')
+  await field(dialog, '更正原因').fill('联验财务最终结款补记 250 元')
   await button(dialog, '保存登记').click()
   await check(dialog).toBeHidden()
   await check(button(settlement(2), '确认')).toBeVisible()
@@ -4202,6 +4209,9 @@ try {
   } else {
     try {
       await navigationLayoutWorkflow(page)
+      // 完成实际布局检查和导航刷新后，批量录入阶段关闭非必要过渡。
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.addStyleTag({ content: '*, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }' })
       await catalogWorkflow(page)
       const startsOn = await projectWorkflow(page)
       await projectLifecycleWorkflow(page, startsOn)
@@ -4222,6 +4232,7 @@ try {
       await supplementWorkflow(page)
       const rehire = await rosterWorkflow(page)
       await employeeProfileWorkflow(page)
+      console.log('Roster, transfer, rehire and regularization verified.')
       await commissionWorkflow(page, startsOn)
       await revenueEstimateWorkflow(page, startsOn)
       await weightedTargetWorkflow(page, startsOn)
@@ -4230,6 +4241,7 @@ try {
       await sharedExpenseWorkflow(page, day, hasPerformance)
       await roleGroupCorrectionWorkflow(page, startsOn)
       await roomDayWorkflow(page, day)
+      console.log('Project targets, settlement, monthly results and room metrics verified.')
       if (hasPerformance) await performanceCorrectionWorkflow(page, day)
       await monthlyAggregationWorkflow(page, day)
       await monthlyLiveReferenceWorkflow(page, day)
@@ -4247,6 +4259,7 @@ try {
       await monthResultSourceCorrectionWorkflow(page, day, hasPerformance)
       await socialTotalsImportWorkflow(page, startsOn)
       await rosterImportWorkflow(page)
+      console.log('Payroll correction, settlement revision and roster replay verified.')
       await allocationBalanceWorkflow(page, day, hasPerformance)
       await wageStandardsImportWorkflow(page, startsOn)
       await gmvOverviewWorkflow(page, day)
