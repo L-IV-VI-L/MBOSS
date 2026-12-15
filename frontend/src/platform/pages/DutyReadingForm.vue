@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import { Modal } from 'ant-design-vue'
 import { ApiError, dutyUpload, errorMessage } from '../api'
 import { formatDateTime } from '../../shared/dateTime'
-import { displayYuan, microYuan, roleNames } from './selfGsv'
+import { displayYuan, intervalLabel, microYuan, roleNames } from './selfGsv'
 import { beijingDay, metricNames, temporaryKey, type DutyMember, type DutyMetric, type DutySide, type DutyTask } from './liveDuty'
 import GsvScreenshot from './GsvScreenshot.vue'
 
@@ -119,7 +119,9 @@ async function save() {
           <option v-for="item in temporary" :key="item.member_id" :value="item.member_id">{{item.project_name}} · {{item.room_name}} · {{roleNames[item.role_code]}}</option></select></label>
         <label>业务日期<input v-model="day" type="date" :disabled="busy" required /></label>
       </template>
-      <p v-else class="duty-context">{{task.project_name}} · {{task.room_name}} · {{roleNames[task.role_code]}}</p>
+      <p v-else class="duty-context">{{task.project_name}} · {{task.room_name}} · {{roleNames[task.role_code]}}
+        <template v-if="task.planned_start_at && task.planned_end_at"><br>{{task.business_date}}　{{intervalLabel(task.planned_start_at,task.planned_end_at)}}</template>
+      </p>
       <label v-if="shared || !task && peers.length">交接对象<select v-model="peerKey" :disabled="busy">
         <option :disabled="shared" value="">{{shared?'选择交接人员':'本人单独登记'}}</option><option v-for="peer in peers" :key="peer.key" :value="peer.key">{{peer.employee_name}}<template v-if="peer.planned_start_at && peer.planned_end_at"> · {{formatDateTime(peer.planned_start_at).slice(11,16)}}–{{formatDateTime(peer.planned_end_at).slice(11,16)}}</template></option>
       </select></label>

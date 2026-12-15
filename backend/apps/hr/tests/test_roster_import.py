@@ -183,6 +183,54 @@ class RosterImportTests(TestCase):
         self.assertIn("只有八列", report["file_error"])
         self.assertFalse(Employee.objects.exists())
 
+    def test_partial_import_is_explicit_and_rechecks_legacy_target_and_ready_set(self):
+        """原模板的错误行不能阻拦显式确认的有效行，也不能在预检后自动变为可写。"""
+        inputs = self._inputs(self._row("first"), self._row("second", position_code="MISSING"))
+        preview = preflight_roster_import(**inputs)
+        self.assertFalse(preview["ok"])
+        self.assertIsNone(preview["preview_token"])
+        token = preview["partial_token"]
+        self.assertFalse(commit_roster_import(**inputs, preview_token=token)["committed"])
+        self.assertFalse(commit_roster_import(**inputs, preview_token=None, allow_partial=True)["committed"])
+        Position.objects.filter(pk=self.position.pk).update(default_grade_level=2)
+        changed = commit_roster_import(**inputs, preview_token=token, allow_partial=True)
+        self.assertIn("重新预检", changed["file_error"])
+        token = preflight_roster_import(**inputs)["partial_token"]
+        job = Position.objects.create(department=self.department, code="MISSING", name="补录岗位")
+        stale = commit_roster_import(**inputs, preview_token=token, allow_partial=True)
+        self.assertIn("重新预检", stale["file_error"])
+        self.assertFalse(Employee.objects.exists())
+        Position.objects.filter(pk=job.pk).update(is_active=False)
+        result = commit_roster_import(**inputs, preview_token=token, allow_partial=True)
+        self.assertTrue(result["committed"], result)
+        self.assertFalse(result["ok"])
+        self.assertEqual([row["status"] for row in result["rows"]], ["READY", "ERROR"])
+        self.assertNotIn("employment_id", result["rows"][1])
+        self.assertEqual(Assignment.objects.get().position_grade_level, 2)
+        self.assertIsNone(preflight_roster_import(**inputs).get("partial_token"))
+        Position.objects.filter(pk=job.pk).update(is_active=True)
+        replay = self._submit(inputs)
+        self.assertEqual([row["status"] for row in replay["rows"]], ["REUSE", "READY"])
+        self.assertEqual(Employee.objects.count(), 2)
+
+    def test_partial_import_rolls_back_ready_rows_if_one_write_fails(self):
+        """预检失败行可以略过，已确认的通过行在实际写入中遇冲突必须一起回滚。"""
+        inputs = self._inputs(self._row("first"), self._row("bad", full_name=""), self._row("last"))
+        token = preflight_roster_import(**inputs)["partial_token"]
+
+        def register(result, *args, **kwargs):
+            if result["line"] == 4:
+                raise ValidationError("写入期间资料已变动。")
+            return _register_hire(result, *args, **kwargs)
+
+        with patch("apps.hr.services.roster_import._register_hire", side_effect=register):
+            failed = commit_roster_import(**inputs, preview_token=token, allow_partial=True)
+        self.assertFalse(failed["committed"])
+        self.assertEqual(failed["rows"][2]["messages"], ["写入期间资料已变动。"])
+        self.assertTrue(all("employee_id" not in row for row in failed["rows"]))
+        self.assertFalse(Employee.objects.exists())
+        self.assertFalse(RosterImportSource.objects.exists())
+
     def test_generated_codes_match_the_correct_department_on_import(self):
         department = create_department(name="新建直播部")
         position = create_position(department_id=department.pk, name="场控")

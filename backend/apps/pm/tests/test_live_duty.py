@@ -2,6 +2,7 @@
 
 from datetime import datetime, time, timedelta
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -14,6 +15,7 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in,
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.pm.models import DutyReading, MonthlyMetric, PerformanceAttribution, PersonalGsvEntry, PersonalGsvImage
 from apps.pm.services.operations import confirm_live_participant, record_live_participant
+from apps.pm.services.scheduling import create_shift, release_schedule
 from apps.pm.tests.live_duty_data import seed_live_duty
 from apps.pm.tests.test_self_gsv import png
 from apps.hr.services.performance_inputs import assert_performance_input_sources_current
@@ -85,6 +87,78 @@ class LiveDutyTests(TestCase):
         return submit(self.client_for(who), self.root + "review/",
                       {"task_key": key, "participant_id": participant.pk, "start_revision": row["start"]["revision"],
                        "end_revision": row["end"]["revision"]})
+
+    def test_pending_host_shifts_include_only_my_published_today_and_future(self):
+        """首页数量与登记页列表一致。跨月可见，昨日、草稿和场控班均不进入待播。"""
+        member = self.members["host"]
+        extra = {}
+        for offset in (35, -1, 1):
+            day = self.day + timedelta(days=offset)
+            start = datetime.combine(day, time(9), tzinfo=timezone.get_current_timezone())
+            shift = create_shift(
+                project_room_id=member.project_room_id, shift_key=f"pending-{offset}", shift_code="A",
+                business_date=day, planned_start_at=start, planned_end_at=start + timedelta(hours=2),
+                participants=[{"employee_id": member.employee_id, "role_code": "HOST"}],
+            )
+            extra[offset] = shift
+            if offset != 1:
+                release_schedule(project_id=member.project_id, release_code=f"pending-release-{offset}",
+                                 date_from=day, date_to=day, shift_revisions={shift.pk: shift.current_revision_no})
+        entry = self.dashboard("host", entry=1)
+        self.assertEqual(entry["pending_host_counts"], {"today": 2, "all": 3})
+        self.assertNotIn("pending_hosts", entry)
+        page = self.dashboard("host", month=extra[35].business_date.strftime("%Y-%m"))
+        self.assertEqual(page["today"], self.day.isoformat())
+        self.assertEqual([row["shift_id"] for row in page["pending_hosts"]],
+                         [self.shifts[0].pk, self.shifts[1].pk, extra[35].pk])
+        future = page["pending_hosts"][-1]
+        self.assertEqual(set(future), {"key", "shift_id", "shift_code", "project_name", "room_name",
+                                       "business_date", "planned_start_at", "planned_end_at"})
+        self.assertEqual(future["key"], f"s:{extra[35].pk}:{member.pk}")
+        self.assertEqual(future["business_date"], extra[35].business_date.isoformat())
+        self.assertEqual({row["shift_id"] for row in page["tasks"]}, {s.pk for s in self.shifts})
+        self.assertEqual(page["ledger"], [])
+
+    def test_started_or_incomplete_host_readings_stay_in_tasks_but_leave_pending(self):
+        """已登记上播和待补起始读数的班次仍要办理，不再算作待播。"""
+        first, second = self.shifts
+        self.saved(self.reading("host", "start", first.planned_start_at, 100))
+        self.assertEqual(self.dashboard("host", entry=1)["pending_host_counts"], {"today": 1, "all": 1})
+        second_key = f"s:{second.pk}:{self.members['host'].pk}"
+        self.saved(self.reading("host", "end", second.planned_end_at, 200, task_key=second_key))
+        self.assertEqual(self.dashboard("host", entry=1)["pending_host_counts"], {"today": 0, "all": 0})
+        page = self.dashboard("host")
+        self.assertEqual(page["pending_hosts"], [])
+        self.assertEqual({row["shift_id"] for row in page["tasks"]}, {first.pk, second.pk})
+
+    def test_pending_host_preview_before_first_day_respects_role_and_shift_filters(self):
+        """未到第一个班次业务日也能预览。场控、审核人和指定班次不附带待播列表。"""
+        self.env, self.members, self.shifts, _ = seed_live_duty(
+            User.objects.get(username="handover_admin"), get_catalog(),
+            day=self.day + timedelta(days=35), prefix="upcoming", actual=False)
+        entry = self.dashboard("host", entry=1)
+        self.assertTrue(entry["can_register"])
+        self.assertEqual(entry["pending_host_counts"], {"today": 0, "all": 2})
+        page = self.dashboard("host")
+        self.assertEqual(len(page["pending_hosts"]), 2)
+        self.assertFalse(page["tasks"])
+        self.assertFalse(page["can_register"])
+        for who in ("first", "review"):
+            self.assertNotIn("pending_host_counts", self.dashboard(who, entry=1))
+            self.assertNotIn("pending_hosts", self.dashboard(who))
+        shift_id = self.shifts[0].pk
+        self.assertNotIn("pending_host_counts", self.dashboard("host", shift_id=shift_id, entry=1))
+        linked = self.dashboard("host", shift_id=shift_id)
+        self.assertNotIn("pending_hosts", linked)
+        self.assertEqual([row["shift_id"] for row in linked["tasks"]], [shift_id])
+
+    def test_missing_temporary_version_does_not_hide_published_shifts_or_pending_ack(self):
+        """临时顶班的归属缺失时，原发布版本仍可办理，待核对交接仍可进入。"""
+        self.saved(self.reading("first", "end", self.shifts[0].planned_end_at, 1283, peer=self.key("next")))
+        with patch("apps.pm.services.duty_tasks.temporary", side_effect=ValidationError("归属缺失")):
+            self.assertTrue(self.dashboard("next", entry=1)["pending_ack"])
+            self.assertFalse(self.dashboard("next")["temporary"])
+            self.assertEqual(len(self.dashboard("host")["pending_hosts"]), 2)
 
     def test_published_schedule_uses_one_physical_session_without_recording_pay(self):
         today = self.dashboard("first")
@@ -278,8 +352,6 @@ class LiveDutyTests(TestCase):
 
     def test_unfinished_night_shift_is_in_today_tasks(self):
         # 只发布昨天起跨到今天的本人班次；时间按业务日定位，不能挪到今天的同名班上。
-        from apps.pm.services.scheduling import create_shift, release_schedule
-
         yesterday = self.day - timedelta(days=1)
         start = datetime.combine(yesterday, time(23), tzinfo=timezone.get_current_timezone())
         night = create_shift(project_room_id=self.shifts[0].project_room_id, shift_key="handover-night", shift_code="E",

@@ -1,4 +1,4 @@
-"""正式花名册的空模板、只读预检和整批导入接口。"""
+"""正式花名册的空模板、只读预检和全表或仅通过行导入接口。"""
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpResponse
@@ -86,7 +86,8 @@ def roster_receipts(policy, imported_rows):
         scope = policy.scope(RESOURCE, "view")
     except PolicyDenied:
         return {}
-    jobs = [row["employment_id"] for row in imported_rows]
+    # 部分导入的回执保留错误行，只有本次新建和已核实的复用行可查询员工档案。
+    jobs = [row["employment_id"] for row in imported_rows if row["status"] in ("READY", "REUSE")]
     roster = roster_rows("current") | roster_rows("left") | roster_rows("pending")
     receipts = {}
     for assignment in scope.filter(roster.filter(employment_id__in=jobs)):
@@ -112,10 +113,13 @@ class RosterImport(ResourceAPIView):
         if int(request.META.get("CONTENT_LENGTH") or 0) > WORKBOOK_JSON_BYTES:
             raise ValidationError("文件过大。")
         expected = {"source_record_key", "workbook_data"}
+        optional = {"skip_manager_lines"}
         receipts = {}
         if self.commit:
             expected.add("preview_token")
-        if not isinstance(request.data, dict) or set(request.data) - {"skip_manager_lines"} != expected:
+            optional.add("allow_partial")
+        if (not isinstance(request.data, dict) or set(request.data) - optional != expected
+                or not isinstance(request.data.get("allow_partial", False), bool)):
             raise ValidationError("导入字段无效。")
         if self.commit:
             with transaction.atomic(durable=True), control_transaction():

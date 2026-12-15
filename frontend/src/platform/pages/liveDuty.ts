@@ -33,12 +33,21 @@ export type DutyTask = DutyMember & {
   verified_session_id:number|null; verified_participant_id:number|null; reviewed_at:string|null
   participant_options:{id:number; session_id:number; joined_at:string; left_at:string}[]
 }
+/** 待播预览不含人员和登记凭据，办理时仍需匹配当天获授权的完整任务。 */
+export type PendingHost = {
+  key:string; shift_id:number; shift_code:string; business_date:string
+  project_name:string; room_name:string; planned_start_at:string; planned_end_at:string
+}
 export type DutyWorkspace = {
+  today?:string; pending_hosts?:PendingHost[]
   can_register:boolean; can_review:boolean; tasks:DutyTask[]; ledger:DutyTask[]; reviews:DutyTask[]; temporary:DutyMember[]
   manager_queue:DutyTask[]; can_confirm_gsv:boolean; confirmed_duty_gsv:string
 }
 export const dutyBase='/api/pm/self-gsv/duty/'
-export type DutyEntry = {can_register:boolean; pending_ack:boolean; manager_entry?:boolean}
+export type DutyEntry = {
+  can_register:boolean; pending_ack:boolean; manager_entry?:boolean
+  pending_host_counts?:{today:number; all:number}
+}
 export function loadDutyEntry(shiftId?:number) {
   const query=new URLSearchParams({entry:'1'})
   if(shiftId) query.set('shift_id',String(shiftId))

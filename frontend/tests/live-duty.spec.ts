@@ -90,14 +90,41 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
         const shortcut=page.getByRole('link',{name:/直播业绩登记/}).first()
         await expect(shortcut).toBeVisible()
         if(!desktop && account==='first') await page.screenshot({path:info.outputPath('390px-员工首页.png'),animations:'disabled'})
-        await shortcut.click()
+        if(account==='host') {
+          await expect(page.getByRole('link',{name:'今日待播 2'})).toBeVisible()
+          await expect(page.getByRole('link',{name:'全部待播 3'})).toBeVisible()
+          await page.screenshot({path:info.outputPath('主播工作台.png'),animations:'disabled'})
+          await page.getByRole('link',{name:'全部待播 3'}).click()
+        } else {
+          await expect(page.getByRole('link',{name:/今日待播|全部待播/})).toHaveCount(0)
+          await shortcut.click()
+        }
         await expect(page).toHaveURL(/\/pm\/self-gsv/)
       }
     }
     const current=(page:Page)=>page.getByRole('region',{name:'当前班次'})
     const action=(page:Page,label:string)=>current(page).getByRole('button',{name:label,exact:true}).first()
     const {host,first,next}=pages
+    // 同一主播当天两个班次，明天一个班次。跨日预览不提供提前登记。
+    const queue=host.getByRole('region',{name:'我的待播班次'})
+    const todayButton=queue.getByRole('button',{name:/今日待播/})
+    const allButton=queue.getByRole('button',{name:/全部待播/})
+    await expect(allButton).toHaveAttribute('aria-pressed','true')
+    await expect(queue.getByRole('listitem')).toHaveCount(3)
+    const tomorrow=queue.getByRole('listitem').filter({hasText:process.env.MBOSS_DUTY_TOMORROW!})
+    await expect(tomorrow).toContainText('当日可登记')
+    await expect(tomorrow.getByRole('button')).toHaveCount(0)
+    await host.screenshot({path:info.outputPath('全部待播.png'),animations:'disabled'})
+    await todayButton.click()
+    await expect(queue.getByRole('listitem')).toHaveCount(2)
+    await expect(tomorrow).toHaveCount(0)
+    await host.screenshot({path:info.outputPath('今日待播.png'),animations:'disabled'})
+    await queue.getByRole('listitem').filter({hasText:'B 班'}).getByRole('button',{name:'上播登记'}).click()
+    await expect(host.getByRole('dialog')).toContainText('10:30 – 12:00')
+    await host.getByRole('dialog').getByRole('button',{name:/取\s*消/}).click()
+    await expect(host.getByRole('dialog')).not.toBeVisible()
     await expect(action(first,'接班登记')).toBeVisible()
+    await expect(first.getByRole('region',{name:'我的待播班次'})).toHaveCount(0)
     if(!desktop) await first.screenshot({path:info.outputPath('390px-当前班次.png'),animations:'disabled'})
     // 主播排有 A、B 两班，在本人排班详情点入口，明确定位到 A 班。
     await host.goto('/pm/shifts')
@@ -112,6 +139,13 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
     await host.getByRole('link',{name:'登记本班业绩'}).click()
     await expect(host).toHaveURL(new RegExp('shift_id='+process.env.MBOSS_DUTY_A+'(?:&|$)'))
     await enterAmount(host,action(host,'上播登记'),'1000','09:00')
+    await host.getByRole('link',{name:'查看本人班次'}).click()
+    await expect(todayButton).toHaveAttribute('aria-pressed','true')
+    await expect(todayButton).toContainText('1')
+    await expect(allButton).toContainText('2')
+    await expect(action(host,'下播登记')).toBeVisible()
+    await expect(queue.getByRole('listitem')).toHaveCount(1)
+    await expect(queue.getByRole('listitem')).toContainText('B 班')
     await enterAmount(first,action(first,'接班登记'),'1000','09:00',{retry:true})
     await enterAmount(first,action(first,'登记交接'),'1282','10:30',{peer:'场控小王',original:'1283'})
     async function openPendingFromHome() {

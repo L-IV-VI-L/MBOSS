@@ -113,13 +113,11 @@ def _hired_on(value):
 
 def _parse_person(cells, indexes, result):
     known = set(indexes.values())
-    if any(index not in known and _nonblank(cell) for index, cell in enumerate(cells)):
-        raise ValidationError("该行在表头之外还有内容，请核对列位置。")
-    values = {}
-    for title, index in indexes.items():
+
+    def read(title):
+        index = indexes[title]
         if index >= len(cells):
-            values[title] = ""
-            continue
+            return ""
         cell = cells[index]
         value = _cell_text(cell, result["line"], index + 1).strip()
         if title in ("工号", "直属上级", "手机号码"):
@@ -127,9 +125,26 @@ def _parse_person(cells, indexes, result):
         # 有些通讯录把纯日期存成零点的 Excel 日期时间，非零时刻仍要求人工核对。
         if title == "入职日期" and isinstance(cell.value, datetime) and cell.value.time() == time.min:
             value = cell.value.date().isoformat()
-        values[title] = value
-    name, phone, number, kind, dept, position, manager, hired = [values[k] for k in UPLOAD_HEADERS]
-    result.update(full_name=name, input_employee_no=number, auto_number=not number, department_name=dept, position_name=position,
+        return value
+
+    # 其他列有错也要保留可读的身份线索，避免部分导入抢占手填号或错认同名上级。
+    values = {}
+    identity_errors = []
+    for title, field in (("姓名", "full_name"), ("工号", "input_employee_no"), ("入职日期", "hired_on")):
+        try:
+            values[title] = read(title)
+            result[field] = _hired_on(values[title]) if title == "入职日期" else values[title]
+        except ValidationError as error:
+            identity_errors.extend(error.messages)
+    if number := result["input_employee_no"]:
+        result["source_line_key"] = sha256(number.casefold().encode()).hexdigest()
+    if identity_errors:
+        raise ValidationError(identity_errors)
+    if any(index not in known and _nonblank(cell) for index, cell in enumerate(cells)):
+        raise ValidationError("该行在表头之外还有内容，请核对列位置。")
+    values.update({title: read(title) for title in indexes if title not in values})
+    name, phone, number, kind, dept, position, manager, _ = [values[k] for k in UPLOAD_HEADERS]
+    result.update(auto_number=not number, department_name=dept, position_name=position,
                   manager_label=manager)
     for key in ("姓名", "工号", "部门", "职务", "直属上级"):
         value = values[key]
@@ -138,12 +153,10 @@ def _parse_person(cells, indexes, result):
             raise ValidationError(f"请填写{key}。")
         if len(value) > limit or any(ord(c) < 32 for c in value):
             raise ValidationError(f"{key}须为不超过 {limit} 字的单行文本。")
-    if number:
-        result["source_line_key"] = sha256(number.casefold().encode()).hexdigest()
     code = _TYPES.get(kind, kind.upper())
     if code not in Assignment.EmploymentType.values:
         raise ValidationError("人员类型请选择正式员工、试用期、实习生或兼职。")
-    result.update(employment_type_code=code, hired_on=_hired_on(hired))
+    result.update(employment_type_code=code)
     facts = {"full_name": name, "employee_no": number, "employment_type_code": code,
              "hired_on": result["hired_on"], "position_name": position}
     if phone:
@@ -181,23 +194,37 @@ def _manager_index(parsed, access):
     """工号和姓名都可引用后面的行，以工号去重同一名已入职的同表上级。"""
     labels = {row["manager_label"] for row, facts in parsed if facts and row["manager_label"]}
     candidates = defaultdict(dict)
+    lines = defaultdict(list)
     if not labels:
-        return candidates
+        return candidates, lines
     current = access.visible_managers() if access else active_assignments_on(timezone.localdate())
     current = current.filter(Q(employment__employee_no__in=labels) | Q(employment__employee__full_name__in=labels))
     for number, name, pk in current.values_list("employment__employee_no", "employment__employee__full_name",
                                                 "employment__employee_id"):
-        candidates[number][number] = pk
-        candidates[name][number] = pk
+        candidates[number][number.casefold()] = (number, pk)
+        candidates[name][number.casefold()] = (number, pk)
     for row, facts in parsed:
-        if facts and facts["employee_no"] and row.get("status") != "ERROR":
-            number = facts["employee_no"]
-            # 本表无号人员按姓名关联，不能让临时预排的号码误认成用户输入的上级。
-            for label in (row["input_employee_no"], facts["full_name"]):
-                if not label:
-                    continue
-                candidates[label].setdefault(number, None)
-    return candidates
+        # 仅索引本表「姓名」「工号」两列，不限制多少名下属填写同一个直属上级。
+        for label in {row["input_employee_no"], row.get("full_name")} & labels:
+            lines[label].append(row["line"])
+            if facts and facts["employee_no"] and row.get("status") != "ERROR":
+                number = facts["employee_no"]
+                # 同一工号大小写不同仍优先沿用在职档案，预排工号不作为本次输入的查找条件。
+                if not candidates[label].get(number.casefold()):
+                    candidates[label][number.casefold()] = (number, None)
+            else:
+                # 错误行不参与绑定，但仍可能是下属实际要选的上级。只按确切工号合并，
+                # 没有工号时按行保留歧义，不能因为另一位同名人员通过了就自动改绑。
+                key = row["input_employee_no"].casefold() or row["line"]
+                candidates[label].setdefault(key, None)
+    return candidates, lines
+
+
+def _manager_hint(lines):
+    """只给出经办人本次上传的行号，不披露其他花名册人员的姓名或工号。"""
+    if not lines:
+        return ""
+    return "请核对同表第 " + "、".join(map(str, lines[:5])) + (" 等行。" if len(lines) > 5 else " 行。")
 
 
 def resolve_upload(parsed, access, *, lock, skip_manager_lines):
@@ -234,8 +261,8 @@ def resolve_upload(parsed, access, *, lock, skip_manager_lines):
         except ValidationError as error:
             row.update(status="ERROR", messages=error.messages)
 
-    plan_numbers(identified, UPLOAD_SOURCE)
-    managers = _manager_index(parsed, access)
+    plan_numbers(identified, UPLOAD_SOURCE, parsed=parsed)
+    managers, manager_lines = _manager_index(parsed, access)
     targets, snapshot = {}, []
     skippable = set()
     for row, facts, dept, job in identified:
@@ -246,6 +273,7 @@ def resolve_upload(parsed, access, *, lock, skip_manager_lines):
             if label := row["manager_label"]:
                 choices = managers[label]
                 cell = row["manager_cell"]
+                hint = _manager_hint(manager_lines[label])
                 if not choices:
                     skippable.add(row["line"])
                     row["can_skip_manager"] = True
@@ -254,13 +282,19 @@ def resolve_upload(parsed, access, *, lock, skip_manager_lines):
                             f"{cell} 找不到直属上级。部门和岗位已匹配。请填同表或当前账号可见的在职员工姓名或工号。"
                         )
                     row["manager_skipped"] = True
+                elif len(choices) > 1 and None in choices.values():
+                    raise ValidationError(f"{cell} 直属上级重名，含未通过预检的同名行。请改填对应上级的工号。{hint}")
                 elif len(choices) > 1:
-                    raise ValidationError(f"{cell} 直属上级重名，请改填上级工号。")
+                    raise ValidationError(f"{cell} 直属上级重名，匹配到多个工号。请改填对应上级的工号。{hint}")
+                elif None in choices.values():
+                    raise ValidationError(f"{cell} 同表直属上级未通过预检。{hint}")
                 else:
-                    manager_no, manager_id = next(iter(choices.items()))
+                    manager_no, manager_id = next(iter(choices.values()))
                     if manager_no == facts["employee_no"]:
                         raise ValidationError(f"{cell} 直属上级不能是员工本人。")
                     facts["manager_no"] = manager_no
+                    if manager_id is None:
+                        row["manager_hint"] = hint
             facts.update(department_id=dept.pk, position_id=job.pk)
             targets[row["line"]] = AssignmentDetails(
                 department_id=dept.pk, position_id=job.pk, employment_type_code=facts["employment_type_code"],
@@ -276,17 +310,24 @@ def resolve_upload(parsed, access, *, lock, skip_manager_lines):
 
 
 def managers_first(pending):
-    """只调整实际写入顺序，报告保留 Excel 行号和顺序；成环的行都标错。"""
+    """只放行能完整绑定上级的行。按依赖排序写入，报告保留 Excel 原顺序。"""
     remaining = {item[1]["employee_no"]: item for item in pending}
-    for row, facts, target, _ in pending:
-        if "manager_no" in facts and target.manager_employee_id is None and facts["manager_no"] not in remaining:
-            row.update(status="ERROR", messages=["直属上级未通过预检或不在可见的在职花名册中。"])
-    ordered = []
+    ordered, accepted = [], set()
     while remaining:
         ready = [number for number, (_, facts, *_) in remaining.items() if facts.get("manager_no") not in remaining]
         if not ready:
             for row, *_ in remaining.values():
-                row.update(status="ERROR", messages=["直属上级关系含循环，请核对上下级。"])
+                row.update(status="ERROR", messages=[f'{row["manager_cell"]} 直属上级关系含循环。{row["manager_hint"]}'])
             break
-        ordered.extend(remaining.pop(number) for number in ready)
+        for number in ready:
+            item = remaining.pop(number)
+            row, facts, target, _ = item
+            # 上级从待处理队列中移除也可能是校验失败。仅已在职或本轮已通过才允许下属继续。
+            if "manager_no" in facts and target.manager_employee_id is None and facts["manager_no"] not in accepted:
+                row.update(status="ERROR", messages=[
+                    f'{row["manager_cell"]} 直属上级未通过预检或不在可见的在职花名册中。{row["manager_hint"]}'
+                ])
+                continue
+            accepted.add(number)
+            ordered.append(item)
     return ordered

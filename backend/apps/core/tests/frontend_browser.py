@@ -299,7 +299,7 @@ class FrontendBrowserTests(LiveServerTestCase):
             environment.update(MBOSS_E2E_COST_USER=actor.username, MBOSS_E2E_COST_PASSWORD=password)
         if selectors[0] in ('live-duty.spec.ts', 'job-roles.spec.ts'):
             from apps.pm.tests.live_duty_data import seed_live_duty
-            environment.update(seed_live_duty(admin, catalog)[0])
+            environment.update(seed_live_duty(admin, catalog, include_tomorrow=True)[0])
         if selectors[0] in ('self-gsv.spec.ts', 'self-gsv-ocr-live.spec.ts'):
             from apps.pm.tests.self_gsv_browser_data import seed_self_gsv
             environment.update(seed_self_gsv(roi_seed, admin, catalog))

@@ -7,7 +7,7 @@ import unicodedata
 
 from django.db.models import Q
 
-from apps.hr.models import Employment, RosterImportSource
+from apps.hr.models import Employee, Employment, RecordStatus, RosterImportSource
 from .employee_profiles import _lookup_key
 from .employee_numbers import number_base, numbered, occupied_numbers
 
@@ -44,31 +44,38 @@ def _available_numbers(groups, reserved):
         groups = {base: items for base, items in groups.items() if items}
 
 
-def plan_numbers(identified, source):
+def plan_numbers(identified, source, *, parsed):
     """先确定旧来源和手填号，再按 Excel 行序分配，避免先写上级改变预览结果。"""
     auto = [(row, facts) for row, facts, *_ in identified if row["auto_number"]]
-    reserved = {facts["employee_no"].casefold() for _, facts, *_ in identified if facts["employee_no"]}
+    # 未通过部门、职务等校验的行仍须保留工号。补正重传时，其他人的自动工号不能占用它。
+    explicit = [row for row, _ in parsed if row["input_employee_no"]]
+    reserved = {row["input_employee_no"].casefold() for row in explicit}
     # HR 转正改号、自动取号后回填，仍使用最初的来源行标识。
     prior_numbers = RosterImportSource.objects.filter(
         source_record_key=source,
-        employment__employee_no__in=[r["input_employee_no"] for r, *_ in identified if not r["auto_number"]],
+        employment__employee_no__in=[r["input_employee_no"] for r in explicit],
     ).values_list("employment__employee_no", "source_line_key")
     by_number = {number.casefold(): key for number, key in prior_numbers}
-    for row, facts, *_ in identified:
-        if not row["auto_number"]:
-            row["source_line_key"] = by_number.get(facts["employee_no"].casefold(), row["source_line_key"])
+    for row in explicit:
+        row["source_line_key"] = by_number.get(row["input_employee_no"].casefold(), row["source_line_key"])
     if not auto:
         return
 
     secret = _lookup_key()
-    counts = Counter(_identity(f["full_name"], f["hired_on"]) for _, f, *_ in identified)
+    counts = Counter(_identity(row["full_name"], row["hired_on"]) for row, _ in parsed
+                     if row.get("full_name") and row.get("hired_on"))
     identities = {_identity(f["full_name"], f["hired_on"]) for _, f in auto}
     keys = {identity: _auto_key(identity, secret) for identity in identities}
-    # 在职、待入职、离职以及撤销记录均参与查重。手工登记的同名同日员工不能自动合并。
+    # 在职、待入职和离职都参与查重。已撤销的手填工号不能再作为空工号行的复用候选。
+    # 仅排除八列表中按手填号建立且已撤销的来源。原自动取号的重传仍须识别撤销，
+    # 显式填回旧号也仍会被原来源挡住。所有历史号码继续由 occupied_numbers 保留。
     candidates = Employment.objects.filter(
         Q(employee__full_name__in={f["full_name"] for _, f in auto},
           hired_on__in={date.fromisoformat(f["hired_on"]) for _, f in auto})
         | Q(roster_import_source__source_record_key=source, roster_import_source__source_line_key__in=keys.values())
+    ).exclude(
+        status_code=RecordStatus.VOID, employee__record_state_code=Employee.State.WITHDRAWN,
+        roster_import_source__source_record_key=source, roster_import_source__source_line_key__regex=r"^[a-f0-9]{64}$",
     ).values_list("employee__full_name", "hired_on", "employee_no",
                   "roster_import_source__source_record_key", "roster_import_source__source_line_key")
     prior = defaultdict(list)

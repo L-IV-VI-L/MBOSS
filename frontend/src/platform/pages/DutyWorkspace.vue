@@ -7,6 +7,7 @@ import { onVisibleRefresh, narrowed } from '../refresh'
 import { displayYuan, intervalLabel, roleNames } from './selfGsv'
 import { defaultDutyTask, gsvStates, loadDuty, readingStatus, type DutyMode, type DutySide, type DutyTask, type DutyWorkspace } from './liveDuty'
 import DutyReadingForm from './DutyReadingForm.vue'
+import DutyHostQueue from './DutyHostQueue.vue'
 import DutyRecord from './DutyRecord.vue'
 import DutyQueueRow from './DutyQueueRow.vue'
 import UiIcon from '../../shared/UiIcon.vue'
@@ -17,7 +18,13 @@ const shiftFilter=computed(()=>{
   const id=route.query.shift_id
   return typeof id==='string' && /^[1-9]\d*$/.test(id) && Number.isSafeInteger(Number(id))?Number(id):undefined
 })
-const active=computed(()=>data.value?.tasks.find(t=>t.key===picked.value))
+// 待播行直接办理上播。下播、场控、跨日和待核对任务留在原办理区，避免筛选后找不到它们。
+const queue=computed(()=>shiftFilter.value?undefined:data.value?.pending_hosts)
+const otherTasks=computed(()=>{
+  const queued=new Set(queue.value?.map(row=>row.key))
+  return data.value?.tasks.filter(t=>!queued.has(t.key))??[]
+})
+const active=computed(()=>otherTasks.value.find(t=>t.key===picked.value))
 const form=ref<{task?:DutyTask;side:DutySide;shared?:boolean}|null>(null), formRef=ref<InstanceType<typeof DutyReadingForm>|null>(null)
 const record=ref<{task:DutyTask;mode:DutyMode;side?:DutySide}|null>(null)
 let generation=0
@@ -47,9 +54,9 @@ async function load(quiet=false, checkAccess=false) {
     }
     if(!data.value && !result.can_register && result.can_review) opsOpen.value=true
     data.value=result; error.value=''
-    if(!manuallyPicked.value || !result.tasks.some(task=>task.key===picked.value)) {
+    if(!manuallyPicked.value || !otherTasks.value.some(task=>task.key===picked.value)) {
       manuallyPicked.value=false
-      picked.value=defaultDutyTask(result.tasks)
+      picked.value=defaultDutyTask(otherTasks.value)
     }
   } catch(reason) {
     if(token===generation && (!quiet || reason instanceof ApiError && reason.status===403)) {
@@ -68,7 +75,15 @@ onMounted(()=>{
 })
 onBeforeUnmount(()=>{generation++; window.clearInterval(timer)})
 defineExpose({canLeave:()=>formRef.value?.canLeave()??true,refresh:load})
-function updated(message:string) {notice.value=message; void load()}
+function updated(message:string) {
+  // 上播后仍定位到刚办理的班次，多个班次时也能直接办理下播。
+  if(form.value?.task?.role_code==='HOST' && form.value.side==='start') {
+    picked.value=form.value.task.key
+    manuallyPicked.value=true
+  }
+  notice.value=message
+  void load()
+}
 function begin(task:DutyTask,side:DutySide,shared=false) {record.value=null; form.value={task,side,shared}}
 function detail(task:DutyTask,mode:DutyMode,side?:DutySide) {record.value={task,mode,side}}
 function correct(side:DutySide) {if(record.value) begin(record.value.task,side)}
@@ -98,16 +113,17 @@ function actionLabel(task:DutyTask,side:DutySide) {
       <a href="#duty-month">我的月度台账</a>
     </nav>
     <p v-if="notice" role="status" class="notice">{{notice}}</p>
-    <section id="duty-current" class="current" :class="{'idle-shift':data && !data.tasks.length && !loading && !error}" aria-label="当前班次">
+    <section id="duty-current" class="current" :class="{'idle-shift':data && !data.tasks.length && !queue && !loading && !error}" aria-label="当前班次">
       <header class="section-head"><h2>当前班次</h2>
+        <router-link v-if="shiftFilter" to="/pm/self-gsv">查看本人班次</router-link>
         <a-button v-if="data?.can_register && data.temporary.length" @click="form={side:'start'}">临时顶班登记</a-button>
       </header>
       <p v-if="loading" role="status" class="quiet">正在读取本人班次…</p>
       <p v-else-if="error" role="alert" class="error">{{error}} <a-button size="small" @click="load()">重试</a-button></p>
       <template v-else-if="data">
-        <label v-if="data.tasks.length>1" class="picker">选择本人班次<select v-model="picked" @change="manuallyPicked=true">
+        <label v-if="otherTasks.length>1" class="picker">{{queue?'选择其他任务':'选择本人班次'}}<select v-model="picked" @change="manuallyPicked=true">
           <option disabled value="">选择项目、直播间和班次</option>
-          <option v-for="t in data.tasks" :key="t.key" :value="t.key">{{t.project_name}} · {{t.room_name}} · {{roleNames[t.role_code]}} · {{t.business_date}} {{t.planned_start_at&&t.planned_end_at?intervalLabel(t.planned_start_at,t.planned_end_at):'临时顶班'}} · {{taskStatus(t)}}</option>
+          <option v-for="t in otherTasks" :key="t.key" :value="t.key">{{t.project_name}} · {{t.room_name}} · {{roleNames[t.role_code]}} · {{t.business_date}} {{t.planned_start_at&&t.planned_end_at?intervalLabel(t.planned_start_at,t.planned_end_at):'临时顶班'}} · {{taskStatus(t)}}</option>
         </select></label>
         <article v-if="active" class="active-shift">
           <div class="shift-title"><h3>{{active.project_name}} · {{active.room_name}}</h3><span class="state">{{taskStatus(active)}}</span></div>
@@ -128,7 +144,11 @@ function actionLabel(task:DutyTask,side:DutySide) {
             <a-button v-if="active.start||active.end" @click="detail(active,'detail')">查看记录</a-button>
           </div>
         </article>
-        <p v-else-if="!data.tasks.length" class="quiet" role="status">{{shiftFilter?'未找到可办理的本人班次，请核对来源排班。':'当前没有本人已发布班次或未完成的交接。'}}<template v-if="data.temporary.length">实际来顶班时，可先从「临时顶班登记」留证。</template></p>
+        <p v-else-if="!data.tasks.length && !queue" class="quiet" role="status">{{shiftFilter?'未找到可办理的本人班次，请核对来源排班。':'当前没有本人已发布班次或未完成的交接。'}}<template v-if="data.temporary.length">实际来顶班时，可先从「临时顶班登记」留证。</template></p>
+        <DutyHostQueue v-if="queue && data.today" :rows="queue" :today="data.today" :tasks="data.tasks" v-slot="{task}">
+          <a-button v-if="canShare(task,'start')" @click="begin(task,'start',true)">登记交接</a-button>
+          <a-button type="primary" @click="begin(task,'start')">上播登记</a-button>
+        </DutyHostQueue>
       </template>
     </section>
     <div v-if="data && (data.can_review || data.can_confirm_gsv)" class="duty-queues">

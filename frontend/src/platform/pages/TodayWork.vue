@@ -53,7 +53,7 @@ onBeforeUnmount(()=>{++version;window.removeEventListener('focus',recheck);windo
 </script>
 <template>
   <section v-if="kinds" class="panel today-work" aria-label="今日需处理">
-    <header><div><h2>今日需处理</h2><p v-if="report">截至 {{formatDateTime(report.as_of)}} · {{report.count}} 项</p></div>
+    <header><div><h2>{{kinds==='shift'?'未回填场次':'今日需处理'}}</h2><p v-if="report">截至 {{formatDateTime(report.as_of)}} · {{report.count}} 项</p></div>
       <div class="today-controls"><label>事项类型<select v-model="kind" @change="load(1)">
         <option value="">全部事项</option><template v-for="(label,key) in labels" :key="key">
           <option v-if="menus.has(required[key])" :value="key">{{label}}</option></template>
@@ -74,7 +74,7 @@ onBeforeUnmount(()=>{++version;window.removeEventListener('focus',recheck);windo
       </article>
       <a-pagination v-if="report.count>size" :current="page" :total="report.count" :page-size="size" :show-size-changer="false" @change="load"/>
     </div>
-    <p v-else-if="report" class="today-empty" role="status">当前没有需要你跟进的事项。</p>
+    <p v-else-if="report" class="today-empty" role="status">{{kinds==='shift'?'当前没有需要回填的场次。':'当前没有需要你跟进的事项。'}}</p>
   </section>
 </template>
 <style scoped>

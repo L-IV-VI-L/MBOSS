@@ -12,6 +12,7 @@ from io import BytesIO
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models.functions import Lower
+from django.utils.crypto import salted_hmac
 from openpyxl import Workbook
 from openpyxl.styles import Font
 from openpyxl.comments import Comment
@@ -218,6 +219,19 @@ def _sha256(values):
     return sha256(json.dumps(values, sort_keys=True, ensure_ascii=True).encode("utf-8")).hexdigest()
 
 
+def _partial_token(token, parsed, pending, access):
+    """将有错误时可提交的精确范围绑定到本次预检，不能由客户端自行删行或放宽校验。"""
+    account = access.policy.current_user().pk if access else None
+    # 原预检凭据已覆盖文件、台账来源及八列的预排工号、上级和暂不绑定选择。
+    # 补充逐行结果、复用任用、实际部门岗位和上级身份，避免预检后范围扩大或缩小。
+    states = [(row["line"], row["status"], row.get("employment_id")) for row, _ in parsed]
+    hires = [(row["line"], digest, target.department_id, target.position_id, target.manager_employee_id,
+              target.position_grade_level if isinstance(target.position_grade_level, int) else None)
+             for row, _, target, digest in pending]
+    snapshot = _sha256([token, account, states, hires])
+    return salted_hmac("hr.roster.partial.v1", snapshot, algorithm="sha256").hexdigest()
+
+
 def _catalog(parsed, *, lock, access):
     department_codes = {facts["department_code"].lower() for _, facts in parsed if facts is not None}
     position_codes = {facts["position_code"].lower() for _, facts in parsed if facts is not None}
@@ -244,9 +258,10 @@ def _assignment(facts, departments, positions):
     position = positions.get((department_id, facts["position_code"]), [])
     if len(position) != 1 or not position[0].is_active:
         raise ValidationError("请选择该部门下唯一且启用的岗位编码。")
-    grade = {"position_grade_level": facts["position_grade_level"]} if "position_grade_level" in facts else {}
+    # 部分导入也要核对原模板按岗位带出的默认岗级，提交时会重新锁定并读取岗位。
+    grade = facts.get("position_grade_level", position[0].default_grade_level)
     return AssignmentDetails(department_id=department_id, position_id=position[0].pk,
-                             employment_type_code=facts["employment_type_code"], **grade)
+                             employment_type_code=facts["employment_type_code"], position_grade_level=grade)
 
 
 def _employment_result(employment):
@@ -386,8 +401,11 @@ def preflight_roster_import(*, source_record_key, workbook_data, access=None, sk
         )
     except ValidationError as error:
         return _report(file_error=" ".join(error.messages))
-    _validate_rows(parsed, source_key, targets=targets, access=access)
-    return _report(parsed, token=token)
+    pending = _validate_rows(parsed, source_key, targets=targets, access=access)
+    report = _report(parsed, token=token)
+    if not report["ok"] and pending:
+        report["partial_token"] = _partial_token(token, parsed, pending, access)
+    return report
 
 
 def _register_hire(result, facts, assignment, digest, *, source_key, actor_id):
@@ -407,18 +425,25 @@ def _register_hire(result, facts, assignment, digest, *, source_key, actor_id):
     return employment
 
 
-def commit_roster_import(*, source_record_key, workbook_data, preview_token, actor_id=None, access=None, skip_manager_lines=()):
-    """重验后原子办理首次入职，原台账同一人员行精确重放。"""
+def commit_roster_import(*, source_record_key, workbook_data, preview_token, actor_id=None, access=None,
+                         skip_manager_lines=(), allow_partial=False):
+    """默认全表通过才提交。显式确认部分导入时仅写入重验一致的通过行，写入异常整批回滚。"""
     try:
         with transaction.atomic():
+            if not isinstance(allow_partial, bool):
+                raise ValidationError("请重新预检并确认导入范围。")
             parsed, source_key, token, targets = _prepare_import(
                 source_record_key, workbook_data, access=access, lock=True, skip_manager_lines=skip_manager_lines,
             )
-            if token != preview_token:
+            if not allow_partial and token != preview_token:
                 return _report(file_error="文件、工号或任职匹配结果已变化，请重新预检并核对。")
             pending = _validate_rows(parsed, source_key, targets=targets, lock_catalog=True, access=access)
             report = _report(parsed, token=token)
-            if not report["ok"]:
+            if allow_partial:
+                if (report["ok"] or not pending or not isinstance(preview_token, str) or not preview_token.isascii()
+                        or not hmac.compare_digest(preview_token, _partial_token(token, parsed, pending, access))):
+                    return _report(file_error="文件或可导入的人员已变化，请重新预检并核对。")
+            elif not report["ok"]:
                 return report
             created = {}
             for result, facts, assignment, digest in pending:

@@ -34,6 +34,8 @@
 
 [roster_browser_data.py](roster_browser_data.py) 为隔离 Edge 联验建立导入岗位、普通经办人及合成工作簿。[test_roster_upload.py](test_roster_upload.py) 覆盖沿用表内工号、上级关联、导入权限、异常行及重复导入。[test_roster_import.py](test_roster_import.py) 核对旧模板、扩展受限字段、来源重放、字段撤权与整批事务。
 
+上述两组导入测试还验证部分导入的明确确认、预检范围变化、共享上级、上级错误逐层传递、循环引用、失败回滚、成功回执、审计和修正重传。
+
 - `test_attendance_workbench.py` 覆盖出勤单位、待补实际数、部门历史、授权及存量回填。`test_processing_workbench.py` 验证薪资采用正式出勤版本。`test_roi_plan_api.py` 从经办账号发布并绑定方案，核对试算、重叠范围及历史记录。
 
 - `test_monthly_roi.py`、`test_monthly_roi_api.py` 覆盖整月归因、缺段、来源更正与实际工作台的授权、重复提交、核准历史。

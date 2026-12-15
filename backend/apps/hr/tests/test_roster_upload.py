@@ -21,7 +21,9 @@ from apps.hr.services.employee_numbers import change_employee_number
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment
 from apps.hr.services.roster_import import commit_roster_import, preflight_roster_import
 from apps.hr.services.roster_upload import MAX_ROWS, UPLOAD_HEADERS, build_upload_template
+from apps.hr.services.withdraw_hire import withdraw_unused
 from apps.hr.tests.attendance_file_samples import workbook as attendance_workbook
+from apps.infra.models import AuditLog
 from apps.org.models import Department
 from apps.rbac.models import Role
 from apps.rbac.services.authorization import assign_role
@@ -193,6 +195,29 @@ class UploadTests(TestCase):
         self.assertEqual(Employee.objects.count(), 2)
         self.assertEqual(RosterImportSource.objects.count(), 2)
 
+    def test_partial_reupload_blank_after_withdrawing_explicit_number_keeps_old_number_reserved(self):
+        admin = User.objects.create_superuser("roster-withdraw-admin", PASSWORD, must_change_password=False)
+        explicit = [*self.boss[:2], "jgcszg20230301", *self.boss[3:]]
+        prior = self.send(workbook(explicit))[0]
+        withdraw_unused(Assignment.objects.get(employment_id=prior["employment_id"]), admin, "撤销测试录入")
+        # 原表原工号不可复建。清空旧手填号后可独立预排新号，原自动生成的来源不得重放复活。
+        self.assertFalse(preflight_roster_import(**workbook(explicit))["ok"])
+        blank = [*self.boss[:2], "", *self.boss[3:]]
+        invalid = [*self.child[:5], "", *self.child[6:]]
+        params = workbook(blank, invalid)
+        report = preflight_roster_import(**params)
+        self.assertEqual([row["status"] for row in report["rows"]], ["READY", "ERROR"])
+        self.assertEqual(Employee.objects.count(), 0)
+        saved = commit_roster_import(**params, preview_token=report["partial_token"], allow_partial=True)
+        self.assertTrue(saved["committed"], saved)
+        fresh = saved["rows"][0]
+        self.assertEqual(fresh["employee_no"], "jgcszg20230301-02")
+        self.assertNotEqual(fresh["employee_id"], prior["employee_id"])
+        self.assertEqual(self.send(workbook(blank))[0]["status"], "REUSE")
+        withdraw_unused(Assignment.objects.get(employment_id=fresh["employment_id"]), admin, "撤销后再次核对")
+        self.assertFalse(preflight_roster_import(**workbook(blank))["ok"])
+        self.assertFalse(Employee.objects.exists())
+
     def test_after_renumber_replay_original_blank_and_new_number_without_recreating(self):
         person = [*self.boss[:2], "", *self.boss[3:]]
         first = self.send(workbook(person))[0]
@@ -283,6 +308,123 @@ class UploadTests(TestCase):
                     workbook(self.child, second=True), workbook(self.boss, legacy=True), workbook(self.boss + ["额外数据"])):
             self.assertFalse(preflight_roster_import(**bad)["ok"])
         self.assertFalse(Employee.objects.exists())
+
+    def test_partial_upload_excludes_all_failed_manager_dependencies_and_cycles(self):
+        """最上级行手机错误时逐级拦下所有下属，循环和失败行都不参与实际写入。"""
+        grandchild = ["下属的下属", "", "J-1", *self.child[3:6], self.child[0], self.child[7]]
+        bad_manager = [self.boss[0], "123", *self.boss[2:]]
+        cycle_a = ["循环一", "", "C-1", *self.child[3:6], "C-2", self.child[7]]
+        cycle_b = ["循环二", "", "C-2", *self.child[3:6], "C-1", self.child[7]]
+        ready = ["独立人员", "", "R-1", *self.boss[3:]]
+        params = workbook(grandchild, self.child, bad_manager, cycle_a, cycle_b, ready)
+        preview = preflight_roster_import(**params)
+        self.assertEqual([r["status"] for r in preview["rows"]], ["ERROR"] * 5 + ["READY"])
+        for index, hint in enumerate(("第 4 行", "第 5 行", "手机号", "循环", "循环")):
+            self.assertIn(hint, preview["rows"][index]["messages"][0])
+        result = commit_roster_import(**params, preview_token=preview["partial_token"], allow_partial=True)
+        self.assertTrue(result["committed"], result)
+        self.assertEqual(Employment.objects.get().employee_no, "R-1")
+        self.assertEqual(RosterImportSource.objects.get().first_row_number, 8)
+
+    def test_partial_upload_keeps_failed_namesakes_ambiguous_until_manager_number_is_supplied(self):
+        """同名上级一位缺职务时，不把下属改绑给唯一通过的人，已在职也一样。"""
+        other = [*self.boss[:2], "Lead-4", *self.boss[3:5], "", "", self.boss[7]]
+        params = workbook(self.child, self.boss, other)
+        preview = preflight_roster_import(**params)
+        self.assertEqual([r["status"] for r in preview["rows"]], ["ERROR", "READY", "ERROR"])
+        self.assertIn("重名", preview["rows"][0]["messages"][0])
+        self.assertIn("第 4、5 行", preview["rows"][0]["messages"][0])
+        self.assertFalse(preview["rows"][0].get("can_skip_manager"))
+        saved = commit_roster_import(**params, preview_token=preview["partial_token"], allow_partial=True)
+        self.assertTrue(saved["committed"])
+        manager = Employment.objects.get()
+        self.assertEqual(manager.employee_no, self.boss[2])
+        for number in ("Lead-4", ""):
+            other[2] = number
+            blocked = preflight_roster_import(**workbook(self.child, other))
+            self.assertIn("重名", blocked["rows"][0]["messages"][0])
+            self.assertNotIn("partial_token", blocked)
+        resolved = workbook([*self.child[:6], self.boss[2], self.child[7]], other)
+        token = preflight_roster_import(**resolved)["partial_token"]
+        self.assertTrue(commit_roster_import(**resolved, preview_token=token, allow_partial=True)["committed"])
+        assigned = Assignment.objects.get(employment__employee_no=self.child[2])
+        self.assertEqual(assigned.manager_employee_id, manager.employee_id)
+
+    def test_partial_upload_reserves_numbers_even_if_other_columns_failed(self):
+        """错误行的手填工号仍须去重和预留，补齐职务后重传不会撞上自动取号。"""
+        broken = ["另一员工", "", self.boss[2].upper(), *self.boss[3:5], "", "", self.boss[7]]
+        conflict = preflight_roster_import(**workbook(self.boss, broken))
+        self.assertIn("工号在本文件中重复", conflict["rows"][0]["messages"][0])
+        self.assertNotIn("partial_token", conflict)
+        auto = [*self.boss[:2], "", *self.boss[3:]]
+        broken[2] = "JGCSZG20230301"
+        data = workbook(auto, broken)
+        preview = preflight_roster_import(**data)
+        self.assertEqual(preview["rows"][0]["suggested_employee_no"], "jgcszg20230301-02")
+        self.assertTrue(commit_roster_import(**data, preview_token=preview["partial_token"], allow_partial=True)["committed"])
+        broken[5] = self.boss[5]
+        saved = self.send(workbook(auto, broken))
+        self.assertEqual([row["status"] for row in saved], ["REUSE", "READY"])
+        self.assertEqual(saved[1]["employee_no"], broken[2])
+
+    def test_partial_upload_accepts_shared_manager_and_honors_skip_and_preview(self):
+        """上级排在两位下属之后，另有找不到上级的行。勾选或他人抢先写入后均要重新预检。"""
+        sibling = ["另一成员", "", None, *self.child[3:]]
+        missing = ["待核人员", "", "R-2", *self.child[3:6], "未找到", self.child[7]]
+        params = workbook(self.child, sibling, self.boss, missing, [*missing[:2], "R-3", *missing[3:]])
+        old = preflight_roster_import(**params)["partial_token"]
+        chosen = dict(params, skip_manager_lines=[6])
+        stale = commit_roster_import(**chosen, preview_token=old, allow_partial=True)
+        self.assertFalse(stale["committed"])
+        self.assertFalse(Employee.objects.exists())
+        token = preflight_roster_import(**chosen)["partial_token"]
+        manager = self.send(workbook(self.boss))[0]
+        self.assertFalse(commit_roster_import(**chosen, preview_token=token, allow_partial=True)["committed"])
+        self.assertEqual(Employee.objects.count(), 1)
+        preview = preflight_roster_import(**chosen)
+        saved = commit_roster_import(**chosen, preview_token=preview["partial_token"], allow_partial=True)
+        self.assertTrue(saved["committed"], saved)
+        self.assertEqual([row["status"] for row in saved["rows"]], ["READY", "READY", "REUSE", "READY", "ERROR"])
+        self.assertEqual(Assignment.objects.filter(manager_employee_id=manager["employee_id"]).count(), 2)
+        self.assertIsNone(Assignment.objects.get(employment__employee_no="R-2").manager_employee_id)
+        self.assertFalse(Employment.objects.filter(employee_no="R-3").exists())
+        self.assertIsNone(preflight_roster_import(**chosen).get("partial_token"))
+        self.assertEqual(Employee.objects.count(), 4)
+
+    def test_partial_upload_api_issues_receipts_only_for_valid_rows_and_audits_new_hires(self):
+        """整表和部分令牌不得串用，错误行无回执，同上级多个下属只记录实际新增数。"""
+        admin = User.objects.create_superuser("partialadmin", PASSWORD, must_change_password=False)
+        catalog = get_catalog()
+        synchronize_catalog(catalog, publish_workbench=True, enable_workbench=True)
+        user = create_operator(admin=admin, catalog=catalog, username="partialhr", password=PASSWORD,
+            department=self.dept, department_ids=(self.dept.pk,),
+            rights={"hr.employee": "view import", "hr.department": "view", "hr.position": "view"}, menus=("hr.employee",))
+        self.assertEqual(sign_in(self.client, user.username).status_code, 200)
+        path = "/api/hr/employees/import/"
+        existing = ["原人员", "", "H-1", *self.boss[3:]]
+        self.send(workbook(existing))
+        sibling = ["另一成员", "", "H-2", *self.child[3:]]
+        error = ["无效行", "", "H-3", *self.child[3:5], "无效岗位", "", self.child[7]]
+        params = workbook(self.child, sibling, self.boss, existing, error)
+        preview = submit(self.client, path+"preflight/", params).json()
+        self.assertFalse(preview["ok"], preview)
+        self.assertIsNone(preview["preview_token"])
+        body = dict(params, preview_token=preview["partial_token"])
+        self.assertFalse(submit(self.client, path+"commit/", body).json()["committed"])
+        self.assertEqual(submit(self.client, path+"commit/", dict(body, allow_partial="true")).status_code, 400)
+        self.assertEqual(Employee.objects.count(), 1)
+        reply = submit(self.client, path+"commit/", dict(body, allow_partial=True)).json()
+        self.assertTrue(reply["committed"], reply)
+        self.assertFalse(reply["ok"])
+        self.assertEqual([r["status"] for r in reply["rows"]], ["READY", "READY", "READY", "REUSE", "ERROR"])
+        self.assertTrue(all("assignment_id" in r for r in reply["rows"][:-1]))
+        self.assertNotIn("assignment_id", reply["rows"][-1])
+        self.assertNotIn("13900000003", str(reply))
+        self.assertEqual(AuditLog.objects.get(actor=user, resource_code="hr.employee.action.import").detail, {"count": 3})
+        manager = Employment.objects.get(employee_no=self.boss[2])
+        self.assertEqual(Assignment.objects.filter(manager_employee_id=manager.employee_id).count(), 2)
+        self.assertFalse(submit(self.client, path+"commit/", dict(body, allow_partial=True)).json()["committed"])
+        self.assertEqual(Employee.objects.count(), 4)
 
     def test_full_batch_uses_bulk_lookups_and_checks_the_limit(self):
         # 以模板允许的最大批量验证目录及人员查询不会随人数逐行增长。

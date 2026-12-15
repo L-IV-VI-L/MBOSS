@@ -31,11 +31,17 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('focus',refresh);wi
 </script>
 <template>
   <router-link v-if="visible&&shiftId" class="shift-link" :to="to">登记本班业绩 <UiIcon name="arrow" /></router-link>
-  <router-link v-else-if="visible" class="duty-shortcut" :to="to" aria-label="直播业绩登记">
-    <span class="quick-icon"><UiIcon name="check" /></span>
-    <span class="shortcut-label"><strong>直播业绩登记</strong><small>{{data?.pending_ack?'有交接读数待你核对':'查看当前班次，办理接班、交班和临时顶班'}}</small></span>
-    <UiIcon name="arrow" />
-  </router-link>
+  <div v-else-if="visible" :class="{'host-entry':data?.pending_host_counts}">
+    <router-link class="duty-shortcut" :to="to" aria-label="直播业绩登记">
+      <span class="quick-icon"><UiIcon name="check" /></span>
+      <span class="shortcut-label"><strong>直播业绩登记</strong><small>{{data?.pending_ack?'有交接读数待你核对':data?.pending_host_counts?'查看本人班次，登记上下播读数':'查看当前班次，办理接班、交班和临时顶班'}}</small></span>
+      <UiIcon name="arrow" />
+    </router-link>
+    <nav v-if="data?.pending_host_counts" aria-label="我的待播班次">
+      <router-link :to="to">今日待播 <strong>{{data.pending_host_counts.today}}</strong><UiIcon name="chevron" /></router-link>
+      <router-link :to="{path:to.path,query:{pending:'all'}}">全部待播 <strong>{{data.pending_host_counts.all}}</strong><UiIcon name="chevron" /></router-link>
+    </nav>
+  </div>
   <router-link v-if="data?.manager_entry && !shiftId" class="duty-shortcut" :to="{path:'/pm/self-gsv',hash:'#duty-manager'}" aria-label="确认个人 GSV">
     <span class="quick-icon"><UiIcon name="check" /></span>
     <span class="shortcut-label"><strong>确认个人 GSV</strong><small>按实际参与段核对交接原图和个人金额</small></span><UiIcon name="arrow" />
@@ -47,4 +53,12 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('focus',refresh);wi
 .duty-shortcut:hover,.duty-shortcut:focus-visible{border-color:var(--primary);background:var(--primary-soft)}
 .shortcut-label{display:grid;gap:2px;flex:1}.shortcut-label strong{color:var(--ink);font-size:1.05rem}.shortcut-label small{color:var(--muted)}
 .shift-link{width:fit-content;margin-bottom:14px;font-weight:600}
+.host-entry,.host-entry nav,.host-entry nav a{display:flex;gap:var(--space-3)}
+.host-entry{margin-bottom:var(--space-4);flex-wrap:wrap}
+.host-entry .duty-shortcut{flex:1 1 22rem;margin:0;max-width:none}
+.host-entry nav{flex:1 1 22rem;flex-wrap:wrap}
+.host-entry nav a{flex:1;align-items:center;justify-content:space-between;white-space:nowrap;gap:var(--space-2);padding:var(--space-4);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:var(--radius-lg);text-decoration:none}
+.host-entry nav a:hover,.host-entry nav a:focus-visible{border-color:var(--primary);background:var(--primary-soft)}
+.host-entry nav strong{margin-left:auto;font-size:var(--el-font-size-extra-large);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums;color:var(--el-color-primary-dark-2)}
+.host-entry nav .ui-icon{color:var(--muted);width:1em}
 </style>

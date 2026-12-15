@@ -18,7 +18,7 @@ from apps.pm.services.scheduling import create_shift, release_schedule
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 
 
-def seed_live_duty(admin, catalog, *, day=None, prefix="handover", first_at=None, actual=True):
+def seed_live_duty(admin, catalog, *, day=None, prefix="handover", first_at=None, actual=True, include_tomorrow=False):
     """返回一次性账号、两个相邻班及其真实实播来源，可供隔离库或独立演练项目复用。"""
     day = day or timezone.localdate()
     start = first_at or datetime.combine(day, time(9), tzinfo=timezone.get_current_timezone())
@@ -76,6 +76,15 @@ def seed_live_duty(admin, catalog, *, day=None, prefix="handover", first_at=None
     release_schedule(project_id=project.pk, release_code=prefix + "-release", date_from=day, date_to=end.date(),
                      shift_revisions={s.pk: s.current_revision_no for s in shifts}, base_revision_no=0, actor_id=admin.pk)
     env.update(MBOSS_DUTY_A=str(shifts[0].pk), MBOSS_DUTY_B=str(shifts[1].pk))
+    if include_tomorrow:
+        # 浏览器核验明日班次可预览，且不挤占当天的上播和场控办理入口。
+        tomorrow = day + timedelta(days=1)
+        future = create_shift(project_room_id=room.pk, shift_key=prefix + "-tomorrow", shift_code="C",
+            business_date=tomorrow, planned_start_at=start + timedelta(days=1), planned_end_at=handoff + timedelta(days=1),
+            participants=[{"employee_id": people["host"].employee_id, "role_code": "HOST"}])
+        release_schedule(project_id=project.pk, release_code=prefix + "-next", date_from=tomorrow, date_to=tomorrow,
+                         shift_revisions={future.pk: future.current_revision_no}, base_revision_no=0, actor_id=admin.pk)
+        env["MBOSS_DUTY_TOMORROW"] = tomorrow.isoformat()
     actuals = {}
     if actual:
         session = confirm_live_session(record_live_session(project_room_id=room.pk, business_date=day,
