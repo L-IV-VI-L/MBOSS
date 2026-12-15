@@ -33,6 +33,8 @@ class KnowledgeTest(unittest.TestCase):
         for question, key, action in (
             ("新建部门没有部门编码怎么填", "department-create", "自动生成的部门编码"),
             ("如何一键上传员工花名册并沿用原工号", "roster-upload", "工号直接作为系统工号"),
+            ("花名册导入时实习生没有工号怎么办", "roster-upload", "预生成工号"),
+            ("上传花名册找不到直属上级", "roster-upload", "逐行勾选「暂不绑定」"),
             ("岗位编码在哪里看", "position-create", "展开所属部门"),
             ("我第一次登录，应该从哪里开始？", "quick-start", "Ctrl + K"),
             ("新密码至少要几位", "quick-start", "至少 8 位"),
@@ -73,6 +75,32 @@ class KnowledgeTest(unittest.TestCase):
                 self.assertEqual(first.key, key)
                 self.assertIn(action, first.body)
                 self.assertEqual(rag.select(question, {k:v for k,v in self.articles.items() if k != key}), [])
+
+    @patch.object(rag, "engine", return_value=None)
+    def test_employee_number_and_regularization_in_roster(self, _engine):
+        for question, expected in (
+            ("工号自动生成规则", "jgzs20261215"),
+            ("怎么改工号", "编辑档案"),
+            ("转正后怎么修改工号", "编辑档案"),
+            ("正式工号怎么填", "正式工号选填"),
+        ):
+            with self.subTest(question=question):
+                chapter = rag.select(question, self.articles)[0]
+                self.assertEqual(chapter.key, "employee-number")
+                self.assertEqual(chapter.routes, ("/hr/employees",))
+                self.assertIn(expected, rag.excerpt(question, chapter))
+
+    @patch.object(rag, "engine", return_value=None)
+    def test_roster_optional_fields_with_short_queries(self, _engine):
+        for question, expected in (
+            ("实习生没有工号", "预生成工号"),
+            ("上级在同表可以吗", "上级可排在下属之后"),
+            ("找不到直属上级", "暂不绑定"),
+        ):
+            with self.subTest(question=question):
+                chapter = rag.select(question, self.articles)[0]
+                self.assertEqual(chapter.key, "roster-upload")
+                self.assertIn(expected, rag.excerpt(question, chapter))
 
     def test_cached_terms_respect_scope_and_revision(self):
         entry = self.articles["project-health"]

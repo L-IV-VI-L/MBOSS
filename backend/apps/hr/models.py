@@ -195,8 +195,19 @@ class Employment(ReviewableRecord):
         ]
 
 
+class EmployeeNumberChange(HrRecord):
+    """每次改号保留原号和经办人，任用、合同及工资外键保持不变。"""
+
+    employment = models.ForeignKey(Employment, on_delete=models.PROTECT, related_name="number_changes")
+    previous_no = models.CharField(max_length=128, unique=True)
+    new_no = models.CharField(max_length=128)
+
+    class Meta:
+        db_table = "hr_employee_number_change"
+
+
 class Position(HrRecord):
-    """部门维护的岗位主档，并记录该岗位已使用的取号进度。"""
+    """部门维护的岗位主档，保留旧版岗位流水供历史核查。"""
 
     department = models.ForeignKey(
         "org.Department", on_delete=models.PROTECT, related_name="hr_positions"

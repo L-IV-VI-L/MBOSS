@@ -12,10 +12,12 @@ from django.utils import timezone
 from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from apps.hr.models import Assignment, Position
 from apps.hr.services.employment import AssignmentDetails, active_assignments_on
+from apps.hr.services.roster_numbers import plan_numbers
 from apps.org.models import Department
 from kit.workbook_import import MAX_COLUMNS, MAX_PHYSICAL_ROWS, _cell_text, _nonblank
 
@@ -42,7 +44,7 @@ def build_upload_template():
     sheet.append(UPLOAD_HEADERS)
     sheet.freeze_panes = "A2"
     sheet.row_dimensions[1].height = 25
-    notes = ("员工姓名", "选填，11 位中国大陆手机号", "直接作为系统工号，请用文本保留前导零",
+    notes = ("员工姓名", "选填，11 位中国大陆手机号", "有工号请按文本填写，保留前导零。留空时按 jg + 姓名拼音首字母 + 入职日期生成，如 jgzs20261215。",
              "请选择人员类型", "已启用的部门名称", "所在部门已启用的岗位名称",
              "选填，同表或在职上级的姓名，重名请填工号", "Excel 日期或 YYYY-MM-DD")
     for header, note in zip(sheet[1], notes, strict=True):
@@ -127,16 +129,17 @@ def _parse_person(cells, indexes, result):
             value = cell.value.date().isoformat()
         values[title] = value
     name, phone, number, kind, dept, position, manager, hired = [values[k] for k in UPLOAD_HEADERS]
-    result.update(full_name=name, input_employee_no=number, department_name=dept, position_name=position,
+    result.update(full_name=name, input_employee_no=number, auto_number=not number, department_name=dept, position_name=position,
                   manager_label=manager)
     for key in ("姓名", "工号", "部门", "职务", "直属上级"):
         value = values[key]
         limit = 128 if key in ("工号", "直属上级") else 64
-        if not value and key != "直属上级":
+        if not value and key not in ("直属上级", "工号"):
             raise ValidationError(f"请填写{key}。")
         if len(value) > limit or any(ord(c) < 32 for c in value):
             raise ValidationError(f"{key}须为不超过 {limit} 字的单行文本。")
-    result["source_line_key"] = sha256(number.casefold().encode()).hexdigest()
+    if number:
+        result["source_line_key"] = sha256(number.casefold().encode()).hexdigest()
     code = _TYPES.get(kind, kind.upper())
     if code not in Assignment.EmploymentType.values:
         raise ValidationError("人员类型请选择正式员工、试用期、实习生或兼职。")
@@ -153,6 +156,7 @@ def _parse_person(cells, indexes, result):
 
 def read_upload_rows(sheet, header_line, indexes):
     parsed = []
+    manager_column = get_column_letter(indexes["直属上级"] + 1)
     for line, cells in enumerate(sheet.iter_rows(min_row=header_line + 1), header_line + 1):
         if line > header_line + MAX_PHYSICAL_ROWS:
             raise ValidationError(f"表头后最多检查 {MAX_PHYSICAL_ROWS} 个物理行，请拆分工作表。")
@@ -160,7 +164,8 @@ def read_upload_rows(sheet, header_line, indexes):
             continue
         if len(parsed) >= MAX_ROWS:
             raise ValidationError(f"每批最多导入 {MAX_ROWS} 条，请拆分工作表。")
-        result = {"line": line, "source_line_key": None, "messages": [], "input_employee_no": ""}
+        result = {"line": line, "source_line_key": None, "messages": [], "input_employee_no": "",
+                  "manager_cell": f"{manager_column}{line}"}
         try:
             facts = _parse_person(cells, indexes, result)
         except ValidationError as error:
@@ -184,15 +189,18 @@ def _manager_index(parsed, access):
                                                 "employment__employee_id"):
         candidates[number][number] = pk
         candidates[name][number] = pk
-    for _, facts in parsed:
-        if facts:
+    for row, facts in parsed:
+        if facts and facts["employee_no"] and row.get("status") != "ERROR":
             number = facts["employee_no"]
-            for label in (number, facts["full_name"]):
+            # 本表无号人员按姓名关联，不能让临时预排的号码误认成用户输入的上级。
+            for label in (row["input_employee_no"], facts["full_name"]):
+                if not label:
+                    continue
                 candidates[label].setdefault(number, None)
     return candidates
 
 
-def resolve_upload(parsed, access, *, lock):
+def resolve_upload(parsed, access, *, lock, skip_manager_lines):
     """按部门和部门内岗位的精确名称批量匹配，返回预检时确定的任职及目标快照。"""
     if access:
         access.require_upload_catalog()
@@ -210,8 +218,7 @@ def resolve_upload(parsed, access, *, lock):
         by_name[dept.name].append(dept)
     for job in positions.filter(is_active=True, department_id__in=[d.pk for d in depts], name__in=job_names).order_by("pk"):
         by_dept[job.department_id, job.name].append(job)
-    managers = _manager_index(parsed, access)
-    targets, snapshot = {}, []
+    identified = []
     for row, facts in parsed:
         if not facts:
             continue
@@ -223,26 +230,48 @@ def resolve_upload(parsed, access, *, lock):
             jobs = by_dept[dept.pk, row["position_name"]]
             if len(jobs) != 1:
                 raise ValidationError("该部门有同名岗位，请先核对岗位目录。" if jobs else "该部门下未找到对应的启用岗位，请核对职务。")
-            job = jobs[0]
+            identified.append((row, facts, dept, jobs[0]))
+        except ValidationError as error:
+            row.update(status="ERROR", messages=error.messages)
+
+    plan_numbers(identified, UPLOAD_SOURCE)
+    managers = _manager_index(parsed, access)
+    targets, snapshot = {}, []
+    skippable = set()
+    for row, facts, dept, job in identified:
+        if row.get("status") == "ERROR":
+            continue
+        try:
             manager_id = None
             if label := row["manager_label"]:
                 choices = managers[label]
+                cell = row["manager_cell"]
                 if not choices:
-                    raise ValidationError("找不到直属上级，请填写同表或在职员工的姓名或工号。")
-                if len(choices) > 1:
-                    raise ValidationError("直属上级重名，请改填上级工号。")
-                manager_no, manager_id = next(iter(choices.items()))
-                if manager_no == facts["employee_no"]:
-                    raise ValidationError("直属上级不能是员工本人。")
-                facts["manager_no"] = manager_no
+                    skippable.add(row["line"])
+                    row["can_skip_manager"] = True
+                    if row["line"] not in skip_manager_lines:
+                        raise ValidationError(
+                            f"{cell} 找不到直属上级。部门和岗位已匹配。请填同表或当前账号可见的在职员工姓名或工号。"
+                        )
+                    row["manager_skipped"] = True
+                elif len(choices) > 1:
+                    raise ValidationError(f"{cell} 直属上级重名，请改填上级工号。")
+                else:
+                    manager_no, manager_id = next(iter(choices.items()))
+                    if manager_no == facts["employee_no"]:
+                        raise ValidationError(f"{cell} 直属上级不能是员工本人。")
+                    facts["manager_no"] = manager_no
             facts.update(department_id=dept.pk, position_id=job.pk)
             targets[row["line"]] = AssignmentDetails(
                 department_id=dept.pk, position_id=job.pk, employment_type_code=facts["employment_type_code"],
                 job_title=job.name, manager_employee_id=manager_id,
             )
-            snapshot.append((row["line"], dept.pk, job.pk, job.default_grade_level, facts.get("manager_no")))
+            snapshot.append((row["line"], dept.pk, job.pk, job.default_grade_level, facts["employee_no"],
+                             facts.get("manager_no"), row.get("manager_skipped", False)))
         except ValidationError as error:
             row.update(status="ERROR", messages=error.messages)
+    if skip_manager_lines - skippable:
+        raise ValidationError("只能对本次未匹配到直属上级的行选择暂不绑定，请重新预检。")
     return targets, snapshot
 
 

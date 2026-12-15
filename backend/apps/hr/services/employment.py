@@ -9,8 +9,9 @@ from django.db import IntegrityError, transaction
 from django.db.models import Max, Prefetch, Q
 from django.utils import timezone
 
-from apps.hr.models import Assignment, Employee, Employment, Position, RecordStatus
+from apps.hr.models import Assignment, Employee, EmployeeNumberChange, Employment, Position, RecordStatus
 from apps.org.models import Department
+from .employee_numbers import clean_number, number_base, numbered, occupied_numbers
 from .positions import validate_grade_level
 
 
@@ -205,7 +206,7 @@ def _insert_employment(employment: Employment, employee_no: str) -> bool:
     """插入任用，返回工号是否仍可使用，其他写入错误正常抛出。"""
 
     existing = Employment.objects.filter(employee_no=employee_no)
-    if existing.exists():
+    if occupied_numbers([employee_no]):
         return False
     employment.employee_no = employee_no
     # 全历史唯一键处理预检后并发占号，保存点使外层事务仍可继续取号。
@@ -213,6 +214,11 @@ def _insert_employment(employment: Employment, employee_no: str) -> bool:
     try:
         with transaction.atomic():
             employment.save(force_insert=True)
+            if EmployeeNumberChange.objects.filter(previous_no=employee_no).exists():
+                transaction.set_rollback(True)
+                employment.pk = None
+                employment._state.adding = True
+                return False
     except IntegrityError:
         if existing.exists():
             return False
@@ -220,20 +226,13 @@ def _insert_employment(employment: Employment, employee_no: str) -> bool:
     return True
 
 
-def _allocate_employee_no(
-    employment: Employment, department: Department, position: Position
-) -> None:
-    """在已锁定的岗位上向前取号，计数和员工任职由同一事务提交。"""
-
-    prefix = f"{department.code.upper()}.{position.code.upper()}."
-    # 保持序号在 PositiveBigIntegerField 的可移植范围内，四位只是最小宽度。
-    for sequence in range(position.last_employee_sequence + 1, 2**63):
-        if _insert_employment(employment, f"{prefix}{sequence:04d}"):
-            position.last_employee_sequence = sequence
-            position.updated_by_id = employment.updated_by_id
-            position.save(update_fields=["last_employee_sequence", "updated_by", "updated_at"])
+def _allocate_employee_no(employment: Employment) -> None:
+    """同缩写同日跨部门统一避重，最终由任用表唯一键处理并发占号。"""
+    base = number_base(employment.employee.full_name, employment.hired_on)
+    for index in range(1, 2**63):
+        if _insert_employment(employment, numbered(base, index)):
             return
-    raise ValidationError({"position_id": "该岗位的工号序号已用完。"})
+    raise ValidationError({"employee_no": "该日期和姓名缩写下的工号已用完。"})
 
 
 def _start_employment(
@@ -244,11 +243,11 @@ def _start_employment(
     hired_on: date,
     assignment: AssignmentDetails,
     actor_id: int | None,
-    preserve_import_number: bool = False,
+    allow_provided_number: bool = False,
 ) -> Employment:
     if assignment.position_id is None and employee_no is None:
         raise ValidationError({"position_id": "请选择部门和岗位以生成工号。"})
-    if assignment.position_id is not None and employee_no is not None and not preserve_import_number:
+    if assignment.position_id is not None and employee_no is not None and not allow_provided_number:
         raise ValidationError({"employee_no": "选择岗位后由系统生成工号。"})
     department, position = _assignment_position(assignment, lock=True)
     employment = Employment(
@@ -261,10 +260,10 @@ def _start_employment(
         created_by_id=actor_id,
         updated_by_id=actor_id,
     )
-    # 仅带原工号的花名册导入按表内值登记，不推进岗位流水，仍校验全部历史任用。
+    # 八列导入沿用已核对的工号，不能在确认时静默改号。
     if position is not None and employee_no is None:
-        _allocate_employee_no(employment, department, position)
-    elif not _insert_employment(employment, _required_text(employee_no, "employee_no")):
+        _allocate_employee_no(employment)
+    elif not _insert_employment(employment, clean_number(employee_no)):
         raise ValidationError({"employee_no": "工号已在任用历史中使用。"})
     _new_assignment(
         employment=employment,
@@ -291,7 +290,7 @@ def hire_employee(
     assignment: AssignmentDetails,
     employee_no: str | None = None,
     actor_id: int | None = None,
-    preserve_import_number: bool = False,
+    allow_provided_number: bool = False,
 ) -> Employment:
     """在一个事务内取号并创建员工身份、首次任用和首次任职。"""
 
@@ -310,7 +309,7 @@ def hire_employee(
         hired_on=hired_on,
         assignment=assignment,
         actor_id=actor_id,
-        preserve_import_number=preserve_import_number,
+        allow_provided_number=allow_provided_number,
     )
 
 

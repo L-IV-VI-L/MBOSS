@@ -42,8 +42,9 @@ import ScheduleReleaseFields from '../ScheduleReleaseFields.vue'
 import ScheduleCrew from '../ScheduleCrew.vue'
 import DutyShortcut from './DutyShortcut.vue'
 import { isMainlandMobile } from '../../shared/mobile'
-import { rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFields'
+import { checkHire, employeeNumberHint, hireGroups, hirePlaceholders, rosterDepartment, rosterDetailGroups, rosterGroups } from '../rosterFields'
 import RosterVerificationHistory from '../RosterVerificationHistory.vue'
+import HireManager from '../HireManager.vue'
 import AttendanceAssignment from '../AttendanceAssignment.vue'
 import ProfitRanking from './ProfitRanking.vue'
 import BoardProgress from '../BoardProgress.vue'
@@ -387,10 +388,22 @@ const prefillBusy = ref(false), prefillFailed = ref(false), original = ref<File>
 const activeSpec = computed<RowAction | undefined>(() => actions[action.value])
 const optional = computed(() => action.value==='create' ? props.resource.optional : activeSpec.value?.optional ?? ['refund_id'])
 const writable = computed<string[]>(() => action.value==='create' ? allowed.value : current.value?.action_fields?.[action.value] ?? [])
-const fields = computed(() => action.value === 'create' ? props.resource.fields.filter(k=>allowed.value.includes(k)) :
-  (activeSpec.value?.fields ?? commandFields[action.value] ?? []).filter(k => writable.value.includes(k)))
-const rosterForm = computed(() => isEmployee && ['create','edit'].includes(action.value))
 const rosterOriginal = ref<Row>({})
+// 在职和工号写权限由接口按行判定。编辑时以最新详情的可读值为准，未授权或脱敏时不展示改号入口。
+const currentEmployeeNo = computed(() => {
+  if (!isEmployee || !['edit','regularize'].includes(action.value) || !writable.value.includes('employee_no')) return ''
+  const row = action.value==='edit' ? rosterOriginal.value : current.value
+  if (row?.action_fields && !row.action_fields[action.value]?.includes('employee_no')) return ''
+  return typeof row?.employee_no==='string' && row.employee_no!=='***' ? row.employee_no : ''
+})
+const fields = computed(() => action.value === 'create' ? props.resource.fields.filter(k=>allowed.value.includes(k)) :
+  (activeSpec.value?.fields ?? commandFields[action.value] ?? []).filter(k => writable.value.includes(k)
+    && (!isEmployee || k!=='employee_no' || currentEmployeeNo.value)))
+const rosterForm = computed(() => isEmployee && ['create','edit'].includes(action.value))
+const registeringHire = computed(() => isEmployee && action.value==='create')
+const hireAttempted = ref(false)
+const unavailableHireChoices = computed(() => registeringHire.value && !choiceBusy.value
+  ? ['department_id','position_id'].filter(k=>fields.value.includes(k) && !choices.value[relations[k]]) : [])
 const rosterVisible = computed(() => fields.value.filter(key => {
   if (rosterGroups[1].fields.includes(key)) return (form.value.employment_type_code ?? current.value?.employment_type_code) === 'PROBATION'
   if (rosterGroups[3].fields.includes(key)) return rosterGroups[3].fields.every(k => fields.value.includes(k))
@@ -398,7 +411,7 @@ const rosterVisible = computed(() => fields.value.filter(key => {
     && fields.value.includes('demographic_source_ref') && fields.value.some(k=>['verified_birth_on','verified_sex'].includes(k))
   return true
 }))
-const rosterHeadings = computed(() => Object.fromEntries(rosterGroups.flatMap(group => {
+const rosterHeadings = computed(() => Object.fromEntries((registeringHire.value ? hireGroups : rosterGroups).flatMap(group => {
   const first = group.fields.find(field => rosterVisible.value.includes(field))
   return first ? [[first,group.name]] : []
 })))
@@ -447,6 +460,7 @@ function fieldChoices(field:string) {
   // 候选加载时保留同一个下拉控件，避免录入过程中将数字框替换掉。
   if (choiceBusy.value && relations[field]) return []
   const items = choices.value[relations[field]]
+  if (registeringHire.value && !items && relations[field]) return []
   if (isManualExpense && ['project_id','department_id'].includes(field)) return items ?? []
   if (isEmployee && field === 'position_id') return items?.filter(item => item.department == null || item.department === form.value.department_id)
   if (isEmployee && field === 'manager_employee_id') return items?.filter(item => item.value !== current.value?.employee_id)
@@ -512,6 +526,16 @@ const fieldLabel=(key:string)=> (openingProject.value && key==='name' ? '项目�
   ?? (isPayrollRun && key==='period_month' ? '工资所属月' : undefined)
   ?? (isWageEntry ? wageEntryLabels[key] : undefined)
   ?? (isRoiPlan && key==='valid_to' ? '截止日期（不含当日）' : labels[key]) ?? key
+
+// 提交后持续按本次可见字段重新核对，切换用工类型或证件后，隐藏项不再阻止提交。
+const hireCheck = computed(() => registeringHire.value ? checkHire(form.value, rosterVisible.value, fieldLabel) : undefined)
+const hireErrors = computed(() => hireAttempted.value ? hireCheck.value?.errors : undefined)
+const invalidHireFields = computed(() => Object.keys(hireErrors.value ?? {}))
+function locateHireField(field:string) {
+  const input = document.getElementById('business-'+field)
+  input?.focus({preventScroll:true})
+  input?.closest('.ant-form-item')?.scrollIntoView({block:'center'})
+}
 // 收入按业务月，回款按所选截至日。单笔到账总额在到账原单中读取。
 const projectIncomeLabels:Record<string,string> = {
   row_number:'序号', period_month:'业务月份', department_name:'部门', project_name:'项目名称', project_code:'项目编号', planned_gsv:'规划 GSV',
@@ -967,11 +991,12 @@ function choiceLabel(r:Row, id:number) {
 }
 async function loadChoices() {
   const token = ++formGeneration
+  const hire = registeringHire.value
   choiceBusy.value = true
   // 方案的直播间与角色由联动选择器一起读取。
   const targets = new Set(fields.value.filter(k => !(isRoiPlan && k==='project_room_id') && !((isAttendance || isWageEntry || isPayrollRun) && k==='assignment_id')
     && !(isShift && action.value==='create' && (shiftPersonField(k) || k==='project_room_id')) && !(isInvoice && k==='settlement_feedback_id')
-    && !(isReimbursement && k==='applicant_id') && !(isDepartment && k==='parent_id'))
+    && !(hire && k==='manager_employee_id') && !(isReimbursement && k==='applicant_id') && !(isDepartment && k==='parent_id'))
     .map(k=>relations[k]).filter(Boolean))
   if (fields.value.includes('lines') && writable.value.includes('line_project_id')) targets.add(relations.project_id)
   if (isManualExpense && fields.value.includes('rent_rooms') && expenseTargets.value.includes('ROOMS')) targets.add(relations.project_id)
@@ -1012,7 +1037,10 @@ async function loadChoices() {
             ? row.default_grade_level : undefined
           seen.add(id); return [{ value:id, label:businessOption(path,row) ?? choiceLabel(row,id), department:row.department_id, defaultGrade }]
         })
-      } catch (reason) { if (!(reason instanceof ApiError && reason.status === 403)) throw reason }
+      } catch (reason) {
+        // 入职表单逐个提示不可用目录，保留成功加载的选项，禁止退回手填编号。
+        if (!hire && !(reason instanceof ApiError && reason.status === 403)) throw reason
+      }
     }))
     if (token===formGeneration) {
       choices.value=result
@@ -1023,6 +1051,7 @@ async function loadChoices() {
 
 async function open(kind:string, row?:Row) {
   newerFormRow.value = undefined
+  hireAttempted.value = false
   formListRow = row && rows.value.find(item => item === row || (item.id === row.id && item.actions?.includes(kind)))
   payableLineReady.value = false
   cumulativeMode.value = isLiveInterval && kind === 'revise' && row?.reading_mode === 'CUMULATIVE'
@@ -1079,7 +1108,7 @@ async function open(kind:string, row?:Row) {
     }
     if (rosterForm.value) rosterOriginal.value = values
     for (const field of fields.value) {
-      if (rosterForm.value && field==='identity_type_code') continue
+      if (rosterForm.value && ['identity_type_code','employee_no'].includes(field)) continue
       if (isBudget && field==='change_reason') continue
       if ((isAttendance && field==='adjustment_reason') || (isManualExpense && field==='correction_reason')) continue
       const val=values[field]
@@ -1205,6 +1234,16 @@ function payload(keys = fields.value) {
 async function submit() {
   if (shiftTimeHint.value) return
   if (saving.value || newerFormRow.value || choiceBusy.value || prefillBusy.value || prefillFailed.value || awaitingPreview.value) return
+  if (registeringHire.value) {
+    hireAttempted.value = true
+    const first = invalidHireFields.value[0]
+    if (first) {
+      formError.value = ''
+      await nextTick()
+      locateHireField(first)
+      return
+    }
+  }
   let data:Row
   try {
     if (openingProject.value && openingStep.value===1) {
@@ -1215,6 +1254,7 @@ async function submit() {
       openingStep.value=2; formError.value=''; return
     }
     data=payload(rosterForm.value || isManualExpense ? visibleFields.value : fields.value)
+    if (isEmployee && data.employee_no===currentEmployeeNo.value) delete data.employee_no
     if (canStaff.value && roomStaff.value.length) data.room_staff = roomStaff.value
     if (isEmployee && ['create','transfer','rehire'].includes(action.value) && !personalGradeEdited.value) {
       // 由服务端按任职生效日和提交时岗位取默认值，只有人工选定的岗级作为覆盖值。
@@ -1231,7 +1271,7 @@ async function submit() {
       if (action.value==='edit') {
         // 只提交实际修改，保留未读、脱敏及其他同事已补录的字段。
         for (const field of visibleFields.value) {
-          if (rosterGroups[3].fields.includes(field)) continue
+          if (field==='employee_no' || rosterGroups[3].fields.includes(field)) continue
           const previous = rosterOriginal.value[field]
           if (data[field] === previous) delete data[field]
           else if (!(field in data) && previous != null && previous !== '***') data[field] = null
@@ -1284,6 +1324,7 @@ async function submit() {
       : withdrawing.value ? '撤销未完成。请刷新后核对单据状态，仅未被采用的最新草稿可以撤销。'
       : action.value==='discard' ? '删除未完成。请刷新后核对报销状态，仅从未提交的草稿可以删除。'
       : action.value==='end' && isMember ? '请核对成员有效期，先处理生效日及以后的排班和实播。'
+      : isEmployee && data.employee_no ? '请核对新工号是否已被占用、格式是否正确，并检查其他填写项。'
       : action.value==='create' && isRoom ? '直播间未保存。请核对名称，并选择 1 至 20 中尚未登记的编号。' : undefined
     formError.value=isShift && reason instanceof ApiError && reason.status===409 && ['create','edit'].includes(action.value)
       ? '人员或直播间在该时段已有排班，请调整时间或重新选人。' : errorMessage(reason,hint)
@@ -1388,6 +1429,10 @@ function detailValue(key:string,value:unknown) {
   return displayedValue(key,value)
 }
 const detailKeys = computed(()=>Object.keys(detail.value ?? {}).filter(k=>k!=='reading_mode' && !internalFields.has(k) && (detail.value![k]===null || typeof detail.value![k]!=='object')))
+// 旧表导入时可能同时保存同名岗位和职务。仅合并已获准查看的同名值，保留原始档案。
+const rosterDetailKeys = computed(() => detailKeys.value.filter(k=>k!=='job_title' ||
+  !detailKeys.value.includes('position_name') || !detail.value?.job_title || detail.value.job_title==='***' ||
+  detail.value.job_title!==detail.value.position_name))
 const detailItems = computed(() => {
   const record = detail.value
   if (!record) return []
@@ -1753,6 +1798,14 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
     :confirm-loading="saving" :ok-button-props="{ disabled:!!shiftTimeHint || !!newerFormRow || choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <p v-if="newerFormRow" role="status">单据有更新，已保留你的输入。<a-popconfirm title="放弃当前输入并查看新版？" ok-text="查看新版" cancel-text="保留输入" @confirm="open(action,newerFormRow)"><a-button type="link">查看新版</a-button></a-popconfirm></p>
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
+    <div v-if="unavailableHireChoices.length" class="hire-errors" role="status">
+      {{ unavailableHireChoices.map(fieldLabel).join('、') }}选项加载失败，请重试或检查查看权限。
+      <button type="button" @click="loadChoices()">重新加载</button>
+    </div>
+    <div v-if="invalidHireFields.length" class="hire-errors" role="alert">
+      <strong>请补全或修改以下 {{ invalidHireFields.length }} 项</strong>
+      <button v-for="field in invalidHireFields" :key="field" type="button" @click="locateHireField(field)">{{fieldLabel(field)}}<span class="sr-only">{{hireErrors?.[field]}}</span></button>
+    </div>
     <a-alert v-if="shiftTimeHint" :message="shiftTimeHint" class="form-alert" type="warning" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
     <dl v-if="withdrawing && current && isSettlementIncome" class="record-fields" aria-label="待撤销结算">
@@ -1811,10 +1864,13 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         <h3>{{ openingStep===1 ? '1 / 2　项目建档' : '2 / 2　初始化本月目标' }}</h3>
         <p v-if="openingStep===2">{{ roomStaff.length ? '保存时将同步建立 '+roomStaff.length+' 条直播间人员关联。' : '本次只保存项目名单，排班前需关联直播间人员。' }} <a-button type="link" :disabled="saving" @click="openingStep=1; formError=''">返回建档信息</a-button></p>
       </template>
-      <p v-if="rosterForm && action==='create'">工号在保存后按部门和岗位自动生成。</p>
+      <p v-if="registeringHire" class="hire-note">带 <strong>*</strong> 的项目必填，其他资料可后补。{{ employeeNumberHint }}</p>
+      <p v-else-if="isEmployee && action==='rehire'" class="hire-note">再入职将生成新工号。{{ employeeNumberHint }}</p>
+      <p v-else-if="currentEmployeeNo" class="hire-note">当前工号 <strong class="current-no">{{ currentEmployeeNo }}</strong>，留空沿用。<template v-if="action==='regularize'">新工号保存后立即生效。如需转正当天改号，请先留空，届时在「编辑档案」中填写。</template></p>
       <div class="form-grid" :class="{'opening-fields':openingProject || rosterForm}"><template v-for="field in visibleFields" :key="field">
-        <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}</h4>
-        <p v-if="rosterForm && rosterHeadings[field]==='员工档案核验'" class="opening-group">无有效居民身份证时，按 HR 已核验的档案填写有依据的项目，材料索引请填档案编号或存放位置。更正时重新填写索引。</p>
+        <h4 v-if="rosterForm && rosterHeadings[field]" class="opening-group">{{ rosterHeadings[field] }}<small v-if="registeringHire" class="hire-kind">{{ rosterHeadings[field]==='入职信息' ? '必填' : '选填' }}</small></h4>
+        <p v-if="registeringHire && rosterHeadings[field]==='证件登记'" class="hire-tip">登记证件时，类型和号码需一起填写。居民身份证可自动识别出生日期和性别。</p>
+        <p v-if="rosterForm && rosterHeadings[field]==='员工档案核验'" class="hire-tip">核验出生日期或性别时，请同时填写核验材料索引。可填档案编号或存放位置，更正时需重新填写。</p>
         <h4 v-if="openingProject && openingStep===1 && openingHeadings[field]" class="opening-group">{{ openingHeadings[field] }}</h4>
         <a-form-item v-if="openingProject && field===commissionField" label="佣金约定形式" html-for="opening-commission-kind"><a-select id="opening-commission-kind" v-model:value="commissionField" :options="commissionKinds.filter(k=>fields.includes(k)).map(k=>({value:k,label:labels[k]}))" /></a-form-item>
         <ScheduleReleaseFields v-if="isRelease && field==='date_from'" v-model:first="form.date_from" v-model:last="form.date_to"
@@ -1841,6 +1897,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
           v-model="form.assignment_id" :month="form.period_month" :department="fromPayrollWorkspace ? scopeDepartment : undefined" :kind="isPayrollRun ? 'payroll' : isWageEntry ? 'wage' : 'attendance'" :disabled="saving" />
         <DepartmentParent v-else-if="isDepartment && field==='parent_id'" v-model="form.parent_id"
           :editing-id="current?.id" :initial-parent="current?.parent_id" :disabled="saving || prefillBusy" @ready="departmentParentReady=$event" />
+        <HireManager v-else-if="registeringHire && field==='manager_employee_id'" v-model="form.manager_employee_id" :disabled="saving" />
         <ReimbursementApplicant v-else-if="isReimbursement && field==='applicant_id' && action==='create'"
           v-model="form.applicant_id" :date="form.reimbursement_date" :department="form.department_id" :disabled="saving || choiceBusy" />
         <ReimbursementPayableLine v-else-if="isReimbursement && action==='pay_line' && field==='approved_line_no' && current"
@@ -1865,7 +1922,14 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <span id="invoice-adjustment-help">说明本次票面金额与结算原单全额不同的原因。</span>
           </a-form-item>
         </template>
-        <LedgerField v-else-if="!(isAttribution && ['participant_id','session_metric_id'].includes(field)) && !(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')" :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field" :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)" :disabled="choiceBusy || prefillBusy || saving || (fromPayrollWorkspace && field==='period_month')" :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))" />
+        <LedgerField v-else-if="!(isAttribution && ['participant_id','session_metric_id'].includes(field)) && !(cumulativeMode && (field==='gmv' || field==='ad_spend')) && field!=='lines' && !(isRoiPlan && field==='role_code')"
+          :model-value="form[field]" @update:model-value="updateField(field,$event)" :input-id="'business-'+field" :field="field"
+          :label="activeSpec?.labels?.[field] ?? fieldLabel(field)" :field-options="fieldOptions(field)" :choices="fieldChoices(field)"
+          :disabled="choiceBusy || prefillBusy || saving || (fromPayrollWorkspace && field==='period_month')"
+          :required="!optional.includes(field) || (isManualExpense && (field==='department_id' || (field==='project_id' && !expenseTargets.includes('COMPANY'))))"
+          :conditional-required="hireCheck?.required.has(field)" :error-text="hireErrors?.[field]"
+          :placeholder="registeringHire ? (field==='position_id' && !form.department_id ? '请先选择部门' : hirePlaceholders[field])
+            : currentEmployeeNo && field==='employee_no' ? '选填，留空沿用当前工号' : undefined" />
         <OpeningRoomStaff v-if="field==='host_ids' && canStaff && form.room_ids?.length" :key="form.department_id"
           v-model="roomStaff" :room-ids="form.room_ids" :host-ids="openingHosts" :rooms="fieldChoices('room_ids') ?? []"
           :employees="fieldChoices('host_ids') ?? []" :disabled="choiceBusy || saving" />
@@ -1931,9 +1995,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
         </table></div>
       </section>
       <template v-if="isEmployee">
-        <section v-for="group in rosterDetailGroups.filter(g=>g.fields.some(field=>detailKeys.includes(field)))" :key="group.name">
+        <section v-for="group in rosterDetailGroups.filter(g=>g.fields.some(field=>rosterDetailKeys.includes(field)))" :key="group.name">
           <h3>{{ group.name }}</h3>
-          <dl class="record-fields"><template v-for="field in group.fields.filter(f=>detailKeys.includes(f))" :key="field">
+          <dl class="record-fields"><template v-for="field in group.fields.filter(f=>rosterDetailKeys.includes(f))" :key="field">
             <dt>{{ detailLabel(field) }}</dt><dd>{{ field==='department_id' ? rosterDepartment(detail) : detailValue(field,detail[field]) }}</dd>
           </template></dl>
         </section>
@@ -2099,6 +2163,15 @@ details[open] {inline-size:min(65vw,26rem);white-space:normal}
 .opening-group:first-child {padding:0;border:0}
 .opening-fields {gap:12px 16px}
 .opening-fields :deep(.ant-form-item) {margin-bottom:0}
+.hire-note,.hire-tip,.hire-kind {font-size:13px;color:var(--muted);font-weight:400}
+.hire-note {margin:0 0 12px}
+.hire-kind {margin-inline-start:8px}
+.hire-tip {grid-column:1/-1;margin:0}
+.hire-note strong {color:var(--el-color-danger)}
+.hire-note .current-no {color:inherit;overflow-wrap:anywhere}
+.hire-errors {display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;
+  border-radius:var(--radius-md);background:var(--el-color-danger-light-9);color:var(--el-color-danger-text);font-size:13px}
+.hire-errors button {color:inherit;font:inherit;text-decoration:underline;cursor:pointer;border:0;background:transparent;padding:1px 0}
 .project-cell {min-width:9rem;max-width:18rem;white-space:normal;overflow-wrap:anywhere;display:grid;gap:2px}
 .health-project {margin:0 0 16px;font-size:18px;overflow-wrap:anywhere}
 .project-cell button {border:0;background:transparent;color:var(--primary);cursor:pointer;text-align:start;padding:4px 0;font:inherit}

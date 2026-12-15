@@ -12,6 +12,7 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in,
 from apps.hr.models import Assignment, PayrollBatch
 from apps.hr.services.attendance import AttendanceSource, confirm_attendance_month, record_attendance_month
 from apps.hr.services.employment import AssignmentDetails, hire_employee, transfer_assignment
+from apps.hr.services.employee_numbers import change_employee_number
 from apps.hr.services.employee_profiles import update_employee_profile
 from apps.hr.services.payroll import (
     FeedbackSource, confirm_payroll_gross, confirm_payroll_net, confirmed_net_amount, confirmed_payroll_amount, create_payroll_batch,
@@ -73,6 +74,16 @@ class WorkbenchPayrollTests(TestCase):
         tax = record_tax_feedback(payroll_id=gross.pk, gross_fingerprint=gross.gross_fingerprint, tax_amount=tax_amount,
                                   source=FeedbackSource("FINANCE", str(gross.pk), "1"))
         return confirm_payroll_net(gross.pk, tax_input_id=tax.pk, social_input_id=social.pk)
+
+    def test_number_change_preserves_confirmed_pay_and_attendance(self):
+        old_no, net = self.job.employee_no, confirmed_net_amount(self.row)
+        with patch("apps.hr.services.employee_numbers.timezone.localdate", return_value=self.end):
+            change_employee_number(employment_id=self.job.pk, employee_no="000153", actor_id=self.root.pk)
+        self.row.refresh_from_db()
+        self.attendance.refresh_from_db()
+        self.assertEqual((self.attendance.employment_id, self.attendance.employment.employee_no), (self.job.pk, "000153"))
+        self.assertEqual((self.row.employment_id, self.row.employee_no_snapshot), (self.job.pk, old_no))
+        self.assertEqual(confirmed_net_amount(self.row), net)
 
     def grant(self, role, department, state, *, month=False):
         fields = [FieldRule("hr.payroll.field.net_amount", state)]

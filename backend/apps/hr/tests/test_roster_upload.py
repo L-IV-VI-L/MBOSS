@@ -1,12 +1,14 @@
 """按员工花名册八列表头首次入职，验证真实 XLSX、关联、整批回退和权限。"""
 
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 from io import BytesIO
+from threading import Barrier
 
 from django.core.exceptions import ValidationError
-from django.db import connection
-from django.test import Client, TestCase, override_settings
+from django.db import close_old_connections, connection, connections
+from django.test import Client, TestCase, TransactionTestCase, override_settings, skipUnlessDBFeature
 from django.test.utils import CaptureQueriesContext
 from openpyxl import Workbook, load_workbook
 
@@ -15,6 +17,7 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in,
 from apps.core.tests.workbench_role_fixtures import create_operator
 from apps.hr.models import Assignment, Employee, Employment, Position, RosterImportSource
 from apps.hr.services.employee_profiles import read_employee_contacts
+from apps.hr.services.employee_numbers import change_employee_number
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment
 from apps.hr.services.roster_import import commit_roster_import, preflight_roster_import
 from apps.hr.services.roster_upload import MAX_ROWS, UPLOAD_HEADERS, build_upload_template
@@ -89,15 +92,77 @@ class UploadTests(TestCase):
         self.assertEqual((Employee.objects.count(), RosterImportSource.objects.count()), (2, 2))
 
     def test_manual_numbering_still_skips_occupied_and_keeps_legacy_guard(self):
-        self.send(workbook([*self.boss[:2], "OPS.HOST.0001", *self.boss[3:]]))
+        self.send(workbook([*self.boss[:2], "jglygr20240101", *self.boss[3:]]))
         manual = dict(full_name="另一个人", hired_on=date(2024, 1, 1), assignment=self.assignment)
         with self.assertRaises(ValidationError):
             hire_employee(employee_no="manual", **manual)
         job = hire_employee(**manual)
-        self.assertEqual(job.employee_no, "OPS.HOST.0002")
+        self.assertEqual(job.employee_no, "jglygr20240101-02")
         leave_employment(employment_id=job.pk, left_on=date(2024, 1, 2))
         conflict = preflight_roster_import(**workbook([*self.boss[:2], job.employee_no, *self.boss[3:]]))
         self.assertIn("任用历史", str(conflict["rows"]))
+
+    def test_mixed_numbers_preview_replay_and_auto_numbered_manager_last(self):
+        """四类用工均可不填工号、手机。为整批手填号码留位后，按姓名绑定表尾的上级。"""
+        members = [[("张三", "赵四", "郑爽")[n-1], "", None, kind, "运营部", "主播", "测试主管", "2024-01-08"]
+                   for n, kind in enumerate(("实习生", "兼职", "试用期"), 1)]
+        reserved = ["保留原工号", "", "jgzs20240108", "正式员工", "运营部", "主播", "", "2024-01-09"]
+        manager = [*self.boss[:2], "", *self.boss[3:]]
+        data = workbook(*members, reserved, manager)
+        first = preflight_roster_import(**data)
+        self.assertTrue(first["ok"], first)
+        self.assertEqual(first["rows"], preflight_roster_import(**data)["rows"])
+        self.job.refresh_from_db()
+        self.assertEqual(self.job.last_employee_sequence, 0)
+        self.assertFalse(Employment.objects.exists())
+        auto = [row for row in first["rows"] if row.get("auto_number")]
+        self.assertEqual([row["line"] for row in auto], [3, 4, 5, 7])
+        self.assertTrue(all(row["input_employee_no"] == "" for row in auto))
+        self.assertEqual({row["suggested_employee_no"] for row in auto},
+                         {"jgzs20240108-02", "jgzs20240108-03", "jgzs20240108-04", "jgcszg20230301"})
+
+        report = commit_roster_import(**data, preview_token=first["preview_token"])
+        self.assertTrue(report["committed"], report)
+        numbers = {row["full_name"]: row["employee_no"] for row in report["rows"]}
+        self.assertEqual(numbers[reserved[0]], reserved[2])
+        for row in auto:
+            self.assertEqual(numbers[row["full_name"]], row["suggested_employee_no"])
+        manager_id = Employment.objects.get(employee_no=numbers[manager[0]]).employee_id
+        for member in members:
+            hire = Assignment.objects.get(employment__employee_no=numbers[member[0]])
+            self.assertEqual(hire.manager_employee_id, manager_id)
+
+        # 换行序重传也要按本人复用。再手动办理下一位，检查避开本批号码。
+        replay = self.send(workbook(manager, reserved, *reversed(members)))
+        self.assertEqual([row["status"] for row in replay], ["REUSE"] * 5)
+        self.assertEqual({row["full_name"]: row["employee_no"] for row in replay}, numbers)
+        self.assertEqual(Employee.objects.count(), 5)
+        manual = hire_employee(full_name="张珊", hired_on=date(2024, 1, 8), assignment=self.assignment)
+        self.assertEqual(manual.employee_no, "jgzs20240108-05")
+
+    def test_preview_number_taken_before_commit_needs_new_preview(self):
+        params = workbook([*self.boss[:2], "", *self.boss[3:]])
+        first = preflight_roster_import(**params)
+        manual = hire_employee(full_name="陈思志刚", hired_on=date(2023, 3, 1), assignment=self.assignment)
+        self.assertEqual(first["rows"][0]["suggested_employee_no"], manual.employee_no)
+        stale = commit_roster_import(**params, preview_token=first["preview_token"])
+        self.assertFalse(stale["committed"])
+        self.assertEqual(Employee.objects.count(), 1)
+        self.assertFalse(RosterImportSource.objects.exists())
+        self.assertEqual(self.send(params)[0]["employee_no"], "jgcszg20230301-02")
+
+    def test_numberless_duplicate_identity_cannot_create_another_hire(self):
+        """同名同日入职且未填工号时，不能因换行或改用工类型再建档。"""
+        person = [*self.boss[:2], "", *self.boss[3:]]
+        duplicate = preflight_roster_import(**workbook(person, person))
+        self.assertFalse(duplicate["ok"])
+        self.assertIsNone(duplicate["preview_token"])
+        self.send(workbook(person))
+        changed = [*person[:3], "兼职", *person[4:]]
+        conflict = preflight_roster_import(**workbook(changed))
+        self.assertFalse(conflict["ok"])
+        self.assertIsNone(conflict["preview_token"])
+        self.assertEqual(Employment.objects.count(), 1)
 
     def test_ambiguous_existing_managers_resolve_by_number_and_ignore_optional_sequence(self):
         for number in ("A", "B"):
@@ -110,9 +175,99 @@ class UploadTests(TestCase):
         self.assertEqual(assigned.manager_employee_id, Employment.objects.get(employee_no="B").employee_id)
         self.assertIsNone(assigned.grade_code)
 
+    def test_missing_manager_points_to_actual_column_and_row(self):
+        for row, headers, cell in ((self.child, UPLOAD_HEADERS, "G3"), (self.child[::-1], UPLOAD_HEADERS[::-1], "B3")):
+            report = preflight_roster_import(**workbook(row, headers=headers))
+            self.assertIn(cell + " 找不到直属上级。部门和岗位已匹配。", report["rows"][0]["messages"][0])
+            self.assertIsNone(report["preview_token"])
+
+    def test_number_can_be_filled_back_and_existing_import_can_be_replayed_without_number(self):
+        person = [*self.boss[:2], "", *self.boss[3:]]
+        number = self.send(workbook(person))[0]["employee_no"]
+        explicit = [*person[:2], number, *person[3:]]
+        self.assertEqual(self.send(workbook(explicit))[0]["status"], "REUSE")
+        other = ["另一主管", "", "Z0002", *person[3:]]
+        self.send(workbook(other))
+        other[2] = None
+        self.assertEqual(self.send(workbook(other))[0]["status"], "REUSE")
+        self.assertEqual(Employee.objects.count(), 2)
+        self.assertEqual(RosterImportSource.objects.count(), 2)
+
+    def test_after_renumber_replay_original_blank_and_new_number_without_recreating(self):
+        person = [*self.boss[:2], "", *self.boss[3:]]
+        first = self.send(workbook(person))[0]
+        change_employee_number(employment_id=first["employment_id"], employee_no="00027")
+        for number in (None, "00027"):
+            person[2] = number
+            row = self.send(workbook(person))[0]
+            self.assertEqual((row["status"], row["employee_no"]), ("REUSE", "00027"))
+        person[2] = first["employee_no"]
+        self.assertFalse(preflight_roster_import(**workbook(person))["ok"])
+        self.assertEqual(Employee.objects.count(), 1)
+
+    def test_manager_and_child_can_both_change_number_without_breaking_original_replay(self):
+        data = workbook([*self.child[:2], None, *self.child[3:]], [*self.boss[:2], None, *self.boss[3:]])
+        child, manager = self.send(data)
+        change_employee_number(employment_id=manager["employment_id"], employee_no="010")
+        change_employee_number(employment_id=child["employment_id"], employee_no="011")
+        replay = self.send(data)
+        self.assertEqual([(r["status"], r["employee_no"]) for r in replay], [("REUSE", "011"), ("REUSE", "010")])
+        self.assertEqual(Assignment.objects.get(employment_id=child["employment_id"]).manager_employee_id,
+                         manager["employee_id"])
+        self.assertEqual(Employee.objects.count(), 2)
+
+    def test_bad_skip_selections_and_existing_manager_cannot_be_overwritten(self):
+        data = workbook(self.child, self.boss)
+        for invalid in ([True], [1], [3, 3], ["3"], 3, None, [3], [9]):
+            self.assertFalse(preflight_roster_import(**data, skip_manager_lines=invalid)["ok"])
+        saved = self.send(data)
+        missing = [*self.child[:6], "未匹配上级", self.child[7]]
+        report = preflight_roster_import(**workbook(missing), skip_manager_lines=[3])
+        self.assertIn("编辑档案", str(report["rows"]))
+        self.assertEqual(Assignment.objects.get(employment_id=saved[0]["employment_id"]).manager_employee_id,
+                         saved[1]["employee_id"])
+
+    def test_skip_unmatched_manager_must_be_explicit_per_row_and_bound_to_preview(self):
+        """相同的上级文本也要按 Excel 物理行逐人确认，变更选择后旧预检不得提交。"""
+        other = ["另一位", "", "", *self.child[3:]]
+        data = workbook(self.child, other)
+        initial = preflight_roster_import(**data)
+        self.assertTrue(all(row["can_skip_manager"] for row in initial["rows"]))
+        self.assertIsNone(initial["preview_token"])
+        partial = preflight_roster_import(**data, skip_manager_lines=[3])
+        self.assertTrue(partial["rows"][0]["manager_skipped"])
+        self.assertEqual(partial["rows"][1]["status"], "ERROR")
+        self.assertIsNone(partial["preview_token"])
+        chosen = dict(data, skip_manager_lines=[3, 4])
+        confirmed = preflight_roster_import(**chosen)
+        self.assertTrue(confirmed["ok"], confirmed)
+        token = confirmed["preview_token"]
+        self.assertFalse(commit_roster_import(**data, preview_token=token)["committed"])
+        self.assertFalse(commit_roster_import(**data, skip_manager_lines=[3], preview_token=token)["committed"])
+        self.assertFalse(Employee.objects.exists())
+        committed = commit_roster_import(**chosen, preview_token=token)
+        self.assertTrue(committed["committed"], committed)
+        self.assertEqual(Assignment.objects.filter(manager_employee_id=None).count(), 2)
+        self.assertEqual([row["status"] for row in self.send(chosen)], ["REUSE", "REUSE"])
+        self.assertEqual(Employee.objects.count(), 2)
+
+    def test_skip_cannot_override_ambiguous_self_or_circular_manager(self):
+        same_name = [*self.boss[:2], "OTHER", *self.boss[3:7], date(2023, 4, 1)]
+        for rows in ((self.child, self.boss, same_name),
+                     ([*self.child[:6], self.child[0], self.child[7]],),
+                     (self.child, [*self.boss[:6], self.child[2], self.boss[7]])):
+            with self.subTest(rows=rows):
+                data = workbook(*rows)
+                initial = preflight_roster_import(**data)
+                self.assertFalse(initial["ok"])
+                self.assertFalse(initial["rows"][0].get("can_skip_manager"))
+                forced = preflight_roster_import(**data, skip_manager_lines=[3])
+                self.assertFalse(forced["ok"])
+                self.assertIsNone(forced["preview_token"])
+
     def test_bad_rows_and_header_errors_block_all_writes(self):
         for index, value, message in (
-            (0, "=1+2", "公式"), (1, "100", "手机号"), (2, "lead-3", "重复"), (2, "", "请填写工号"),
+            (0, "=1+2", "公式"), (1, "100", "手机号"), (2, "lead-3", "重复"), (0, "", "请填写姓名"),
             (2, 1234567890123456, "文本"), (3, "其他", "人员类型"), (4, "运营二部", "部门"),
             (5, "行政", "岗位"), (6, "测试成员", "本人"), (6, "找不到", "直属上级"), (7, "2024-2-30", "日期"),
         ):
@@ -226,3 +381,34 @@ class UploadTests(TestCase):
         self.assertEqual(submit(client, path+"commit/", dict(params, preview_token=preview["preview_token"])).status_code, 403)
         self.assertFalse(Employment.objects.filter(employee_no="E0004").exists())
         self.assertTrue(submit(client, path+"preflight/", workbook([*self.boss[:2], "E0004", *self.boss[3:]])).json()["ok"])
+        hidden = submit(client, path+"preflight/", workbook(["无号新员工", "", None, *self.boss[3:]])).json()
+        self.assertTrue(hidden["ok"])
+        self.assertNotIn("suggested_employee_no", hidden["rows"][0])
+
+
+class ConcurrentUploadTests(TransactionTestCase):
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_racing_uploads_cannot_silently_switch_previewed_numbers(self):
+        dept = Department.objects.create(code="OPS", name="运营部")
+        job = Position.objects.create(department=dept, code="HOST", name="主播")
+        barrier = Barrier(2)
+
+        def upload(name):
+            close_old_connections()
+            try:
+                data = workbook([name, "", "", "兼职", "运营部", "主播", "", "2025-12-01"])
+                preview = preflight_roster_import(**data)
+                self.assertEqual(preview["rows"][0]["suggested_employee_no"], "jgzs20251201")
+                barrier.wait(timeout=15)
+                return commit_roster_import(**data, preview_token=preview["preview_token"])
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(upload, ("张三", "赵四")))
+        self.assertEqual(sum(r["committed"] for r in results), 1)
+        self.assertIn("重新预检", next(r["file_error"] for r in results if not r["committed"]))
+        self.assertEqual(Employment.objects.get().employee_no, "jgzs20251201")
+        self.assertEqual(Employee.objects.count(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.last_employee_sequence, 0)

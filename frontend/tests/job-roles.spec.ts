@@ -221,7 +221,7 @@ test('HR 经办建岗和入职，不能代为绑定账号或查看工资', async
   const roster = await page.request.get('/api/hr/employees/?page_size=100')
   const person = (await roster.json()).results.find((item:{ full_name: string }) => item.full_name === '岗位联验新同事')
   expect(person).toBeDefined()
-  expect(person.employee_no).toMatch(/^BROWSER-PAY\.P\d{4,}\.0001$/)
+  expect(person.employee_no).toBe('jggwlyxts20261201')
   expect(person.actions).not.toContain('bind_account')
   expect(person).not.toHaveProperty('identity_number')
   expect((await page.request.get('/api/hr/payroll-runs/')).status()).toBe(403)

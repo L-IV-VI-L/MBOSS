@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Exists, F, OuterRef, Q, Subquery
 
 from apps.hr.models import Assignment, Employment, RecordStatus
+from apps.hr.services.employee_numbers import is_generated_number
 from apps.hr.services.achievement_sources import OPTION_LIMIT, list_achievement_options
 from apps.hr.services.employment import _business_date, _effective_assignments, get_roster
 from apps.org.models import Department
@@ -62,7 +63,8 @@ def search_roster(
         records = get_roster(as_of=as_of)
         effective_day = as_of
     if search:
-        records = records.filter(Q(employee__full_name__icontains=search) | Q(employee_no__icontains=search))
+        number = Q(employee_no__iexact=search) if is_generated_number(search) else Q(employee_no__icontains=search)
+        records = records.filter(Q(employee__full_name__icontains=search) | number)
     hired_filters = {
         key: value for key, value in {"hired_on__gte": hired_from, "hired_on__lte": hired_to}.items()
         if value is not None

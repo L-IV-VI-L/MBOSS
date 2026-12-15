@@ -19,6 +19,7 @@ from .models import EmployeePrivate, Position
 from .services.identity_demographics import read_demographics, with_verified_revision
 from .workbench_actions import roster_rows
 from .services.roster_search import dated_project_membership
+from .services.employee_numbers import is_generated_number
 
 RESOURCE = "hr.employee"
 QUERY_KEYS = ("search", "department_id", "position_id", "position_name", "project_id", "grade_min", "grade_max", "hired_from", "hired_to",
@@ -212,7 +213,8 @@ def filter_roster(rows, params, state, policy):
             raise PolicyDenied("field")
         predicate = Q()
         for lookup in lookups:
-            predicate |= Q(**{lookup + "__icontains": term})
+            exact = lookup == "employment__employee_no" and is_generated_number(term)
+            predicate |= Q(**{lookup + ("__iexact" if exact else "__icontains"): term})
         rows = rows.filter(predicate)
     for lower, upper, field, path, parser in (
         ("grade_min", "grade_max", "position_grade_level", "position_grade_level", integer),

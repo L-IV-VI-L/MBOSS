@@ -32,7 +32,7 @@ MAX_PHYSICAL_ROWS = 1000
 MAX_HEADER_LABEL = 256
 XML_DECLARATION = re.compile(br"<!\s*(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
 XLSX_WORKBOOK_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"
-ARCHIVE_ERRORS = (BadZipFile, LargeZipFile, ZipCompressionError, InvalidFileException, OSError, SyntaxError,
+ARCHIVE_ERRORS = (LargeZipFile, InvalidFileException, OSError, SyntaxError,
                   ValueError, KeyError, IndexError, AttributeError, TypeError, OverflowError, RuntimeError, EOFError)
 
 
@@ -52,21 +52,47 @@ def _inspect_archive(content):
     """在 OpenPyXL 解析前核对展开边界、普通工作簿格式和 XML 声明。"""
     with ZipFile(BytesIO(content)) as archive:
         entries = archive.infolist()
-        if len(entries) > MAX_ZIP_ENTRIES or sum(entry.file_size for entry in entries) > MAX_EXPANDED_BYTES:
-            raise ValidationError("工作簿的压缩条目或展开大小超出读取上限。")
+        if len(entries) > MAX_ZIP_ENTRIES:
+            raise ValidationError(
+                f"工作簿包含 {len(entries)} 个内部条目，超过 {MAX_ZIP_ENTRIES} 个的上限。请只保留要导入的工作表，移除图片和附件后另存为 .xlsx。"
+            )
+        expanded = sum(entry.file_size for entry in entries)
+        if expanded > MAX_EXPANDED_BYTES:
+            raise ValidationError(
+                f"工作簿展开大小为 {expanded:,} 字节，超过 {MAX_EXPANDED_BYTES // 1024**2} MiB。请只复制数据值到新模板，或分批上传。"
+            )
         seen = set()
         content_types = None
         for entry in entries:
             name = entry.orig_filename
-            normalized = name.casefold()
-            parts = normalized.rstrip("/").split("/")
-            if (not name or "\x00" in name or "\\" in name or any(part in {"", ".", ".."} for part in parts)
-                    or normalized in seen or entry.flag_bits & 1 or entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED)):
-                raise ValidationError("工作簿压缩结构不受支持。")
+            # 条目名称来自上传内容，可能含员工资料。只说明检查结果，不回显内部路径。
+            if not name or "\x00" in name:
+                raise ValidationError("工作簿内部有空名称或无效字符。请从原系统重新导出 .xlsx 文件。")
+            # 部分导出工具仅在零字节目录占位中混用分隔符。跨平台用原名识别，
+            # 只在校验时统一目录写法，不重打包，不改变数据文件名和预检摘要。
+            canonical = name.replace("\\", "/")
+            directory = canonical.endswith("/")
+            if "\\" in name and not (directory and entry.compress_type == ZIP_STORED
+                                     and entry.file_size == entry.compress_size == entry.CRC == 0):
+                raise ValidationError("工作簿内部路径使用了反斜杠。请用 Excel 或 WPS 打开，另存为新的 .xlsx 文件后重新上传。")
+            if entry.filename.replace("\\", "/") != canonical or (directory and entry.file_size):
+                raise ValidationError("工作簿内的目录或文件标识不一致。请重新导出普通 .xlsx 文件。")
+            normalized = canonical.casefold()
+            parts = normalized.removesuffix("/").split("/")
+            if ":" in parts[0] or any(part in {"", ".", ".."} for part in parts):
+                raise ValidationError("工作簿内部路径含空目录或相对路径标记。请重新导出，或将数据按列粘贴为值到新模板。")
+            if normalized in seen:
+                raise ValidationError("工作簿内部存在同名文件或目录，无法确定读取哪一份。请下载新模板，按列粘贴为值后重新上传。")
+            if entry.flag_bits & 1:
+                raise ValidationError("工作簿内部文件已加密。请由有权限的人员另存为不含打开密码的 .xlsx 副本后上传。")
+            if entry.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
+                raise ValidationError(
+                    f"工作簿使用了不支持的压缩方式（编号 {entry.compress_type}）。请用 Excel 或 WPS 另存为普通 .xlsx 文件后重新上传。"
+                )
             seen.add(normalized)
             if normalized.startswith(("xl/externallinks/", "xl/macrosheets/", "xl/activex/")) or "vbaproject" in normalized:
                 raise ValidationError("请选择不含外部工作簿链接或宏的普通 .xlsx 文件。")
-            if entry.is_dir():
+            if directory:
                 continue
             data = archive.read(entry)
             # 去除编码填充字节后再检查，覆盖常见 UTF-8、UTF-16 和 UTF-32 表示。
@@ -95,6 +121,14 @@ def _open_workbook(data):
         if not 1 <= len(workbook.worksheets) <= MAX_WORKSHEETS:
             raise ValidationError(f"工作簿须包含 1 至 {MAX_WORKSHEETS} 张普通工作表。")
         yield workbook, content
+    except (BadZipFile, ZipCompressionError) as error:
+        if content.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            message = "文件采用旧版 Office 格式或已加密。请用 Excel 或 WPS 打开，另存为未加密的 .xlsx 副本。"
+        elif content.startswith(b"PK"):
+            message = "工作簿压缩数据不完整或校验失败。请重新下载原文件，或打开后另存为新的 .xlsx 文件。"
+        else:
+            message = "没有识别到 .xlsx 文件结构。请用 Excel 或 WPS 另存为 .xlsx，直接修改文件后缀无效。"
+        raise ValidationError(message) from error
     except ARCHIVE_ERRORS as error:
         raise ValidationError("工作簿结构或单元格格式无效，请检查 .xlsx 文件。") from error
     finally:

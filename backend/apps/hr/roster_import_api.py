@@ -47,6 +47,14 @@ class ImportAccess:
     def require_target(self, department_id, profile):
         target = self.policy.require_create(RESOURCE, {"ownership": Ownership(department_id=department_id)}, action="import")
         self.policy.require_write_fields(RESOURCE, "import", target, (*EMPLOYEE_REQUIRED, *profile))
+        return target
+
+    def can_read_number(self, record):
+        # 有导入权不代表能读工号。预排按本次服务端核定的目标，复用按原任职检查。
+        try:
+            return self.policy.read_fields(RESOURCE, "view", record).get("employee_no") == "PLAIN"
+        except PolicyDenied:
+            return False
 
     def require_prior(self, source, profile):
         job = source.employment
@@ -59,6 +67,7 @@ class ImportAccess:
         checks = EMPLOYEE_REQUIRED if source.created_by_id == self.policy.current_user().pk else (*EMPLOYEE_REQUIRED, *profile)
         if any(fields[key] != "PLAIN" for key in checks):
             raise PolicyDenied("field")
+        return prior
 
 
 def can_import(policy):
@@ -106,7 +115,7 @@ class RosterImport(ResourceAPIView):
         receipts = {}
         if self.commit:
             expected.add("preview_token")
-        if not isinstance(request.data, dict) or set(request.data) != expected:
+        if not isinstance(request.data, dict) or set(request.data) - {"skip_manager_lines"} != expected:
             raise ValidationError("导入字段无效。")
         if self.commit:
             with transaction.atomic(durable=True), control_transaction():
@@ -121,7 +130,8 @@ class RosterImport(ResourceAPIView):
             report = preflight_roster_import(**request.data, access=ImportAccess(self.policy))
         # 回显本次上传的任职资料，供经办人逐行核对。历史档案及私密资料从授权花名册查看。
         echo = ("line", "full_name", "department_code", "position_code", "employment_type_code", "hired_on", "status",
-                "messages", "input_employee_no", "department_name", "position_name", "manager_label")
+                "messages", "input_employee_no", "department_name", "position_name", "manager_label",
+                "auto_number", "suggested_employee_no", "can_skip_manager", "manager_skipped")
         report["rows"] = [{**{k: row[k] for k in echo if k in row}, **receipts.get(row.get("employment_id"), {})}
                           for row in report["rows"]]
         return Response(report, headers={"Cache-Control": "private, no-store"})

@@ -5,6 +5,7 @@ from base64 import b64encode
 from datetime import date
 from io import BytesIO
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -176,6 +177,12 @@ class RosterImportTests(TestCase):
         self.assertTrue(result["committed"], result)
         return result
 
+    def test_legacy_template_does_not_support_skipping_managers(self):
+        data = self._inputs(self._row("first"))
+        report = preflight_roster_import(**data, skip_manager_lines=[2])
+        self.assertIn("只有八列", report["file_error"])
+        self.assertFalse(Employee.objects.exists())
+
     def test_generated_codes_match_the_correct_department_on_import(self):
         department = create_department(name="新建直播部")
         position = create_position(department_id=department.pk, name="场控")
@@ -183,7 +190,7 @@ class RosterImportTests(TestCase):
         self.assertEqual(position.code, other_position.code)
         self._submit(self._inputs(self._row("line1", department_code=department.code, position_code=position.code)))
         employment = Employment.objects.get()
-        self.assertEqual(employment.employee_no, "D0001.P0001.0001")
+        self.assertEqual(employment.employee_no, "jgdrtmyl20261103")
         self.assertEqual(employment.assignments.get().position_id, position.pk)
 
     def test_preflight_does_not_write_and_import_uses_auto_numbers_for_distinct_same_names(self):
@@ -206,11 +213,11 @@ class RosterImportTests(TestCase):
         self.assertTrue(result["committed"], result)
         first, second = result["rows"]
         self.assertNotEqual(first["employee_id"], second["employee_id"])
-        self.assertEqual((first["employee_no"], second["employee_no"]), ("OPS.HOST.0001", "OPS.HOST.0002"))
+        self.assertEqual((first["employee_no"], second["employee_no"]), ("jgdrtmyl20261103", "jgdrtmyl20261103-02"))
         self.assertEqual(list(Employee.objects.values_list("full_name", flat=True)), ["导入同名样例"] * 2)
         self.assertEqual(
             list(Employment.objects.order_by("employee_no").values_list("episode_no", "employee_no", "hired_on")),
-            [(1, "OPS.HOST.0001", self.start), (1, "OPS.HOST.0002", self.start)],
+            [(1, "jgdrtmyl20261103", self.start), (1, "jgdrtmyl20261103-02", self.start)],
         )
         self.assertEqual(set(Assignment.objects.values_list("position_id", "department_id", "employment_type_code")),
                          {(self.position.pk, self.department.pk, Assignment.EmploymentType.REGULAR)})
@@ -221,7 +228,7 @@ class RosterImportTests(TestCase):
             [("HR/FIRST-HIRES", "00042", 2, first["employment_id"]), ("HR/FIRST-HIRES", "PERSON-02", 4, second["employment_id"])],
         )
         self.position.refresh_from_db()
-        self.assertEqual(self.position.last_employee_sequence, 2)
+        self.assertEqual(self.position.last_employee_sequence, 0)
 
         replay = commit_roster_import(**inputs, preview_token=preflight["preview_token"])
         self.assertTrue(replay["committed"], replay)
@@ -279,6 +286,22 @@ class RosterImportTests(TestCase):
         for invalid in invalid_files:
             self.assertTrue(preflight_roster_import(**invalid)["file_error"])
         self.assertFalse(Employee.objects.exists())
+
+    def test_file_structure_error_stops_before_row_matching_and_commit(self):
+        data = BytesIO()
+        with ZipFile(data, "w") as archive:
+            archive.writestr("private/record", b"")
+            archive.writestr("PRIVATE/record", b"")
+        inputs = {"source_record_key": "", "workbook_data": b64encode(data.getvalue()).decode()}
+        for report in (preflight_roster_import(**inputs), commit_roster_import(**inputs, preview_token="stale")):
+            self.assertIn("同名文件或目录", report["file_error"])
+            self.assertNotIn("private", report["file_error"].lower())
+            self.assertFalse(report["ok"])
+            self.assertFalse(report["committed"])
+            self.assertIsNone(report["preview_token"])
+            self.assertEqual(report["rows"], [])
+        self.assertFalse(Employee.objects.exists())
+        self.assertFalse(RosterImportSource.objects.exists())
 
     def test_chinese_labels_and_old_codes_refer_to_the_same_hire(self):
         """四种用工类型按同一稳定编码登记，旧表重送沿用原任用，错列表头整批拒绝。"""
@@ -359,7 +382,7 @@ class RosterImportTests(TestCase):
             payload = {**inputs, "preview_token": preview.json()["preview_token"]}
             committed = self.client.post(path + "commit/", payload, content_type="application/json")
             self.assertTrue(committed.json()["committed"], committed.json())
-            self.assertEqual(committed.json()["rows"][0]["employee_no"], "OPS.HOST.0001")
+            self.assertEqual(committed.json()["rows"][0]["employee_no"], "jgdrtmyl20261103")
             self.assertIn("no-store", committed["Cache-Control"])
             self.assertEqual(self.client.get(path + "template/", REMOTE_ADDR="192.0.2.12").status_code, 404)
         with patch.dict(settings.DATABASES["default"], NAME="mboss_not_isolated"):

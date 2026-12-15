@@ -5,7 +5,7 @@ from datetime import date, datetime
 from io import BytesIO
 from unittest import TestCase
 from unittest.mock import patch
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from django.core.exceptions import ValidationError
 from openpyxl import Workbook
@@ -139,11 +139,90 @@ class WorkbookImportTests(TestCase):
             with self.assertRaises(ValidationError):
                 inspect_workbook_sheets(invalid)
         files = {f"extra/{index}.txt": b"x" for index in range(MAX_ZIP_ENTRIES + 1)}
-        for altered in (self.repack(data, add=files), self.repack(data, add={"expanded.txt": b"x" * (MAX_EXPANDED_BYTES + 1)})):
+        for altered, reason in (
+            (self.repack(data, add=files), "内部条目.*128"),
+            (self.repack(data, add={"expanded.txt": b"x" * (MAX_EXPANDED_BYTES + 1)}), "展开大小.*8 MiB"),
+        ):
             with patch("kit.workbook_import.load_workbook") as loader:
-                with self.assertRaisesRegex(ValidationError, "展开大小"):
+                with self.assertRaisesRegex(ValidationError, reason):
                     inspect_workbook_sheets(altered)
                 loader.assert_not_called()
         macro = self.repack(data, add={"xl/vbaProject.bin": b"synthetic"})
         with self.assertRaisesRegex(ValidationError, "宏"):
             inspect_workbook_sheets(macro)
+
+    def test_archive_diagnostics_include_remedy_without_exposing_entry_names(self):
+        data = _base64(self.book())
+        for files, reason in (
+            ({"private/name": b"", "PRIVATE/NAME": b""}, "同名文件或目录.*粘贴为值"),
+            ({"private/../data": b""}, "相对路径.*重新导出"),
+            ({"private//data": b""}, "空目录.*重新导出"),
+        ):
+            with self.subTest(reason=reason), patch("kit.workbook_import.load_workbook") as loader:
+                with self.assertRaisesRegex(ValidationError, reason) as caught:
+                    inspect_workbook_sheets(self.repack(data, add=files))
+                self.assertNotIn("private", str(caught.exception).lower())
+                loader.assert_not_called()
+        # 模拟 ZIP 读取到的元信息，无需在磁盘上保存加密或损坏的工作簿。
+        for name, flag, method, reason in (
+            ("private\\data", 0, 8, "反斜杠.*另存为"),
+            ("private\x00data", 0, 8, "无效字符.*重新导出"),
+            ("private", 1, 8, "加密.*密码"),
+            ("private", 0, 12, "压缩方式.*编号 12.*另存为"),
+        ):
+            entry = ZipInfo(name)
+            entry.flag_bits, entry.compress_type = flag, method
+            with self.subTest(reason=reason), patch.object(ZipFile, "infolist", return_value=[entry]), \
+                    patch("kit.workbook_import.load_workbook") as loader:
+                with self.assertRaisesRegex(ValidationError, reason) as caught:
+                    inspect_workbook_sheets(data)
+                self.assertNotIn("private", str(caught.exception))
+                loader.assert_not_called()
+
+    def test_mixed_separator_directory_markers_do_not_change_the_workbook(self):
+        original = _base64(self.book())
+
+        def with_markers(*markers):
+            # Windows 在写 ZIP 时会替换反斜杠。用等长占位符同时还原文件头和目录中的原始名称。
+            stream = BytesIO(base64.b64decode(original))
+            with ZipFile(stream, "a") as archive:
+                for path, content in markers:
+                    archive.writestr(path.replace("\\", "@"), content)
+            raw = stream.getvalue()
+            for path, _ in markers:
+                raw = raw.replace(path.replace("\\", "@").encode(), path.encode())
+            return base64.b64encode(raw).decode()
+
+        mixed = with_markers(("xl\\worksheets/", b""), ("xl\\worksheets\\_rels/", b""), ("xl\\theme\\", b""))
+        rows, fingerprint = self.request(original)
+        mixed_rows, mixed_fingerprint = self.request(mixed)
+        self.assertEqual(mixed_rows, rows)
+        self.assertNotEqual(mixed_fingerprint, fingerprint)
+        for markers, reason in (
+            ((("xl\\worksheets/file.xml", b""),), "反斜杠"),
+            ((("xl\\worksheets/", b"payload"),), "反斜杠"),
+            ((("xl\\..\\private/", b""),), "相对路径"),
+            ((("xl\\/private/", b""),), "空目录"),
+            ((("C:\\private/", b""),), "路径"),
+            ((("xl\\theme/", b""), ("XL/THEME/", b"")), "同名文件或目录"),
+            ((("xl\\externalLinks/", b""),), "外部工作簿"),
+        ):
+            with self.subTest(reason=reason), patch("kit.workbook_import.load_workbook") as loader:
+                with self.assertRaisesRegex(ValidationError, reason):
+                    inspect_workbook_sheets(with_markers(*markers))
+                loader.assert_not_called()
+
+        # 目录标记也必须先检查加密标志，不能看到末尾分隔符就跳过。
+        encrypted = ZipInfo("xl\\theme/")
+        encrypted.CRC, encrypted.flag_bits = 0, 1
+        with patch.object(ZipFile, "infolist", return_value=[encrypted]), self.assertRaisesRegex(ValidationError, "加密"):
+            inspect_workbook_sheets(original)
+
+    def test_distinguishes_old_office_invalid_extension_and_incomplete_archive(self):
+        for content, reason in (
+            (bytes.fromhex("d0cf11e0a1b11ae1"), "旧版 Office 格式或已加密"),
+            (b"not excel", "直接修改文件后缀无效"),
+            (b"PK\x03\x04", "不完整或校验失败.*重新下载"),
+        ):
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValidationError, reason):
+                inspect_workbook_sheets(base64.b64encode(content).decode("ascii"))

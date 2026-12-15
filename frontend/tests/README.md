@@ -92,7 +92,9 @@
 
 [wage-settings.spec.ts](wage-settings.spec.ts) 从独立薪资设置菜单选择任职、确认工资标准，在窄屏的同一员工行登记和确认六项社保实缴额，并核对查询条件和工资标准合计。
 
-[roster-import.spec.ts](roster-import.spec.ts) 使用普通导入经办账号下载八列模板、修正上级、沿用工号入职并重送，再按原模板给两名同名员工建档，核对回执、工号和用工类型，从花名册查回。
+[roster-import.spec.ts](roster-import.spec.ts) 使用普通导入经办账号下载八列模板，核对表内工号与自动工号、同表上级、暂缓绑定、预检和重送，再按原模板给两名同名同日入职员工建档，核对重号后缀和各自档案。
+
+[roster-profile.spec.ts](roster-profile.spec.ts) 通过登记入职核对手填工号的前导零及空工号自动生成，检查转正时填写正式工号、转正后编辑档案单独改号，以及修改其他资料时不会重复提交原工号。
 
 [project-budget.spec.ts](project-budget.spec.ts) 从项目详情进入「项目月度目标」并填报月度目标，核对首日、最后一日、确认采用与更正后的金额。[project-team.spec.ts](project-team.spec.ts) 覆盖 HR 建绩效方案、项目关联及个人改选，并从项目详情进入排班。
 

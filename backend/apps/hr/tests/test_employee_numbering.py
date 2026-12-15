@@ -1,4 +1,4 @@
-"""验证岗位工号唯一、任职快照和取号事务。"""
+"""验证员工工号唯一、任职快照和取号事务。"""
 
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -10,6 +10,7 @@ from django.db import close_old_connections, connections
 from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 
 from apps.hr.models import Assignment, Employee, Employment, RecordStatus
+from apps.hr.services.employee_numbers import change_employee_number, number_base
 from apps.hr.services.employment import (
     AssignmentDetails,
     hire_employee,
@@ -55,9 +56,9 @@ class EmployeeNumberingTests(TestCase):
         separate_assignment = replace(
             self.details, department_id=other_department.pk, position_id=other_position.pk
         )
-        self.assertEqual(self.hire().employee_no, "LIVE-OPS.HOST.0001")
-        self.assertEqual(self.hire().employee_no, "LIVE-OPS.HOST.0002")
-        self.assertEqual(self.hire(assignment=separate_assignment).employee_no, "CONTENT.HOST.0001")
+        self.assertEqual(self.hire().employee_no, "jgcsyg20261001")
+        self.assertEqual(self.hire().employee_no, "jgcsyg20261001-02")
+        self.assertEqual(self.hire(assignment=separate_assignment).employee_no, "jgcsyg20261001-03")
 
     def test_legacy_occupied_range_and_invalid_grade_do_not_reuse_or_consume_codes(self):
         Department.objects.bulk_create([Department(code=f"d{i:04d}", name=f"原部门{i}") for i in range(1, 51)])
@@ -72,24 +73,40 @@ class EmployeeNumberingTests(TestCase):
         Employment.objects.create(
             employee=old_employee,
             episode_no=1,
-            employee_no="LIVE-OPS.HOST.0001",
+            employee_no="jgcsyg20261001",
             hired_on=self.hired_on,
             status_code=RecordStatus.VOID,
         )
         legacy_assignment = replace(self.details, position_id=None, position_name="历史主播")
-        legacy = self.hire(assignment=legacy_assignment, employee_no="LIVE-OPS.HOST.0002")
+        legacy = self.hire(assignment=legacy_assignment, employee_no="jgcsyg20261001-02")
         self.assertIsNone(legacy.assignments.get().position_id)
-        self.assertEqual(self.hire().employee_no, "LIVE-OPS.HOST.0003")
+        self.assertEqual(self.hire().employee_no, "jgcsyg20261001-03")
         self.position.refresh_from_db()
-        self.assertEqual(self.position.last_employee_sequence, 3)
+        self.assertEqual(self.position.last_employee_sequence, 0)
 
-    def test_full_length_codes_and_sequence_past_four_digits(self):
+    def test_old_position_sequences_are_preserved_and_do_not_affect_numbers(self):
         department = Department.objects.create(code="d" * 64, name="编码长度测试部门")
         position = create_position(department_id=department.pk, code="p" * 32, name="岗位")
         position.last_employee_sequence = 9999
         position.save(update_fields=["last_employee_sequence"])
         details = replace(self.details, department_id=department.pk, position_id=position.pk)
-        self.assertEqual(self.hire(assignment=details).employee_no, f"{'D' * 64}.{'P' * 32}.10000")
+        self.assertEqual(self.hire(assignment=details).employee_no, "jgcsyg20261001")
+        position.refresh_from_db()
+        self.assertEqual(position.last_employee_sequence, 9999)
+
+    def test_initials_surnames_and_retired_number(self):
+        for name, initials in (("张三", "zs"), ("单小明", "sxm"), ("李 娜", "ln"), ("Lily Zhang", "lz")):
+            self.assertEqual(number_base(name, "2026-12-15"), f"jg{initials}20261215")
+        # 使用历史日期，不依赖本机今天是否晚于测试排期。
+        self.hired_on = date(2023, 1, 1)
+        first = self.hire()
+        change_employee_number(employment_id=first.pk, employee_no="000018")
+        self.assertEqual(self.hire().employee_no, "jgcsyg20230101-02")
+        with self.assertRaises(ValidationError):
+            change_employee_number(employment_id=first.pk, employee_no=first.employee_no)
+        first.refresh_from_db()
+        self.assertEqual(first.employee_no, "000018")
+        self.assertEqual(first.number_changes.get().previous_no, "jgcsyg20230101")
 
     def test_hire_rejects_missing_inconsistent_or_inactive_selection(self):
         other_department = Department.objects.create(code="sales", name="销售")
@@ -125,7 +142,7 @@ class EmployeeNumberingTests(TestCase):
         self.assertFalse(Assignment.objects.exists())
         self.position.refresh_from_db()
         self.assertEqual(self.position.last_employee_sequence, 0)
-        self.assertEqual(self.hire().employee_no, "LIVE-OPS.HOST.0001")
+        self.assertEqual(self.hire().employee_no, "jgcsyg20261001")
 
     def test_transfer_keeps_number_and_rehire_allocates_a_new_one(self):
         original = self.hire()
@@ -145,7 +162,7 @@ class EmployeeNumberingTests(TestCase):
         self.assertEqual((moved.position_id, moved.position_name), (next_position.pk, "场控"))
         original.refresh_from_db()
         next_position.refresh_from_db()
-        self.assertEqual(original.employee_no, "LIVE-OPS.HOST.0001")
+        self.assertEqual(original.employee_no, "jgcsyg20261001")
         self.assertEqual(next_position.last_employee_sequence, 0)
 
         leave_employment(employment_id=original.pk, left_on=date(2026, 10, 9))
@@ -155,7 +172,7 @@ class EmployeeNumberingTests(TestCase):
             assignment=next_details,
         )
         self.assertEqual(replacement.employee_id, original.employee_id)
-        self.assertEqual(replacement.employee_no, "LIVE-OPS.STAGE.0001")
+        self.assertEqual(replacement.employee_no, "jgcsyg20261010")
         self.assertEqual(replacement.episode_no, 2)
 
 
@@ -215,10 +232,10 @@ class ConcurrentEmployeeNumberingTests(TransactionTestCase):
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as workers:
-            numbers = list(workers.map(hire, ("并发员工甲", "并发员工乙")))
+            numbers = list(workers.map(hire, ("张三", "赵四")))
 
-        self.assertCountEqual(numbers, ["LIVE.HOST.0001", "LIVE.HOST.0002"])
+        self.assertCountEqual(numbers, ["jgzs20261001", "jgzs20261001-02"])
         position.refresh_from_db()
-        self.assertEqual(position.last_employee_sequence, 2)
+        self.assertEqual(position.last_employee_sequence, 0)
         self.assertEqual(Employee.objects.count(), 2)
         self.assertEqual(Assignment.objects.filter(position=position).count(), 2)

@@ -33,10 +33,10 @@ const hrActions:ActionCatalog = {
   'hr.employee.menu.manage': {
     bind_account:{label:'绑定登录账号',fields:['account_id','expected_account_id'],optional:['expected_account_id']},
     unbind_account:{label:'解除账号绑定',fields:['expected_account_id'],danger:true},
-    edit:{ label:'编辑档案', fields:['full_name',...rosterExtras], optional:['full_name',...rosterExtras], detailPrefill:true },
+    edit:{ label:'编辑档案', fields:['full_name',...rosterExtras], optional:['full_name',...rosterExtras], labels:{employee_no:'新工号'}, detailPrefill:true },
     transfer:{ label:'调岗', fields:['department_id','position_id','position_grade_level','effective_on','change_reason'],
       optional:['position_grade_level','change_reason'], labels:{department_id:'调入部门',position_id:'调入岗位',change_reason:'调岗说明'} },
-    regularize:{ label:'转正', fields:['effective_on','change_reason'], optional:['change_reason'], labels:{change_reason:'转正说明'} },
+    regularize:{ label:'转正', fields:['effective_on','employee_no','change_reason'], optional:['employee_no','change_reason'], labels:{employee_no:'正式工号',change_reason:'转正说明'} },
     leave:{ label:'办理离职', fields:['left_on','change_reason'], optional:['change_reason'], labels:{left_on:'最后在职日',change_reason:'离职原因'} },
     rehire:{ label:'再入职', fields:['department_id','position_id','position_grade_level','hired_on','employment_type_code'], optional:['position_grade_level'] },
     withdraw_hire:{label:'撤销误建入职',fields:['change_reason'],danger:true},

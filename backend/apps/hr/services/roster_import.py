@@ -17,11 +17,12 @@ from openpyxl.styles import Font
 from openpyxl.comments import Comment
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from apps.hr.models import Assignment, EmployeePrivate, Employment, Position, RecordStatus, RosterImportSource
+from apps.hr.models import Assignment, EmployeeNumberChange, EmployeePrivate, Position, RecordStatus, RosterImportSource
 from apps.hr.services.employee_profiles import CONTACT_LIMITS, _contacts, _identity, _lookup_key, update_employee_profile
 from apps.hr.workbench_specs import PRIVATE_PROFILE
 from apps.hr.services.employment import AssignmentDetails, hire_employee
 from apps.hr.services.positions import validate_grade_level
+from apps.hr.services.employee_numbers import occupied_numbers
 from apps.hr.services.roster_upload import (
     EMPLOYMENT_LABELS, MAX_ROWS, UPLOAD_SOURCE, find_upload_sheet, managers_first, read_upload_rows, resolve_upload,
 )
@@ -252,13 +253,20 @@ def _employment_result(employment):
     return {"employee_id": employment.employee_id, "employment_id": employment.pk, "employee_no": employment.employee_no}
 
 
+def _hire_digest(source_key, line_key, facts):
+    digest = _sha256(["roster-first-hire-v1", source_key, line_key, facts])
+    if facts.get("profile"):
+        # 低熵的手机号、地址等不能留可离线猜测的明文摘要。
+        return hmac.new(_lookup_key(), ("roster-profile:"+digest).encode("ascii"), sha256).hexdigest()
+    return digest
+
+
 def _validate_rows(parsed, source_key, *, targets, lock_catalog=False, access=None):
-    # 按主键锁定岗位后读取来源，沿用常规入职的岗位取号锁。
+    # 正式提交时先锁定任职目录，再核对来源和全历史工号。
     upload = source_key == UPLOAD_SOURCE
     if upload:
         numbers = [facts["employee_no"] for _, facts in parsed if facts]
-        occupied = {number.casefold() for number in Employment.objects.filter(employee_no__in=numbers)
-                    .values_list("employee_no", flat=True)}
+        occupied = occupied_numbers(numbers)
     else:
         departments, positions = _catalog(parsed, lock=lock_catalog, access=access)
     counts = Counter(result["source_line_key"] for result, _ in parsed if result["source_line_key"] is not None)
@@ -267,6 +275,21 @@ def _validate_rows(parsed, source_key, *, targets, lock_catalog=False, access=No
         for row in RosterImportSource.objects.filter(source_record_key=source_key, source_line_key__in=counts)
         .select_related("employment")
     }
+    original_numbers = {}
+    previous_managers = defaultdict(list)
+    if upload and existing:
+        # 首次入职的摘要保留原始工号，转正改号后可用空工号或现工号核对同一份资料。
+        history = EmployeeNumberChange.objects.filter(
+            employment_id__in=[prior.employment_id for prior in existing.values()]
+        ).order_by("pk").values_list("employment_id", "previous_no")
+        for employment_id, number in history:
+            original_numbers.setdefault(employment_id, number)
+        # 上级改过工号时，只允许使用同一任用的历史号码校验原摘要。
+        manager_numbers = {f["manager_no"] for _, f in parsed if f and "manager_no" in f}
+        for current, previous in EmployeeNumberChange.objects.filter(
+            employment__employee_no__in=manager_numbers
+        ).values_list("employment__employee_no", "previous_no"):
+            previous_managers[current].append(previous)
     identity_counts = Counter(facts["identity_digest"] for _, facts in parsed if facts and facts.get("identity_digest"))
     registered = set(EmployeePrivate.objects.filter(identity_lookup_digest__in=identity_counts)
                      .values_list("identity_lookup_digest", flat=True))
@@ -275,11 +298,10 @@ def _validate_rows(parsed, source_key, *, targets, lock_catalog=False, access=No
         if facts is None or result.get("status") == "ERROR":
             continue
         line_key = result["source_line_key"]
-        digest = _sha256(["roster-first-hire-v1", source_key, line_key, facts])
-        if facts.get("profile"):
-            # 低熵的手机号、地址等不能留可离线猜测的明文摘要。
-            digest = hmac.new(_lookup_key(), ("roster-profile:"+digest).encode("ascii"), sha256).hexdigest()
         prior = existing.get(line_key)
+        original = original_numbers.get(prior.employment_id) if prior else None
+        source_facts = {**facts, "employee_no": original} if original else facts
+        digest = _hire_digest(source_key, line_key, source_facts)
         try:
             if counts[line_key] > 1:
                 if upload:
@@ -298,9 +320,9 @@ def _validate_rows(parsed, source_key, *, targets, lock_catalog=False, access=No
                         fields.append("manager_employee_id")
                 if "position_grade_level" in facts:
                     fields.append("position_grade_level")
-                access.require_target(target.department_id, fields)
+                readable_target = access.require_target(target.department_id, fields)
                 if prior is not None:
-                    access.require_prior(prior, fields)
+                    readable_target = access.require_prior(prior, fields)
             if upload and not prior and facts["employee_no"].casefold() in occupied:
                 raise ValidationError("工号已在任用历史中使用，请核对原档案。离职员工请办理再入职。")
             identity = facts.get("identity_digest")
@@ -311,38 +333,57 @@ def _validate_rows(parsed, source_key, *, targets, lock_catalog=False, access=No
                     if upload:
                         raise ValidationError("该工号对应的入职已撤销，不能重复使用。")
                     raise ValidationError("原人员行对应的入职已撤销。如需重新建档，请使用新的原人员行标识。")
-                if digest != prior.payload_sha256:
+                if original and facts["employee_no"] != prior.employment.employee_no:
+                    raise ValidationError("该工号已变更，请核对员工档案后改填当前工号。")
+                if digest != prior.payload_sha256 and not any(
+                    _hire_digest(source_key, line_key, {**source_facts, "manager_no": old}) == prior.payload_sha256
+                    for old in previous_managers.get(facts.get("manager_no"), ())
+                ):
+                    if result.get("manager_skipped"):
+                        raise ValidationError("该员工已导入且资料不一致。暂不绑定不会更改原档案，请在「编辑档案」核对直属上级。")
                     if upload:
                         raise ValidationError("工号已导入且资料不一致，请核对原档案，不能覆盖。")
                     raise ValidationError("该台账人员行已建立员工身份，事实不一致。请核对原任用并使用现有编辑或再入职流程。")
                 result.update(status="REUSE", **_employment_result(prior.employment))
+                if result.get("auto_number") and (not access or access.can_read_number(readable_target)):
+                    result["suggested_employee_no"] = prior.employment.employee_no
                 continue
             # 已按原摘要匹配的旧台账行沿用原任用。新行与手工录入校验相同。
             _contacts({key: value for key, value in facts.get("profile", {}).items() if key in CONTACT_LIMITS})
             if identity and identity in registered:
                 raise ValidationError("该行不能办理首次入职，请核对原员工档案。")
             result.update(status="READY")
+            if result.get("auto_number") and (not access or access.can_read_number(readable_target)):
+                result["suggested_employee_no"] = facts["employee_no"]
             pending.append((result, facts, target, digest))
         except ValidationError as error:
             result.update(status="ERROR", messages=error.messages)
     return managers_first(pending) if upload else pending
 
 
-def _prepare_import(source_record_key, workbook_data, *, access, lock=False):
+def _prepare_import(source_record_key, workbook_data, *, access, lock=False, skip_manager_lines=()):
+    if (not isinstance(skip_manager_lines, (list, tuple)) or len(skip_manager_lines) > MAX_ROWS
+            or any(type(line) is not int or line < 2 for line in skip_manager_lines)
+            or len(set(skip_manager_lines)) != len(skip_manager_lines)):
+        raise ValidationError("请按 Excel 行号逐人确认暂不绑定的直属上级。")
     parsed, file_digest, upload = _read_workbook(workbook_data, with_profile=access is not None)
     if upload:
-        targets, snapshot = resolve_upload(parsed, access, lock=lock)
+        targets, snapshot = resolve_upload(parsed, access, lock=lock, skip_manager_lines=set(skip_manager_lines))
         return parsed, UPLOAD_SOURCE, _sha256([UPLOAD_SOURCE, file_digest, snapshot]), targets
+    if skip_manager_lines:
+        raise ValidationError("只有八列花名册可以选择暂不绑定直属上级。")
     if not source_record_key:
         raise ValidationError("这是原首次入职模板，请选择「原模板导入」并填写来源台账标识。")
     source_key = _source_key(source_record_key, label="原台账标识", maximum=128)
     return parsed, source_key, _sha256(["roster-import-preview-v1", source_key, file_digest]), {}
 
 
-def preflight_roster_import(*, source_record_key, workbook_data, access=None):
+def preflight_roster_import(*, source_record_key, workbook_data, access=None, skip_manager_lines=()):
     """只读核对固定工作表、稳定原人员行和当前部门岗位。"""
     try:
-        parsed, source_key, token, targets = _prepare_import(source_record_key, workbook_data, access=access)
+        parsed, source_key, token, targets = _prepare_import(
+            source_record_key, workbook_data, access=access, skip_manager_lines=skip_manager_lines,
+        )
     except ValidationError as error:
         return _report(file_error=" ".join(error.messages))
     _validate_rows(parsed, source_key, targets=targets, access=access)
@@ -352,7 +393,7 @@ def preflight_roster_import(*, source_record_key, workbook_data, access=None):
 def _register_hire(result, facts, assignment, digest, *, source_key, actor_id):
     employment = hire_employee(
         full_name=facts["full_name"], hired_on=date.fromisoformat(facts["hired_on"]), assignment=assignment, actor_id=actor_id,
-        employee_no=facts.get("employee_no"), preserve_import_number=source_key == UPLOAD_SOURCE,
+        employee_no=facts.get("employee_no"), allow_provided_number=source_key == UPLOAD_SOURCE,
     )
     profile = facts.get("profile", {})
     if profile:
@@ -366,13 +407,15 @@ def _register_hire(result, facts, assignment, digest, *, source_key, actor_id):
     return employment
 
 
-def commit_roster_import(*, source_record_key, workbook_data, preview_token, actor_id=None, access=None):
+def commit_roster_import(*, source_record_key, workbook_data, preview_token, actor_id=None, access=None, skip_manager_lines=()):
     """重验后原子办理首次入职，原台账同一人员行精确重放。"""
     try:
         with transaction.atomic():
-            parsed, source_key, token, targets = _prepare_import(source_record_key, workbook_data, access=access, lock=True)
+            parsed, source_key, token, targets = _prepare_import(
+                source_record_key, workbook_data, access=access, lock=True, skip_manager_lines=skip_manager_lines,
+            )
             if token != preview_token:
-                return _report(file_error="导入文件、来源或匹配的任职资料已变化，请重新预检。")
+                return _report(file_error="文件、工号或任职匹配结果已变化，请重新预检并核对。")
             pending = _validate_rows(parsed, source_key, targets=targets, lock_catalog=True, access=access)
             report = _report(parsed, token=token)
             if not report["ok"]:

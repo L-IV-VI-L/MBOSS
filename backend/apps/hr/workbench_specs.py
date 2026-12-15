@@ -18,11 +18,15 @@ EMPLOYEE_ACTIONS = {
     "bind_account": (("account_id",), ("expected_account_id",)),
     "unbind_account": (("expected_account_id",), ()),
     "withdraw_hire": (("change_reason",), ()),
-    "edit": ((), ("full_name", *EMPLOYEE_PROFILE)),
+    "edit": ((), ("full_name", "employee_no", *EMPLOYEE_PROFILE)),
     "transfer": (("department_id", "position_id", "effective_on"), ("position_grade_level", "change_reason")),
-    "regularize": (("effective_on",), ("change_reason",)),
+    "regularize": (("effective_on",), ("employee_no", "change_reason")),
     "leave": (("left_on",), ("change_reason",)),
     "rehire": (("department_id", "position_id", "hired_on", "employment_type_code"), ("position_grade_level",)),
+}
+EMPLOYEE_ACTIONS_WITHOUT_NUMBER = {
+    action: (required, tuple(key for key in optional if key != "employee_no"))
+    for action, (required, optional) in EMPLOYEE_ACTIONS.items()
 }
 PAYROLL_ACTIONS = {"supplement": (("supplement_month", "adjustment_amount", "reason", "source_record_key"), ())}
 

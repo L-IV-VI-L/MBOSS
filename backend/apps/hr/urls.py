@@ -32,7 +32,7 @@ from .declaration import DEPARTMENT_WRITE, EMPLOYEE_REQUIRED, EMPLOYEE_WRITE, PO
 from .workbench_specs import ASSIGNMENT_PROFILE, CONTACT_PROFILE, EMPLOYEE_PROFILE, VERIFIED_PROFILE
 from .services.roster_profile import save_roster_profile
 from .services.employee_profiles import read_employee_contacts
-from .workbench_actions import check_roster_manager
+from .workbench_actions import check_roster_manager, employee_number_available, optional_employee_number
 from .models import EmployeeDemographicRevision, Position, RecordStatus
 from apps.infra.services.authorization_audit import record_read
 from .roster_filters import QUERY_KEYS, RosterCatalogOptions, RosterFilterOptions, RosterPositionNames, filter_roster, readable, roster_state_rows
@@ -52,7 +52,7 @@ from .services.employment import AssignmentDetails, hire_employee
 from .services.department_hierarchy import hierarchy_for_page
 from .services.positions import create_position
 from .workbench_actions import CatalogCommand, DepartmentCommand, EmployeeCommand, SupplementCommand, catalog_available, employee_available, roster_detail_rows, roster_rows
-from .workbench_specs import POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, PAYROLL_ACTIONS
+from .workbench_specs import POSITION_ACTIONS, DEPARTMENT_ACTIONS, EMPLOYEE_ACTIONS, EMPLOYEE_ACTIONS_WITHOUT_NUMBER, PAYROLL_ACTIONS
 
 
 def active_assignments():
@@ -211,7 +211,9 @@ class Employees(BusinessListView):
     def present(self, row):
         values = super().present(row)
         add_roster_department(values, row, self.department_names)
-        commands = command_projection(self.policy, self.resource_code, row, EMPLOYEE_ACTIONS,
+        specs = (EMPLOYEE_ACTIONS if employee_number_available(self.policy, self.resource_code, row)
+                 else EMPLOYEE_ACTIONS_WITHOUT_NUMBER)
+        commands = command_projection(self.policy, self.resource_code, row, specs,
                                       available=lambda action: employee_available(self.policy, self.resource_code, row, action))
         # 已获准办理身份映射的管理员可直接核对登录名。未绑定行不显示解除按钮。
         if "unbind_account" in commands["actions"] and values.get("account_id") is None:
@@ -234,8 +236,8 @@ class Employees(BusinessListView):
             raise ValidationError("用工日期无效。") from exc
         check_roster_manager(context, data)
         grade = {"position_grade_level": data["position_grade_level"]} if "position_grade_level" in data else {}
-        job = hire_employee(full_name=data["full_name"], employee_no=data.get("employee_no"),
-                             hired_on=hired, actor_id=context.current_user().pk,
+        job = hire_employee(full_name=data["full_name"], employee_no=optional_employee_number(data.get("employee_no")),
+                             allow_provided_number=True, hired_on=hired, actor_id=context.current_user().pk,
                              assignment=AssignmentDetails(department_id=dept.pk, position_id=position.pk,
                                                           employment_type_code=data["employment_type_code"], **grade))
         profile = {key: data[key] for key in EMPLOYEE_PROFILE if key in data and key != "position_grade_level"}
