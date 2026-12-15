@@ -36,6 +36,7 @@ INCOME = with_list_menu(form_resource(
     department_path="project.department_id", writable=(*SOURCE_FIELDS, *OPTIONAL_SOURCE_FIELDS, "correction_reason"),
     masked=("recognized_income_amount", "settlement_amount", "net_settlement_amount"),
     extra_actions=(ActionSpec("confirm", "确认收入", state_rule="确认当前结算草稿后计入其业务月"),
+                   ActionSpec("void_draft", "撤销结算草稿", allows_write=True, state_rule="仅限最新未确认的结算收入草稿"),
                    ActionSpec("revise", "更正结算", allows_write=True, state_rule="保留原结算并确认新版本")),
 ))
 INCOME = with_frozen_department(INCOME, "confirmed_department_id")

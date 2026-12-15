@@ -10,7 +10,7 @@ import { formatDecimal } from '../../shared/decimal'
 interface Option { id:number; label:string; balance?:string|null }
 interface Page<T> { results:T[]; next:string|null; previous:string|null; count:number }
 interface BankRow { id:number; bank_reference?:string; payer?:string; account_ref?:string; occurred_at?:string;
-  amount?:string; remaining?:string; claimed?:string; can_claim:boolean;
+  amount?:string; remaining?:string; claimed?:string; can_claim:boolean; can_void?:boolean; voided?:boolean;
   parts?:{brand:string;receipt:string;amount:string;receipt_id:number}[] }
 interface Department {id:number; name:string}
 const url='/api/finance/bank-entries/'
@@ -20,6 +20,8 @@ const day=()=>now().slice(0,10)
 const money=(value:unknown)=>formatDecimal(value,{grouping:true})
 const rows=ref<BankRow[]>([]),departments=ref<Department[]>([]),total=ref(0),page=ref(1),status=ref('')
 const busy=ref(false),loading=ref(false),error=ref(''),notice=ref(''),selected=ref<BankRow>(),mode=ref(''),dept=ref<number>()
+const withdrawal=ref<BankRow>(), withdrawalReason=ref(''), withdrawalError=ref('')
+let withdrawalKey=''
 const blank=()=>({account_ref:'',bank_reference:'',payer:'',occurred_at:now().slice(0,16),amount:''})
 const origin=ref(blank()),file=ref<File>(),projectSearch=ref(''),projectId=ref<number>(),arId=ref<number>()
 const projects=ref<Option[]>([]),ars=ref<Option[]>([]),arSearch=ref(''),amount=ref(''),business=ref(''),period=ref(''),effective=ref('')
@@ -96,7 +98,32 @@ async function claim(){
   }catch(e){if(e instanceof ApiError && e.status===400)error.value='认领未提交。请核对流水剩余金额、应收余额、品牌及核销日期。';else fail(e)}
   finally{busy.value=false}
 }
+function openWithdrawal(row:BankRow){
+  if(busy.value || !row.can_void)return
+  withdrawalKey=crypto.randomUUID()
+  withdrawalReason.value='';withdrawalError.value='';withdrawal.value=row
+}
+async function withdraw(){
+  const row=withdrawal.value,reason=withdrawalReason.value.trim()
+  if(!row || !reason || busy.value)return
+  busy.value=true;withdrawalError.value='';notice.value=''
+  try{
+    // 保留请求标识供网络中断后重试，服务端在提交时复查认领及日终核对。
+    await request(url+row.id+'/void_unclaimed/','POST',{request_key:withdrawalKey,correction_reason:reason})
+    if(selected.value?.id===row.id)close()
+    withdrawal.value=undefined;error.value=''
+    notice.value='流水已撤销，可在“已撤销”中查看原记录。'
+    await load(rows.value.length===1?Math.max(1,page.value-1):page.value)
+  }catch(e){
+    if(e instanceof ApiError && [401,403].includes(e.status)){
+      withdrawal.value=undefined;fail(e)
+    }else{
+      withdrawalError.value=errorMessage(e,'撤销未完成。请刷新核对流水状态，已有认领或日终核对的流水不能撤销。')
+    }
+  }finally{busy.value=false}
+}
 function state(row:BankRow){
+  if(row.voided)return '已撤销'
   if(!row.remaining || row.remaining==='***')return '—'
   if(Number(row.remaining)===0)return '已认领'
   if(row.claimed==='***'||row.claimed==null)return '待认领'
@@ -111,6 +138,20 @@ onMounted(async()=>{
 
 <template>
 <section class="bank-page">
+<a-modal :open="!!withdrawal" title="撤销流水" ok-text="确认撤销" cancel-text="取消"
+  :ok-button-props="{danger:true,disabled:!withdrawalReason.trim()}" :confirm-loading="busy"
+  :mask-closable="false" :keyboard="!busy" :closable="!busy" :cancel-button-props="{disabled:busy}"
+  @ok="withdraw" @cancel="withdrawal=undefined">
+  <template v-if="withdrawal">
+    <p class="bank-original">{{withdrawal.payer}} · <strong>{{money(withdrawal.amount)}} 元</strong><br>
+      收款账户 {{withdrawal.account_ref}}<br>流水号 {{withdrawal.bank_reference}} · {{formatDateTime(withdrawal.occurred_at)}}</p>
+    <p>撤销后保留原记录，不再计入待认领和日终收款。可用原流水号重新登记。</p>
+    <label for="bank-void-reason">撤销原因</label>
+    <a-textarea id="bank-void-reason" v-model:value="withdrawalReason" :maxlength="255" :rows="3" required
+      :disabled="busy" placeholder="请说明误录情况，最多 255 个字符" />
+    <p v-if="withdrawalError" role="alert" class="bank-error">{{withdrawalError}}</p>
+  </template>
+</a-modal>
 <header class="bank-heading"><h1>银行流水认领</h1><div v-if="departments.length"><button @click="start(true)">导入 CSV</button><button class="primary" @click="start()">登记银行流水</button></div></header>
 <p v-if="error" role="alert" class="bank-error">{{error}}</p><p v-if="notice" role="status" class="bank-success">{{notice}}</p>
 <section v-if="mode==='entry'||mode==='import'" class="bank-panel">
@@ -123,7 +164,7 @@ onMounted(async()=>{
 <div class="bank-actions"><button class="primary" type="submit">{{mode==='import'?'导入流水':'保存流水'}}</button><button type="button" @click="close">取消</button></div>
 </fieldset></form></section>
 <section v-if="selected" class="bank-panel">
-<header class="bank-heading"><div><h2>银行流水明细</h2><small>{{selected.payer}} · {{selected.account_ref}} · {{selected.bank_reference}}</small></div><button :disabled="busy" @click="close">收起明细</button></header>
+<header class="bank-heading"><div><h2>银行流水明细{{selected.voided?' · 已撤销':''}}</h2><small>{{selected.payer}} · {{selected.account_ref}} · {{selected.bank_reference}}</small></div><button :disabled="busy" @click="close">收起明细</button></header>
 <div class="bank-totals"><div>到账金额（元）<b>{{money(selected.amount)}}</b></div><div>已认领（元）<b>{{money(selected.claimed)}}</b></div><div>待认领（元）<b>{{money(selected.remaining)}}</b></div></div>
 <ul v-if="selected.parts?.length" class="bank-parts"><li v-for="part in selected.parts" :key="part.receipt_id"><strong>{{part.brand}}</strong>
 <router-link v-if="session.menus.some(m=>m.code==='finance.receipt.menu.list')" :to="{path:'/finance/receipts',query:{view_original:part.receipt_id}}">到账凭证 {{part.receipt}}</router-link><span v-else>到账凭证 {{part.receipt}}</span><b>{{money(part.amount)}} 元</b></li></ul>
@@ -139,10 +180,12 @@ onMounted(async()=>{
 <label v-if="arId">核销日期<input v-model="effective" type="date" :max="day()" required></label><div class="bank-actions"><button class="primary" type="submit">{{arId?'确认认领并核销':'确认认领'}}</button></div>
 </fieldset></form></section>
 <section class="bank-panel"><header class="bank-heading"><h2>收款流水 <small>{{total}} 笔</small></h2>
-<div><label>认领状态 <select v-model="status" @change="load()"><option value="">全部</option><option value="pending">待认领</option><option value="partial">部分认领</option><option value="done">已认领</option></select></label><button :disabled="loading" @click="load(page)">刷新</button></div></header>
+<div><label>认领状态 <select v-model="status" @change="load()"><option value="">全部有效</option><option value="pending">待认领</option><option value="partial">部分认领</option><option value="done">已认领</option><option value="void">已撤销</option></select></label><button :disabled="loading" @click="load(page)">刷新</button></div></header>
 <p v-if="loading" role="status">正在读取流水…</p><p v-else-if="!rows.length">当前范围没有银行流水。</p>
 <div v-if="rows.length" class="bank-table"><table><thead><tr><th>付款方 / 银行流水号</th><th>到账时间（北京时间）</th><th>收款账户</th><th class="num">到账（元）</th><th class="num">已认领（元）</th><th class="num">待认领（元）</th><th>状态</th><th>操作</th></tr></thead><tbody><tr v-for="r in rows" :key="r.id">
-<td><strong>{{r.payer}}</strong><small>{{r.bank_reference}}</small></td><td>{{formatDateTime(r.occurred_at)}}</td><td>{{r.account_ref}}</td><td class="num">{{money(r.amount)}}</td><td class="num">{{money(r.claimed)}}</td><td class="num">{{money(r.remaining)}}</td><td>{{state(r)}}</td><td><button :disabled="busy" @click="inspect(r)">{{r.can_claim?'办理认领':'查看明细'}}</button></td></tr></tbody></table></div>
+<td><strong>{{r.payer}}</strong><small>{{r.bank_reference}}</small></td><td>{{formatDateTime(r.occurred_at)}}</td><td>{{r.account_ref}}</td><td class="num">{{money(r.amount)}}</td><td class="num">{{money(r.claimed)}}</td><td class="num">{{money(r.remaining)}}</td><td>{{state(r)}}</td>
+<td><button :disabled="busy" @click="inspect(r)">{{r.can_claim?'办理认领':'查看明细'}}</button>
+<a-button v-if="r.can_void" type="link" danger class="destructive bank-withdraw" :disabled="busy || loading" @click="openWithdrawal(r)">撤销流水</a-button></td></tr></tbody></table></div>
 <footer v-if="total>20" class="bank-actions"><button :disabled="page<=1" @click="load(page-1)">上一页</button><span>第 {{page}} 页</span><button :disabled="page*20>=total" @click="load(page+1)">下一页</button></footer>
 </section></section>
 </template>
@@ -155,6 +198,14 @@ onMounted(async()=>{
 .bank-page button{cursor:pointer}.bank-page button:disabled{opacity:.55;cursor:default}
 .bank-page button:hover:enabled,.bank-parts a{color:var(--primary)}.bank-page button:hover:enabled{border-color:var(--primary)}
 .bank-page button.primary{color:var(--surface);background:var(--primary);border-color:var(--primary)}.bank-page button.primary:hover:enabled{color:var(--surface)}
+.bank-original{overflow-wrap:anywhere;line-height:1.75;font-variant-numeric:tabular-nums}
+.bank-page button.bank-withdraw,.bank-page button.bank-withdraw:hover:enabled{border-color:transparent;color:var(--el-color-danger-text,#b42318);background:transparent}
+.bank-page button.bank-withdraw:hover:enabled{text-decoration:underline}
+@media(min-width:960px){
+  .bank-table tr>:last-child{position:sticky;right:0;box-shadow:-1px 0 var(--line)}
+  .bank-table td:last-child{background:var(--surface)}
+  .bank-table th:last-child{z-index:1}
+}
 .bank-page :is(input,button,select,a):focus-visible{outline:2px solid var(--primary);outline-offset:2px}
 .bank-heading>div:first-child:has(h2){display:grid;gap:var(--space-1)}.bank-table thead th{position:sticky;top:0}
 </style>

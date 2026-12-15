@@ -20,7 +20,7 @@ from .services import manual_expenses as service, manual_payment_matches as paym
 from .workbench import _data
 
 
-COMMANDS = {"confirm":((), ()), "revise":(REVISE, TARGETS)}
+COMMANDS = {"confirm":((), ()), "revise":(REVISE, TARGETS), "void_draft":(("correction_reason",), ())}
 
 
 class ExpensePage(APIPagination):
@@ -93,7 +93,8 @@ def present(policy, row, *, detail=False):
                                 for room in row.rent_rooms]
     if may_review and not row.newer:
         result.update(command_projection(policy, RESOURCE, row, COMMANDS,
-            available=lambda action: action == "revise" or row.confirmed_at is None))
+            available=lambda action: action == "revise" or (action == "confirm" and service.state(row) == "DRAFT")
+            or (action == "void_draft" and service.can_void(row))))
         if "revise" in result["actions"]:
             result["revise_bearers"] = bearer_choices(policy,"revise",result["action_fields"]["revise"])
             if not result["revise_bearers"]:
@@ -189,7 +190,7 @@ class ManualExpenses(ResourceAPIView):
                 facts = {field:getattr(row,field) for field in (*FACTS,*TARGETS,"project_name","department_name")}
                 facts[payments.FIELD] = payment.pk if payment else None
                 facts["matched_allocation_id"] = payment.allocation_id if payment and payment.assignment == "SHARED" else None
-            elif action != "confirm":
+            elif action not in ("confirm", "void_draft"):
                 if data.get('bearer_code')=='ROOMS':
                     policy.require_write_fields(RESOURCE,action,Ownership(),('rent_rooms','project_detail'))
                 facts = service.values(policy, data, prior=row)
@@ -215,7 +216,10 @@ class ManualExpenses(ResourceAPIView):
             if self.matching and payment and payments.attached_elsewhere(row,payment):
                 raise ValidationError("这笔实付已有对应原单，请核对当前付款凭据。")
             old_state = service.state(row) if row else ""
-            if action == "confirm":
+            if action == "void_draft":
+                service.void_draft(row, data["correction_reason"])
+                result = row
+            elif action == "confirm":
                 if row.confirmed_at:
                     raise ValidationError("此版已确认。")
                 if row.bearer_code=='ROOMS' and rent_rooms.prepare(policy,row.period_month,row.amount,rent_rooms.inputs(row.rent_rooms))!=row.rent_rooms:
@@ -226,7 +230,8 @@ class ManualExpenses(ResourceAPIView):
                 origin = {k:getattr(row,k) for k in ORIGIN} if row else service.origin(data)
                 result = service.register(origin,facts,request.user,row,data.get("correction_reason",""))
             FinancialAction.objects.create(resource=RESOURCE, object_id=result.pk, action=action, request_key=key,
-                fingerprint=fingerprint, from_state=old_state, to_state="CONFIRMED" if result.confirmed_at else "DRAFT",
+                fingerprint=fingerprint, from_state=old_state, to_state=service.state(row) if result is row else "DRAFT",
+                reason=data["correction_reason"].strip() if action == "void_draft" else "",
                 created_by=request.user, updated_by=request.user)
             record_change(actor=request.user,resource=RESOURCE+".action."+action,action="policy.write",target=result)
         return Response(status=204)

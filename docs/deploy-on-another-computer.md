@@ -23,7 +23,7 @@ docker @dc build web api
 docker @dc up -d --wait db
 ```
 
-2. 在空数据库执行初始化，每条命令成功后再执行下一条。`manage` 复用刚构建的后端镜像。管理员密码在终端隐藏输入，首次网页登录会要求改密。
+2. 以下命令用于**首次安装空库**，已有账套按第三节的升级步骤办理。每条命令成功后再执行下一条。`manage` 复用刚构建的后端镜像。管理员密码在终端隐藏输入，首次网页登录会要求改密。
 
 ```powershell
 docker @dc run --rm manage check --deploy
@@ -72,7 +72,7 @@ CREATE USER 'mboss'@'127.0.0.1' IDENTIFIED BY RANDOM PASSWORD;
 GRANT ALL ON mboss.* TO 'mboss'@'127.0.0.1';
 ```
 
-3. 准备包外的配置和 Python 环境。把 `$Release` 换成实际目录。若已有数据或原配置请直接恢复配套密钥。新配置生成器会拒绝覆盖文件。
+3. 准备包外的配置和 Python 环境。把 `$Release` 换成实际目录。以下初始化命令用于**首次安装空库**。已有账套沿用原配置及配套密钥，按第三节的升级步骤办理。新配置生成器会拒绝覆盖文件。
 
 ```powershell
 $Release = 'C:\MBOSS\releases\v1'
@@ -99,7 +99,7 @@ $Run = @('-B', "$Release\deploy\native.py", '--config', $Config)
 & $Py @Run serve
 ```
 
-   安装[内置岗位](plans/account-role-presets.md)的三条 `sync_job_roles` 命令依次预检、补缺和复查。Windows 与容器都应逐条确认成功。升级已有库时使用新版本的管理入口，目录一致后仅执行这三条，保留原模块开关。若提示同名或定义不一致，先核对原角色，整批不会自动覆盖。复查应显示「待新增 0，已一致 12，分配账号 0」。
+   首次安装[内置岗位](plans/account-role-presets.md)时，三条 `sync_job_roles` 命令依次预检、补缺和复查。Windows 与容器都应逐条确认成功。新库复查应显示「待新增 0，已一致 12，分配账号 0」。
 
 4. 保持上个终端运行，在**第二个终端**启动 Caddy。示例使用本机私有 CA；选择公司证书的域名按公司流程配置信任。Caddy 站点目录必须只指向 `web`。
 
@@ -151,7 +151,9 @@ caddy run --config "$Release\deploy\Caddyfile" --adapter caddyfile
 - 打开首页和一个站内深链接，刷新后应仍显示页面。访问 `/api/infra/health/` 应返回 JSON。登录后完成首次改密，在「平台设置 → 角色与权限」核对中文系统、功能、操作和字段，用一个业务账号确认其数据范围。
 - 使用助手的本地手册随包提供。业务账号由管理员在角色中明确开通。外部模型默认关闭。如获准使用，可在受保护配置中设置 `MBOSS_ASSISTANT_DEEPSEEK=1` 和服务端 `DEEPSEEK_API_KEY`，手册 AI 还需 `MBOSS_ASSISTANT_MANUAL_AI=1` 及角色授权。更改后重启原生进程或重新创建 API 容器。
 - 在新库登记一笔验收记录，重启后核对记录和附件。日常健康检查仅验证进程，登录和权限才会检验数据库与会话。
-- 升级前停应用及其他写入者，备份 MySQL 逻辑数据、同一时点的 runtime 私有文件、原配置及历代加密密钥。Docker 自签入口还需单独保管 CA 卷。保护备份与密钥并在隔离机器恢复核对。将相同配置交给新版本，审阅并应用迁移、同步权限目录，再启动前后端。已有管理员跳过首次初始化。
+- 升级前停应用及其他写入者，备份 MySQL 逻辑数据、同一时点的 runtime 私有文件、原配置及历代加密密钥。Docker 自签入口还需单独保管 CA 卷。保护备份与密钥并在隔离机器恢复核对。
+- **已有账套升级**时，让新版本沿用原配置。使用上文对应的 `manage` 入口依次执行 `check --deploy`、`migrate --plan`，审阅后执行 `migrate --noinput`、`sync_modules`、`sync_modules --apply`，确认成功后再启动前后端。保留现有模块开关和管理员，跳过 `publish_workbench --apply --enable` 和 `bootstrap_admin`。
+- **已安装 12 个内置角色**时，跳过三条 `sync_job_roles` 命令。目录同步会刷新已发布的超级管理员工作台，保留原岗位和成员授权。旧版人力资源、财务全功能角色可能缺少本版新增的撤销权限，不要自动扩大员工权限。仅在需要补装缺失角色时预检，遇到同名或定义不一致就停止补装并人工核对，不要删除重建。新授权应由管理员逐项核准。
 - 新电脑接手已有账套时，用同一份备份恢复数据库和文件，再装配旧密钥。原生和 Docker 可共用逻辑备份格式，数据库连接地址和运行目录按目标方式设置。初始化新库不会复制 5174 的员工、客户、凭证或账号。正式恢复和回退要按数据库迁移的兼容性决定，详见[运维检查清单](windows-server-native-deployment.md#9-发布升级与回退)。
 
 ## 本版实测范围

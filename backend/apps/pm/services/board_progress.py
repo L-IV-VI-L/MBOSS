@@ -46,7 +46,7 @@ def actuals(policy, kind, months, filters, report_fields):
 
 
 def board_progress(policy, kind, months, filters, report_fields):
-    """按同一批项目月核对预算与上期，金额或分母不全的组合保留为待核。"""
+    """按同一批项目月核对月度目标与上期，金额或分母不全的组合保留为待核。"""
     resource, target = ("pm.revenue_board","target_settlement") if kind=="income" else ("pm.month_metric","target_gsv")
     previous = [offset_month(m,-len(months)) for m in months]
     current = actuals(policy,kind,months,filters,report_fields)
@@ -78,7 +78,7 @@ def board_progress(policy, kind, months, filters, report_fields):
             if key in filters:
                 versions=versions.filter(**{column:filters[key]})
         if "department_name" in filters:
-            # 目标属于整个品牌月。月中转部门且没有分部门目标时，不把整月预算划给任一部门。
+            # 目标属于整个品牌月。月中转部门且没有分部门目标时，不把整月目标划给任一部门。
             transferred = history.filter(project_id=OuterRef("project_id")).exclude(department_id=OuterRef("department_id"))
             versions = versions.filter(~Exists(transferred))
         matched.update((month,p) for p in versions.values_list("project_id",flat=True))

@@ -29,7 +29,7 @@ def subject_group(row):
 
 
 def eligible(row):
-    return row.bearer_code in ("PROJECT", "COMPANY") and row.amount > 0 and bool(subject_group(row))
+    return not row.voided_at and row.bearer_code in ("PROJECT", "COMPANY") and row.amount > 0 and bool(subject_group(row))
 
 
 def require_receipt_fields(policy, owner, fields):

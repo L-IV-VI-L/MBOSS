@@ -39,6 +39,52 @@ class FinanceWorkbenchTests(TestCase):
         return {"request_key":f"ar-{project.pk}", "receivable_no":f"AR-{project.pk}", "project_id":project.pk,
                 "amount":"1000.00", "due_on":"2026-08-31", "recognized_on":"2026-08-01", "source_record_key":"ORIGIN"}
 
+    def test_bank_withdrawal_needs_own_grant_and_original_department(self):
+        """可登记认领不能代替撤销权；撤销权也不能跨部门办理。"""
+        from apps.finance.services import bank_entries
+
+        url = "/api/finance/bank-entries/"
+        raw = dict(account_ref="CNY-A", bank_reference="TX-17", payer="合成客户",
+                   amount="20.00", occurred_at="2025-10-30T23:15:00+08:00")
+        row, _ = bank_entries.register(self.department.pk, self.admin.pk, raw)
+        data = {"request_key":"withdraw-rights", "correction_reason":"错录"}
+        for username, dept, rights, expected in (
+            ("bank_entry", self.department, "view create claim", 403),
+            ("bank_other", self.other, "view void_unclaimed", 403),
+            ("bank_correct", self.department, "view void_unclaimed", 204),
+        ):
+            actor = create_operator(admin=self.admin, catalog=get_catalog(), username=username, password=PASSWORD,
+                department=dept, department_ids=(dept.pk,), rights={"finance.bank_entry":rights}, menus=("finance.bank_entry",))
+            self.assertEqual(sign_in(self.client, actor.username).status_code, 200)
+            listing = self.client.get(url).json()["results"]
+            self.assertEqual(any(r.get("can_void") for r in listing), expected == 204)
+            result = submit(self.client, f"{url}{row.pk}/void_unclaimed/", data)
+            self.assertEqual(result.status_code, expected, result.content)
+
+    def test_withdraw_unclaimed_entry_and_correct_same_reference(self):
+        """撤销不再计入日终收款，可重录正确流水，保留原记录和重送保护。"""
+        from apps.finance.services import bank_entries
+        from apps.finance.services.daily_finance import day_sources
+
+        url = "/api/finance/bank-entries/"
+        raw = dict(account_ref="CNY-A",bank_reference="TX-1",payer="合成客户",
+                   amount="20.00",occurred_at="2025-10-30T23:15:00+08:00")
+        original, _ = bank_entries.register(self.department.pk,self.admin.pk,raw)
+        self.assertTrue(self.client.get(url).json()["results"][0]["can_void"])
+        target = f"{url}{original.pk}/void_unclaimed/"
+        data = {"request_key":"withdraw", "correction_reason":"错录金额"}
+        self.assertEqual(submit(self.client, target, {**data,"correction_reason":" "}).status_code, 400)
+        for _ in range(2):
+            response = submit(self.client, target, data)
+            self.assertEqual(response.status_code, 204, response.content)
+        self.assertEqual(self.client.get(url).json()["count"], 0)
+        withdrawn, = self.client.get(url, {"status":"void"}).json()["results"]
+        self.assertEqual((withdrawn["id"],withdrawn["can_claim"],withdrawn["remaining"]),(original.pk,False,"0.00"))
+        new, created = bank_entries.register(self.department.pk,self.admin.pk,dict(raw,amount="10.00"))
+        self.assertTrue(created)
+        sources, _ = day_sources("CNY-A",date(2025,10,30),date(2025,10,30))
+        self.assertEqual(list(sources), [new])
+
     def test_receipt_confirmation_and_allocation(self):
         project = self.projects[0]
         self.assertEqual(submit(self.client, self.url, self.ar_body(project)).status_code, 204)

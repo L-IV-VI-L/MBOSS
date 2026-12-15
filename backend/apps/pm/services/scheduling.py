@@ -40,6 +40,11 @@ from apps.pm.services.schedule_staffing import (
 
 
 PARTICIPANT_FIELDS = ("employee_id", "member_id", "role_code", "performance_share", "display_order")
+SHIFT_HISTORY_DAYS = 3
+
+
+class ShiftConflictError(ValidationError):
+    """提交时直播间或员工已被其他班次占用，工作台只提示冲突，不暴露其他班次。"""
 
 
 def _optional_text(value, field, maximum=4000):
@@ -76,11 +81,37 @@ def _period(room, business_date, start, end):
     if room.status_code != ConfirmationStatus.CONFIRMED:
         raise ValidationError({"project_room_id": "排班须关联已确认的项目直播间。"})
     _validate_times(start, end, "planned_end_at")
-    if timezone.localtime(start, timezone.get_default_timezone()).date() != business_date:
+    zone = timezone.get_default_timezone()
+    try:
+        start_day = timezone.localtime(start, zone).date()
+        end_day = timezone.localtime(end, zone).date()
+    except OverflowError as exc:
+        raise ValidationError({"business_date": "计划时段超出可用日期。"}) from exc
+    if start_day != business_date:
         raise ValidationError({"planned_start_at": "计划开始时刻须在所选业务日内。"})
+    # 下班读数按实际钟点归日，即使结束恰好是零点，也只能落在业务日或次日。
+    if (end_day - business_date).days > 1:
+        raise ValidationError({"planned_end_at": "计划结束须在业务日或次日内，请拆分跨两个午夜的班次。"})
     _validate_time_scope(start, end, room.valid_from, room.valid_to, "project_room_id")
     project = room.project
     _validate_time_scope(start, end, project.starts_on, _project_end(project), "project_id")
+
+
+def _shift_age(business_date):
+    """按系统业务时区计算过去的自然日，未来排班返回负数。"""
+    return (timezone.localdate(timezone=timezone.get_default_timezone()) - business_date).days
+
+
+def within_shift_change_window(business_date):
+    """工作台补录和回改共用三天期限，避免生成无法纠错的历史草稿。"""
+    return _shift_age(business_date) <= SHIFT_HISTORY_DAYS
+
+
+def validate_new_shift_period(room, business_date, start, end):
+    """交互建班及快捷关联先验证补录期限，留存的历史记录仍可回查。"""
+    _period(room, business_date, start, end)
+    if not within_shift_change_window(business_date):
+        raise ValidationError({"business_date": "计划班次最多补录三天。"})
 
 
 def _template_times(template, business_date):
@@ -106,10 +137,10 @@ def save_shift_template(
     if (
         type(start_time) is not time or start_time.tzinfo is not None
         or type(end_time) is not time or end_time.tzinfo is not None
-        or type(end_day_offset) is not int or not 0 <= end_day_offset <= (date.max - date.min).days
+        or type(end_day_offset) is not int or end_day_offset not in (0, 1)
         or (end_day_offset == 0 and end_time <= start_time)
     ):
-        raise ValidationError({"end_time": "请填写本地起止钟点及跨日偏移，结束须晚于开始。"})
+        raise ValidationError({"end_time": "请填写本地起止钟点，结束须晚于开始且在当天或次日内。"})
 
     room = _locked_room(_record_id(project_room_id, "project_room_id"))
     if room.status_code != ConfirmationStatus.CONFIRMED:
@@ -179,20 +210,26 @@ def _parse_participants(participants):
     return sorted(rows, key=lambda row: (row["display_order"], row["employee_id"], row["role_code"]))
 
 
-def _plan_conflicts(room, start, end, rows, *, exclude_shift_id=None):
-    """跨项目检查物理直播间和员工，多个员工按主键顺序加锁。"""
-    LiveRoom.objects.select_for_update().get(pk=room.room_id)
-    employee_ids = {row["employee_id"] for row in rows}
-    lock_schedule_employees(employee_ids)
+def overlapping_shifts(start, end, *, exclude_shift_id=None):
+    """候选查询与提交校验共用冲突范围，允许前后两班首尾相接。"""
     overlaps = Shift.objects.filter(planned_start_at__lt=end, planned_end_at__gt=start).exclude(
         status_code=Shift.Status.CANCELLED,
     )
     if exclude_shift_id is not None:
         overlaps = overlaps.exclude(pk=exclude_shift_id)
+    return overlaps
+
+
+def _plan_conflicts(room, start, end, rows, *, exclude_shift_id=None):
+    """跨项目检查物理直播间和员工，多个员工按主键顺序加锁。"""
+    LiveRoom.objects.select_for_update().get(pk=room.room_id)
+    employee_ids = {row["employee_id"] for row in rows}
+    lock_schedule_employees(employee_ids)
+    overlaps = overlapping_shifts(start, end, exclude_shift_id=exclude_shift_id)
     if overlaps.filter(project_room__room_id=room.room_id).exists():
-        raise ValidationError({"planned_start_at": "该直播间在所选时段已有计划班次。"})
+        raise ShiftConflictError({"planned_start_at": "该直播间在所选时段已有计划班次。"})
     if overlaps.filter(participants__employee_id__in=employee_ids).exists():
-        raise ValidationError({"participants": "所选员工在该时段已有其他计划班次。"})
+        raise ShiftConflictError({"participants": "所选员工在该时段已有其他计划班次。"})
 
 
 def _resolve_members(room, start, end, rows):
@@ -421,8 +458,8 @@ def _lock_shift(shift_id):
 
 def _review_required(shift, reason):
     """按所记录的历史回改规则区分是否进入审核。"""
-    days = (timezone.localdate(timezone=timezone.get_default_timezone()) - shift.business_date).days
-    if days > 3:
+    days = _shift_age(shift.business_date)
+    if days > SHIFT_HISTORY_DAYS:
         raise ValidationError({"business_date": "计划班次最多回改三天。"})
     if days >= 1 and not reason:
         raise ValidationError({"reason": "回改历史班次须填写原因。"})

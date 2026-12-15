@@ -4,16 +4,20 @@ import { rosterExtras } from './rosterFields'
 
 const catalog = {
   edit: { label:'编辑', fields:['name'], prefill:true },
-  disable: { label:'停用', confirm:'确认停用本记录？已有的任用及业务历史将保留。' },
+  disable: { label:'停用', danger:true, confirm:'确认停用本记录？已有的任用及业务历史将保留。' },
   enable: { label:'启用', confirm:'确认启用本记录？' },
   delete: { label:'删除', danger:true, confirm:'确认删除这条误建记录？系统将核查引用，已使用的记录请停用。' },
 }
 const hrActions:ActionCatalog = {
   'hr.wage_entry.menu.manage': {
+    void_draft:{label:'撤销草稿',fields:['reason'],labels:{reason:'撤销原因'},danger:true,
+      confirm:'撤销后保留原单，草稿不能再确认。如需沿用原单行号，请从最新版本更正奖扣。'},
     revise:{label:'更正奖扣',fields:['entry_kind','entry_amount','reason'],confirm:'提交后将生成新草稿，请核对金额并重新确认。'},
     confirm:{label:'确认奖扣',confirm:'核对员工、月份、金额及原单行号后确认。确认后可在工资试算中选用。'},
   },
   'hr.performance_adjustment.menu.manage': {
+    void_draft:{label:'撤销草稿',fields:['reason'],labels:{reason:'撤销原因'},danger:true,
+      confirm:'撤销后这笔调整不会进入工资，原绩效不变。需要调整时请重新登记。'},
     confirm:{label:'确认调整',confirm:'请核对原绩效和本次增减。确认后按可发放月份进入工资核算。'},
   },
   'hr.attendance_month.menu.manage': {

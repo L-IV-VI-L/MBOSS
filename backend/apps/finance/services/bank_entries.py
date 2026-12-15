@@ -1,13 +1,16 @@
 """正向人民币银行收款先入待认领池，再按实际归属生成项目到账凭据。"""
 from datetime import datetime
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Max, Sum
 from django.utils import timezone
 
 from apps.finance.bank_models import BankClaim, BankEntry
+from apps.finance.daily_models import CashDay
+from apps.finance.models import FinancialAction
 from apps.finance.services import receivables
 from apps.pm.services.finance_inputs import confirm_settlement_feedback, record_settlement_feedback
 from apps.pm.services.metrics import _digest
@@ -28,6 +31,7 @@ def register(department, actor, values):
         raise ValidationError("请填写带时区且不晚于当前时间的到账时间。") from None
     fields["occurred_at"] = when
     entry, created = BankEntry.objects.get_or_create(
+        active_slot=True,
         account_ref=_required_text(values["account_ref"], "account_ref", 80).strip().upper(),
         bank_reference=_required_text(values["bank_reference"], "bank_reference", 100).strip().upper(),
         defaults={**fields, "registered_by_id": actor},
@@ -37,11 +41,43 @@ def register(department, actor, values):
     return entry, created
 
 
+def reconciled_ids(rows):
+    """日终核对采用该账户当日全部银行原件。核对之后补录的流水不属于上次快照。"""
+    days = {row.pk: timezone.localdate(row.occurred_at, ZoneInfo("Asia/Shanghai")) for row in rows}
+    checks = CashDay.objects.filter(account_ref__in={row.account_ref for row in rows}, day__in=set(days.values()))
+    last = {(account, day): stamp for account, day, stamp in
+            checks.values_list("account_ref", "day").annotate(last=Max("created_at"))}
+    return {row.pk for row in rows if (row.account_ref, days[row.pk]) in last
+            and last[row.account_ref, days[row.pk]] >= row.created_at}
+
+
+def void_unclaimed(row, actor, data):
+    """调用方与认领、日终保存共用控制事务，且已按查看范围锁定银行原件。"""
+    reason = _required_text(data["correction_reason"], "correction_reason", 255)
+    key = _required_text(data["request_key"], "request_key", 64)
+    signature = _digest(["finance.bank_entry", "void_unclaimed", row.pk, actor.pk, reason])
+    previous = FinancialAction.objects.filter(request_key=key).first()
+    if previous:
+        if previous.fingerprint != signature:
+            raise ValidationError("请求内容已经变化。")
+        return False
+    if not row.active_slot or row.claims.exists() or reconciled_ids([row]):
+        raise ValidationError("有认领或日终核对记录的流水不能撤销。")
+    row.active_slot = None
+    row.save(update_fields=["active_slot", "updated_at"])
+    FinancialAction.objects.create(resource="finance.bank_entry", object_id=row.pk, action="void_unclaimed",
+        request_key=key, fingerprint=signature, from_state="PENDING", to_state="VOID", reason=reason,
+        created_by=actor, updated_by=actor)
+    return True
+
+
 @transaction.atomic
 def claim(entry_id, project, amount, business_month, settlement_month, request_key, actor, *,
           receivable=None, effective_on=None):
     """锁原流水，分次认领。选了应收时，到账确认与核销在同一事务提交或回滚。"""
     entry = BankEntry.objects.select_for_update().get(pk=entry_id)
+    if not entry.active_slot:
+        raise ValidationError("流水已撤销，请重新选择。")
     amount = receivables._amount(amount)
     try:
         key = UUID(str(request_key))

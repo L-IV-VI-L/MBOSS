@@ -5,16 +5,18 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db.models import Q
 from apps.hr.models import Assignment
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.hr.workbench_actions import roster_rows
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.rbac.api.base import ResourceAPIView
-from apps.rbac.api.business import check_target, positive_id
+from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.models import GrantField
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
+from .declaration import SHIFT_REQUIRED
 from .models import ConfirmationStatus, Project, ProjectMember
-from .services.operations import _decimal
-from .services.schedule_staffing import StaffingScope, check_staffing, load_staffing_sources
-from .services.scheduling import _period
+from .services.operations import _decimal, _locked_room, record_project_member
+from .services.schedule_staffing import StaffingScope, check_staffing, load_staffing_sources, lock_schedule_employees
+from .services.scheduling import ShiftConflictError, _period, overlapping_shifts, validate_new_shift_period
 from .workbench_params import day, instant, room_link
 
 
@@ -23,7 +25,17 @@ PERSON_FIELDS = {"host_id": "HOST", "second_host_id": "HOST", "control_id": "CON
 
 class OptionsPage(APIPagination):
     allowed_query_params = (*APIPagination.allowed_query_params, "project_room_id", "business_date",
-                            "planned_start_at", "planned_end_at", "field")
+                            "planned_start_at", "planned_end_at", "field", "for_binding")
+
+
+class ShiftConflictResponse:
+    """保留统一拒绝审计，只用状态码提示班次冲突，不回传其他项目、人员或时间。"""
+
+    def handle_exception(self, exc):
+        response = super().handle_exception(exc)
+        if isinstance(exc, ShiftConflictError):
+            response.status_code = 409
+        return response
 
 
 def require_staff_fields(policy):
@@ -36,35 +48,90 @@ def require_staff_fields(policy):
 
 def covered_assignments(policy, room, start, end, *, role, employee_id=None):
     """返回覆盖全时段的可读任职。跨午夜调岗须对涉及的每段任职都有员工编号读取权。"""
-    window = StaffingScope(room.pk, start, end, [])
-    first, last = window.days()
+    ids = None if employee_id is None else [employee_id]
+    return covered_periods(policy, room, [(start, end)], role=role, employee_ids=ids)[0]
+
+
+def covered_periods(policy, room, periods, *, role, employee_ids):
+    """人员和任职资料按范围读一次，再逐班核对有效期。跨日资格不能只看首日。"""
+    windows = [StaffingScope(room.pk, start, end, []) for start, end in periods]
+    if not windows:
+        return []
+    bounds = [window.days() for window in windows]
     assignments = policy.scope("hr.employee", "view").filter(Assignment.objects.select_related("employment__employee"))
     members = ProjectMember.objects.filter(
         project=room.project, project_room=room, role_code=role, status_code=ConfirmationStatus.CONFIRMED,
-        valid_from__lte=first, employee_id__in=assignments.order_by().values("employment__employee_id"),
-    ).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=last))
-    if employee_id is not None:
-        members = members.filter(employee_id=employee_id)
+        valid_from__lte=max(first for first, _ in bounds),
+        employee_id__in=assignments.order_by().values("employment__employee_id"),
+    ).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=min(last for _, last in bounds)))
+    if employee_ids is not None:
+        members = members.filter(employee_id__in=employee_ids)
     visible = policy.scope("pm.member", "view").filter(members)
-    links = list(visible.order_by("employee_id", "pk").values_list("employee_id", "pk"))
-    counts = Counter(person for person, _ in links)
-    # 创建服务按员工及岗位匹配唯一关系，有歧义的记录先在人员档案中更正。
-    window.rows.extend({"employee_id": person, "member_id": link_id, "role_code": role}
-                       for person, link_id in links if counts[person] == 1)
-    if not window.rows:
-        return {}
-    review = check_staffing(window, None, set(), load_staffing_sources([window]))
+    rows = list(visible.order_by("employee_id", "pk").values_list("employee_id", "pk", "valid_from", "valid_to"))
+    for window, (first, last) in zip(windows, bounds):
+        links = [(pk, link) for pk, link, since, until in rows if since <= first and (until is None or until > last)]
+        counts = Counter(person for person, _ in links)
+        # 创建服务按员工及岗位匹配唯一关系，有歧义的记录先在人员档案中更正。
+        window.rows.extend({"employee_id": person, "member_id": link_id, "role_code": role}
+                           for person, link_id in links if counts[person] == 1)
+    return _visible_assignments(policy, windows, assignments)
+
+
+def _visible_assignments(policy, windows, assignments, *, require_visible=False):
+    """查询时筛除越权人员，单人关联提交时越权与业务时段不符分开处理。"""
+    if not any(window.rows for window in windows):
+        return [{} for _ in windows]
+    sources = load_staffing_sources(windows)
     # check_staffing 对有完整覆盖的任用返回来源，对缺日或重叠者返回 issues。
-    participants = review["participants"]
-    source_ids = {slot["assignment_id"] for person in participants for slot in person.get("assignments", [person])}
+    groups = [check_staffing(window, None, set(), sources)["participants"] for window in windows]
+    source_ids = {slot["assignment_id"] for group in groups for person in group for slot in person.get("assignments", [person])}
     allowed = {row.pk: row for row in assignments.filter(pk__in=source_ids)
                if policy.read_fields("hr.employee", "view", row).get("employee_id") == GrantField.ReadState.PLAIN}
-    result = {}
-    for person in participants:
-        segments = person.get("assignments", [person])
-        if all(slot["assignment_id"] in allowed for slot in segments):
-            result[person["employee_id"]] = [allowed[slot["assignment_id"]] for slot in segments]
+    if require_visible and source_ids - allowed.keys():
+        raise PolicyDenied()
+    result = []
+    for group in groups:
+        visible = {}
+        for person in group:
+            segments = person.get("assignments", [person])
+            if all(slot["assignment_id"] in allowed for slot in segments):
+                visible[person["employee_id"]] = [allowed[slot["assignment_id"]] for slot in segments]
+        result.append(visible)
     return result
+
+
+def _binding_assignments(policy, room, start, end, role, employee_id):
+    """待关联人须当日在职，并在班次涉及的每一段任职中可见。"""
+    window = StaffingScope(room.pk, start, end, [])
+    first, _ = window.days()
+    existing = ProjectMember.objects.filter(
+        project_room=room, role_code=role, status_code=ConfirmationStatus.CONFIRMED,
+    ).filter(Q(valid_to__isnull=True) | Q(valid_to__gt=first))
+    if room.valid_to:
+        existing = existing.filter(valid_from__lt=room.valid_to)
+    scope = policy.scope("hr.employee", "view")
+    current = scope.filter(roster_rows("current")).exclude(employment__employee_id__in=existing.values("employee_id"))
+    if employee_id is not None:
+        current = current.filter(employment__employee_id=employee_id)
+    # require_staff_fields 已确认员工编号在整个可见范围均为明文。
+    ids = current.order_by("employment__employee_id").values_list("employment__employee_id", flat=True).distinct()
+    window.rows.extend({"employee_id": pk, "member_id": None, "role_code": role} for pk in ids)
+    assignments = scope.filter(Assignment.objects.select_related("employment__employee"))
+    return _visible_assignments(policy, [window], assignments, require_visible=employee_id is not None)[0]
+
+
+def available_assignments(policy, room, start, end, *, role, for_binding=False, employee_id=None, exclude_shift_id=None):
+    """只在选择候选时筛掉占用者。班次详情、已选原班人员和幂等重放不做此过滤。"""
+    if for_binding:
+        jobs = _binding_assignments(policy, room, start, end, role, employee_id)
+    else:
+        jobs = covered_assignments(policy, room, start, end, role=role, employee_id=employee_id)
+    occupied = overlapping_shifts(start, end, exclude_shift_id=exclude_shift_id).filter(
+        participants__employee_id__in=jobs.keys(),
+    ).values_list("participants__employee_id", flat=True)
+    for pk in occupied:
+        jobs.pop(pk, None)
+    return jobs
 
 
 def covered_staff(policy, room, start, end, *, role, employee_id=None):
@@ -187,11 +254,77 @@ def published_crew(policy, owner, snapshot):
     return project_crew(policy, owner, snapshot.get("participants") or [], name_for)
 
 
+def employee_option(policy, jobs):
+    """姓名和工号均须遵循跨日任职中最严格的读取权限。"""
+    person = jobs[0].employment
+    name = crew_name(policy, jobs, person.employee.full_name)
+    if name is None:
+        raise PolicyDenied("field")
+    option = {"employee_id": person.employee_id, **name}
+    if all(policy.read_fields("hr.employee", "view", job).get("employee_no") == GrantField.ReadState.PLAIN
+           for job in jobs):
+        option["employee_no"] = person.employee_no
+    return option
+
+
+def _require_binding(policy, room):
+    if room.project.status_code != Project.Status.ONGOING:
+        raise PolicyDenied()
+    fields = dict.fromkeys(("project_room_id", "employee_id", "role_code", "valid_from"))
+    if room.valid_to:
+        fields["valid_to"] = room.valid_to
+    owner = room.project.department_id
+    policy.require_object("pm.member", "view", Ownership(department_id=owner))
+    check_target(policy, "pm.member", owner, fields)
+
+
+def _selection(policy, room, data, *, binding):
+    field = data.get("field", "host_id")
+    if not isinstance(field, str) or field not in PERSON_FIELDS or (binding and field == "second_host_id"):
+        raise ValidationError("请选择排班人员类型。")
+    # 与项目及房间选项保持一致，不能绕过任一排班必填项的写权限。
+    check_target(policy, "pm.shift", room.project.department_id, dict.fromkeys((*SHIFT_REQUIRED, field)))
+    require_staff_fields(policy)
+    start, end = instant(data.get("planned_start_at")), instant(data.get("planned_end_at"))
+    business_date = day(data.get("business_date"))
+    if binding:
+        _require_binding(policy, room)
+        validate_new_shift_period(room, business_date, start, end)
+    else:
+        _period(room, business_date, start, end)
+    return PERSON_FIELDS[field], business_date, start, end
+
+
+class ShiftMemberBinding(ShiftConflictResponse, BusinessListView):
+    """在成员写事务中锁定房间和员工，按排班全时段复核后才创建关联。"""
+    resource_code = "pm.member"
+    action_map = {"post": "create"}
+    http_method_names = ["post"]
+    writable_fields = required_fields = ("project_room_id", "field", "employee_id", "business_date",
+                                         "planned_start_at", "planned_end_at")
+
+    def create(self, context, data):
+        room = room_link(context, data["project_room_id"])
+        _locked_room(room.pk)
+        # 项目锁可能应用已到期的转部门，须重新检查归属。
+        room = room_link(context, room.pk)
+        role, first, start, end = _selection(context, room, data, binding=True)
+        pk = positive_id(data["employee_id"])
+        related(context, "hr.employee", roster_rows("current"), employment__employee_id=pk)
+        lock_schedule_employees([pk])
+        if not available_assignments(context, room, start, end, role=role, for_binding=True, employee_id=pk):
+            raise ShiftConflictError("该员工无法在所选时段关联，请刷新候选人员。")
+        return record_project_member(project_id=room.project_id, project_room_id=room.pk, employee_id=pk,
+                                     role_code=role, valid_from=first, valid_to=room.valid_to,
+                                     actor_id=context.current_user().pk)
+
+
 class ShiftHostOptions(ResourceAPIView):
-    """只向本房间可创建班次的经办人分页返回匹配主播；提交时重新核实。"""
+    """只向本房间可创建班次的经办人分页返回匹配的主播或场控，提交时重新核实。"""
     resource_code = "pm.shift"
     action_map = {"get": "create"}
 
+    @report_snapshot()
     def get(self, request):
         params = request.query_params
         validate_query(request, OptionsPage.allowed_query_params)
@@ -199,26 +332,18 @@ class ShiftHostOptions(ResourceAPIView):
         if not raw.isascii() or not raw.isdigit() or len(raw) > 19:
             raise ValidationError("请选择项目直播间。")
         room = room_link(self.policy, int(raw))
-        field = params.get("field", "host_id")
-        if field not in PERSON_FIELDS:
-            raise ValidationError("请选择排班人员类型。")
-        check_target(self.policy, self.resource_code, room.project.department_id, {field: None, "project_room_id": None})
-        require_staff_fields(self.policy)
-        start, end = instant(params.get("planned_start_at")), instant(params.get("planned_end_at"))
-        _period(room, day(params.get("business_date")), start, end)
-        rows = covered_staff(self.policy, room, start, end, role=PERSON_FIELDS[field])
+        if params.get("for_binding", "0") not in ("0", "1"):
+            raise ValidationError("关联选项无效。")
+        binding = params.get("for_binding") == "1"
+        role, _, start, end = _selection(self.policy, room, params, binding=binding)
+        rows = available_assignments(self.policy, room, start, end, role=role, for_binding=binding)
         pagination = OptionsPage()
-        page = pagination.paginate_queryset(rows, request)
-        items = [self.policy.project("hr.employee", "view", row, {"employee_id": row.employment.employee_id,
-            "full_name": row.employment.employee.full_name, "employee_no": row.employment.employee_no}) for row in page]
+        page = pagination.paginate_queryset(sorted(rows), request)
+        items = [employee_option(self.policy, rows[pk]) for pk in page]
         response = pagination.get_paginated_response(items)
-        # 只在可写该房间成员的范围内提供快捷关联。真正提交仍走成员接口、复核并审计。
-        if room.project.status_code == Project.Status.ONGOING:
-            fields = dict.fromkeys(("project_room_id", "employee_id", "role_code", "valid_from"))
-            if room.valid_to:
-                fields["valid_to"] = room.valid_to
+        if not binding and params.get("field") != "second_host_id":
             try:
-                check_target(self.policy, "pm.member", room.project.department_id, fields)
+                _require_binding(self.policy, room)
                 response.data["can_bind"] = True
                 response.data["bind_until"] = room.valid_to
             except PolicyDenied:

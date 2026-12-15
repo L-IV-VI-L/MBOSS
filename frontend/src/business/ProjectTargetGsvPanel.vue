@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDecimal } from '../shared/decimal'
-/** 按预算确认版本核对业务日、直播间和主播的分解目标与确认实播 GSV。 */
+/** 按已确认的目标版本核对业务日、直播间和主播的分解目标与实播 GSV。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, reactive, ref, watch } from 'vue'
 import { errorMessage, request } from '../platform/api'
@@ -56,10 +56,10 @@ let queryVersion = 0
 const stateLabels: Record<Status, { label: string; color: string; action?: string }> = {
   COMPLETE: { label: '覆盖完整', color: 'success' },
   TARGET_ZERO: { label: '目标为零', color: 'default', action: '可核对实播金额，零目标的完成率不适用。' },
-  TARGET_VALUE_MISSING: { label: '目标金额待补齐', color: 'warning', action: '在项目维护的月度预算中补齐并确认该对象的 GSV 目标。' },
-  SCOPE_EVIDENCE_MISSING: { label: '目标范围依据待补齐', color: 'warning', action: '在月度预算中按已确认关系预览、采用并确认目标分解。' },
-  SCOPE_CHANGED: { label: '关系已变更', color: 'warning', action: '核对项目房间或主播关系的有效期间，再按当前关系更正并确认月度预算。' },
-  SCOPE_NON_UNIQUE: { label: '分解对象重复', color: 'warning', action: '在月度预算中按同一直播间或同一员工保留一条对应的 GSV 分解目标。' },
+  TARGET_VALUE_MISSING: { label: '目标金额待补齐', color: 'warning', action: '在「项目维护」的「项目月度目标」中补齐并确认该对象的 GSV 目标。' },
+  SCOPE_EVIDENCE_MISSING: { label: '目标范围依据待补齐', color: 'warning', action: '在「项目月度目标」中按已确认关系预览、采用并确认目标分解。' },
+  SCOPE_CHANGED: { label: '关系已变更', color: 'warning', action: '核对项目直播间或主播关系的有效期，再按当前关系更正并确认月度目标。' },
+  SCOPE_NON_UNIQUE: { label: '分解对象重复', color: 'warning', action: '在「项目月度目标」中，每个直播间或员工只保留一条 GSV 分解目标。' },
   UNSUPPORTED_PERSONAL_SCOPE: { label: '人员范围待核对', color: 'warning', action: '核对人员目标是否对应单一主播关系，再确认分解目标。' },
   PENDING_ACTIVITY: { label: '实播或参与待确认', color: 'warning', action: '在实播与经营中核对待确认场次、业务日或实际参与段。' },
   NO_CONFIRMED_ACTIVITY: { label: '缺少已确认实播', color: 'default', action: '核对该期间的实播和主播实际参与记录。' },
@@ -69,9 +69,9 @@ const stateLabels: Record<Status, { label: string; color: string; action?: strin
   NO_LIVE_CONFIRMED: { label: '已确认无实播', color: 'success' },
 }
 const dailyStates: Partial<typeof stateLabels> = {
-  SCOPE_EVIDENCE_MISSING: { label: '目标范围依据待补齐', color: 'warning', action: '在月度预算中按项目有效业务日预览、采用并确认目标分解。' },
-  SCOPE_CHANGED: { label: '业务日范围已变更', color: 'warning', action: '核对品牌项目有效期间，再更正并确认月度预算。' },
-  SCOPE_NON_UNIQUE: { label: '业务日目标重复', color: 'warning', action: '在月度预算中为该业务日保留一条 GSV 分解目标。' },
+  SCOPE_EVIDENCE_MISSING: { label: '目标范围依据待补齐', color: 'warning', action: '在「项目月度目标」中按项目有效业务日预览、采用并确认目标分解。' },
+  SCOPE_CHANGED: { label: '业务日范围已变更', color: 'warning', action: '核对项目有效期，再更正并确认月度目标。' },
+  SCOPE_NON_UNIQUE: { label: '业务日目标重复', color: 'warning', action: '在「项目月度目标」中为该业务日保留一条 GSV 分解目标。' },
   OVERLAP: { label: '同直播间时段重叠', color: 'warning', action: '核对同一物理直播间内重叠的实播或经营区间。' },
 }
 const noLiveLabels = { CONFIRMED: '已确认', REVOKED: '已撤销', STALE: '已失效', SUPERSEDED: '已被替代' }
@@ -175,11 +175,11 @@ async function load() {
       <a-input id="target-gsv-month" v-model:value="month" type="month" />
     </a-form-item>
     <a-button v-if="projectsError" @click="emit('retryProjects')">重试读取项目</a-button>
-    <a-button class="query-action" type="primary" html-type="submit" :disabled="!canLoad" :loading="loading">查询分解目标</a-button>
+    <a-button class="query-action" type="primary" html-type="submit" :disabled="!canLoad" :loading="loading">查看目标分解</a-button>
   </a-form>
 
   <a-alert v-if="versionMismatch" class="business-alert" type="warning" show-icon role="status"
-    message="查询期间预算版本有更新。各表对应各自列出的版本，请重新查询以核对同一版。" />
+    message="查询期间目标版本有更新。请重新查询，确保各表使用同一版本。" />
   <p v-if="loadedReports.length" class="muted target-gsv-scope">
     完整覆盖按已登记的确认实播或实际参与判断。没有确认 GSV 的时段保留缺失，部分确认仅显示小计。完成率采用确认实播 GSV 和对应分解目标。
   </p>
@@ -188,7 +188,7 @@ async function load() {
       :aria-labelledby="`target-gsv-${item.value}`">
       <div class="business-actions target-gsv-heading">
         <h2 :id="`target-gsv-${item.value}`">{{ item.label }} GSV 目标核对</h2>
-        <a-tag v-if="reports[item.value]?.target_revision_no">预算 V{{ reports[item.value]?.target_revision_no }}</a-tag>
+        <a-tag v-if="reports[item.value]?.target_revision_no">目标版本 {{ reports[item.value]?.target_revision_no }}</a-tag>
       </div>
       <a-alert v-if="failures[item.value]" class="business-alert" type="error" role="alert" show-icon :message="failures[item.value]" />
       <div v-else-if="busy[item.value]" class="business-actions" role="status">
@@ -200,8 +200,8 @@ async function load() {
           按实播业务日核对，并行直播间可分别计入。同一直播间时段重叠须核对。已确认无实播时，GSV 和完成率保持空缺。
         </p>
         <a-empty v-if="reports[item.value]?.status_code !== 'READY'"
-          :description="reports[item.value]?.status_code === 'TARGET_MISSING' ? '本月暂无已确认预算，请在项目维护确认月度预算。'
-            : `该版预算暂无${item.label} GSV 分解目标，请在月度预算核对分解明细。`" />
+          :description="reports[item.value]?.status_code === 'TARGET_MISSING' ? '本月暂无已确认的月度目标，请在「项目维护」的「项目月度目标」中确认。'
+            : `本版暂无${item.label} GSV 分解目标，请在「项目月度目标」中核对分解明细。`" />
         <a-table v-else row-key="id" :columns="item.value === 'DAY' ? dailyColumns : columns" :data-source="reports[item.value]?.items"
           :scroll="{ x: item.value === 'DAY' ? 910 : 985 }"
           :locale="{ emptyText: '本版暂无可核对的目标对象' }" :pagination="{ pageSize: 12, showSizeChanger: false }">

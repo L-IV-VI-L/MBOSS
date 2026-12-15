@@ -139,6 +139,11 @@ class ManualPaymentMatchTests(TestCase):
         self.post(url,{**data,"request_key":"old"},400)
         self.assertEqual(self.project_costs(), [Decimal("100.00")]*2)
         draft = ManualExpense.objects.get(supersedes=self.manual)
+        # 联上实付的待确认版本不能直接撤销，即使尝试从接口绕过行操作。
+        detail = self.detail(draft.pk)
+        self.assertNotIn("void_draft", detail["actions"])
+        self.post(f"{draft.pk}/void_draft/", {"request_key":"matched-void",
+                  "action_version":detail["action_version"], "correction_reason":"错录"}, 400)
         self.command(draft,"confirm","accept")
         self.assertEqual(self.project_costs(), [Decimal("100.00")])
         report = lambda payments: collect_expense_evidence(period_month=self.month,reimbursements=payments,

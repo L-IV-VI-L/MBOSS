@@ -1,4 +1,4 @@
-"""手工登记或采用权重建议的月度预算分解明细。"""
+"""手工登记或采用权重建议的项目月度目标分解明细。"""
 
 from django.db import models
 from django.db.models import Q

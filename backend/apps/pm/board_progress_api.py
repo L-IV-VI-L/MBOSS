@@ -1,4 +1,4 @@
-"""期间比较分别核验正式月报、收入台账和已确认预算的范围与金额读权。"""
+"""期间比较分别核验正式月报、收入台账和已确认项目月度目标的范围与金额读权。"""
 from django.core.exceptions import ValidationError
 from django.urls import path
 from rest_framework.response import Response

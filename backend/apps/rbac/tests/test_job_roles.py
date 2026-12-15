@@ -36,8 +36,8 @@ class CleanJobInstallTests(TestCase):
         self.assertIn("待新增 0，已一致 12，分配账号 0", report.getvalue())
         # 只统计岗位，不混入工作台全权角色。清单调整时须复核并同步发布说明。
         self.assertEqual(RoleMenu.objects.filter(role__code__in=JOB_CODES).count(), 131)
-        self.assertEqual(Grant.objects.filter(role__code__in=JOB_CODES).count(), 495)
-        self.assertEqual(GrantField.objects.filter(grant__role__code__in=JOB_CODES).count(), 6979)
+        self.assertEqual(Grant.objects.filter(role__code__in=JOB_CODES).count(), 500)
+        self.assertEqual(GrantField.objects.filter(grant__role__code__in=JOB_CODES).count(), 7051)
         for model in (User, Department, UserRole):
             self.assertFalse(model.objects.exists())
 

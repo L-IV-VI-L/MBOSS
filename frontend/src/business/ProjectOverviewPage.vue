@@ -339,7 +339,7 @@ function closeDetail() {
     <a-radio-button value="GMV_TREND">GMV 趋势</a-radio-button>
     <a-radio-button value="LIVE">实播分析</a-radio-button>
     <a-radio-button value="COMPARE">跨品牌对比</a-radio-button>
-    <a-radio-button value="TARGET">分解目标核对</a-radio-button>
+    <a-radio-button value="TARGET">目标分解核对</a-radio-button>
     <a-radio-button value="BALANCES">分摊余额核对</a-radio-button>
     <a-radio-button value="RESULT_SERIES">收入与经营利润</a-radio-button>
   </a-radio-group>

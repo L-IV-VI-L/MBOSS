@@ -16,8 +16,9 @@ function entry(system: string, key: string, slug: string, name: string, columns:
 }
 export const budgetLabels:Record<string,string> = {
   period_month:'目标月份', target_gsv:'GSV 目标（元）', target_settlement:'结款目标（元）', target_roi:'ROI 目标（倍）',
-  submitted_on:'登记日期', revision_no:'预算版本', supersedes_id:'上一版编号', is_effective:'当月采用',
-  budget_rule:'分解方式', change_reason:'更正原因', business_date:'有效自然日',
+  id:'目标编号', submitted_on:'登记日期', status_code:'登记状态', revision_no:'目标版本',
+  supersedes_id:'上一版本编号', is_effective:'当月采用版本',
+  budget_rule:'目标分解方式', change_reason:'更正原因', business_date:'有效自然日',
 }
 export const adjustmentLabels:Record<string,string> = {
   id:'调整单号',business_month:'绩效归属月',result_id:'原绩效编号',result_kind:'绩效类别',result_version:'原绩效版本',
@@ -45,9 +46,9 @@ export const businessResources: Resource[] = [
     'result_id amount reason','','登记绩效调整'),
   entry('pm','schedule_release','schedule-releases','排班发布','project_name project_id date_from date_to revision_no published_at publish_note',
     'project_id date_from date_to shift_revisions publish_note','publish_note','发布排班'),
-  {...entry('pm','monthly_target','monthly-targets','项目月预算',
+  {...entry('pm','monthly_target','monthly-targets','项目月度目标',
     'project_name project_id period_month revision_no status_code is_effective target_gsv target_settlement target_roi',
-    'project_id period_month target_gsv target_settlement target_roi','','填报月预算'), supportsPeriodFilter:true},
+    'project_id period_month target_gsv target_settlement target_roi','','填报月度目标'), supportsPeriodFilter:true},
   entry('hr','commission_scheme','performance-schemes','绩效方案','plan_name basis rule',''),
   entry('hr','achievement','achievements','项目人员业绩','project_name employee_name positions roles personal_gsv roi attendance rank',''),
   { ...entry('hr','attendance_month','attendance-months','月度出勤','id period_month employee_name employee_no unit_code required_units credited_units rest_units status_code revision_no source_reference supersedes_id adjustment_reason',

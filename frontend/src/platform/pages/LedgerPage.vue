@@ -73,6 +73,9 @@ import LedgerRowActions from '../LedgerRowActions.vue'
 import ShiftOperatingDay from '../ShiftOperatingDay.vue'
 import ShiftReviewDialog from '../ShiftReviewDialog.vue'
 import ShiftReplacement from '../ShiftReplacement.vue'
+import ShiftRepeat from '../ShiftRepeat.vue'
+import ShiftStaffingReview from '../ShiftStaffingReview.vue'
+import { shiftDateError } from '../shiftDates'
 import FunnelSourcesPanel from '../../business/FunnelSourcesPanel.vue'
 import MetricScreenshot from '../MetricScreenshot.vue'
 import type { ScreenMetric } from '../api'
@@ -313,6 +316,8 @@ const canCreate = computed(() => createAllowed.value && props.resource.fields.le
   && (!measurementFields[props.resource.menu] || measurementFields[props.resource.menu].some(key=>allowed.value.includes(key)))
   && (!props.resource.fields.includes('lines') || ['amount','category_code','subcategory_code'].every(key => allowed.value.includes('line_'+key))))
 const current = ref<Row>(), action = ref(''), form = ref<Row>({}), saving = ref(false), formError = ref('')
+const shiftTimeHint = computed(() => isShift && ['create','edit'].includes(action.value)
+  ? shiftDateError(form.value.business_date ?? current.value?.business_date,form.value.planned_start_at,form.value.planned_end_at) : '')
 const newerFormRow = ref<Row>()
 let formListRow: Row | undefined
 const expenseTotal = computed(() => reimbursementTotal(form.value.lines ?? []))
@@ -535,7 +540,12 @@ function cellTone(key:string, value:unknown) {
   if (key === 'requires_source_review' || key === 'needs_review') return value ? 'pending' : 'positive'
 }
 
+// 新增的撤销入口与原有应收、回款的作废动作使用同一命令，按业务页区分提示。
+const isSettlementIncome = props.resource.menu === 'finance.income.menu.list'
+const supportsWithdrawal = isWageEntry || isManualAdjustment || isManualExpense || isSettlementIncome
+const withdrawing = computed(() => supportsWithdrawal && action.value === 'void_draft')
 function displayedValue(key:string, value:unknown) {
+  if (supportsWithdrawal && key==='status_code' && value==='VOID') return '已撤销'
   if (isProjectIncome && projectIncomeAmounts.has(key)) return formatDecimal(value, {grouping:true})
   return display(key, value)
 }
@@ -606,11 +616,12 @@ const tableColumnsWithActions = computed(() => actionColumn.value ? [...columns.
 }] : columns.value)
 const title = computed(() => action.value === 'create' ? props.resource.createLabel : activeSpec.value?.label ?? commandNames[action.value] ?? '')
 const objectLabel = (row:Row) => isBudget
-  ? [row.project_name ?? ('项目 #'+row.project_id), display('period_month', row.period_month), '版本 '+row.revision_no].join(' · ')
+  ? [row.project_name ?? ('项目 #'+row.project_id), display('period_month', row.period_month), '目标版本 '+row.revision_no].join(' · ')
   : isMember || isShift || props.resource.menu==='pm.project_room.menu.manage'
     ? [row.object_context?.project_name ?? row.project_name, row.object_context?.room_name, row.object_context?.employee_name,
       row.role_code && display('role_code',row.role_code), row.business_date, row.shift_code, '#'+row.id].filter(Boolean).join(' · ')
-  : row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
+  : row.name ?? row.full_name ?? row.voucher_no ?? row.receivable_no ?? row.settlement_no ?? row.financial_record_key ?? row.invoice_no ?? ('#'+row.id)
+const removalLabel:Record<string,string>={delete:'确认删除',discard:'删除草稿',void:'确认作废',void_draft:'确认作废'}
 const memberDay = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'})
 function memberState(row:Row) {
   if(row.status_code!=='CONFIRMED') return display('status_code',row.status_code)
@@ -629,6 +640,12 @@ function rowButtons(row:Row) {
   if (hasDetail && !buttons.some(b=>actions[b.key]?.detail)) buttons.unshift({key:'detail',label:isProject ? '查看项目详情' : isProjectIncome ? '查看依据' : '查看详情',danger:false})
   if (row.can_view_funnel === true) buttons.unshift({key:'funnel', label:'高阶指标', danger:false})
   if (isAttendance && row.has_feishu_evidence) buttons.unshift({key:'feishu_evidence',label:'查看打卡明细',danger:false})
+  if (isShift && ['REVIEW_REQUIRED','BLOCKED'].includes(row.staffing_status)) {
+    buttons.unshift({key:'staffing-review',label:row.staffing_status==='BLOCKED' ? '核对任职' : '复核任职',danger:false})
+  } else if (isShift && canCreate.value && row.pending_change_id===null && ['DRAFT','PUBLISHED'].includes(row.status_code)
+    && row.business_date && row.base_revision_no && row.project_room_id && row.planned_start_at && row.planned_end_at) {
+    buttons.splice(1,0,{key:'repeat',label:'复用排班',danger:false})
+  }
   return buttons
 }
 // 月份来自实际返回的项目行；单月旧响应未提供该字段时沿用单月查询上下文。
@@ -643,6 +660,8 @@ const accountBinding = ref<{assignment:number; employee:string; mode:'bind_accou
 const withdrawal = ref<{assignment:number; employee:string; number:string}>()
 const shiftReview = ref<{shift:number; pending:number; decision:'approve'|'reject'}>()
 const shiftReplacement = ref<{shift:number;label:string}>()
+const staffingShift = ref<{shift:number;label:string}>()
+const repeatShift = ref<{shift:number;label:string;day:string}>()
 function withdrawalSaved() {
   withdrawal.value=undefined
   message.success('误建入职已撤销，原工号已保留')
@@ -655,6 +674,14 @@ function bindingSaved() {
 }
 async function selectAction(cmd:string,row:Row) {
   if(isAttendance && cmd==='feishu_evidence'){await feishu.value?.showEvidence(row.id);return}
+  if (isShift && cmd==='staffing-review') {
+    staffingShift.value={shift:row.id,label:objectLabel(row)}
+    return
+  }
+  if (isShift && cmd==='repeat') {
+    repeatShift.value={shift:row.id,label:objectLabel(row),day:row.business_date}
+    return
+  }
   if (isShift && cmd==='replace_person') {
     shiftReplacement.value={shift:row.id,label:[row.project_name,row.business_date,row.shift_code].filter(Boolean).join(' · ')}
     return
@@ -876,6 +903,7 @@ async function load(target = page.value, background = false) {
         canCountShare.value=false; canManageShare.value=false
         closingProject.value=undefined; costProject.value=undefined; teamProject.value=undefined
         withdrawal.value=undefined; accountBinding.value=undefined; shiftReview.value=undefined; shiftReplacement.value=undefined
+        staffingShift.value=undefined; repeatShift.value=undefined
         operatingShift.value=undefined; funnelSession.value=undefined; pickingProject.value=undefined
       }
       updated.value = ''
@@ -1097,6 +1125,10 @@ function cleaned(field:string, value:any):any {
 }
 function payload(keys = fields.value) {
   const data:Row = {}
+  if (withdrawing.value) {
+    const reason = String(form.value[props.resource.system==='finance' ? 'correction_reason' : 'reason'] ?? '').trim()
+    if (!reason || reason.length>255) throw new Error('请填写撤销原因，最多 255 个字符。')
+  }
   if (isManualExpense && ['create','revise'].includes(action.value)) {
     if (form.value.bearer_code==='ROOMS' && !form.value.rent_rooms?.length) throw new Error('请至少登记一个实际房号。')
     if (form.value.bearer_code==='PROJECT' && !form.value.project_id) throw new Error('请选择承担费用的项目。')
@@ -1171,6 +1203,7 @@ function payload(keys = fields.value) {
   return data
 }
 async function submit() {
+  if (shiftTimeHint.value) return
   if (saving.value || newerFormRow.value || choiceBusy.value || prefillBusy.value || prefillFailed.value || awaitingPreview.value) return
   let data:Row
   try {
@@ -1238,14 +1271,22 @@ async function submit() {
       await request(url, 'POST', data, useRequestKey ? key : undefined)
     }
     if (isBudget && action.value==='create' && periodMonth.value) periodMonth.value=String(data.period_month).slice(0,7)
-    close(); message.success('已保存')
+    const removed = ['delete','discard'].includes(action.value)
+    const targetPage = removed && rows.value.length===1 ? Math.max(1,page.value-1) : page.value
+    const success = removed ? '已删除' : withdrawing.value ? '草稿已撤销' : ['void','void_draft'].includes(action.value) ? '已作废' : '已保存'
+    const createdShift = isShift && action.value==='create'
+    close(); message.success(createdShift ? '已保存排班草稿，可在列表中复用到其他日期。' : success)
     if (isReimbursement) void refreshApprovalCount()
-    await load(isProjectIncome ? page.value : 1)
+    await load(isProjectIncome || removed ? targetPage : 1)
     if (isPosition && Number.isSafeInteger(data.department_id)) positionGroups.value?.expand(data.department_id)
   } catch (reason) {
-    const hint = action.value==='end' && isMember ? '请核对成员有效期，先处理生效日及以后的排班和实播。'
+    const hint = action.value==='delete' ? '删除未完成。请核对关联记录和业务引用，已使用的档案可按需停用。'
+      : withdrawing.value ? '撤销未完成。请刷新后核对单据状态，仅未被采用的最新草稿可以撤销。'
+      : action.value==='discard' ? '删除未完成。请刷新后核对报销状态，仅从未提交的草稿可以删除。'
+      : action.value==='end' && isMember ? '请核对成员有效期，先处理生效日及以后的排班和实播。'
       : action.value==='create' && isRoom ? '直播间未保存。请核对名称，并选择 1 至 20 中尚未登记的编号。' : undefined
-    formError.value=errorMessage(reason,hint)
+    formError.value=isShift && reason instanceof ApiError && reason.status===409 && ['create','edit'].includes(action.value)
+      ? '人员或直播间在该时段已有排班，请调整时间或重新选人。' : errorMessage(reason,hint)
     if (isReimbursement && reason instanceof ApiError && [403,409].includes(reason.status)) {
       void refreshApprovalCount()
       void load(1)
@@ -1620,7 +1661,7 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       <label v-if="adjustmentFields.includes('period_month')">发放月 <input v-model="adjustmentDraft.period_month" type="month"></label>
       <label v-if="adjustmentFields.includes('employee_name')">员工姓名 <input v-model="adjustmentDraft.employee_name" type="search" maxlength="128"></label>
       <label v-if="adjustmentFields.includes('status_code')">审批状态 <select :value="adjustmentDraft.status_code || ''" @change="adjustmentDraft.status_code=($event.target as HTMLSelectElement).value">
-        <option value="">全部</option><option value="DRAFT">待确认</option><option value="CONFIRMED">已确认</option>
+        <option value="">全部</option><option value="DRAFT">待确认</option><option value="CONFIRMED">已确认</option><option value="VOID">已撤销</option>
       </select></label>
       <div class="adjustment-query-actions"><a-button class="query-action" html-type="submit" type="primary">查询</a-button>
         <a-button @click="searchAdjustments(true)">清除筛选</a-button></div>
@@ -1708,12 +1749,18 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <RosterWithdrawHire v-if="isEmployee && withdrawal" v-bind="withdrawal" @close="withdrawal=undefined" @saved="withdrawalSaved" />
   <IncomeAllocationPicker v-if="isProjectIncome && pickingProject" :project-id="pickingProject.id" :month="pickingProject.month"
     :as-of="asOf" @close="pickingProject=undefined" @select="openIncomeAllocation" />
-  <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : isRelease ? '确认发布' : '提交'" cancel-text="取消"
-    :confirm-loading="saving" :ok-button-props="{ disabled:!!newerFormRow || choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
+  <a-modal :open="!!action" :title="title" :width="690" :mask-closable="false" :keyboard="!saving" :closable="!saving" :cancel-button-props="{disabled:saving}" :ok-text="openingProject ? (openingStep===1 ? '下一步' : '保存项目') : isRelease ? '确认发布' : withdrawing ? '确认撤销' : removalLabel[action] ?? '提交'" cancel-text="取消"
+    :confirm-loading="saving" :ok-button-props="{ disabled:!!shiftTimeHint || !!newerFormRow || choiceBusy || prefillBusy || prefillFailed || awaitingPreview || (isDepartment && fields.includes('parent_id') && !departmentParentReady), danger:activeSpec?.danger }" @ok="submit" @cancel="close">
     <p v-if="newerFormRow" role="status">单据有更新，已保留你的输入。<a-popconfirm title="放弃当前输入并查看新版？" ok-text="查看新版" cancel-text="保留输入" @confirm="open(action,newerFormRow)"><a-button type="link">查看新版</a-button></a-popconfirm></p>
     <a-alert v-if="formError" :message="formError" class="form-alert" type="error" show-icon role="alert" />
+    <a-alert v-if="shiftTimeHint" :message="shiftTimeHint" class="form-alert" type="warning" show-icon role="alert" />
     <p v-if="current">当前记录 · {{ objectLabel(current) }}</p>
-    <dl v-if="isManualExpense && current && action==='confirm'" class="record-fields" aria-label="待确认费用">
+    <dl v-if="withdrawing && current && isSettlementIncome" class="record-fields" aria-label="待撤销结算">
+      <template v-for="field in ['project_id','business_period_month','settlement_period_month','recognized_income_amount','settlement_amount','net_settlement_amount','revision_no']" :key="field">
+        <template v-if="current[field]!=null"><dt>{{fieldLabel(field)}}</dt><dd>{{identityValue(current,field) ?? displayedValue(field,current[field])}}</dd></template>
+      </template>
+    </dl>
+    <dl v-if="isManualExpense && current && (action==='confirm' || withdrawing)" class="record-fields" :aria-label="withdrawing ? '待撤销费用' : '待确认费用'">
       <template v-for="field in ['entity_name','voucher_line','period_month','expense_subject','project_detail','amount','bearer_code','project_name','department_name','source_reference','payment_reference_label','correction_reason']" :key="field">
         <template v-if="current[field] != null && current[field]!==''"><dt>{{fieldLabel(field)}}</dt><dd>{{displayedValue(field,current[field])}}</dd></template>
       </template>
@@ -1742,9 +1789,9 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
       如果结算原单已更正，请作废这张草稿后从新结算版本登记。
     </p>
     <p v-if="activeSpec?.confirm">{{ activeSpec.confirm }}</p>
-    <p v-if="isManualAdjustment && action==='confirm' && current">{{current.employee_name}} · {{current.business_month}} · 原绩效 {{formatDecimal(current.original_amount)}} 元 · 本次增减 {{formatDecimal(current.amount)}} 元<br />{{current.reason}}</p>
+    <p v-if="isManualAdjustment && (action==='confirm' || withdrawing) && current">{{current.employee_name}} · {{display('business_month',current.business_month)}} · 原绩效 {{formatDecimal(current.original_amount)}} 元 · 本次增减 {{formatDecimal(current.amount)}} 元<br />{{current.reason}}</p>
     <p v-if="isWageEntry && (action==='create' || action==='revise')">奖励和扣罚都填写正数，系统按类型计入工资。同一员工的每笔奖扣使用独立原单行号。</p>
-    <p v-if="isWageEntry && action==='confirm' && current">{{current.employee_name}} · {{current.period_month}} · {{display('entry_kind',current.entry_kind)}} {{formatDecimal(current.entry_amount)}} 元<br />{{current.source_record_key}} · {{current.reason}}</p>
+    <p v-if="isWageEntry && (action==='confirm' || withdrawing) && current">{{current.employee_name}} · {{display('period_month',current.period_month)}} · {{display('entry_kind',current.entry_kind)}} {{formatDecimal(current.entry_amount)}} 元<br />{{current.source_record_key}} · {{current.reason}}</p>
     <p v-if="isManualAdjustment && action==='create'">增加填正数，扣减填负数。保存后由另一名审批人确认。</p>
     <label v-if="action==='attach_original'" class="invoice-upload">发票原件 <input type="file" accept=".pdf,.png,.jpg,.jpeg" @change="original=($event.target as HTMLInputElement).files?.[0]"></label>
     <p v-if="action === 'create' && resource.menu === 'pm.reading.menu.manage'">GMV、广告消耗和 GSV 至少填写一项。</p>
@@ -1839,6 +1886,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   </a-modal>
   <ShiftOperatingDay v-if="operatingShift" :shift-id="operatingShift" @close="operatingShift=undefined" />
   <ShiftReplacement v-if="shiftReplacement" v-bind="shiftReplacement" @close="shiftReplacement=undefined" @saved="shiftReplacement=undefined;refreshList()" />
+  <ShiftStaffingReview v-if="staffingShift" v-bind="staffingShift" @close="staffingShift=undefined" @saved="staffingShift=undefined;refreshList()" />
+  <ShiftRepeat v-if="repeatShift" v-bind="repeatShift" @close="repeatShift=undefined" @saved="repeatShift=undefined;refreshList()" />
   <ShiftReviewDialog v-if="shiftReview" :key="shiftReview.pending+'-'+shiftReview.decision" v-bind="shiftReview"
     @close="shiftReview=undefined" @refresh="refreshList" />
   <a-drawer v-if="funnelSession" open :title="'场次 #'+funnelSession+' · 高阶指标'" :width="'min(820px,100vw)'"

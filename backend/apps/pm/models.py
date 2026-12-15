@@ -429,7 +429,7 @@ class ProjectMember(ConfirmableRecord):
 
 
 class MonthlyTarget(ConfirmableRecord):
-    """保存品牌项目一个目标月份的一版预算和手工填写值。"""
+    """保存项目月度目标的一个版本及手工填报值。"""
 
     project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="monthly_targets")
     period_month = models.DateField()

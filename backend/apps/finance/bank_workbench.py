@@ -16,7 +16,7 @@ from apps.infra.services.authorization_audit import record_change
 from apps.pm.models import Project
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.control import control_transaction
-from apps.rbac.services.policy import PolicyDenied
+from apps.rbac.services.policy import PolicyDenied, for_user
 from kit import money
 
 BANK = "finance.bank_entry"
@@ -40,6 +40,14 @@ def plain(policy, resource, row, keys):
 def claim_rights(policy, row):
     plain(policy, BANK, row, (*ORIGINAL, *BALANCES, "claims"))
     policy.require_write_fields(BANK, "claim", row, CLAIM)
+    if not row.active_slot:
+        raise ValidationError("该流水已撤销。")
+
+
+def void_rights(policy, row):
+    """须能核对原件和认领情况，且在原部门有独立撤销权。"""
+    plain(policy, BANK, row, (*ORIGINAL, *BALANCES, "claims"))
+    policy.require_write_fields(BANK, "void_unclaimed", row, ("correction_reason",))
 
 
 def project_rights(policy, project):
@@ -59,11 +67,20 @@ class BankEntries(ResourceAPIView):
     resource_code = BANK
     action_map = {"get":"view", "post":"create"}
 
-    def present(self, row):
+    def present(self, row, reconciled):
         used = row.used or money.ZERO
         values = {key:getattr(row, key) for key in ("id", *CREATE)}
-        values.update(claimed=money.fmt(used), remaining=money.fmt(money.sub(row.amount, used)))
+        values.update(claimed=money.fmt(used), remaining=money.fmt(money.sub(row.amount, used) if row.active_slot else money.ZERO))
         result = self.policy.project(BANK, "view", row, values)
+        if not row.active_slot:
+            plain(self.policy, BANK, row, BALANCES)
+            return {**result, "can_claim":False, "voided":True}
+        if row.used is None and row.pk not in reconciled:
+            try:
+                void_rights(self.policy, row)
+                result["can_void"] = True
+            except PolicyDenied:
+                pass
         try:
             claim_rights(self.policy, row)
             result["can_claim"] = used < row.amount
@@ -78,7 +95,7 @@ class BankEntries(ResourceAPIView):
             row = rows.filter(pk=pk).first()
             if row is None:
                 raise PolicyDenied()
-            result = self.present(row)
+            result = self.present(row, bank_entries.reconciled_ids([row]))
             if self.policy.read_fields(BANK, "view", row).get("claims") == "PLAIN":
                 result["parts"] = []
                 for part in row.claims.select_related("receipt__project").order_by("id"):
@@ -94,6 +111,7 @@ class BankEntries(ResourceAPIView):
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params,"status")
         state = request.query_params.get("status")
+        rows = rows.filter(active_slot=None if state == "void" else True)
         if state:
             self.policy.require_query_fields(BANK,"view",BALANCES)
             if state=="pending":
@@ -102,10 +120,11 @@ class BankEntries(ResourceAPIView):
                 rows = rows.filter(used__gt=0,used__lt=F("amount"))
             elif state=="done":
                 rows = rows.filter(used=F("amount"))
-            else:
+            elif state!="void":
                 raise ValidationError("无效的认领状态。")
         page = pager.paginate_queryset(rows.order_by("-occurred_at", "-pk"), request)
-        response = pager.get_paginated_response([self.present(row) for row in page])
+        reconciled = bank_entries.reconciled_ids(page)
+        response = pager.get_paginated_response([self.present(row, reconciled) for row in page])
         try:
             depts = self.policy.departments_with_access(BANK,"create",writable_fields=CREATE)
             response.data["departments"] = list(depts.order_by("name","pk").values("id","name"))
@@ -147,6 +166,23 @@ class BankEntries(ResourceAPIView):
                     record_change(actor=request.user, action="policy.write", target=entry, resource=BANK+".action.create")
                 created += int(new)
         return Response({"created":created, "duplicates":len(rows)-created})
+
+
+class VoidBankEntry(ResourceAPIView):
+    """提交必须重新读取原件，不信任客户端展示的待认领余额。"""
+    resource_code = BANK
+    action_map = {"post": "void_unclaimed"}
+
+    def post(self, request, pk):
+        validate_query(request)
+        data = _data(request, ("request_key", "correction_reason"))
+        with control_transaction():
+            policy = for_user(request.user)
+            row = policy.scope(BANK, "view").get(bank.BankEntry.objects.select_for_update(), pk)
+            void_rights(policy, row)
+            if bank_entries.void_unclaimed(row, request.user, data):
+                record_change(actor=request.user, action="policy.write", target=row, resource=BANK+".action.void_unclaimed")
+        return Response(status=204)
 
 
 class BankClaimView(ResourceAPIView):

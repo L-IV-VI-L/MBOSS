@@ -1,4 +1,4 @@
-"""项目归属、直播间及人员关系、收费条款和手工月度预算。"""
+"""项目归属、直播间及人员关系、收费条款和项目月度目标。"""
 
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
@@ -35,7 +35,7 @@ BREAKDOWN_FIELDS = ("target_scope_code", "business_date", "member_id", "project_
 
 
 class StaleBudgetSuggestion(ValidationError):
-    """建议使用的项目期间、预算金额或预算基线已变化。"""
+    """生成建议时使用的项目期间、目标值或目标版本已变化。"""
 
 
 def _day(value, field):
@@ -331,7 +331,7 @@ def _breakdown(project, month, rows, *, validate_sources=True):
         if (business_day is not None) != needs_day or (member_id is not None) != needs_member or (project_room_id is not None) != needs_room:
             raise ValidationError("业务日、成员和直播间字段须符合所选的分解范围。")
         if needs_day and not month <= _day(business_day, "business_date") <= last_day:
-            raise ValidationError("分解日期须属于该预算月份。")
+            raise ValidationError("分解日期须在目标月份内。")
         if validate_sources and needs_day and (business_day < project.starts_on or (project.ends_on and business_day > project.ends_on)):
             raise ValidationError("分解日期须属于该项目的实际期间。")
         if needs_member:
@@ -370,7 +370,7 @@ def _budget_month(project, period_month):
         raise ValidationError("月份须用当月首日表示。")
     last_day = month.replace(day=monthrange(month.year, month.month)[1])
     if project.starts_on > last_day or (project.ends_on is not None and project.ends_on < month):
-        raise ValidationError("预算月份须与该项目期间相交。")
+        raise ValidationError("目标月份须与项目有效期有重叠。")
     return month
 
 
@@ -471,7 +471,7 @@ def _day_weight_result(project, month, values, base_target_id, basis):
 @transaction.atomic
 def suggest_day_weight_targets(*, project_id, period_month, day_weights, tail_day,
                                target_gsv=None, target_settlement=None, target_roi=None):
-    """按明确业务日权重预览建议，保持预算和目标表只读。"""
+    """按指定业务日权重预览建议，保持月度目标和分解明细只读。"""
 
     project = _project_lock(project_id)
     month = _budget_month(project, period_month)
@@ -663,7 +663,7 @@ def _scope_weight_request(project, month, values, supersedes_id, manual, day_ado
 def record_monthly_target(*, project_id, period_month, request_key, target_gsv=None, target_settlement=None, target_roi=None,
                           breakdowns=None, day_weight_suggestion=None, scope_weight_suggestions=None,
                           supersedes_id=None, change_reason=None, actor_id=None, split_by_calendar=False):
-    """登记月度预算，固定原始输入与分解规则。正式工作台按月内有效自然日均分。"""
+    """填报月度目标，保留原始输入与分解规则。正式工作台按月内有效自然日均分。"""
 
     project = _project_lock(project_id)
     month = _day(period_month, "period_month")
@@ -678,14 +678,14 @@ def record_monthly_target(*, project_id, period_month, request_key, target_gsv=N
     prior_request = project.monthly_targets.filter(original_budget_payload__request_key=key).first()
     if split_by_calendar:
         if manual or day_weight_suggestion is not None or scope_adoptions or any(v is None for v in values.values()):
-            raise ValidationError("自然日预算须提供 GSV、结款及 ROI 三项目标。")
+            raise ValidationError("按自然日分解时，请填写 GSV、结款和 ROI 三项目标。")
         # 同键重送返回已经冻结的日期和金额，即使项目期间后来变更。
         if prior_request is not None:
             saved = prior_request.original_budget_payload
             if (saved.get("calendar_rule") != CALENDAR_RULE or saved["values"] != _budget_value_snapshot(values)
                     or prior_request.period_month != month or prior_request.supersedes_id != supersedes_id
                     or prior_request.change_reason != reason):
-                raise ValidationError("该提交标识已经用于另一份预算。")
+                raise ValidationError("该提交标识已用于另一份项目月度目标。")
             return prior_request
     if prior_request is not None and "scope_weight_request" in prior_request.original_budget_payload:
         if (prior_request.period_month != month or prior_request.original_budget_payload["scope_weight_request"] != scope_request
@@ -738,9 +738,9 @@ def record_monthly_target(*, project_id, period_month, request_key, target_gsv=N
         return prior_request
     latest = project.monthly_targets.filter(period_month=month).order_by("-revision_no").first()
     if (adopted or adopted_scopes) and (latest.pk if latest else None) != supersedes_id:
-        raise StaleBudgetSuggestion("月度预算基线已变化，请重新查询并预览。")
+        raise StaleBudgetSuggestion("目标版本已更新，请重新查询并预览。")
     if (latest.pk if latest else None) != supersedes_id or (latest is not None and not reason):
-        raise ValidationError("更正须指定当前预算版本并填写原因。")
+        raise ValidationError("更正月度目标时，请指定当前目标版本并填写原因。")
     target = project.monthly_targets.create(
         period_month=month, revision_no=latest.revision_no + 1 if latest else 1, supersedes=latest,
         submitted_on=_today(), original_budget_payload=payload, change_reason=reason,
@@ -755,7 +755,7 @@ def record_monthly_target(*, project_id, period_month, request_key, target_gsv=N
 
 @transaction.atomic
 def confirm_monthly_target(target_id, *, actor_id=None):
-    """确认最新预算，重验已采用的权重建议与存储明细。"""
+    """确认月度目标，重验最新版本采用的权重建议与存储明细。"""
 
     reference = _get(MonthlyTarget.objects.only("project_id"), "target_id", pk=target_id)
     project = _project_lock(reference.project_id)
@@ -765,13 +765,13 @@ def confirm_monthly_target(target_id, *, actor_id=None):
     if target.status_code != ConfirmationStatus.DRAFT or project.monthly_targets.filter(
         period_month=target.period_month, revision_no__gt=target.revision_no,
     ).exists():
-        raise ValidationError("仅能确认该月当前的可用预算草稿。")
+        raise ValidationError("仅可确认该月最新的月度目标草稿。")
     lines = list(target.breakdowns.order_by("line_no").values(*BREAKDOWN_FIELDS))
     values = _budget_values(target.target_gsv, target.target_settlement, target.target_roi)
     adopted = target.original_budget_payload.get("day_weight_suggestion")
     if adopted is not None:
         if adopted["evidence"]["project_period"] != _project_period(project):
-            raise StaleBudgetSuggestion("项目有效期间已变化，请更正预算并重新生成建议。")
+            raise StaleBudgetSuggestion("项目有效期间已变化，请更正月度目标并重新生成建议。")
         _, generated = _adopt_day_weight(project, target.period_month, values, target.supersedes_id,
                                          {"basis": adopted["evidence"]["basis"], "digest": adopted["digest"]})
         _verify_weighted_breakdowns(project, target.period_month, generated, lines)
@@ -792,4 +792,4 @@ def _verify_weighted_breakdowns(project, month, generated, lines):
     keys = {(row["target_scope_code"], row["metric_code"]) for row in expected}
     actual = [row for row in lines if (row["target_scope_code"], row["metric_code"]) in keys]
     if actual != expected:
-        raise StaleBudgetSuggestion("目标分解与已采用建议不一致，请更正预算。")
+        raise StaleBudgetSuggestion("目标分解与已采用建议不一致，请更正月度目标。")

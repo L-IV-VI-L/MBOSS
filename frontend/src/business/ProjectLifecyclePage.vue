@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { formatDecimal } from '../shared/decimal'
-/** 维护项目归属、关系和收费依据，并登记月度预算和分解。 */
+/** 维护项目归属、关系和收费依据，填报项目月度目标并核对目标分解。 */
 import { formatDateTime } from '../shared/dateTime'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ApiError, errorMessage, request } from '../platform/api'
@@ -85,8 +85,6 @@ let writeKey = ''
 let weightRowKey = 0
 let suggestionSequence = 0
 
-const titles: Record<Mode, string> = { profile: '变更项目资料', rooms: '调整直播间', roster: '调整项目人员',
-  terms: '登记收费条款', end: '结束项目', targets: '登记月度预算' }
 const status: Record<string, string> = { ONGOING: '存续', ENDED: '结束', CONFIRMED: '已确认', DRAFT: '待确认', INCOMPLETE: '待补齐', VOID: '已作废' }
 const health = [{ value: 'GREEN', label: '绿灯' }, { value: 'YELLOW', label: '黄灯' }, { value: 'RED', label: '红灯' }]
 const scope = computed(() => projectId.value && month.value ? `${projectId.value}/${month.value}` : '')
@@ -95,6 +93,11 @@ const ongoing = computed(() => current.value?.project.status_code === 'ONGOING')
 const activeRooms = computed(() => current.value?.rooms.filter(row => row.valid_from <= current.value!.today
   && (!row.valid_to || row.valid_to > current.value!.today)) ?? [])
 const latestBudget = computed(() => current.value?.targets[0])
+// 已有版本时保存会生成更正草稿，入口和弹窗都说明本次操作。
+const titles = computed<Record<Mode, string>>(() => ({
+  profile: '变更项目资料', rooms: '调整直播间', roster: '调整项目人员', terms: '登记收费条款', end: '结束项目',
+  targets: latestBudget.value ? '更正月度目标' : '填报月度目标',
+}))
 const tailDays = computed(() => [...new Set(dayWeights.value.map(row => row.business_date).filter(Boolean))]
   .sort().map(day => ({ value: day, label: day })))
 const suggestionColumns = [
@@ -186,7 +189,7 @@ function requireBudgetRefresh() {
   budgetNeedsRefresh.value = true
   budgetRefreshNotice.value = ''
   clearAllSuggestions()
-  formError.value = '预算版本或有效期间已变化。请重新读取最新预算，已填写内容会保留。'
+  formError.value = '目标版本或项目有效期已变化。请重新读取最新目标，已填写的内容会保留。'
 }
 
 async function refreshBudget() {
@@ -208,7 +211,7 @@ async function refreshBudget() {
     writeKey = crypto.randomUUID()
     clearAllSuggestions()
     const revision = latest.targets[0]?.revision_no
-    const result = revision ? `已读取预算第 ${revision} 版` : '当前月份暂无已登记预算'
+    const result = revision ? `已读取目标版本 ${revision}` : '本月尚未填报月度目标'
     budgetRefreshNotice.value = `${result}。已保留当前录入。`
   } catch (failure) {
     if (mode.value === 'targets' && scope.value === requestedScope) formError.value = errorMessage(failure)
@@ -439,7 +442,7 @@ async function save() {
     }
     await request(`${base}${action}/`, 'POST', payload)
     mode.value = undefined
-    notice.value = action === 'targets' ? '已登记月度预算。' : '项目维护记录已保存。'
+    notice.value = action === 'targets' ? '已保存月度目标草稿，请核对后确认。' : '项目维护记录已保存。'
     await reload()
   } catch (failure) {
     if (failure instanceof ApiError && failure.status === 409 && action === 'targets') {
@@ -453,11 +456,11 @@ async function confirm(target: Target) {
   confirming.value = target.id
   try {
     await request(`${base}targets/${target.id}/confirm/`, 'POST', {})
-    notice.value = `已确认预算第 ${target.revision_no} 版。`
+    notice.value = `已确认目标版本 ${target.revision_no}。`
     await reload()
   } catch (failure) {
     error.value = failure instanceof ApiError && failure.status === 409
-      ? '目标建议依据已变化，请更正预算并重新生成建议。' : errorMessage(failure)
+      ? '目标建议依据已变化，请更正月度目标并重新生成建议。' : errorMessage(failure)
   } finally { confirming.value = undefined }
 }
 
@@ -482,7 +485,7 @@ onMounted(async () => {
   <a-alert v-if="notice" type="success" :message="notice" class="business-alert" show-icon />
   <a-form class="business-panel business-row" layout="vertical" :colon="false" @submit="reload">
     <a-form-item label="品牌项目" html-for="lifecycle-project"><a-select id="lifecycle-project" v-model:value="projectId" :options="projectOptions" show-search option-filter-prop="label" /></a-form-item>
-    <a-form-item label="预算月份" html-for="lifecycle-month"><a-input id="lifecycle-month" v-model:value="month" type="month" /></a-form-item>
+    <a-form-item label="目标月份" html-for="lifecycle-month"><a-input id="lifecycle-month" v-model:value="month" type="month" /></a-form-item>
     <a-button html-type="submit" :loading="busy" :disabled="!scope">刷新</a-button>
   </a-form>
   <section v-if="current" class="business-panel" aria-label="项目维护记录">
@@ -515,13 +518,13 @@ onMounted(async () => {
           <span class="muted">{{ row.valid_from }} 起<span v-if="row.valid_to">，至 {{ row.valid_to }} 前</span><span v-if="row.terms_reference"> · {{ row.terms_reference }}</span></span>
         </li></ul>
       </a-tab-pane>
-      <a-tab-pane key="targets" tab="月度预算">
-        <a-button type="primary" @click="open('targets')">登记月度预算</a-button>
-        <a-empty v-if="!current.targets.length" description="本月暂无预算" />
+      <a-tab-pane key="targets" tab="项目月度目标">
+        <a-button type="primary" @click="open('targets')">{{ titles.targets }}</a-button>
+        <a-empty v-if="!current.targets.length" description="本月尚未填报月度目标" />
         <ul v-else class="business-list"><li v-for="row in current.targets" :key="row.id">
-          <div class="business-actions"><strong>第 {{ row.revision_no }} 版</strong><a-tag :color="row.status_code === 'CONFIRMED' ? 'green' : undefined">{{ status[row.status_code] }}</a-tag>
-            <a-popconfirm v-if="row.id === latestBudget?.id && row.status_code === 'DRAFT'" title="确认该月预算及目标分解？" ok-text="确认" cancel-text="返回" @confirm="confirm(row)">
-              <a-button type="link" size="small" :loading="confirming === row.id">确认预算</a-button></a-popconfirm></div>
+          <div class="business-actions"><strong>目标版本 {{ row.revision_no }}</strong><a-tag :color="row.status_code === 'CONFIRMED' ? 'green' : undefined">{{ status[row.status_code] }}</a-tag>
+            <a-popconfirm v-if="row.id === latestBudget?.id && row.status_code === 'DRAFT'" title="确认本版月度目标及目标分解？" ok-text="确认" cancel-text="返回" @confirm="confirm(row)">
+              <a-button type="link" size="small" :loading="confirming === row.id">确认月度目标</a-button></a-popconfirm></div>
           <div>GSV {{ formatDecimal(row.target_gsv) }} 元 · 结款 {{ formatDecimal(row.target_settlement) }} 元 · ROI {{ formatDecimal(row.target_roi) }} 倍</div>
           <div v-if="row.day_weight_basis" class="muted">业务日权重拆分 · 尾差归属 {{ row.day_weight_basis.tail_day }}</div>
           <details v-for="item in row.scope_weight_suggestions" :key="item.basis.scope_code" class="weight-history">
@@ -531,7 +534,7 @@ onMounted(async () => {
             </ul>
           </details>
           <div v-if="row.change_reason" class="muted">{{ row.change_reason }}</div>
-          <details v-if="row.breakdowns.length"><summary>分解明细（{{ row.breakdowns.length }}）</summary><ul>
+          <details v-if="row.breakdowns.length"><summary>查看目标分解（{{ row.breakdowns.length }}）</summary><ul>
             <li v-for="(line, index) in row.breakdowns" :key="index">{{ current.breakdown_scopes.find(item => item.value === line.target_scope_code)?.label }} · {{ line.business_date ?? line.room_name ?? line.member_name ?? '待确认' }}<span v-if="line.business_date && line.member_name"> · {{ line.member_name }}</span> · {{ current.breakdown_metrics.find(item => item.value === line.metric_code)?.label }} {{ formatDecimal(line.target_value, { empty: '待确认' }) }}<span v-if="line.basis_note"> · {{ line.basis_note }}</span></li></ul></details>
         </li></ul>
       </a-tab-pane>
@@ -546,7 +549,7 @@ onMounted(async () => {
            @ok="save" @cancel="!saving && !budgetRefreshing && (mode = undefined)">
     <a-alert v-if="formError" type="error" :message="formError" class="business-alert" show-icon role="alert" />
     <div v-if="mode === 'targets' && budgetNeedsRefresh" class="business-actions business-alert">
-      <a-button :loading="budgetRefreshing" :disabled="saving" @click="refreshBudget">重新读取最新预算</a-button>
+      <a-button :loading="budgetRefreshing" :disabled="saving" @click="refreshBudget">重新读取最新目标</a-button>
     </div>
     <a-alert v-if="mode === 'targets' && budgetRefreshNotice" type="info" class="business-alert" show-icon role="status"
       :message="budgetRefreshNotice + (needsWeightAdoption ? '请重新预览并采用目标建议。' : '')" />
@@ -564,7 +567,7 @@ onMounted(async () => {
         </a-form-item>
       </div>
       <template v-if="mode === 'targets' && current">
-        <p class="muted weight-intro">业务日、直播间和项目人员分别拆分同一份品牌月度目标，各维度金额独立核对。ROI 保留在品牌月度目标。</p>
+        <p class="muted weight-intro">同一份项目月度目标可以按业务日、直播间和项目人员分别拆分，各维度的金额单独核对。ROI 只设月度目标。</p>
         <div class="business-actions">
           <a-button v-if="!weightMode" :disabled="!current.valid_budget_days" @click="weightMode = true">按业务日权重拆分</a-button>
           <template v-for="key in objectScopes" :key="key">
@@ -576,7 +579,7 @@ onMounted(async () => {
             <h2 id="budget-day-weights" class="weight-heading">业务日权重</h2>
             <a-button type="link" size="small" @click="closeWeightMode">返回手工分解</a-button>
           </div>
-          <p class="muted">GSV 保留六位小数，结款保留两位小数。各日先向下取整，尾差归入所选业务日。ROI 保留月度目标。</p>
+          <p class="muted">GSV 保留六位小数，结款保留两位小数。各日先向下取整，尾差归入所选业务日。ROI 不按日拆分。</p>
           <div v-for="(row, index) in dayWeights" :key="row.key" class="weight-input-row">
             <a-form-item :label="`权重业务日 ${index + 1}`" :html-for="`target-weight-day-${row.key}`" required>
               <a-input :id="`target-weight-day-${row.key}`" v-model:value="row.business_date" type="date"

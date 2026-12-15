@@ -32,7 +32,7 @@ def get_project_sources(versions, month, *, detail=False):
                "period_month": month, "status_code": ConfirmationStatus.CONFIRMED}
     identity = ("id", "project_id", "revision_no")
     external = ("source_record_key", "source_version_key", "source_line_key", "source_reference") if detail else ()
-    # 只取来源标记，避免月收入列表载入每份预算的逐日快照。
+    # 只取来源标记，避免月收入列表载入每份月度目标的逐日快照。
     targets = latest_project_rows(MonthlyTarget.objects.filter(**filters).annotate(
         calendar_budget=Case(When(original_budget_payload__has_key="calendar_rule", then=Value(True)),
                              default=Value(False), output_field=BooleanField()),
@@ -62,7 +62,7 @@ def get_project_sources(versions, month, *, detail=False):
         if detail:
             sources = {"department_name": _source(version, "项目归属版本")}
             if target:
-                sources["planned_gsv"] = sources["planned_settlement"] = _source(target, "项目月目标")
+                sources["planned_gsv"] = sources["planned_settlement"] = _source(target, "项目月度目标")
             if metric:
                 # 月报实播来源的更正影响 GMV 与时长，独立确认的 GSV 仍采用本版值。
                 sources["actual_gsv"] = _source(metric, "项目月指标")

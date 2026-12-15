@@ -16,7 +16,7 @@ class ClientDeliveryTests(TestCase):
     def setUpTestData(cls):
         exception_fixture.ProjectExceptionTests.setUpTestData.__func__(cls)
         cls.admin = User.objects.get(username="ex_admin")
-        # 独立交付动作可授予任一在职项目成员，不依赖项目负责人本身已有的预算与异常权限。
+        # 独立交付动作可授予任一在职项目成员，不依赖项目负责人本身已有的月度目标与异常权限。
         cls.handler = cls.users["CONTROL"]
         catalog = get_catalog()
         cls.role = create_role(actor=cls.admin, catalog=catalog, code="report_operator", name="客户月报验收", protected=True)

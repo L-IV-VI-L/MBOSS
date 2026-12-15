@@ -32,6 +32,22 @@ class BankFlowTests(ReceivableFixtures, TestCase):
         return bank_entries.claim(self.entry.pk,project,amount,OCT,OCT,key or uuid4(),self.actor.pk,
                                   receivable=ar,effective_on=NOV if ar else None)
 
+    def test_withdrawal_excludes_claims_and_reconciled_entries(self):
+        """部分认领和已纳入日终核对的银行原件均不能撤销。"""
+        from apps.finance.daily_models import CashDay
+
+        command = {"request_key":"withdraw", "correction_reason":"重复登记"}
+        self.part(self.a, "1")
+        with self.assertRaises(ValidationError):
+            bank_entries.void_unclaimed(self.entry, self.actor, command)
+        other, _ = bank_entries.register(self.a.department_id, self.actor.pk, dict(self.raw, bank_reference="TX-2"))
+        CashDay.objects.create(department_id=self.a.department_id, account_ref=other.account_ref,
+            day=date(2026,10,30), opening=0, incoming=200000, outgoing=0, bank_balance=200000, actor=self.actor,
+            version=1, source_hash="a"*64)
+        with self.assertRaises(ValidationError):
+            bank_entries.void_unclaimed(other, self.actor, command)
+        self.assertEqual(BankEntry.objects.filter(active_slot=True).count(), 2)
+
     def test_split_replay_and_reopened_balance(self):
         ar_a = self.create_receivable(self.a,"A","60000")
         ar_b = self.create_receivable(self.b,"B","50000")

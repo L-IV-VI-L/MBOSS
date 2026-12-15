@@ -8,6 +8,19 @@ from apps.pm.services.operations import _project_lock, _required_text
 from apps.pm.workbench_params import day, instant
 
 
+def void_income(row, reason, actor_id):
+    """工作台已持有项目及最新结算版本锁。原结算号码保留，后续更正从该版续录。"""
+    from apps.pm.services.workbench_changes import referenced
+    if (row.feedback_kind_code != "SETTLEMENT" or row.source_system_code != "MBOSS_SETTLEMENT"
+            or row.status_code != "DRAFT" or row.confirmed_at or referenced(row)):
+        raise ValidationError("仅可撤销未采用的结算收入草稿。")
+    row.void_reason = _required_text(reason, "correction_reason", 255)
+    row.status_code = "VOID"
+    row.updated_by_id = actor_id
+    row.save(update_fields=["status_code", "void_reason", "updated_by", "updated_at"])
+    return row
+
+
 @transaction.atomic
 def record_income(project_id, number, values, *, actor_id, prior=None):
     """更正保留原反馈链。确认由独立工作台动作办理，原版在新草稿确认前有效。"""

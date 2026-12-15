@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed,onMounted,onUnmounted,ref } from 'vue'
 import { message } from 'ant-design-vue'
-import { allPages,errorMessage,request } from './api'
+import { allPages,ApiError,errorMessage,request } from './api'
 import type { Page } from '../shared/types'
 
 const props=defineProps<{shift:number;label:string}>()
@@ -52,7 +52,12 @@ async function submit() {
       [old.field]:replacement.value,change_reason:reason.value.trim()})
     message.success('换人申请已提交，待另一名审核人复核')
     emit('saved')
-  } catch(e){error.value=errorMessage(e)}finally{saving.value=false}
+  } catch(e){
+    if(e instanceof ApiError && e.status===409){
+      await loadRoster()
+      if(!error.value) error.value='班次或人员可用情况已变化，请重新选择接替人员。'
+    } else error.value=errorMessage(e)
+  }finally{saving.value=false}
 }
 onMounted(loadRoster)
 onUnmounted(()=>{++generation})
@@ -71,7 +76,7 @@ onUnmounted(()=>{++generation})
         <option v-for="p in candidates" :key="p.employee_id" :value="p.employee_id">{{name(p)}}<template v-if="p.full_name && p.employee_no"> · {{p.employee_no}}</template></option></select></label>
       <p v-if="loading" role="status">正在核对班次人员…</p>
       <p v-else-if="!error && !roster.length" role="status">当前账号没有可更换的原排班人员。</p>
-      <p v-else-if="!error && current && !candidates.length" role="status">这个直播间没有其他覆盖整班的同岗位人员。</p>
+      <p v-else-if="!error && current && !candidates.length" role="status">这个直播间没有其他覆盖整班且无排班冲突的同岗位人员。</p>
       <label>换人原因<textarea v-model="reason" rows="2" maxlength="4000" :disabled="saving" /></label>
       <p>审核人核对原人与接替人。通过后，在「排班发布」重发该班。</p>
       <a-alert v-if="error" type="error" role="alert" :message="error" />

@@ -22,6 +22,8 @@
 
 [自定义提成用例](custom-commission.spec.ts) 从正式绩效方案页面配置个人与整体业绩，核对分段精度、并列分额、草稿刷新和发布后临时试算。涵盖窄屏结果、迟到响应，以及从当月版本进入项目核对真实来源。通用方案与成员绑定可单独运行 Django 的 `FrontendBrowserTests.test_commission_library`。
 
+[五项撤销用例](withdraw-drafts.spec.ts) 在默认工作台隔离联验中核对工资奖扣、手工绩效调整、经营费用、结算收入草稿和未认领银行流水。验证取消、撤销原因、保留原记录和同号重录。
+
 [经营费用补录用例](manual-expenses.spec.ts) 分别用财务登记和确认会话办理部门手续费，核对确认前后的有效版本，再按费用月份查回更正凭据。
 
 [shift-location.spec.ts](shift-location.spec.ts) 使用普通排班账号从菜单换项目、重新选人并保存跨日班次。[project-team.spec.ts](project-team.spec.ts) 从项目详情带入项目并选择直播间。
@@ -92,7 +94,7 @@
 
 [roster-import.spec.ts](roster-import.spec.ts) 使用普通导入经办账号下载八列模板、修正上级、沿用工号入职并重送，再按原模板给两名同名员工建档，核对回执、工号和用工类型，从花名册查回。
 
-[project-budget.spec.ts](project-budget.spec.ts) 从项目详情填报月预算，核对首日、最后一日、确认采用与更正后的金额。[project-team.spec.ts](project-team.spec.ts) 覆盖 HR 建绩效方案、项目关联及个人改选，并从项目详情进入排班。
+[project-budget.spec.ts](project-budget.spec.ts) 从项目详情进入「项目月度目标」并填报月度目标，核对首日、最后一日、确认采用与更正后的金额。[project-team.spec.ts](project-team.spec.ts) 覆盖 HR 建绩效方案、项目关联及个人改选，并从项目详情进入排班。
 
 项目人员浏览器用例从项目详情关联第二名主播和场控，填写 40% 与 60%，保存并从班次详情查回三名参与人员。
 

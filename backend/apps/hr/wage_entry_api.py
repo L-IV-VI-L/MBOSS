@@ -11,7 +11,7 @@ from .attendance_api import AttendancePagination, query_month
 from .models import RecordStatus
 from .pay_period_api import PayPeriodAssignments
 from .services import wage_entries as service
-from .services.payroll import confirm_payroll_adjustment, payroll_adjustment_amount
+from .services.payroll import confirm_payroll_adjustment, payroll_adjustment_amount, void_manual_adjustment
 from .services.payroll_processing import payroll_assignments, whole_month
 from .services.payroll_versions import effective_payroll_records
 from .wage_entry_declaration import COMMANDS, CREATE, RESOURCE
@@ -43,7 +43,7 @@ class WageEntries(BusinessListView):
     def present(self, row):
         result = projected(self.policy, row)
         eligible = not row.newer and not row.frozen and service.reviewable(self.policy, row) and result.get("status_code") in (
-            RecordStatus.DRAFT, RecordStatus.CONFIRMED)
+            RecordStatus.DRAFT, RecordStatus.CONFIRMED, RecordStatus.VOID)
         result.update(command_projection(self.policy, RESOURCE, row, COMMANDS, available=lambda action:
             eligible and (action == "revise" or result["status_code"] == RecordStatus.DRAFT)))
         return result
@@ -68,6 +68,14 @@ class ReviseWageEntry(ConfirmWageEntry):
 
     def apply(self, context, row, data):
         service.revise(context, row, data)
+
+
+class VoidWageEntry(ConfirmWageEntry):
+    """仅从工资奖扣的受控查询集定位原单。"""
+    action, action_map = "void_draft", {"post": "void_draft"}
+
+    def apply(self, context, row, data):
+        void_manual_adjustment(row, policy=context, reason=data["reason"])
 
 
 class WageAssignments(PayPeriodAssignments):
@@ -106,4 +114,5 @@ urlpatterns = [
     path("wage-entries/choices/", WageChoices.as_view()),
     path("wage-entries/<int:pk>/confirm/", ConfirmWageEntry.as_view()),
     path("wage-entries/<int:pk>/revise/", ReviseWageEntry.as_view()),
+    path("wage-entries/<int:pk>/void_draft/", VoidWageEntry.as_view()),
 ]

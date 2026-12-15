@@ -2,7 +2,8 @@
 /** 按房间和完整计划时段读取可选主播，条件变化时清除过期选择。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
-import { allPages, errorMessage, request } from './api'
+import { allPages, ApiError, errorMessage, request } from './api'
+import { shiftDateError } from './shiftDates'
 import type { Page } from '../shared/types'
 import LedgerField from './LedgerField.vue'
 
@@ -17,7 +18,12 @@ const pending=ref(false), binding=ref(false), bindingError=ref(''), employeeId=r
 const employees=ref<{value:number;label:string}[]>([])
 const choices=ref<{value:number;label:string}[]>([]), loading=ref(false), error=ref('')
 const valid = computed(()=>!!props.roomId && !!props.businessDate && !!props.start && !!props.end &&
-  props.start.slice(0,10)===props.businessDate && props.end>props.start)
+  !shiftDateError(props.businessDate,props.start,props.end))
+const path='/api/pm/shifts/host-options/'
+function criteria() {
+  return {field:props.field,project_room_id:String(props.roomId),business_date:props.businessDate!,
+    planned_start_at:props.start!+'+08:00',planned_end_at:props.end!+'+08:00'}
+}
 let revision=0
 async function load(preserve=false) {
   const ticket=++revision
@@ -27,9 +33,7 @@ async function load(preserve=false) {
   if(!valid.value) return
   loading.value=true
   try {
-    const path='/api/pm/shifts/host-options/'
-    const query=new URLSearchParams({field:props.field,project_room_id:String(props.roomId),business_date:props.businessDate!,
-      planned_start_at:props.start!+'+08:00',planned_end_at:props.end!+'+08:00',page_size:'100'})
+    const query=new URLSearchParams({...criteria(),page_size:'100'})
     const first=await request<Page<Person> & {can_bind?:boolean;bind_until?:string|null}>(path+'?'+query)
     const people=await allPages<Person>(path,first)
     if(ticket===revision) {
@@ -45,12 +49,11 @@ async function openBinding() {
   const ticket=revision
   dialog.value=true; pending.value=true; bindingError.value=''; employeeId.value=undefined; employees.value=[]
   try {
-    const people=await allPages<Person>('/api/hr/employees/')
-    const existing=new Set(choices.value.map(item=>item.value))
+    const query=new URLSearchParams({...criteria(),for_binding:'1',page_size:'100'})
+    const first=await request<Page<Person>>(path+'?'+query)
+    const people=await allPages<Person>(path,first)
     if(ticket!==revision) return
-    employees.value=people.filter(person=>Number.isSafeInteger(person.employee_id) && !existing.has(person.employee_id)
-      && (!person.hired_on || person.hired_on<=props.businessDate!))
-      .map(person=>({value:person.employee_id,label:labelOf(person)}))
+    employees.value=people.map(person=>({value:person.employee_id,label:labelOf(person)}))
   } catch(reason) {if(ticket===revision) bindingError.value=errorMessage(reason)}
   finally {if(ticket===revision) pending.value=false}
 }
@@ -60,9 +63,7 @@ async function bind() {
   binding.value=true;bindingError.value=''
   try {
     // 快捷关联是独立的成员变更，只有复查整段排班仍可用时才自动带入。
-    await request('/api/pm/members/','POST',{project_room_id:props.roomId,employee_id:id,
-      role_code:props.field==='control_id' ? 'CONTROL' : 'HOST',valid_from:props.businessDate,
-      ...(bindUntil.value ? {valid_to:bindUntil.value} : {})})
+    await request('/api/pm/shifts/bind-member/','POST',{...criteria(),project_room_id:props.roomId,employee_id:id},crypto.randomUUID())
     if(ticket!==revision) return
     dialog.value=false
     if(props.field==='host_id') emit('bound')
@@ -73,7 +74,9 @@ async function bind() {
       message.success('已关联并选中'+roleName.value)
     } else message.warning('关联已保存，但当前时段仍不可选。请核对员工任职日期和成员有效期。')
   } catch(reason) {
-    if(ticket===revision) bindingError.value=errorMessage(reason,'关联未完成。请在项目人员中核对已有角色、重叠日期和直播间有效期。')
+    if(ticket===revision) bindingError.value=reason instanceof ApiError && reason.status===409
+      ? '该人员的排班或关联已变动，请关闭后重新选择。'
+      : errorMessage(reason,'关联未完成。请核对已有角色、任职日期和直播间有效期。')
   } finally {binding.value=false}
 }
 watch(()=>[props.roomId,props.businessDate,props.start,props.end],()=>{
@@ -91,7 +94,8 @@ onBeforeUnmount(()=>{++revision})
     <p v-else-if="!valid && field==='host_id'">先选择直播间、业务日及计划起止时间。</p>
     <p v-else-if="valid && loading" role="status">正在查询可选{{roleName}}…</p>
     <div v-else-if="valid && field!=='second_host_id'" class="binding-help">
-      <p v-if="!choices.length" role="status">此房间在所选时段暂无可排的{{roleName}}。请核对直播间角色及任职有效期。<template v-if="!canBind">请联系项目负责人关联人员。</template></p>
+      <p v-if="!choices.length" role="status">此房间在所选时段暂无可排的{{roleName}}。请核对直播间角色、任职有效期和其他排班。<template v-if="!canBind">请联系项目负责人关联人员。</template></p>
+      <p v-else-if="field==='host_id'">已排除同一时段有其他排班的人员。</p>
       <a-button v-if="canBind" type="link" size="small" :disabled="disabled || binding" @click="openBinding">{{choices.length?'关联其他':'立即关联'}}{{roleName}}</a-button>
     </div>
     <a-modal v-model:open="dialog" :title="'关联直播间'+roleName" :closable="!binding" :keyboard="!binding" :mask-closable="false"
@@ -100,7 +104,7 @@ onBeforeUnmount(()=>{++revision})
       <p class="binding-target">{{location || '直播间关联 #'+roomId}}</p>
       <p>从 {{businessDate}} 起，{{bindUntil ? '至 '+bindUntil+'（不含当日）' : '长期有效'}}。此次关联单独保存，取消排班也会保留。</p>
       <a-alert v-if="bindingError" type="error" role="alert" show-icon :message="bindingError" />
-      <a-alert v-else-if="!pending && !employees.length" type="info" message="没有可补充的员工，请核对花名册、入职日期和部门权限。" />
+      <a-alert v-else-if="!pending && !employees.length" type="info" message="暂无可关联人员，请核对整班任职、已有角色、其他排班和部门权限。" />
       <a-form layout="vertical">
         <LedgerField v-model="employeeId" field="employee_id" :input-id="'bind-'+field" :label="'选择'+roleName"
           :choices="employees" :disabled="pending || binding" required />

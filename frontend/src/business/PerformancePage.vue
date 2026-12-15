@@ -458,10 +458,10 @@ const detailValues = computed(() => {
                 :value="draft.managed[project.id]?.monthlyMetricId" :options="choices(project.monthly_metrics)" :disabled="optionsLoading" :get-popup-container="popup"
                 placeholder="选择当前确认经营数据" @change="setManagedSource(project.id, 'monthlyMetricId', $event)" />
             </a-form-item>
-            <a-form-item v-if="needsTarget" label="月度目标版本" :html-for="`managed-target-${project.id}`">
-              <a-select :id="`managed-target-${project.id}`" :aria-label="`${project.label}月度目标版本`" allow-clear
+            <a-form-item v-if="needsTarget" label="目标版本" :html-for="`managed-target-${project.id}`">
+              <a-select :id="`managed-target-${project.id}`" :aria-label="`${project.label}目标版本`" allow-clear
                 :value="draft.managed[project.id]?.targetId" :options="choices(project.targets)" :disabled="optionsLoading" :get-popup-container="popup"
-                placeholder="选择当前确认目标" @change="setManagedSource(project.id, 'targetId', $event)" />
+                placeholder="选择已确认的项目月度目标" @change="setManagedSource(project.id, 'targetId', $event)" />
             </a-form-item>
           </div>
         </section>
@@ -504,9 +504,9 @@ const detailValues = computed(() => {
             <a-select id="performance-metric" v-model:value="draft.monthlyMetricId" aria-label="品牌月度经营版本" allow-clear
               :options="choices(options?.monthly_metrics)" :disabled="optionsLoading" :get-popup-container="popup" placeholder="选择当前确认经营数据" />
           </a-form-item>
-          <a-form-item v-if="needsTarget" label="品牌月度目标版本" html-for="performance-target">
-            <a-select id="performance-target" v-model:value="draft.targetId" aria-label="品牌月度目标版本" allow-clear
-              :options="choices(options?.targets)" :disabled="optionsLoading" :get-popup-container="popup" placeholder="选择当前确认目标" />
+          <a-form-item v-if="needsTarget" label="目标版本" html-for="performance-target">
+            <a-select id="performance-target" v-model:value="draft.targetId" aria-label="目标版本" allow-clear
+              :options="choices(options?.targets)" :disabled="optionsLoading" :get-popup-container="popup" placeholder="选择已确认的项目月度目标" />
           </a-form-item>
         </div>
       </template>
@@ -527,7 +527,7 @@ const detailValues = computed(() => {
         <a-descriptions-item label="输入版本">V{{ details.revision_no }} · {{ statuses[details.status_code] }}</a-descriptions-item>
         <a-descriptions-item v-if="details.source_reference" label="来源说明">{{ details.source_reference }}</a-descriptions-item>
         <a-descriptions-item v-if="details.monthly_metric_revision" label="品牌经营版本">V{{ details.monthly_metric_revision }} · #{{ details.monthly_metric_id }}</a-descriptions-item>
-        <a-descriptions-item v-if="details.target_revision" label="品牌目标版本">V{{ details.target_revision }} · #{{ details.target_id }}</a-descriptions-item>
+        <a-descriptions-item v-if="details.target_revision" label="目标版本">V{{ details.target_revision }} · #{{ details.target_id }}</a-descriptions-item>
         <a-descriptions-item v-if="details.settlement_coverage_note" label="结款覆盖说明">{{ details.settlement_coverage_note }}</a-descriptions-item>
         <a-descriptions-item v-for="item in detailValues" :key="item.label" :label="item.label">{{ item.value }}</a-descriptions-item>
       </a-descriptions>

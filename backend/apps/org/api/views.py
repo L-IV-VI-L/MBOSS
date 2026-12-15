@@ -6,6 +6,7 @@ from apps.infra.api.pagination import paginated_response
 from apps.org.api.serializers import DepartmentInput, DepartmentOutput
 from apps.org.services import departments
 from apps.rbac.api.base import ControlAPIView
+from apps.rbac.services.policy import PolicyDenied, for_user
 
 
 class DepartmentsView(ControlAPIView):
@@ -13,7 +14,22 @@ class DepartmentsView(ControlAPIView):
     paginated = True
 
     def get(self, request):
-        return paginated_response(departments.list_departments(actor=request.user), request, DepartmentOutput)
+        response = paginated_response(departments.list_departments(actor=request.user), request, DepartmentOutput)
+        # 控制面只提示已获授权的 HR 操作。请求仍由 HR 命令检查引用、锁定和审计。
+        rows = response.data["results"]
+        if rows:
+            try:
+                policy = for_user(request.user)
+                visible = policy.departments_with_access("hr.department", "view", plain_fields=("name",))
+                allowed = policy.departments_with_access("hr.department", "delete")
+                ids = set(allowed.filter(pk__in=visible.values("pk")).filter(
+                    pk__in=[row["id"] for row in rows]).values_list("pk", flat=True))
+                for row in rows:
+                    if row["id"] in ids:
+                        row["can_delete"] = True
+            except PolicyDenied:
+                pass
+        return response
 
     def post(self, request):
         data = DepartmentInput(data=request.data)

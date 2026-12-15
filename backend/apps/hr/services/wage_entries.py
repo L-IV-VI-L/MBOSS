@@ -57,7 +57,10 @@ def register(policy, assignment_id, month, data):
         raise ValidationError("请填写原单行号，最多 128 个字符。")
     source = FeedbackSource(SOURCE, key.strip(), "1", str(job_id))
     # 工资确认后仍接受对同一原单的安全重送，内容由原服务逐项核对。
-    if not rows().filter(employment_id=job_id, source_record_key=source.record).exists():
+    existing = rows().filter(employment_id=job_id, source_record_key=source.record, revision_no=1).first()
+    if existing and existing.status_code == RecordStatus.VOID:
+        raise ValidationError("原单已撤销，请从原单的最新版本更正后重新登记。")
+    if not existing:
         require_open(job_id, month)
     return record_payroll_adjustment(employment_id=job_id, period_month=month, category_code=data["entry_kind"],
         amount=amount, reason=data["reason"], source=source,

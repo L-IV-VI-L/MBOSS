@@ -84,6 +84,30 @@ class ProcessingWorkbenchTests(TestCase):
         sign_in(self.client, no_source.username)
         self.assertEqual(self.client.get(path, query).status_code, 403)
 
+    def test_withdraw_wage_draft_preserves_confirmed_version(self):
+        """更正草稿可以撤销；可采用版本始终指向已确认的原单。"""
+        url = "/api/hr/wage-entries/"
+        item = {"entry_kind": "REWARD", "entry_amount": "35.00", "reason": "项目奖励"}
+        source = dict(item, assignment_id=self.assignment.pk, period_month=MONTH.isoformat(), source_record_key="HR-42")
+        self.post(url, source)
+        first, = self.rows(url)
+        self.assertIn("void_draft", first["actions"])
+        original = f"{url}{first['id']}/"
+        self.post(original+"confirm/")
+        self.post(original+"void_draft/", {"reason": "误录"}, expected=400)
+        self.post(original+"revise/", dict(item, entry_amount="12.10"))
+        latest = next(row for row in self.rows(url) if row["supersedes_id"] == first["id"])
+        path = f"{url}{latest['id']}/"
+        self.post(path+"void_draft/", {"reason": "  "}, expected=400)
+        self.post(path+"void_draft/", {"reason": "新金额有误"})
+        self.post(path+"confirm/", expected=400)
+        self.assertEqual(next(row for row in self.rows(url) if row["id"] == latest["id"])["status_code"], "VOID")
+        query = {"assignment_id": self.assignment.pk, "period_month": "2026-11"}
+        choices = self.client.get(url+"choices/", query).json()["results"]
+        self.assertEqual([row["id"] for row in choices], [first["id"]])
+        self.post(path+"revise/", dict(item, entry_amount="13.10"))
+        self.assertEqual(len(self.rows(url)), 3)
+
     def test_wage_entry_version_adoption_and_original(self):
         url = "/api/hr/wage-entries/"
         run_url = "/api/hr/payroll-runs/"

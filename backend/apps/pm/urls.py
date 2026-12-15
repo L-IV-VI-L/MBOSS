@@ -32,9 +32,11 @@ from .services.operating_rollups import stale_rollup_session_ids
 from .month_metric_filters import MetricPagination, filter_metrics, metric_filters
 from .services.operations import monthly_refund_rate, record_project_member
 from .services.projects import ProjectOpening, create_client, create_project
-from .services.scheduling import _period, create_shift
-from .shift_candidates import ShiftHostOptions, planned_people
+from .services.scheduling import create_shift, validate_new_shift_period
+from .shift_candidates import ShiftConflictResponse, ShiftHostOptions, ShiftMemberBinding, planned_people
 from .shift_location_api import ShiftProjectOptions, ShiftRoomOptions
+from .shift_staffing_api import ShiftStaffingReview, staffing_statuses
+from .shift_repeat_api import ShiftRepeat
 from .role_month_basis_api import RoleBasis
 from .shift_filters import ShiftPagination, filter_shifts, shift_filters, visible_rooms
 from .workbench_params import day, instant, request_key, room_link
@@ -206,7 +208,7 @@ class Members(BusinessIdentityMixin, PMList):
         return record_project_member(**data, actor_id=context.current_user().pk)
 
 
-class Shifts(BusinessIdentityMixin, PMList):
+class Shifts(ShiftConflictResponse, BusinessIdentityMixin, PMList):
     resource_code = "pm.shift"
     pagination_class = ShiftPagination
     writable_fields = SHIFT_WRITE
@@ -229,6 +231,7 @@ class Shifts(BusinessIdentityMixin, PMList):
         return response
 
     def prepare_page(self, rows):
+        self.staffing_statuses = staffing_statuses(self.policy, rows)
         self.project_names = {}
         if rows and "project_name" in getattr(self, "permitted_filters", ()):
             rooms = visible_rooms(self.policy).filter(pk__in={row.project_room_id for row in rows})
@@ -237,6 +240,8 @@ class Shifts(BusinessIdentityMixin, PMList):
     def present(self, row):
         from .shift_operating_api import available
         result = super().present(row)
+        if row.pk in self.staffing_statuses:
+            result["staffing_status"] = self.staffing_statuses[row.pk]
         if row.project_room_id in self.project_names:
             result["project_name"] = self.project_names[row.project_room_id]
         if available(self.policy, row):
@@ -248,7 +253,7 @@ class Shifts(BusinessIdentityMixin, PMList):
         check_target(context, self.resource_code, link.project.department_id, data)
         starts, ends = instant(data["planned_start_at"]), instant(data["planned_end_at"])
         business_date = day(data["business_date"])
-        _period(link, business_date, starts, ends)
+        validate_new_shift_period(link, business_date, starts, ends)
         participants = planned_people(context, link, starts, ends, data)
         return create_shift(
             project_room_id=link.pk, shift_key=request_key(self.request, self.resource_code),
@@ -391,6 +396,9 @@ urlpatterns = [
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
     path("shifts/host-options/", ShiftHostOptions.as_view()),
+    path("shifts/bind-member/", ShiftMemberBinding.as_view()),
+    path("shifts/<int:pk>/staffing-review/", ShiftStaffingReview.as_view()),
+    path("shifts/<int:pk>/repeat/", ShiftRepeat.as_view()),
     path("shifts/project-options/", ShiftProjectOptions.as_view()),
     path("shifts/projects/<int:project_id>/room-options/", ShiftRoomOptions.as_view()),
     path("readings/", Readings.as_view()), path("readings/<int:pk>/confirm/", ConfirmReading.as_view()),

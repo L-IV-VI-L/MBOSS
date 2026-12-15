@@ -1,4 +1,4 @@
-"""正式工作台按品牌项目和月份登记预算，确认版本供经营及财务查询。"""
+"""工作台填报项目月度目标，确认版本供经营及财务查询。"""
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Subquery
 from django.urls import path
@@ -37,9 +37,9 @@ def calendar_budget(row):
 
 
 def budget_data(policy, row, fields):
-    """取预算自己的版本和值；跨资源拼接项目名称时核对来源字段。"""
+    """读取目标版本和各指标值，拼接项目名称时核对来源字段。"""
     values = {field: getattr(row, field) for field in DISPLAY}
-    rule = "有效自然日均分，尾差归最后一天" if calendar_budget(row) else ("历史分解" if row.has_breakdowns else "仅月目标")
+    rule = "有效自然日均分，尾差归最后一天" if calendar_budget(row) else ("历史分解" if row.has_breakdowns else "仅月度目标")
     values.update(is_effective=row.pk == row.effective_id, budget_rule=rule)
     try:
         names = policy.read_fields("pm.project", "view", row.project)
@@ -126,14 +126,14 @@ class BudgetCommand(RowCommand):
         actor = context.current_user().pk
         if self.action == "confirm":
             if not calendar_budget(row):
-                raise ValidationError("请基于该历史版本另填自然日预算，再确认新版本。")
+                raise ValidationError("请基于该历史版本重新填报月度目标，按有效自然日分解后再确认新版本。")
             return confirm_monthly_target(row.pk, actor_id=actor)
         return record_monthly_target(project_id=row.project_id, period_month=row.period_month, supersedes_id=row.pk,
             request_key=request_key(self.request, RESOURCE + ".revise"), actor_id=actor, split_by_calendar=True, **data)
 
 
 class BudgetDetail(ResourceAPIView):
-    """逐日读取该版本已落库的金额。沿用每项月目标的明文权，旧权重版本继续保留。"""
+    """逐日读取该版本已落库的金额。沿用每项月度目标的明文权，旧权重版本继续保留。"""
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
@@ -150,7 +150,7 @@ class BudgetDetail(ResourceAPIView):
                 field = amounts.get(line.metric_code)
                 if field and fields[field] == "PLAIN":
                     entry[field] = format(line.target_value, ".6f" if field == "target_gsv" else ".2f")
-            result["sections"] = [{"title": "每日目标（尾差已计入最后一天）", "rows": list(dates.values())}]
+            result["sections"] = [{"title": "每日目标分解（尾差已计入最后一天）", "rows": list(dates.values())}]
         return Response(result)
 
 

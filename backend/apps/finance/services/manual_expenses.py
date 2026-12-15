@@ -40,6 +40,8 @@ def rows():
 
 
 def state(row):
+    if row.voided_at:
+        return "VOID"
     if row.newer_confirmed or (row.newer and not row.confirmed_at):
         return "SUPERSEDED"
     return "CONFIRMED" if row.confirmed_at else "DRAFT"
@@ -121,9 +123,26 @@ def register(source, facts, actor, prior=None, reason=""):
         created_by=actor)
 
 
+def can_void(row):
+    """实付只能先解除关联，已经转入项目费用或分摊的版本不可直接撤销。"""
+    return not (row.newer or row.confirmed_at or row.voided_at or row.reimbursement_payment_id
+                or row.matched_allocation_id or row.project_expense_id or row.rent_allocation_id)
+
+
+def void_draft(row, reason):
+    """调用方在同一事务锁定凭据，并用财务事件保留撤销原因和账号。"""
+    _required_text(reason, "correction_reason", 255)
+    if not can_void(row):
+        raise ValidationError("请核对草稿版本、实付及项目归属。")
+    row.voided_at = timezone.now()
+    row.save(update_fields=["voided_at"])
+
+
 @transaction.atomic
 def confirm(row, actor):
     """已归项目的管理、销售类原单进入其月结；更正沿用同一项目费用链。"""
+    if row.voided_at:
+        raise ValidationError("已撤销的费用草稿不能确认。")
     root = ManualExpense.objects.get(entity_name=row.entity_name, voucher_no=row.voucher_no,
                                      voucher_line=row.voucher_line, revision_no=1)
     key = f"FIN-MANUAL-{root.pk}"

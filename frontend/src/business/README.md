@@ -7,7 +7,7 @@
 [reimbursementSubjects.ts](reimbursementSubjects.ts) 为正式工作台和隔离预览的报销行提供同一份二级科目分组。各表单保留数据源允许的其余科目。
 
 - `ProjectsPage.vue` 提供项目列表、建档、目标初始化、绩效方案匹配与直播间角色绑定更正。
-- `ProjectLifecyclePage.vue` 提供项目变更及月度预算。经办人可分别预览并采用业务日、直播间及项目人员的权重拆分。`TargetObjectWeights.vue` 提供直播间和人员的对象选择、权重录入、尾差指定及结果预览。
+- `ProjectLifecyclePage.vue` 提供项目变更和项目月度目标维护。首次填报后，可查看目标分解、更正月度目标并确认新版本。经办人可分别预览并采用业务日、直播间及项目人员的权重拆分。`TargetObjectWeights.vue` 提供直播间和人员的对象选择、权重录入、尾差指定及结果预览。
 - `ProjectHealthHistory.vue` 按指定北京时间核对项目健康度的生效版本、变更原因及实际变化。
 - `SchedulePage.vue` 提供房间人员、排班、人员来源复核和版本发布。`ScheduleStaffingIssues.vue` 展示当前或历史采用的任用与任职段。`OperatingPage.vue` 提供实际直播、经营读数和个人归因。
 - `LiveReferenceReview.vue` 从已确认实播或参与段打开更正前引用核对，可按记录类型查直接引用及经经营、出勤或绩效明细追溯的引用。

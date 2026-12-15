@@ -133,6 +133,32 @@ class SchedulingTests(TestCase):
         with self.assertRaises(ValidationError):
             create_shift(**{**opening, "shift_key": "wrong-template", "business_date": new_template.valid_from})
 
+    @patch("apps.pm.services.scheduling.timezone.localdate", return_value=today)
+    def test_shift_end_must_be_recordable_on_business_day_or_next_day(self, _localdate):
+        """下班时间按北京时间核验，次日深夜可排，跨第二个零点无法登记下班读数。"""
+        with self.assertRaisesMessage(ValidationError, "当天或次日"):
+            save_shift_template(
+                project_room_id=self.room.pk, shift_code="A", valid_from=self.month,
+                start_time=time(23), end_time=time(1), end_day_offset=2,
+            )
+        start = self._at(self.today, 23)
+        second_midnight = self._at(self.today + timedelta(days=2), 0)
+        plan = {
+            "project_room_id": self.room.pk, "business_date": self.today, "shift_code": "A",
+            "shift_key": "night-boundary", "planned_start_at": start,
+            "participants": [{"employee_id": self.host.pk, "role_code": "HOST"}],
+        }
+        for invalid_end in (second_midnight.astimezone(ZoneInfo("UTC")), second_midnight + timedelta(hours=1)):
+            with self.assertRaisesMessage(ValidationError, "跨两个午夜"):
+                create_shift(**plan, planned_end_at=invalid_end)
+        with self.assertRaisesMessage(ValidationError, "时段超出可用日期"):
+            create_shift(**plan, planned_end_at=datetime.max.replace(tzinfo=ZoneInfo("UTC")))
+        self.assertFalse(Shift.objects.exists())
+        shift = create_shift(**plan, planned_end_at=second_midnight - timedelta(seconds=1))
+        with self.assertRaisesMessage(ValidationError, "跨两个午夜"):
+            revise_shift(shift_id=shift.pk, base_revision_no=1, planned_end_at=second_midnight)
+        self.assertEqual(shift.changes.count(), 1)
+
     def test_rejects_wrong_room_role_and_invalid_or_expired_dual_host_shares(self):
         hosts = [
             {"employee_id": self.host.id, "role_code": "HOST", "performance_share": "0.6"},

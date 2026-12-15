@@ -140,7 +140,7 @@ def day_sources(account,start,end):
     zone=ZoneInfo("Asia/Shanghai")
     first=datetime.combine(start,time.min,zone)
     after=datetime.combine(end+timedelta(days=1),time.min,zone)
-    receipts=BankEntry.objects.filter(account_ref=account,occurred_at__gte=first,occurred_at__lt=after).order_by("pk")
+    receipts=BankEntry.objects.filter(active_slot=True,account_ref=account,occurred_at__gte=first,occurred_at__lt=after).order_by("pk")
     payments=CashDebit.objects.filter(account_ref=account,paid_on__range=(start,end)).order_by("pk")
     return receipts,payments
 

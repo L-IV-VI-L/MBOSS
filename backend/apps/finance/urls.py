@@ -1,6 +1,6 @@
 """正式财务接口，同源 Session 与每个动作的资源策略同时生效。"""
 from django.urls import include, path
-from .bank_workbench import BankEntries, BankClaimView
+from .bank_workbench import BankEntries, BankClaimView, VoidBankEntry
 from .daily_workbench import Applications, Collections
 from .treasury_workbench import CashDays, PaymentQueue
 from .reconciliation_workbench import Reconciliation
@@ -33,6 +33,7 @@ urlpatterns = [
     path("bank-entries/", BankEntries.as_view()),
     path("bank-entries/<int:pk>/", BankEntries.as_view(action_map={"get":"view"})),
     path("bank-entries/<int:pk>/claim/", BankClaimView.as_view()),
+    path("bank-entries/<int:pk>/void_unclaimed/", VoidBankEntry.as_view()),
     path("financial-statements/", Statements.as_view()),
     path("financial-statements/<int:pk>/publish/", StatementCommand.as_view(action_map={"post":"publish"})),
     path("financial-statements/<int:pk>/withdraw/", StatementCommand.as_view(action_map={"post":"withdraw"})),

@@ -12,11 +12,14 @@ class BankEntry(TimestampedModel):
     occurred_at = models.DateTimeField()
     amount = models.DecimalField(max_digits=18, decimal_places=2)
     registered_by = models.ForeignKey("core.User", on_delete=models.PROTECT)
+    # MySQL 唯一键允许多个 NULL。当前流水占用 True，撤销释放该号，历史原件不改号。
+    active_slot = models.BooleanField(null=True, default=True, db_default=True)
 
     class Meta:
         db_table = "fin_bank_entry"
         constraints = [
-            models.UniqueConstraint(fields=("account_ref", "bank_reference"), name="fin_bank_reference_unique"),
+            models.UniqueConstraint(fields=("account_ref", "bank_reference", "active_slot"), name="fin_bank_live_reference"),
+            models.CheckConstraint(condition=Q(active_slot=True) | Q(active_slot__isnull=True), name="fin_bank_slot_valid"),
             models.CheckConstraint(condition=Q(amount__gt=0), name="fin_bank_positive"),
         ]
 

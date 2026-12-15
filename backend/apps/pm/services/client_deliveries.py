@@ -28,7 +28,7 @@ def plain_result(policy, result):
 
 
 def can_open_report(policy, row):
-    """即使已出过月报，下载及回查也实时重验原结款、月目标和实绩字段。"""
+    """即使已出过月报，下载及回查也实时重验原结款、月度目标和实绩字段。"""
     if not can_read(policy, RESOURCE, row, (REPORT,)) or not plain_result(policy, row.result):
         return False
     return all(can_read(policy, resource, getattr(row, relation), ("project_id", "period_month", key))

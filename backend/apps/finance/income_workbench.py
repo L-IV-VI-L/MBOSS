@@ -1,6 +1,7 @@
 """正式财务结算台账。写入及确认在项目归属、动作和字段权限内完成。"""
 from apps.pm.business_identity import business_context
 from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef
 from django.urls import path
 from rest_framework.response import Response
 from apps.infra.api.pagination import APIPagination, validate_query
@@ -20,7 +21,7 @@ from .income_declaration import AMEND_FIELDS, OPTIONAL_SOURCE_FIELDS, SOURCE_FIE
 from .invoice_source_access import can_start
 from .services.invoices import invoice_settlement_sources
 from .models import FinancialAction
-from .services.income import record_income
+from .services.income import record_income, void_income
 from .services.maintenance import version
 from .workbench import _data, _project
 
@@ -28,7 +29,20 @@ from .workbench import _data, _project
 class IncomeLedger(ResourceAPIView):
     resource_code = "finance.income"
     action_map = {"get": "view", "post": "create"}
-    commands = {"confirm": ((), ()), "revise": (AMEND_FIELDS, OPTIONAL_SOURCE_FIELDS)}
+    commands = {"confirm": ((), ()), "revise": (AMEND_FIELDS, OPTIONAL_SOURCE_FIELDS),
+                "void_draft": (("correction_reason",), ())}
+
+    def can_review_void(self, row):
+        """涉及实际结款或净额的原单也须能明文核对相应金额。"""
+        states = self.policy.read_fields(self.resource_code, "view", row)
+        amounts = (field for field in OPTIONAL_SOURCE_FIELDS if getattr(row, field) is not None)
+        return all(states.get(k) == "PLAIN" for k in (*SOURCE_FIELDS, *amounts, "status_code", "revision_no"))
+
+    @staticmethod
+    def can_revise(row):
+        """只允许从本工作台撤销的结算草稿续录，其他来源的作废记录仍只供回查。"""
+        return row.status_code == "CONFIRMED" or (
+            row.status_code == "VOID" and row.source_system_code == "MBOSS_SETTLEMENT")
 
     def queryset(self):
         return SettlementFeedback.objects.select_related("project").filter(feedback_kind_code="SETTLEMENT")
@@ -38,11 +52,15 @@ class IncomeLedger(ResourceAPIView):
                   "recognized_income_amount", "settlement_amount", "net_settlement_amount", "source_reference", "status_code", "revision_no", "supersedes_id", "correction_reason")}
         values.update(settlement_no=row.financial_record_key, settled_at=row.occurred_at)
         data = self.policy.project(self.resource_code, "view", row, values)
-        if data.get("status_code") in ("DRAFT", "CONFIRMED"):
-            latest = not self.queryset().filter(feedback_key=row.feedback_key, revision_no__gt=row.revision_no).exists()
-            data.update(command_projection(self.policy, self.resource_code, row, self.commands, available=lambda cmd:
-                        latest and ((cmd == "confirm" and row.status_code == "DRAFT") or
-                                    (cmd == "revise" and row.status_code == "CONFIRMED"))))
+        # 月结证据回查直接传入已采用的历史原件，不带列表的版本标记，也不应提供办理动作。
+        if hasattr(row, "has_newer") and data.get("status_code") in ("DRAFT", "CONFIRMED", "VOID"):
+            draft = row.status_code == "DRAFT" and not row.has_newer
+            allowed = {
+                "confirm": draft,
+                "void_draft": draft and row.source_system_code == "MBOSS_SETTLEMENT" and self.can_review_void(row),
+                "revise": not row.has_newer and self.can_revise(row),
+            }
+            data.update(command_projection(self.policy, self.resource_code, row, self.commands, available=allowed.get))
             data["action_version"] = version(row)
         if offer_invoice:
             data.setdefault("actions", []).append("start_invoice")
@@ -63,7 +81,9 @@ class IncomeLedger(ResourceAPIView):
 
     @business_context
     def get(self, request, pk=None):
-        rows = self.policy.scope(self.resource_code, "view").filter(self.queryset())
+        # 在同一次列表查询中判断版本，避免按每行额外查询；提交时仍在项目锁内复核。
+        later = self.queryset().filter(feedback_key=OuterRef("feedback_key"), revision_no__gt=OuterRef("revision_no"))
+        rows = self.policy.scope(self.resource_code, "view").filter(self.queryset()).annotate(has_newer=Exists(later))
         if pk is not None:
             validate_query(request)
             row = rows.filter(pk=pk).first()
@@ -122,6 +142,8 @@ class IncomeCommand(IncomeLedger):
             row = self.policy.scope(self.resource_code, action).get(self.queryset().select_for_update(), pk)
             if self.policy.read_fields(self.resource_code, "view", row)["status_code"] != "PLAIN":
                 raise PolicyDenied()
+            if action == "void_draft" and not self.can_review_void(row):
+                raise PolicyDenied("field")
             if values:
                 self.policy.require_write_fields(self.resource_code, action, row, values.keys())
             signature = _digest([self.resource_code, action, pk, request.user.pk, expected, values])
@@ -135,7 +157,9 @@ class IncomeCommand(IncomeLedger):
             state = row.status_code
             if action == "confirm" and state == "DRAFT" and row.recognized_income_amount is not None:
                 result = confirm_settlement_feedback(row.pk, actor_id=request.user.pk)
-            elif action == "revise" and state == "CONFIRMED":
+            elif action == "void_draft":
+                result = void_income(row, values["correction_reason"], request.user.pk)
+            elif action == "revise" and self.can_revise(row):
                 result = record_income(row.project_id, row.financial_record_key, values, actor_id=request.user.pk, prior=row)
             else:
                 raise ValidationError("该结算版本尚不具备本次办理条件。")

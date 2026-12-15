@@ -21,6 +21,9 @@
 [ScheduleCrew.vue](ScheduleCrew.vue) 在发布候选和历史班次中按岗位列出同一班的可见人员与计划份额。
 
 [ShiftReviewDialog.vue](ShiftReviewDialog.vue) 按打开时的申请编号核对原计划与拟改计划，办理通过或驳回。遇到后继申请时刷新排班列表。
+[ShiftRepeat.vue](ShiftRepeat.vue) 展示原班次和未来多日的可用性，按选择生成排班草稿。
+[ShiftStaffingReview.vue](ShiftStaffingReview.vue) 比较班次原任职与当前任职，确认复核或提示补齐资料。
+[shiftDates.ts](shiftDates.ts) 按北京时间校验排班业务日和跨夜时段。
 
 [ReimbursementPayableLine.vue](ReimbursementPayableLine.vue) 供财务在实际付款表单选择终审原行，按授权核对批准、已付与待付金额。
 
@@ -89,7 +92,7 @@
 
 [PayrollPerformanceSources.vue](PayrollPerformanceSources.vue) 在已发工资的详情中按工资行展开已采用的手工绩效调整，显示两个月份、增减金额及原单审核依据。
 
-项目月预算复用正式台账、详情抽屉和录入表单。从项目详情进入时带入该项目，金额和每日明细直接使用接口保存的十进制结果。
+「项目月度目标」提供填报月度目标、查看目标分解、更正月度目标和确认月度目标四项操作。从项目详情进入时带入该项目，金额和每日明细直接使用接口保存的十进制结果。
 
 [PayrollFilters.vue](PayrollFilters.vue) 在工资结果中按服务端授权显示月份区间和人员查询条件。
 

@@ -14,11 +14,11 @@ from .models import RecordStatus
 from .monthly_roi_api import month_value
 from .roster_filters import readable
 from .services import manual_adjustments as service
-from .services.payroll import confirm_payroll_adjustment
+from .services.payroll import confirm_payroll_adjustment, void_manual_adjustment
 from .services.performance_results import get_performance_item_amounts
 
 
-COMMANDS = {"confirm": ((), ())}
+COMMANDS = {"confirm": ((), ()), "void_draft": (("reason",), ())}
 LIST_FILTERS = ("business_month", "period_month", "employee_name", "status_code")
 
 
@@ -87,20 +87,22 @@ class Adjustments(BusinessListView):
                 raise ValidationError("员工姓名须为 1 至 128 个字符。")
             rows = rows.filter(manual_result__employee__full_name__icontains=name)
         if "status_code" in params:
-            if params["status_code"] not in (RecordStatus.DRAFT, RecordStatus.CONFIRMED):
-                raise ValidationError("请选择待确认或已确认。")
+            if params["status_code"] not in (RecordStatus.DRAFT, RecordStatus.CONFIRMED, RecordStatus.VOID):
+                raise ValidationError("请选择待确认、已确认或已撤销。")
             rows = rows.filter(status_code=params["status_code"])
         return rows
 
     def present(self, row):
         data = service.project_adjustment(self.policy, row)
-        eligible = row.status_code == RecordStatus.DRAFT and row.created_by_id != self.policy.current_user().pk
+        eligible = data.get("status_code") == RecordStatus.DRAFT
         if eligible:
             try:
                 service.require_review_fields(self.policy, row)
             except PolicyDenied:
                 eligible = False
-        data.update(command_projection(self.policy, RESOURCE, row, COMMANDS, available=lambda _: eligible))
+        # 登记人不能确认自己的调整，但可在单独获得撤销权限后纠正误建。
+        data.update(command_projection(self.policy, RESOURCE, row, COMMANDS, available=lambda action:
+            eligible and (action == "void_draft" or row.created_by_id != self.policy.current_user().pk)))
         return data
 
     def create(self, context, data):
@@ -119,8 +121,17 @@ class Approve(RowCommand):
         return confirm_payroll_adjustment(row.pk, actor_id=context.current_user().pk)
 
 
+class VoidAdjustment(Approve):
+    """手工绩效调整与工资奖扣共用状态及引用保护。"""
+    action, action_map = "void_draft", {"post": "void_draft"}
+
+    def apply(self, context, row, data):
+        void_manual_adjustment(row, policy=context, reason=data["reason"])
+
+
 urlpatterns = [
     path("performance-adjustments/", Adjustments.as_view()),
     path("performance-adjustments/results/", ResultChoices.as_view()),
     path("performance-adjustments/<int:pk>/confirm/", Approve.as_view()),
+    path("performance-adjustments/<int:pk>/void_draft/", VoidAdjustment.as_view()),
 ]

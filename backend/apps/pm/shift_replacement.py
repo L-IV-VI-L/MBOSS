@@ -1,15 +1,13 @@
 """已发布班次换人。原人员从发布快照识别，候选须覆盖该项目直播间的完整班次。"""
-from datetime import timedelta
 from operator import itemgetter
 
 from django.core.exceptions import ValidationError
-from django.utils import timezone
 
 from apps.rbac.api.business import positive_id
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .models import Shift
-from .services.scheduling import _current_rows, _lock_shift, revise_shift
+from .services.scheduling import _current_rows, _lock_shift, revise_shift, within_shift_change_window
 from .shift_candidates import PERSON_FIELDS, covered_staff, published_crew, require_staff_fields
 
 
@@ -20,7 +18,7 @@ CONTEXT = ("business_date","base_revision_no","project_room_id","planned_start_a
 
 def can_request(shift):
     return (shift.status_code == Shift.Status.PUBLISHED and shift.pending_change_id is None
-            and shift.business_date >= timezone.localdate(timezone=timezone.get_default_timezone())-timedelta(days=3))
+            and within_shift_change_window(shift.business_date))
 
 
 def fields_for(policy, shift):

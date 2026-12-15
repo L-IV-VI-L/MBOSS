@@ -1,6 +1,7 @@
 /** 普通排班经办从主导航选项目及直播间，换项目后重新选人并核对保存的班次。 */
 import { expect, test } from '@playwright/test'
 import { openWorkflowEntry } from './workflow-navigation'
+import { businessToday, offsetDay } from '../src/platform/shiftDates'
 
 test('排班菜单按项目选直播间并清除上一班组', async ({page}, info) => {
   test.setTimeout(90000)
@@ -33,10 +34,16 @@ test('排班菜单按项目选直播间并清除上一班组', async ({page}, in
   await expect(picker('business-project_room_id')).toContainText('间2')
   await form.locator('#business-business_date').fill('2026-10-31')
   await expect(form.getByText('该业务日没有可选的项目直播间。')).toBeVisible()
-  await form.locator('#business-business_date').fill('2026-11-23')
+  const date=businessToday(), next=offsetDay(date,1)
+  await form.locator('#business-business_date').fill(offsetDay(date,-4))
+  await expect(form).toContainText('只能补录最近 3 天')
+  await form.locator('#business-business_date').fill(date)
   await expect(picker('business-project_room_id')).toContainText('间2')
-  await form.locator('#business-planned_start_at').fill('2026-11-23T22:00')
-  await form.locator('#business-planned_end_at').fill('2026-11-24T00:00')
+  await form.locator('#business-planned_start_at').fill(date+'T22:00')
+  await form.locator('#business-planned_end_at').fill(offsetDay(date,2)+'T00:00')
+  await expect(form).toContainText('最晚须在业务日期的次日结束')
+  await expect(form.locator('#business-host_id')).toBeDisabled()
+  await form.locator('#business-planned_end_at').fill(next+'T00:00')
   await choose('business-host_id','合成IDLEHOST')
   await choose('business-second_host_id','合成WEBPAY')
   await form.getByLabel('主播计划份额（%）',{exact:true}).fill('60')
@@ -46,7 +53,7 @@ test('排班菜单按项目选直播间并清除上一班组', async ({page}, in
   await expect(picker('business-host_id')).not.toContainText('IDLEHOST')
   await expect(picker('business-second_host_id')).not.toContainText('WEBPAY')
   await expect(form.getByLabel('第二名主播计划份额（%）',{exact:true})).toHaveCount(0)
-  await expect(form.locator('#business-planned_end_at')).toHaveValue('2026-11-24T00:00')
+  await expect(form.locator('#business-planned_end_at')).toHaveValue(next+'T00:00')
   await page.setViewportSize({width:390,height:844})
   await choose('business-host_id','合成WEBPAY')
   await choose('business-shift_code','E')
@@ -58,7 +65,7 @@ test('排班菜单按项目选直播间并清除上一班组', async ({page}, in
   await expect(form).toBeHidden()
   await page.setViewportSize({width:1440,height:1000})
   await page.reload()
-  const saved=page.getByRole('row').filter({hasText:'工资分摊项目1'}).filter({hasText:'2026-11-23'})
+  const saved=page.getByRole('row').filter({hasText:'工资分摊项目1'}).filter({hasText:date}).filter({hasText:'22:00'})
   await expect(saved).toContainText('22:00')
   await saved.getByRole('button',{name:'查看班次详情',exact:true}).click()
   await expect(page.locator('.ant-drawer-content:visible')).toContainText('合成WEBPAY')

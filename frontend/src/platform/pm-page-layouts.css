@@ -61,7 +61,7 @@
 #main-content[data-page="/pm/self-gsv"] .live-workspace .queue-time { font-variant-numeric:tabular-nums; }
 #main-content[data-page="/pm/self-gsv"] .section-nav a:focus-visible { outline:2px solid var(--primary);outline-offset:-2px; }
 
-/* 项目月预算：目标 GSV、结款目标、ROI 并排；当月采用状态独立保留。 */
+/* 项目月度目标的 GSV、结款和 ROI 并排展示，当月采用状态独立保留。 */
 #main-content[data-page="/pm/monthly-targets"] td.field-target_gsv { color:var(--el-color-primary-dark-2);font-weight:var(--fw-medium);font-variant-numeric:tabular-nums; }
 #main-content[data-page="/pm/monthly-targets"] th.field-target_gsv { box-shadow:inset 0 -2px 0 var(--el-color-primary-dark-2); }
 #main-content[data-page="/pm/monthly-targets"] td.field-project_name { font-weight:var(--fw-medium); }

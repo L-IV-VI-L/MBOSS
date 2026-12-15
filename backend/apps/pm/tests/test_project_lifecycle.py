@@ -1,4 +1,4 @@
-"""项目生命周期与手工预算保留历史的业务回归。"""
+"""项目生命周期与手工填报月度目标保留历史的业务回归。"""
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal

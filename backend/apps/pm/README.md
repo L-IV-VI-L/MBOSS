@@ -44,11 +44,13 @@
 
 [project_sales_api.py](project_sales_api.py) 提供项目详情的销售费用月度查询、分页历史和部门经理登记接口。
 
-`budget_declaration.py`、`budget_api.py` 声明项目月预算权限并接入有效自然日分解、确认、更正与逐日回读。
+`budget_declaration.py`、`budget_api.py` 声明项目月度目标权限并接入有效自然日分解、确认、更正与逐日回读。
 
 `project_team_api.py` 提供项目详情并分别投影人员、初始目标、收费条款和适用方案。正式建档需负责人和 1–5 名主播；实际房间角色和项目管理岗位可后配，绩效可在排班后补齐。
 
 [shift_candidates.py](shift_candidates.py) 按完整计划时段解析主播、第二名主播及场控，并按同一房间角色与 HR 任职复核写入及详情。
+[shift_staffing_api.py](shift_staffing_api.py) 对排班和发布候选按页提示任职变化，按编辑权和两版任职的字段及部门权限预览、确认。
+[shift_repeat_api.py](shift_repeat_api.py) 预览日期可用性，按原班次版本核验并批量生成独立草稿，沿用正式建班冲突检查。
 
 [shift_location_api.py](shift_location_api.py) 在排班创建范围内分页提供可选项目和该项目的直播间关联，房间名称沿用字典授权。
 
@@ -84,4 +86,4 @@ labor_api.py 发布按完整确认实播时长形成的人工分摊，按目标�
 
 [capture_preview_api.py](capture_preview_api.py) 在已确认场次内，按当前岗位可写字段返回区间或漏斗截图候选值。[funnel_api.py](funnel_api.py) 管理逐场来源及月度同口径汇总，两个 UV 模板和分母定义见[场次及跨场操作说明](../../../docs/plans/stability-and-next-iteration.md#pm-screenshot-uv)。
 
-[目标进度接口](board_progress_api.py) 对项目月的实际结款、最终 GSV 和有效月目标分别核验授权，并提供同项目上一等长期间对标。[净利润排名](profit_ranking.py) 按月结冻结版本的项目、部门、等级筛选，以已结月份求和和排名。
+[目标进度接口](board_progress_api.py) 对项目月的实际结款、最终 GSV 和有效月度目标分别核验授权，并提供同项目上一等长期间对标。[净利润排名](profit_ranking.py) 按月结冻结版本的项目、部门、等级筛选，以已结月份求和和排名。

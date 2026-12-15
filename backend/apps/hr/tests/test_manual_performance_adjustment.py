@@ -46,6 +46,24 @@ class ManualAdjustmentTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
+    def test_submitter_can_withdraw_but_reviewer_cannot(self):
+        """确认权不附带撤销权，撤销后原绩效及理由仍保留。"""
+        self.assertEqual(self.register("15").status_code, 204)
+        row = PayrollAdjustment.objects.get(manual_result=self.item)
+        path = f"{self.url}{row.pk}/"
+        self.assertIn("void_draft", self.matching()["results"][0]["actions"])
+        self.login("reviewer")
+        self.assertNotIn("void_draft", self.matching()["results"][0]["actions"])
+        self.assertEqual(self.post(path+"void_draft/", {"reason":"误登"}).status_code, 403)
+        self.login("submitter")
+        self.assertEqual(self.post(path+"void_draft/", {"reason":"误登"}).status_code, 204)
+        self.assertEqual(self.matching(status_code="DRAFT")["count"], 0)
+        self.assertEqual(self.matching(status_code="VOID")["results"][0]["actions"], [])
+        row.refresh_from_db()
+        self.assertEqual((row.status_code, row.void_reason, row.reason), ("VOID", "误登", "核对业务单后调整"))
+        self.login("reviewer")
+        self.assertEqual(self.post(path+"confirm/",{}).status_code, 400)
+
     def test_filter_pending_adjustments_before_pagination(self):
         self.assertEqual(self.register("25").status_code, 204)
         self.assertEqual(self.register("-30","next").status_code, 204)

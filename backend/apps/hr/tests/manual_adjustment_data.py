@@ -8,7 +8,7 @@ from apps.hr.services.special_events import confirm_special_event, record_specia
 
 def manual_sample(job, month, department, admin, catalog):
     passwords = {}
-    for key, actions in (("submitter", "view create confirm"), ("reviewer", "view confirm")):
+    for key, actions in (("submitter", "view create confirm void_draft"), ("reviewer", "view confirm")):
         password = secrets.token_urlsafe(22) + "Aa1!"
         create_operator(admin=admin, catalog=catalog, username="manual_" + key, password=password,
                         department=department, department_ids=(department.pk,), menus=(RESOURCE,), rights={RESOURCE: actions})

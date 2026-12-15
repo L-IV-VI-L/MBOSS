@@ -31,6 +31,36 @@ class ShiftReplacementTests(TestCase):
         response=submit(self.client,path,data)
         self.assertEqual(response.status_code,expected,response.content)
 
+    def test_replacement_excludes_other_shifts_but_not_original_shift(self):
+        from django.utils import timezone
+        from apps.pm.models import LiveRoom, ProjectRoom
+        from apps.pm.services.operations import record_project_member
+        from apps.pm.services.scheduling import create_shift
+
+        original = self.shift.project_room
+        day = self.shift.business_date
+        host = self.shift.participants.get(role_code="HOST").employee_id
+        # 原班主播也有场控资格，原班本身不应误判为另一场冲突。
+        record_project_member(project_id=original.project_id, project_room_id=original.pk, employee_id=host,
+                              role_code="CONTROL", valid_from=day)
+        query = {"field": "control_id", "previous_employee_id": self.old}
+        before = self.client.get(self.swap, query).json()
+        self.assertCountEqual([row["employee_id"] for row in before["results"]], [host, self.new])
+        other = ProjectRoom.objects.create(project=original.project, valid_from=day,
+            room=LiveRoom.objects.create(room_code="swap-other", name="另一个房间"),
+            status_code="CONFIRMED", confirmed_at=timezone.now())
+        record_project_member(project_id=original.project_id, project_room_id=other.pk, employee_id=self.new,
+                              role_code="HOST", valid_from=day)
+        create_shift(project_room_id=other.pk, shift_key="swap-other", business_date=day, shift_code="C",
+                     planned_start_at=self.shift.planned_start_at, planned_end_at=self.shift.planned_end_at,
+                     participants=[{"employee_id": self.new, "role_code": "HOST"}])
+        after = self.client.get(self.swap, query).json()
+        self.assertEqual(after["count"], 1)
+        self.assertEqual(after["results"][0]["employee_id"], host)
+        self.post(self.swap, {"base_revision_no": self.shift.current_revision_no, "previous_employee_id": self.old,
+                              "control_id": self.new, "change_reason": "提交时已在其他班次"}, 409)
+        self.assertFalse(self.shift.changes.filter(review_status_code="PENDING").exists())
+
     def test_controller_approval_and_republication_preserve_original_live_person(self):
         crew=self.client.get(self.swap).json()
         self.assertIn({"field":"control_id","employee_id":self.old,"full_name":"交班场控"},crew["crew"])

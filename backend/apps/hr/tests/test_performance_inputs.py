@@ -774,7 +774,7 @@ class PerformanceInputTests(TestCase):
         self.assertEqual(first.target_amount, Decimal("201"))
         new = record_monthly_target(
             project_id=self.projects[0].pk, period_month=MONTH, request_key="hr-target-correct",
-            supersedes_id=old[0].pk, change_reason="预算核对", target_gsv="75",
+            supersedes_id=old[0].pk, change_reason="核对月度目标", target_gsv="75",
         )
         results_url = "/api/preview/performance-results/"
         database_name = "mboss_model_test_0123456789ab"
@@ -789,7 +789,7 @@ class PerformanceInputTests(TestCase):
             calculate_performance_result(performance_input_id=first.pk)
         revised_scopes = [ManagedProjectSource(self.managed_members[0].pk, MONTH, NEXT_MONTH, target_id=new.pk), scopes[1]]
         revised = self._record(binding, managed_projects=revised_scopes, source_version_key="v2", supersedes_id=first.pk,
-                               correction_reason="只更正首个品牌的预算", confirm=True, **manager)
+                               correction_reason="只更正首个品牌的月度目标", confirm=True, **manager)
         self.assertEqual(revised.target_amount, Decimal("176"))
         self.assertEqual(get_performance_item_amounts(calculate_performance_result(performance_input_id=revised.pk)).net_amount,
                          Decimal("176"))

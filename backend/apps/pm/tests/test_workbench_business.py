@@ -41,6 +41,54 @@ class WorkbenchBusinessTests(TestCase):
         return self.client.post(path, json.dumps(data), content_type="application/json",
                                 HTTP_X_CSRFTOKEN=token, HTTP_IDEMPOTENCY_KEY=key)
 
+    def test_shift_history_limit_matches_creation_and_available_actions(self):
+        """同一业务日在第三天仍能补排，第四天保留查询但禁止新增、改时和取消。"""
+        from datetime import date
+        from unittest.mock import patch
+
+        project, _, create, first, _, current, _, _, employee = self.opening_data()
+        host = {"room_id": project["room_ids"][0], "employee_id": employee, "role_code": "HOST"}
+        create("pm/projects", {**project, "room_staff": [host]})
+        path = "/api/pm/shifts/"
+        body = {
+            "project_room_id": first("pm/project-rooms")["id"], "host_id": employee,
+            "shift_code": "A", "business_date": current, "planned_start_at": current+"T09:00:00+08:00",
+            "planned_end_at": current+"T10:00:00+08:00",
+        }
+        # 仅推进排班规则的业务时钟，人员和项目仍完整覆盖本次试排。
+        with patch("apps.pm.services.scheduling.timezone", wraps=timezone) as clock:
+            clock.localdate.return_value = date.fromisoformat(current) + timedelta(days=3)
+            self.assertEqual(self.post(path, body, key="history-three").status_code, 204)
+            original = first("pm/shifts")
+            self.assertTrue({"edit", "cancel"}.issubset(original["actions"]))
+            clock.localdate.return_value += timedelta(days=1)
+            old = first("pm/shifts")
+            self.assertEqual(old["id"], original["id"])
+            self.assertTrue({"edit", "cancel"}.isdisjoint(old.get("actions", [])))
+            other = {**body, "shift_code": "B", "planned_start_at": current+"T11:00:00+08:00",
+                     "planned_end_at": current+"T12:00:00+08:00"}
+            self.assertEqual(self.post(path, other, key="history-four").status_code, 400)
+            for action in ("edit", "cancel"):
+                change = {"base_revision_no": 1, "change_reason": "迟交修订"}
+                if action == "edit":
+                    change.update(planned_start_at=body["planned_start_at"], planned_end_at=other["planned_end_at"])
+                self.assertEqual(self.post(f"{path}{old['id']}/{action}/", change).status_code, 400)
+            self.assertEqual(Shift.objects.get().changes.count(), 1)
+
+            # 第三天已申请的回改若到第四天仍未处理，不能再通过，但仍须允许驳回。
+            clock.localdate.return_value -= timedelta(days=1)
+            url = f"{path}{old['id']}/"
+            self.assertEqual(self.post(url+"cancel/", {"base_revision_no": 1, "change_reason": "临时停播"}).status_code, 204)
+            pending = first("pm/shifts")
+            self.assertTrue({"approve", "reject"}.issubset(pending["actions"]))
+            clock.localdate.return_value += timedelta(days=1)
+            expired = first("pm/shifts")
+            self.assertNotIn("approve", expired["actions"])
+            self.assertIn("reject", expired["actions"])
+            decision = {"pending_change_id": pending["pending_change_id"], "review_note": "已超期"}
+            self.assertEqual(self.post(url+"approve/", decision).status_code, 400)
+            self.assertEqual(self.post(url+"reject/", decision).status_code, 204)
+
     def test_menu_only_scope_field_and_revoke_in_one_session(self):
         menu = "hr.department.menu.manage"
         endpoint = "/api/hr/departments/"
@@ -172,6 +220,109 @@ class WorkbenchBusinessTests(TestCase):
         self.rules([rule for rule in grants if rule.action not in ("pm.member.action.create", "pm.member.action.end")])
         self.assertNotIn("can_bind", self.client.get(options, query).json())
         self.assertFalse(any(row.get("can_end") for row in self.client.get(url).json()["members"]))
+
+    def test_shift_binding_rechecks_overnight_employment_and_permissions_before_writing(self):
+        from apps.hr.models import Employment
+        from apps.hr.services.employment import leave_employment
+        from apps.infra.models import AuditLog
+
+        project, grants, create, first, _, current, _, _, employee = self.opening_data()
+        create("pm/projects", project)
+        room = first("pm/project-rooms")["id"]
+        tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
+        query = {"project_room_id": room, "business_date": current, "field": "control_id",
+                 "planned_start_at": current+"T23:00:00+08:00", "planned_end_at": tomorrow+"T00:01:00+08:00"}
+        options, bind = "/api/pm/shifts/host-options/", "/api/pm/shifts/bind-member/"
+        candidates = {**query, "for_binding": "1"}
+        body = {**query, "employee_id": employee}
+        self.assertEqual(self.client.get(options, query).json()["count"], 0)
+        self.assertEqual(self.client.get(options, candidates).json()["results"][0]["employee_id"], employee)
+        for action in ("pm.member.action.create", "pm.shift.action.create"):
+            self.rules([grant for grant in grants if grant.action != action])
+            self.assertEqual(self.client.get(options, candidates).status_code, 403)
+            self.assertEqual(self.post(bind, body).status_code, 403)
+        self.rules([replace(g, fields=tuple(f for f in g.fields if f.code != "pm.shift.field.host_id"))
+                    if g.action=="pm.shift.action.create" else g for g in grants])
+        self.assertEqual(self.client.get(options, candidates).status_code, 403)
+        self.assertEqual(self.post(bind, body).status_code, 403)
+        self.rules([replace(g, scope="DEPT") if g.action=="hr.employee.action.view" else g for g in grants])
+        self.assertEqual(self.client.get(options, candidates).json()["count"], 0)
+        self.assertEqual(self.post(bind, body).status_code, 403)
+        self.rules(grants)
+        # 候选加载后，HR 补录了最后在职日。跨零点一分钟的班次不能留下无效成员。
+        leave_employment(employment_id=Employment.objects.get(employee_id=employee).pk, left_on=timezone.localdate())
+        self.assertEqual(self.client.get(options, candidates).json()["count"], 0)
+        self.assertEqual(self.post(bind, body).status_code, 409)
+        links = ProjectMember.objects.filter(project_room_id=room)
+        self.assertFalse(links.exists())
+        midnight = {**body, "planned_end_at": tomorrow+"T00:00:00+08:00"}
+        self.assertEqual(self.post(bind, {**midnight, "valid_from": current}).status_code, 400)
+        self.assertEqual(self.post(bind, midnight).status_code, 204)
+        member = links.get()
+        self.assertEqual((member.role_code, member.employee_id, member.valid_from.isoformat()), ("CONTROL", employee, current))
+        self.assertTrue(AuditLog.objects.filter(actor=self.user, action="policy.write",
+            resource_code="pm.member.action.create", target_id=str(member.pk)).exists())
+        valid = {**query, "planned_end_at": midnight["planned_end_at"]}
+        self.assertEqual(self.client.get(options, valid).json()["count"], 1)
+        self.assertEqual(self.client.get(options, {**valid, "for_binding": "1"}).json()["count"], 0)
+        self.assertEqual(self.post(bind, midnight).status_code, 409)
+        self.assertEqual(links.count(), 1)
+
+    def test_shift_binding_requires_visibility_of_each_overnight_assignment(self):
+        from apps.hr.models import Employment
+        from apps.hr.services.employment import AssignmentDetails, transfer_assignment
+
+        project, grants, create, first, _, current, dept, _, employee = self.opening_data()
+        create("pm/projects", project)
+        room = first("pm/project-rooms")["id"]
+        tomorrow = timezone.localdate() + timedelta(days=1)
+        transfer_assignment(employment_id=Employment.objects.get(employee_id=employee).pk, effective_on=tomorrow,
+                            assignment=AssignmentDetails(self.other.pk, "新主播", "REGULAR"))
+        query = {"project_room_id": room, "business_date": current, "field": "host_id",
+                 "planned_start_at": current+"T23:00:00+08:00", "planned_end_at": tomorrow.isoformat()+"T01:00:00+08:00"}
+        options, bind = "/api/pm/shifts/host-options/", "/api/pm/shifts/bind-member/"
+        body = {**query, "employee_id": employee}
+        self.rules([replace(g, scope="CUSTOM", departments=(dept,)) if g.action=="hr.employee.action.view" else g
+                    for g in grants])
+        self.assertEqual(self.client.get(options, {**query, "for_binding": "1"}).json()["count"], 0)
+        self.assertEqual(self.post(bind, body).status_code, 403)
+        self.assertFalse(ProjectMember.objects.filter(project_room_id=room).exists())
+        self.rules(grants)
+        self.assertEqual(self.client.get(options, {**query, "for_binding": "1"}).json()["count"], 1)
+        self.assertEqual(self.post(bind, body).status_code, 204)
+        self.assertEqual(self.client.get(options, query).json()["count"], 1)
+
+    def test_shift_options_exclude_conflicts_across_rooms_and_roles_without_exposing_other_shifts(self):
+        from apps.pm.services.scheduling import revise_shift
+
+        project, grants, create, _, _, current, _, _, employee = self.opening_data()
+        create("pm/rooms", {"room_code": "2", "name": "二号直播间"})
+        rooms = [row["id"] for row in self.client.get("/api/pm/rooms/").json()["results"]]
+        create("pm/projects", {**project, "room_ids": rooms, "room_staff": [
+            {"room_id": rooms[0], "employee_id": employee, "role_code": "HOST"},
+            {"room_id": rooms[1], "employee_id": employee, "role_code": "HOST"},
+            {"room_id": rooms[1], "employee_id": employee, "role_code": "CONTROL"}]})
+        links = {row["room_id"]: row["id"] for row in self.client.get("/api/pm/project-rooms/").json()["results"]}
+        query = {"project_room_id": links[rooms[0]], "business_date": current,
+                 "planned_start_at": current+"T10:00:00+08:00", "planned_end_at": current+"T11:00:00+08:00"}
+        options = "/api/pm/shifts/host-options/"
+        create("pm/shifts", {**query, "shift_code": "A", "host_id": employee})
+        self.rules([g for g in grants if g.action != "pm.shift.action.view"])
+        self.assertEqual(self.client.get(options, query).json()["count"], 0)
+        other = {**query, "project_room_id": links[rooms[1]], "planned_end_at": current+"T12:00:00+08:00"}
+        self.assertEqual(self.client.get(options, {**other, "field": "control_id"}).json()["count"], 0)
+        self.assertEqual(self.client.get(options, {**query, "field": "control_id", "for_binding": "1"}).json()["count"], 0)
+        self.assertEqual(self.post("/api/pm/shifts/bind-member/", {**query, "field": "control_id",
+                                                                  "employee_id": employee}).status_code, 409)
+        adjacent = {**other, "field": "control_id", "planned_start_at": query["planned_end_at"]}
+        self.assertEqual(self.client.get(options, adjacent).json()["count"], 1)
+        for key, data in (("person", other), ("room", query)):
+            response = self.post("/api/pm/shifts/", {**data, "shift_code": "B", "host_id": employee}, key=key)
+            self.assertEqual(response.status_code, 409, response.content)
+            self.assertEqual(response.json()["code"], "state_conflict")
+            self.assertNotIn("测试主播", response.content.decode())
+        revise_shift(shift_id=Shift.objects.get().pk, base_revision_no=1, cancel=True, reason="撤销测试班次")
+        self.assertEqual(self.client.get(options, query).json()["count"], 1)
 
     def test_hire_create_project_assign_room_role_and_schedule(self):
         project, grants, create, first, month, current, dept, position, employee = self.opening_data()
@@ -430,6 +581,8 @@ class WorkbenchBusinessTests(TestCase):
         anonymous = replace(person_view, fields=tuple(field for field in person_view.fields
                                                       if field.code != "hr.employee.field.full_name"))
         self.rules([*common, anonymous])
+        # 已排班人员在其他时段仍可选，姓名继续按字段授权裁剪。
+        query = {**query, "planned_start_at": current+"T08:00:00+08:00", "planned_end_at": current+"T10:00:00+08:00"}
         choices = self.client.get(options, query)
         self.assertEqual(choices.status_code, 200, choices.content)
         self.assertCountEqual([item["employee_id"] for item in choices.json()["results"]], [employee, crew["HOST"]])

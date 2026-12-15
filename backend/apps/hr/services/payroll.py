@@ -396,6 +396,37 @@ def record_payroll_adjustment(*, employment_id, period_month, category_code, amo
 
 
 @transaction.atomic
+def void_manual_adjustment(row, *, policy, reason):
+    """与确认、工资试算共用员工锁。只撤销财务核算前的手工原单，不触及自动奖扣。"""
+    from apps.hr.services import manual_adjustments, wage_entries
+    from apps.hr.wage_entry_declaration import SOURCE as WAGE_SOURCE
+    from apps.rbac.services.policy import PolicyDenied
+
+    Employee.objects.select_for_update().get(pk=row.employment.employee_id)
+    row = PayrollAdjustment.objects.select_for_update().get(pk=row.pk)
+    if row.source_system_code == WAGE_SOURCE and row.manual_result_id is None:
+        resource = wage_entries.RESOURCE
+        if not wage_entries.reviewable(policy, row):
+            raise PolicyDenied("field")
+        wage_entries.require_open(row.employment_id, row.period_month)
+    elif row.source_system_code == manual_adjustments.SOURCE and row.manual_result_id:
+        resource = manual_adjustments.RESOURCE
+        manual_adjustments.require_review_fields(policy, row)
+    else:
+        raise ValidationError("只能撤销手工登记的调整。")
+    if policy.read_fields(resource, "view", row)["status_code"] != "PLAIN":
+        raise PolicyDenied("field")
+    policy.require_write_fields(resource, "void_draft", row, ("reason",))
+    if (row.status_code != RecordStatus.DRAFT or row.confirmed_at or hasattr(row, "successor")
+            or row.payroll_lines.exists()):
+        raise ValidationError("只有未被工资采用的最新草稿可以撤销。")
+    row.status_code = RecordStatus.VOID
+    row.void_reason = _text(reason, "撤销原因", 255)
+    row.updated_by_id = policy.current_user().pk
+    row.save(update_fields=["status_code", "void_reason", "updated_by", "updated_at"])
+
+
+@transaction.atomic
 def confirm_payroll_adjustment(adjustment_id, *, actor_id=None):
     """确认工资层调整，核对专项事实未被绩效结果消费。"""
     row = _record(PayrollAdjustment.objects.select_related("employment"), pk=adjustment_id)

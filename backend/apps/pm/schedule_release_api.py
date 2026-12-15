@@ -15,6 +15,7 @@ from .models import Project, ProjectRoom, ScheduleRelease, ScheduleReleaseItem, 
 from .schedule_release_declaration import CREATE, RESOURCE
 from .services.scheduling import release_schedule
 from .shift_candidates import published_crew, shift_crew_detail
+from .shift_staffing_api import staffing_statuses
 from .workbench_params import day, request_key
 
 
@@ -215,7 +216,8 @@ class ReleaseOptions(ResourceAPIView):
         rows = rows.annotate(pending=Exists(pending), published=Exists(past)).filter(pending=False).exclude(
             status_code=Shift.Status.CANCELLED, published=False).order_by("business_date", "planned_start_at", "pk")
         page = OptionPage()
-        shifts = page.paginate_queryset(rows.select_related("project_room__room", "project_room__project"), request)
+        shifts = page.paginate_queryset(rows.select_related("project_room__room", "project_room__project", "project_version"), request)
+        staffing = staffing_statuses(self.policy, shifts, publishing=True)
         people = defaultdict(list)
         for person in ShiftParticipant.objects.filter(shift_id__in=[shift.pk for shift in shifts]).order_by(
             "shift_id", "display_order", "employee_id", "role_code"
@@ -225,6 +227,8 @@ class ReleaseOptions(ResourceAPIView):
         for shift in shifts:
             item = {key: getattr(shift, key) for key in SHIFT_FIELDS if key != "base_revision_no"}
             item["base_revision_no"] = shift.current_revision_no
+            if shift.pk in staffing:
+                item["staffing_status"] = staffing[shift.pk]
             if shift.project_room_id not in names:
                 link = shift.project_room
                 names[link.pk] = link.room.name if can_read_room_name(self.policy, link) else None

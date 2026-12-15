@@ -51,7 +51,9 @@
 | 历史工资查询（HR-22） | 先读工资所属月、计薪部门和金额来源，再确认哪些条件取工资快照，哪些需要当次任职的读取权。[工资查询接口](api-conventions.md#已确认工资查询和详情) · [工资数据模型](../backend/apps/hr/payroll_models.py) | 从「工资结果」查询月份区间并打开单笔工资，逐项核对月标准、分段应发、实扣社保、税额和实发。用调岗与跨部门样本查历史归属。[薪资构成验收](plans/stability-and-next-iteration.md#hr-payroll-wage-source) · [接口用例](../backend/apps/hr/tests/test_workbench_payroll.py) · [三系统浏览器用例](../frontend/tests/payroll-processing.spec.ts) |
 | 员工本人工资（HR-26） | 从花名册账号选择、工资资源本人归属和字段授权读取。[绑定接口](../backend/apps/hr/account_binding_api.py) | 同部门两名员工分别查询、改绑与解除后在原会话刷新。[浏览器用例](../frontend/tests/payroll-self.spec.ts) |
 
-项目月预算 PM-12 的办理入口、字段与日期边界已按 C-28 落地。维护时对照月度目标版本和分解明细，同时验证财务采用的是该月最新确认版。[预算接口](api-conventions.md#项目月预算与每日分解) · [项目预算验收](plans/stability-and-next-iteration.md#pm-calendar-budget)
+项目月度目标 PM-12 的办理入口、字段与日期边界已按 C-28 落地。维护时对照月度目标版本和分解明细，同时验证财务采用的是该月最新确认版。[目标接口](api-conventions.md#项目月度目标与每日分解) · [项目月度目标验收](plans/stability-and-next-iteration.md#pm-calendar-budget)
+
+[下载三系统离线操作手册](MBOSS-三系统操作手册.html)后用浏览器打开，在「项目管理 → 经营数据与业绩 → 项目月度目标」查看填报示例、每日分解和更正步骤。在线办理说明见[平台操作手册](platform-user-guide.md#填报确认和更正项目月度目标)。
 
 维护 PM-14 时先核对原图的税率选项、项目条款有效期和月度财务输入版本，再用历史日期和跨月预计日期回查。[接口约定](api-conventions.md#项目收入约定) · [项目验收](plans/stability-and-next-iteration.md#pm-income-plan)
 

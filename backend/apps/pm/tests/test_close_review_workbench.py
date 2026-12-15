@@ -396,6 +396,7 @@ class CloseReviewWorkbenchTests(TestCase):
             detail = self.client.get(f"{source_url}{line['open_source']}/")
             self.assertEqual(detail.status_code,200,detail.content)
             self.assertEqual(detail.json()["source_title"],title)
+            self.assertNotIn("actions", detail.json())
             self.assertIn(expected,str(detail.json()))
         self.assertIn("settlement-A", next(r["source_document"] for r in evidence if "结算确认" in r["source_summary"]))
         self.assertNotIn("finance-settlement-A",str(evidence))

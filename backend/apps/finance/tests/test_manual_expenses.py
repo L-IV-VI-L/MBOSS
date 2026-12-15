@@ -93,6 +93,36 @@ class ManualExpenseTests(TestCase):
         self.post("", self.body(voucher_line=3,request_key="no-note",project_id=project.pk,bearer_code="PROJECT",
                                expense_subject="OTHER",project_detail="OTHER",source_reference=" "),400)
 
+    def test_withdraw_latest_expense_draft_and_reenter(self):
+        """同一凭证行重新登记须追加版本，撤销操作保留原单、原因和版本校验。"""
+        source = self.body()
+        self.post("", source)
+        first = ManualExpense.objects.get()
+        path = f"{first.pk}/"
+        data = {"request_key":"withdraw", "action_version":self.detail(first.pk)["action_version"],
+                "correction_reason":"录入金额错误"}
+        self.assertIn("void_draft", self.detail(first.pk)["actions"])
+        self.post(path+"void_draft/", {**data,"correction_reason":" "}, 400)
+        self.post(path+"void_draft/", data)
+        self.post(path+"void_draft/", data)
+        self.post(path+"void_draft/", {**data,"correction_reason":"其他原因"}, 400)
+        detail = self.detail(first.pk)
+        self.assertEqual(detail["status_code"], "VOID")
+        self.assertNotIn("confirm", detail["actions"])
+        self.assertEqual(FinancialAction.objects.get(request_key="withdraw").reason, "录入金额错误")
+        self.post(path+"confirm/", {"request_key":"old","action_version":detail["action_version"]}, 400)
+        fields = ("period_month","expense_subject","amount","bearer_code","source_reference")
+        corrected = {key:source[key] for key in fields}
+        corrected.update(request_key="new", amount="150.00", correction_reason="补正确金额",
+                         action_version=detail["action_version"])
+        self.post(path+"revise/", corrected)
+        new = ManualExpense.objects.get(supersedes=first)
+        self.post(f"{new.pk}/confirm/", {"request_key":"ok", "action_version":self.detail(new.pk)["action_version"]})
+        self.assertEqual(self.detail(first.pk)["status_code"], "VOID")
+        self.assertNotIn("void_draft", self.detail(new.pk)["actions"])
+        self.post(f"{new.pk}/void_draft/", {**data, "request_key":"late",
+                  "action_version":self.detail(new.pk)["action_version"]}, 400)
+
     def test_revision_confirmation_and_replay(self):
         data = self.body()
         self.post("",data)

@@ -47,7 +47,7 @@ onBeforeUnmount(()=>{sequence++})
 <template>
   <section v-if="!denied" class="board-progress" :aria-label="heading">
     <header><h2>{{ heading }}</h2><span>{{ period }}<template v-if="end!==period"> 至 {{ end }}</template><template v-if="!filters.period_month"> · 未选月份时显示本月进度</template></span></header>
-    <p v-if="loading" role="status">正在核对月目标和原单…</p>
+    <p v-if="loading" role="status">正在核对项目月度目标和原单…</p>
     <p v-else-if="error" role="alert">{{error}} <a-button type="link" @click="refresh(true)">重试</a-button></p>
     <template v-if="report">
       <div class="progress-cards">

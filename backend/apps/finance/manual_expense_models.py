@@ -60,11 +60,14 @@ class ManualExpense(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, related_name="+", on_delete=models.PROTECT)
     confirmed_at = models.DateTimeField(null=True)
+    voided_at = models.DateTimeField(null=True)
 
     class Meta:
         db_table = "fin_manual_expense"
         constraints = [
             models.UniqueConstraint(fields=("entity_name","voucher_no","voucher_line","revision_no"), name="fin_manual_voucher_version"),
+            models.CheckConstraint(condition=Q(confirmed_at__isnull=True) | Q(voided_at__isnull=True),
+                                   name="fin_manual_void_unconfirmed"),
             models.CheckConstraint(condition=Q(voucher_line__gt=0, revision_no__gt=0, period_month__day=1),
                                    name="fin_manual_period_line"),
             models.CheckConstraint(condition=Q(confirmed_at__isnull=True, confirmed_by__isnull=True)

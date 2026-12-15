@@ -211,6 +211,24 @@ class ProjectActionTests(TestCase):
         self.rules()
         self.assertEqual(self.client.get(base+"income-plan/").status_code,403)
 
+    def test_monthly_target_catalog_labels_keep_permission_codes_and_menu_path(self):
+        """从已同步的目录核对菜单及授予岗位时看到的动作名，原权限编码和路由保持不变。"""
+        from apps.rbac.models import Permission, Resource
+
+        code = "pm.monthly_target"
+        resource = Resource.objects.get(code=code)
+        self.assertEqual(resource.name, "项目月度目标")
+        permissions = {row.code: row for row in Permission.objects.filter(resource=resource)}
+        self.assertEqual(permissions[f"{code}.menu.manage"].path, "/pm/monthly-targets")
+        for key, label in {
+            "menu.manage": "项目月度目标", "action.view": "查看目标分解", "action.create": "填报月度目标",
+            "action.revise": "更正月度目标", "action.confirm": "确认月度目标",
+            "field.revision_no": "目标版本", "field.budget_rule": "目标分解方式",
+            "field.daily_breakdown": "每日目标分解",
+        }.items():
+            with self.subTest(key=key):
+                self.assertEqual(permissions[f"{code}.{key}"].name, label)
+
     def test_calendar_budget_versions_keep_daily_tails_and_effective_month(self):
         from datetime import date
         from apps.finance.services.project_income_sources import get_project_sources
@@ -232,6 +250,7 @@ class ProjectActionTests(TestCase):
         self.assertIsNone(adopted())
         first = project.monthly_targets.get()
         url = f"{base}{first.pk}/"
+        self.assertEqual(self.client.get(url).json()["sections"][0]["title"], "每日目标分解（尾差已计入最后一天）")
         def days():
             return self.client.get(url).json()["sections"][0]["rows"]
         self.assertEqual(days(), [

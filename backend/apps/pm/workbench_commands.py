@@ -17,8 +17,8 @@ from .models import Client, ConfirmationStatus, LiveRoom, MetricCapture, Monthly
 from .services.metrics import revise_metric_capture
 from .services.operations import _project_lock, _required_text
 from .services.project_lifecycle import _active, end_project, replace_project_roster, revise_project, revise_project_terms
-from .services.scheduling import review_shift_change, revise_shift
-from .shift_candidates import PERSON_FIELDS, covered_assignments, crew_name, shift_crew_detail
+from .services.scheduling import review_shift_change, revise_shift, within_shift_change_window
+from .shift_candidates import PERSON_FIELDS, ShiftConflictResponse, available_assignments, employee_option, shift_crew_detail
 from . import shift_replacement
 from .shift_review import review_preview
 from .services.workbench_changes import catalog_change, member_change, room_change
@@ -55,6 +55,8 @@ def available(row, kind, action):
     if kind == "shift":
         if action == shift_replacement.ACTION:
             return shift_replacement.can_request(row)
+        if action in ("edit", "cancel", "approve") and not within_shift_change_window(row.business_date):
+            return False
         if action in ("approve", "reject"):
             return row.pending_change_id is not None
         return row.pending_change_id is None and row.status_code != Shift.Status.CANCELLED
@@ -95,12 +97,15 @@ def visible_predicate(context, resource, row, kind, states):
                 return False
         if kind == "project" and "status_code" not in plain:
             return False
-        if kind == "shift" and ("pending_change_id" not in plain or (
-            action in ("edit", "cancel") and "status_code" not in plain
-        )):
-            return False
-        if kind=="shift" and action in ("approve","reject") and row.pending_change_id:
-            return may_review_change()
+        if kind == "shift":
+            if "pending_change_id" not in plain:
+                return False
+            if action in ("edit", "cancel", "approve") and "business_date" not in plain:
+                return False
+            if action in ("edit", "cancel") and "status_code" not in plain:
+                return False
+            if action in ("approve", "reject"):
+                return available(row, kind, action) and may_review_change()
         if kind == "reading" and not {"status_code", "revision_no"}.issubset(plain):
             return False
         return available(row, kind, action)
@@ -274,7 +279,7 @@ class ShiftReviewCommand(PMCommand):
         return Response(preview, headers={"Cache-Control":"private, no-store"})
 
 
-class ShiftReplacementCommand(PMCommand):
+class ShiftReplacementCommand(ShiftConflictResponse, PMCommand):
     lock_row_first = False
 
     def apply(self,context,row,data):
@@ -299,18 +304,10 @@ class ShiftReplacementCommand(PMCommand):
             raise PolicyDenied()
         role=PERSON_FIELDS[field]
         assigned=set(row.participants.filter(role_code=role).values_list("employee_id",flat=True))
-        candidates=covered_assignments(self.policy,row.project_room,row.planned_start_at,row.planned_end_at,role=role)
+        candidates=available_assignments(self.policy,row.project_room,row.planned_start_at,row.planned_end_at,
+                                         role=role,exclude_shift_id=row.pk)
         page=pager.paginate_queryset(sorted(set(candidates)-assigned),request)
-        options=[]
-        for employee_id in page:
-            jobs=candidates[employee_id]
-            person=jobs[0].employment
-            name=crew_name(self.policy,jobs,person.employee.full_name)
-            if name is not None:
-                option={"employee_id":employee_id,**name}
-                if all(self.policy.read_fields("hr.employee","view",job).get("employee_no")=="PLAIN" for job in jobs):
-                    option["employee_no"]=person.employee_no
-                options.append(option)
+        options=[employee_option(self.policy,candidates[pk]) for pk in page]
         result=pager.get_paginated_response(options)
         result["Cache-Control"]="private, no-store"
         return result

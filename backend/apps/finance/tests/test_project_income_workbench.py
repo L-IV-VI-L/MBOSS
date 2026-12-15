@@ -187,7 +187,7 @@ class ProjectIncomeLedgerTests(TestCase):
         self.assertNotIn("planned_settlement",detail)
         for section in detail.get("sections", []):
             for item in section["rows"]:
-                if item.get("source_type") == "项目月目标":
+                if item.get("source_type") == "项目月度目标":
                     self.assertNotIn("revision_no",item)
                     self.assertNotIn("planned_settlement",item)
 

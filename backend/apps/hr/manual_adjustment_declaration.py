@@ -19,7 +19,9 @@ FIELDS = {
 SENSITIVE = {"employee_name", "amount", "original_amount", "reason"}
 _spec = form_resource("performance_adjustment", "手工绩效调整", PayrollAdjustment, "/hr/performance-adjustments",
                       FIELDS, department_path="manual_department_id", writable=INPUTS, masked=SENSITIVE,
-                      extra_actions=(ActionSpec("confirm", "确认调整", allows_write=True, is_sensitive=True,
+                      extra_actions=(ActionSpec("void_draft", "撤销绩效调整草稿", allows_write=True, is_sensitive=True,
+                                                state_rule="最新未确认且未被工资采用的手工调整"),
+                                     ActionSpec("confirm", "确认调整", allows_write=True, is_sensitive=True,
                                                 state_rule="其他有权经办人核对原绩效与调整依据"),))
 MANUAL_ADJUSTMENT = replace(_spec, actions=tuple(replace(a, is_sensitive=True) if a.key == "create" else a
                                                  for a in _spec.actions),

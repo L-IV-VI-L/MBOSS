@@ -26,5 +26,6 @@ MANUAL_EXPENSE = with_list_menu(form_resource(
     "manual_expense", "经营费用补录", ManualExpense, "/finance/manual-expenses", FIELDS,
     department_path="department_id", writable=(*CREATE,*TARGETS,"correction_reason","reimbursement_payment_id"), masked=("amount","source_reference"),
     extra_actions=(ActionSpec("confirm","确认原单",state_rule="核对凭据和最新草稿"),
+                   ActionSpec("void_draft","撤销费用草稿",allows_write=True,state_rule="仅限未确认且未关联实付的最新草稿"),
                    ActionSpec("revise","更正原单",allows_write=True,state_rule="保留原版并登记更正依据")),
 ))

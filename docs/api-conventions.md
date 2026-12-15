@@ -294,7 +294,7 @@
 
 本文记录 2026-11-09 的 `/api/` 规范，统一 HTTP 表达及已实现的管理入口。权限行为遵守[统一权限契约 v1](authorization-contract.md)。最小前端的隔离浏览器联验见[前端实施记录](plans/frontend-foundation-implementation.md)。
 
-## 项目月预算与每日分解
+## 项目月度目标与每日分解
 
 `/api/pm/monthly-targets/` 在当前账号的项目部门范围内分页。GET 可按 `period_month`、`project_id` 查询，各条件检查对应字段在查询范围内的明文权。`filter_fields` 指示月份控件是否可用。POST 接受项目、目标月、`target_gsv`、`target_settlement`、`target_roi`，使用请求头 `Idempotency-Key`。重复提交相同内容沿用同一草稿。
 

@@ -1,4 +1,4 @@
-"""核对收入台账所用的项目月目标、正式 GSV、扣罚及其历史原单。"""
+"""核对收入台账所用的项目月度目标、正式 GSV、扣罚及其历史原单。"""
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
@@ -43,7 +43,7 @@ class ProjectIncomeSourceTests(TestCase):
         first, second = rows[self.first.pk], rows[self.second.pk]
         self.assertEqual((first["planned_gsv"], first["planned_settlement"], first["actual_gsv"], first["penalty_amount"]),
                          ("20.000000", "750.00", "10.005001", "9.50"))
-        target_source = {"source_type": "项目月目标", "source_id": target.pk, "revision_no": 1}
+        target_source = {"source_type": "项目月度目标", "source_id": target.pk, "revision_no": 1}
         self.assertEqual(first["sources"]["planned_gsv"], target_source)
         self.assertEqual(first["sources"]["planned_settlement"], target_source)
         self.assertEqual(first["sources"]["actual_gsv"]["source_id"], metric.pk)
@@ -73,7 +73,7 @@ class ProjectIncomeSourceTests(TestCase):
         self.assertIsNone(november["planned_gsv"])
         self.assertEqual(november["planned_settlement"], "1000.00")
         self.assertEqual(november["sources"]["planned_settlement"],
-                         {"source_type": "项目月目标", "source_id": self.draft.pk, "revision_no": self.draft.revision_no})
+                         {"source_type": "项目月度目标", "source_id": self.draft.pk, "revision_no": self.draft.revision_no})
         self.assertEqual(december["planned_gsv"], "9876.540000")
         self.assertIsNone(december["actual_gsv"])
 

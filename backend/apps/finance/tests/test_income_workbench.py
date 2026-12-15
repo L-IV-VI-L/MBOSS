@@ -36,6 +36,54 @@ class IncomeWorkbenchTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return response.json()
 
+    def test_omitted_settlement_field_prevents_blind_withdrawal(self):
+        """实际结款有值但当前账号不能核对时，拒绝绕过前端撤销。"""
+        from apps.core.tests.workbench_role_fixtures import create_operator
+        from apps.finance.income_declaration import SOURCE_FIELDS
+
+        row, _ = self.source(settlement_amount="725.40")
+        actor = create_operator(admin=self.admin, catalog=get_catalog(), username="income_blind", password=PASSWORD,
+            department=self.department, department_ids=(self.department.pk,),
+            rights={"finance.income":"view void_draft"}, menus=("finance.income",),
+            read_fields={"finance.income":{*SOURCE_FIELDS, "status_code", "revision_no"}})
+        self.assertEqual(sign_in(self.client, actor.username).status_code, 200)
+        path = f"{self.income}{row.pk}/"
+        detail = self.client.get(path).json()
+        self.assertNotIn("settlement_amount", detail)
+        self.assertNotIn("void_draft", detail.get("actions", []))
+        self.post(path+"void_draft/", {"request_key":"no", "action_version":version(row), "correction_reason":"误录"}, 403)
+        row.refresh_from_db()
+        self.assertEqual(row.status_code, "DRAFT")
+
+    def test_withdraw_income_revision_keeps_previous_month_income(self):
+        """只有工作台的最新草稿可撤销；撤销后前版仍计入收入。"""
+        first, values = self.source(settlement_amount="1250")
+        path = f"{self.income}{first.pk}/"
+        self.post(path+"confirm/", {"request_key":"sign", "action_version":version(first)})
+        first.refresh_from_db()
+        data = {"request_key":"incorrect", "action_version":version(first), "correction_reason":"误录"}
+        self.post(path+"void_draft/", data, 400)
+        fields = ("business_period_month","settlement_period_month","settled_at","recognized_income_amount","source_reference")
+        corrected = {key:values[key] for key in fields}
+        self.post(path+"revise/", {**data, **corrected, "request_key":"revision", "recognized_income_amount":"1200",
+                                   "settlement_amount":"1400"})
+        new = SettlementFeedback.objects.get(supersedes=first)
+        path = f"{self.income}{new.pk}/"
+        self.assertIn("void_draft", self.client.get(path).json()["actions"])
+        data.update(action_version=version(new), request_key="withdraw")
+        self.post(path+"void_draft/", data)
+        self.post(path+"void_draft/", data)
+        new.refresh_from_db()
+        self.assertEqual((new.status_code, new.void_reason), ("VOID","误录"))
+        # 业务归属在 8 月，实际结款在 9 月。区分确认收入和按结款日归集的对账金额。
+        current, = self.client.get(self.income, {"current":"1","period_month":"2026-08"}).json()["results"]
+        self.assertEqual((current["id"],current["recognized_income_amount"]), (first.pk,"1000.00"))
+        self.assertEqual(self.summary("2026-08")["month_income"], "0.00")
+        self.assertEqual(self.summary("2026-09")["month_income"], "1250.00")
+        self.post(path+"confirm/", {"request_key":"late", "action_version":version(new)}, 400)
+        self.post(path+"revise/", {**data, **corrected, "request_key":"again", "action_version":version(new)})
+        self.assertEqual(SettlementFeedback.objects.get(supersedes=new).status_code,"DRAFT")
+
     def test_separate_actual_settlement_survives_income_revisions(self):
         """实际结款可以独立更正、核实为零或撤回；旧客户端省略时沿用原值。"""
         row, values = self.source(settlement_amount="1250.25")
