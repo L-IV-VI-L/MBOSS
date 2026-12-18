@@ -14,7 +14,7 @@ from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from apps.pm.models import Project, ProjectRoom
 from apps.rbac.api.base import ResourceAPIView
-from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
+from apps.rbac.api.business import BusinessListView, check_target, positive_id, projected_list, related
 from apps.rbac.services.policy import PolicyDenied
 from apps.rbac.services.declarations import Ownership
 from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
@@ -164,6 +164,7 @@ class SchemeList(BusinessListView):
     resource_code = SCHEME
     writable_fields = required_fields = CONFIG
 
+    @projected_list
     def get(self, request):
         result = super().get(request)
         add_position_labels(self.policy, result.data["results"])
@@ -341,6 +342,7 @@ class SchemePositionOptions(ResourceAPIView):
     resource_code = SCHEME
     action_map = {"get": "create"}
 
+    @projected_list
     def get(self, request):
         check_target(self.policy, SCHEME, None, dict.fromkeys(CONFIG))
         rows = readable_positions(self.policy, active_only=True).order_by("name", "pk")
@@ -356,6 +358,7 @@ class SchemeProjectOptions(ResourceAPIView):
     resource_code = BIND
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request):
         policy = self.policy
         if not can_choose_project(policy):

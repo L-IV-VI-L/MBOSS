@@ -19,7 +19,8 @@ async function enter(page:Page, role:'host'|'control'|'review') {
   const group=nav.getByRole('button',{name:'项目管理',exact:true})
   await expect(group).toBeVisible()
   if(await group.getAttribute('aria-expanded')!=='true') await group.click()
-  await openWorkflowEntry(nav, '个人 GSV 登记')
+  await openWorkflowEntry(nav, '场次登记')
+  await expect(page.getByRole('heading',{name:'直播业绩登记',exact:true})).toBeVisible()
   await page.getByLabel('业务月份').fill('2026-11')
   await expect(page.getByRole('region',{name:'我的参与时段'})).toBeVisible()
 }

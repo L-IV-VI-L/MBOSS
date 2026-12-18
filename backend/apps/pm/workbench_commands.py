@@ -184,8 +184,13 @@ def change_shift(row, action, data, actor, context):
         change = row.changes.get(pk=identifier)
         if change.after_snapshot.get("person_replacement") and not shift_replacement.independent_review(context,change,review_preview(context,row,change)):
             raise PolicyDenied("field")
-        return review_shift_change(change_id=identifier, approve=action == "approve",
-                                   review_note=_required_text(data["review_note"], "review_note", 4000), actor_id=actor)
+        sync = action == "approve" and change.after_snapshot.get("person_replacement", {}).get("publish_after_review")
+        old_people = dict(row.participants.values_list("pk", "employee_id")) if sync else {}
+        reviewed = review_shift_change(change_id=identifier, approve=action == "approve",
+                                       review_note=_required_text(data["review_note"], "review_note", 4000), actor_id=actor)
+        if sync:
+            shift_replacement.sync_approved(reviewed, old_people)
+        return reviewed
     times = {key:instant(data[key]) for key in ("planned_start_at","planned_end_at") if key in data}
     return revise_shift(shift_id=row.pk, base_revision_no=number(data["base_revision_no"]), cancel=action == "cancel",
                         reason=_required_text(data["change_reason"], "change_reason", 4000), actor_id=actor, **times)

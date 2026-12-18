@@ -267,7 +267,7 @@ test('运营用可读目录建项目并录入目标，无需授予花名册和�
 })
 
 for (const [key, name, menu] of [
-  ['first', '场控', '个人 GSV 登记'], ['host', '主播', '个人 GSV 登记'],
+  ['first', '场控', '场次登记'], ['host', '主播', '场次登记'],
   ['review', '项目运营', '项目档案'], ['manager', '部门经理', '项目档案'],
   ['finance', '财务会计', '项目月收入台账'],
 ]) {
@@ -280,7 +280,7 @@ for (const [key, name, menu] of [
       expect((await page.request.get(path)).status()).toBe(403)
     }
     await open(page, finance ? '财务管理' : '项目管理', menu)
-    const title = menu === '个人 GSV 登记' ? '直播业绩登记' : menu
+    const title = key === 'host' ? '直播业绩登记' : menu
     await expect(page.getByRole('heading', { name: title, exact: true }).first()).toBeVisible()
   })
 }

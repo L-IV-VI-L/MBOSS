@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.urls import path
 from rest_framework.response import Response
 from kit import money
+from apps.rbac.api.business import projected_list
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.services.metrics import _digest
@@ -116,6 +117,7 @@ class ManualExpenses(ResourceAPIView):
     def present(self, row):
         return present(self.policy, row, detail=True)
 
+    @projected_list
     def get(self, request, pk=None):
         rows = self.policy.scope(RESOURCE,"view").filter(service.rows())
         if self.matching:

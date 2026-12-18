@@ -1,17 +1,29 @@
 """正式业务表单共用的分页、输出投影和受控新增入口。"""
 
+from functools import wraps
 from operator import attrgetter
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, validate_query
+from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_change
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied, for_user
+
+
+def projected_list(handler):
+    """仅用于同步 GET 列表，读取数据与授权共用一个快照，写操作继续在控制锁内重新鉴权。"""
+    @wraps(handler)
+    def read(self, request, *args, **kwargs):
+        if request.method != "GET":
+            raise ValidationError("仅列表读取可以使用授权快照。")
+        with report_snapshot(), self.policy.list_projection():
+            return handler(self, request, *args, **kwargs)
+    return read
 
 
 def related(context, resource, queryset, **lookup):

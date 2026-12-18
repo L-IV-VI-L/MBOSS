@@ -30,7 +30,7 @@ const positionOptions = computed(()=>namedOptions(positions.value))
 const columns=computed(()=>[
   {key:'number',title:'序号',customRender:({index}:{index:number})=>(page.value-1)*20+index+1},
   ...Object.entries(fields).filter(([key])=>rows.value.some(r=>Object.hasOwn(r,key)))
-    .map(([key,title])=>({key,title,dataIndex:key,customRender:({text}:{text:unknown})=>
+    .map(([key,title])=>({key,title,dataIndex:key,className:'field-'+key,customRender:({text}:{text:unknown})=>
       key === 'personal_gsv' || key === 'roi' ? formatDecimal(text) : text ?? '—'})),
 ])
 const base='/api/hr/achievements/'

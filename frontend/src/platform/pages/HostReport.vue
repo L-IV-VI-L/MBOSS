@@ -26,7 +26,7 @@ const labels={hourly_rank:'名次',employee_id:'员工编号', employee_name:'�
   live_hours:'实播总时长（小时）',coverage:'成交依据',department_name:'项目所属部门', project_name:'项目',
   employment_type:'业务日用工类型',employment_group:'用工归类',segment_count:'参与段数'}
 const columns=computed(()=>Object.entries(labels).filter(([key])=>rows.value.some(r=>Object.hasOwn(r,key)))
-  .map(([key,title])=>({key,title,dataIndex:key,align:['hourly_gmv','personal_gmv','live_hours','segment_count','hourly_rank'].includes(key)?'right' as const:'left' as const})))
+  .map(([key,title])=>({key,title,dataIndex:key,className:'field-'+key,align:['hourly_gmv','personal_gmv','live_hours','segment_count','hourly_rank'].includes(key)?'right' as const:'left' as const})))
 function cellValue(key:string, value:unknown) {
   return ['hourly_gmv','personal_gmv','live_hours'].includes(key) ? formatDecimal(value) : value ?? '—'
 }
@@ -92,7 +92,8 @@ onBeforeUnmount(()=>{++version})
         <a-table :class="{'wide-ranks':applied.order==='hourly_gmv'}" v-table-scroll="'主播时长表格'" :columns="columns" :data-source="rows" :pagination="false"
           :scroll="{x:'max-content'}" row-key="employee_id">
           <template #bodyCell="{column,record,text}">
-            <template v-if="column.key==='coverage'">{{coverage[text]||text}}</template>
+            <span v-if="column.key==='coverage'" class="ledger-cell"
+              :data-tone="text==='COMPLETE'?'positive':text==='OVERLAP'?'danger':text==='INCOMPLETE'?'pending':undefined">{{coverage[text]||text}}</span>
             <template v-else-if="column.key==='employment_group'">{{text}} <HostWorkReview v-if="record.work_type_evidence?.length" :name="record.employee_name||('#'+record.employee_id)" :items="record.work_type_evidence" @saved="load(1)"/></template>
             <template v-else>{{cellValue(column.key,text)}}</template>
           </template>

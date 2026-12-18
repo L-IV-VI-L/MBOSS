@@ -7,6 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
 from django.urls import path
 from rest_framework.response import Response
+from apps.rbac.api.business import projected_list
 from apps.infra.api.pagination import validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import related
@@ -18,7 +19,7 @@ from .services.business_days import active_live_sessions, scoped_live_sessions
 from .services.metrics import with_current_session_metric
 from .services.operating_analysis import MAX_FACTS
 from .services.shift_operating import day_summary, shift_line
-from .shift_candidates import shift_crew_detail
+from .shift_candidates import page_shift_crews
 
 SHIFT_FIELDS = ("project_room_id", "business_date", "shift_code", "status_code")
 LIVE_FIELDS = (
@@ -91,6 +92,7 @@ class ShiftOperatingDay(ResourceAPIView):
     resource_code = "pm.shift"
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request, pk):
         validate_query(request)
         policy = self.policy
@@ -154,6 +156,7 @@ class ShiftOperatingDay(ResourceAPIView):
             total_allowed = False
         session_counts = dict(linked.order_by().values_list("planned_shift_id").annotate(n=Count("pk")))
         metric_counts = dict(facts.order_by().values_list("session__planned_shift_id").annotate(n=Count("pk")))
+        crews = page_shift_crews(policy, shifts)
         lines = []
         windows = []
         for shift in shifts:
@@ -171,7 +174,7 @@ class ShiftOperatingDay(ResourceAPIView):
             can_gmv = bool(states) and all(state.get("gmv") == "PLAIN" for state in states)
             can_spend = bool(states) and all(state.get("ad_spend") == "PLAIN" for state in states)
             line = shift_line(shift, sessions, by_session, can_gmv, can_spend, complete)
-            line["crew"] = shift_crew_detail(policy, shift)
+            line["crew"] = crews.get(shift.pk, [])
             lines.append(line)
             windows.extend((s.actual_start_at, s.actual_end_at) for s in sessions if s.actual_end_at)
         summary = day_summary(lines, windows, unassigned) if total_allowed else None

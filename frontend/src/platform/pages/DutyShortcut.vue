@@ -8,7 +8,7 @@ import { loadDutyEntry, type DutyEntry } from './liveDuty'
 const props=defineProps<{shiftId?:number; businessDate?:string}>()
 const data=ref<DutyEntry|null>(null)
 const visible=computed(()=>!!data.value?.can_register)
-const to=computed(()=>({path:'/pm/self-gsv',query:props.shiftId?{shift_id:String(props.shiftId),month:props.businessDate?.slice(0,7)}:{}}))
+const to=computed(()=>({path:'/pm/self-gsv',query:props.shiftId?{shift_id:String(props.shiftId),month:props.businessDate?.slice(0,7)}:data.value?.pending_ack?{view:'readings'}:{}}))
 let generation=0
 const hasMenu=computed(()=>session.menus.some(menu=>menu.code==='pm.self_gsv.menu.manage'))
 async function load(quiet=false) {
@@ -32,9 +32,9 @@ onBeforeUnmount(()=>{generation++;window.removeEventListener('focus',refresh);wi
 <template>
   <router-link v-if="visible&&shiftId" class="shift-link" :to="to">登记本班业绩 <UiIcon name="arrow" /></router-link>
   <div v-else-if="visible" :class="{'host-entry':data?.pending_host_counts}">
-    <router-link class="duty-shortcut" :to="to" aria-label="直播业绩登记">
+    <router-link class="duty-shortcut" :to="to" aria-label="场次登记">
       <span class="quick-icon"><UiIcon name="check" /></span>
-      <span class="shortcut-label"><strong>直播业绩登记</strong><small>{{data?.pending_ack?'有交接读数待你核对':data?.pending_host_counts?'查看本人班次，登记上下播读数':'查看当前班次，办理接班、交班和临时顶班'}}</small></span>
+      <span class="shortcut-label"><strong>场次登记</strong><small>{{data?.pending_ack?'有交接读数待你核对':data?.pending_host_counts?'查看本人班次，登记上下播读数':'按排班填报金额、留存截图和查看实播'}}</small></span>
       <UiIcon name="arrow" />
     </router-link>
     <nav v-if="data?.pending_host_counts" aria-label="我的待播班次">

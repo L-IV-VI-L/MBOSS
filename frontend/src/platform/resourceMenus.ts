@@ -37,6 +37,10 @@ export function systemLinks(key: string) {
     ...resourceMenus.filter(item => menus.has(item.code)),
   ]
   const links = businessResources.filter(item => item.system === key && menus.has(item.menu)
+    // 有排班入口的岗位在排班内查发布记录。仅获发布权限的岗位仍需要独立入口。
+    && !(item.menu === 'pm.schedule_release.menu.manage' && menus.has('pm.shift.menu.manage'))
+    && !(item.menu === 'pm.participant.menu.manage' && (menus.has('pm.self_gsv.menu.manage') || menus.has('pm.live_session.menu.manage')))
+    && !(item.menu === 'pm.live_session.menu.manage' && menus.has('pm.self_gsv.menu.manage'))
     && !(item.menu === 'pm.host_external_rank.menu.manage' && menus.has('pm.host_report.menu.manage'))).map(item => ({
     path: item.path, name: item.name, icon: systems.find(s => s.key === key)!.icon,
   }))
@@ -70,8 +74,8 @@ const workflows: Record<string, {name:string; paths:string[]}[]> = {
   pm: [
     {name:'项目与团队', paths:['projects','project-rooms','members']},
     {name:'客户与直播间', paths:['clients','rooms']},
-    {name:'排班与实播', paths:['shifts','schedule-releases','live-sessions','participants']},
-    {name:'经营数据与业绩', paths:['project-exceptions','self-gsv','monthly-targets','readings','live-intervals','attributions','violations','monthly-metrics','host-report','host-external-ranks']},
+    {name:'排班与实播', paths:['shifts','schedule-releases','self-gsv','live-sessions','participants']},
+    {name:'经营数据与业绩', paths:['project-exceptions','monthly-targets','readings','live-intervals','attributions','violations','monthly-metrics','host-report','host-external-ranks']},
     {name:'成本与月结', paths:['labor-shares','close-reviews','month-results']},
     {name:'项目财务分析', paths:['revenue-board']},
   ],

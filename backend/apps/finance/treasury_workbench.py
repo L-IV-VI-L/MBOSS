@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.finance import daily_models as dm
 from apps.finance.bank_workbench import plain
 from apps.finance.daily_workbench import can_write, changed, page_response
@@ -12,7 +13,7 @@ from apps.finance.models import Reimbursement
 from apps.finance.payment_models import ReimbursementPaymentLine
 from apps.finance.services import daily_finance as daily, payments, maintenance
 from apps.finance.workbench import _data, _date, _positive_key, payable_data
-from apps.infra.api.pagination import report_snapshot, validate_query
+from apps.infra.api.pagination import validate_query
 from apps.org.models import Department
 from apps.pm.finance_input_models import ExpenseInput
 from apps.rbac.api.base import ResourceAPIView
@@ -46,6 +47,7 @@ class PaymentQueue(ResourceAPIView):
     resource_code=PAY
     action_map={"get":"view"}
 
+    @projected_list
     def get(self,request):
         validate_query(request,("day","scope","page","page_size"))
         day=_date(request.query_params["day"]) if "day" in request.query_params else timezone.localdate()
@@ -159,7 +161,7 @@ class CashDays(ResourceAPIView):
         totals=daily.day_result(opening,bank,heads,debits)
         return owner,account,day,history,previous,heads,debits,totals
 
-    @report_snapshot()
+    @projected_list
     def get(self,request):
         if not request.query_params:
             depts=self.policy.departments_with_access(CASH,"view",plain_fields=CASH_READ)

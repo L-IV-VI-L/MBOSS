@@ -4,7 +4,7 @@ import { message } from 'ant-design-vue'
 import { allPages,ApiError,errorMessage,request } from './api'
 import type { Page } from '../shared/types'
 
-const props=defineProps<{shift:number;label:string}>()
+const props=defineProps<{shift:number;label:string;syncRelease?:boolean}>()
 const emit=defineEmits<{close:[];saved:[]}>()
 type Slot='host_id'|'second_host_id'|'control_id'
 type Original={employee_id:number;field:Slot;full_name?:string}
@@ -48,7 +48,7 @@ async function submit() {
   if(!old || !replacement.value || !reason.value.trim() || !version.value || saving.value || loading.value) return
   saving.value=true; error.value=''
   try {
-    await request(path,'POST',{base_revision_no:version.value,previous_employee_id:old.employee_id,
+    await request(props.syncRelease?'/api/pm/shifts/'+props.shift+'/replace-and-publish/':path,'POST',{base_revision_no:version.value,previous_employee_id:old.employee_id,
       [old.field]:replacement.value,change_reason:reason.value.trim()})
     message.success('换人申请已提交，待另一名审核人复核')
     emit('saved')
@@ -78,7 +78,8 @@ onUnmounted(()=>{++generation})
       <p v-else-if="!error && !roster.length" role="status">当前账号没有可更换的原排班人员。</p>
       <p v-else-if="!error && current && !candidates.length" role="status">这个直播间没有其他覆盖整班且无排班冲突的同岗位人员。</p>
       <label>换人原因<textarea v-model="reason" rows="2" maxlength="4000" :disabled="saving" /></label>
-      <p>审核人核对原人与接替人。通过后，在「排班发布」重发该班。</p>
+      <p v-if="syncRelease">另一人复核通过后，自动发布本班并同步到场次登记。换主播后，场控需重新核对已填金额。换场控后由接班人重新填写。</p>
+      <p v-else>审核人核对原人与接替人。通过后，可在「发布记录」重发该班。</p>
       <a-alert v-if="error" type="error" role="alert" :message="error" />
     </div>
   </a-modal>

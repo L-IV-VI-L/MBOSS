@@ -3,6 +3,7 @@ from collections import defaultdict
 from datetime import date, datetime
 from functools import lru_cache, wraps
 
+from apps.rbac.api.business import projected_list
 from apps.hr.models import Assignment
 from apps.org.models import Department
 from apps.rbac.services.declarations import Ownership
@@ -206,6 +207,7 @@ def business_context(get):
 
 
 class BusinessIdentityMixin:
+    @projected_list
     @business_context
     def get(self,request,*args,**kwargs):
         return super().get(request,*args,**kwargs)

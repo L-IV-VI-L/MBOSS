@@ -6,6 +6,7 @@ import { financeAnalysisPages, systems, systemLinks } from './resourceMenus'
 import { refreshSession, session } from './session'
 
 const businessPages: Record<string, () => Promise<{ default: Component }>> = {
+  'pm.shift.menu.manage': () => import('./pages/SchedulePage.vue'),
   'finance.invoice_application.menu.list': () => import('./pages/InvoiceApplications.vue'),
   'finance.collection_follow.menu.list': () => import('./pages/CollectionFollow.vue'),
   'finance.payment_queue.menu.list': () => import('./pages/PaymentQueue.vue'),
@@ -68,5 +69,8 @@ router.beforeEach(async (to) => {
   if (typeof to.meta.system === 'string' && !systemLinks(to.meta.system).length) return '/'
   if (to.meta.control && !session.platformControl) return '/'
   if (to.meta.menu && !session.menus.some(menu => menu.code === to.meta.menu)) return '/'
+  if (to.path === '/pm/schedule-releases' && session.menus.some(m=>m.code==='pm.shift.menu.manage')) {
+    return {path:'/pm/shifts',query:to.query,hash:'#history',replace:true}
+  }
   return true
 })

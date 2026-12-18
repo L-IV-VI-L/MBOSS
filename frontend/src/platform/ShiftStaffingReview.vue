@@ -30,7 +30,7 @@ async function save() {
   saving.value=true; error.value=''
   try {
     await request(path,'POST',{base_revision_no:current.base_revision_no,fingerprint:current.fingerprint,change_reason:reason.value.trim()})
-    message.success('任职已复核，请到排班发布中发布最新版本。')
+    message.success('任职已复核，请到发布记录中重新发布。')
     emit('saved')
   } catch(e) {
     if(e instanceof ApiError && e.status===409) {

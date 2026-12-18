@@ -149,10 +149,11 @@ class EntryImageForm(ResourceAPIView):
 
     def initial(self, request, *args, **kwargs):
         # 在 CSRF 可能读取 multipart 正文之前限制请求总量。单张原件仍按实际字节独立检查。
-        length = request.META.get("CONTENT_LENGTH", "")
-        if not re.fullmatch(r"[0-9]{1,12}", str(length)) or int(length) > self.max_images * service.image_limit() + 65536:
-            raise service.LargeScreenshot()
-        request._request.upload_handlers.insert(0, ScreenshotBounds(request._request))
+        if request.method == "POST":
+            length = request.META.get("CONTENT_LENGTH", "")
+            if not re.fullmatch(r"[0-9]{1,12}", str(length)) or int(length) > self.max_images * service.image_limit() + 65536:
+                raise service.LargeScreenshot()
+            request._request.upload_handlers.insert(0, ScreenshotBounds(request._request))
         super().initial(request, *args, **kwargs)
 
     def writable_participant(self, pk):

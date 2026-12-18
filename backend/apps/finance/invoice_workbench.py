@@ -1,4 +1,5 @@
 """正式开票台账入口。列表、签认、原件访问分别使用本次请求的单据及字段授权。"""
+from apps.rbac.api.business import projected_list
 from apps.pm.business_identity import business_context
 from hashlib import sha256
 from urllib.parse import unquote
@@ -8,7 +9,7 @@ from django.db.models import Exists, OuterRef, Subquery
 from django.http import HttpResponse
 from django.utils.http import content_disposition_header
 from rest_framework.response import Response
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.api.files import FileSessionAuthentication
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.infra.services.private_files import filename, validate_content
@@ -84,6 +85,7 @@ class InvoiceRows(ResourceAPIView):
     resource_code=RESOURCE
     action_map={"get":"view","post":"create"}
 
+    @projected_list
     @business_context
     def get(self,request,pk=None):
         rows=scoped(self.policy).order_by("-pk")
@@ -160,7 +162,7 @@ class InvoiceSettlementOptions(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         from .income_workbench import report_month
         params = request.query_params

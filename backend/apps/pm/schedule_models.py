@@ -70,11 +70,26 @@ class ShiftTemplate(ScheduleRecord):
         ]
 
 
+class ShiftTimeTemplate(ScheduleRecord):
+    """直播间可重复套用的有序钟点集合，不包含员工或排班日期。"""
+
+    project_room = models.ForeignKey("pm.ProjectRoom", on_delete=models.PROTECT, related_name="time_templates")
+    name = models.CharField(max_length=64)
+    segments = models.JSONField()
+
+    class Meta:
+        db_table = "pm_shift_time_template"
+        constraints = [
+            models.UniqueConstraint(fields=["project_room", "name"], name="pm_time_template_room_name"),
+        ]
+
+
 class Shift(ScheduleRecord):
     """一次计划班次的当前值，历史修改及发布内容独立保留。"""
 
     Status = ScheduleStatus
     Code = ShiftCode
+    CUSTOM = "CUSTOM"
 
     project_room = models.ForeignKey("pm.ProjectRoom", on_delete=models.PROTECT, related_name="shifts")
     template = models.ForeignKey(
@@ -84,7 +99,7 @@ class Shift(ScheduleRecord):
         "pm.ProjectVersion", on_delete=models.PROTECT, null=True, blank=True, related_name="+",
     )
     shift_key = models.CharField(max_length=64, unique=True)
-    shift_code = models.CharField(max_length=32, choices=ShiftCode.choices)
+    shift_code = models.CharField(max_length=32, choices=[*ShiftCode.choices, (CUSTOM, "自定义时段")])
     business_date = models.DateField()
     planned_start_at = models.DateTimeField()
     planned_end_at = models.DateTimeField()
@@ -100,7 +115,9 @@ class Shift(ScheduleRecord):
             models.Index(fields=["business_date", "status_code"], name="pm_shift_day_status"),
         ]
         constraints = [
-            models.CheckConstraint(condition=models.Q(shift_code__in=ShiftCode.values), name="pm_shift_code"),
+            models.CheckConstraint(
+                condition=models.Q(shift_code__in=[*ShiftCode.values, "CUSTOM"]), name="pm_shift_plan_code",
+            ),
             models.CheckConstraint(
                 condition=models.Q(planned_end_at__gt=models.F("planned_start_at")), name="pm_shift_times",
             ),
@@ -138,6 +155,37 @@ class ShiftParticipant(ScheduleRecord):
                 ),
                 name="pm_shp_host_share",
             ),
+        ]
+
+
+class ShiftRegistration(ScheduleRecord):
+    """按已发布版本保留当班场控与实际填报账号。退回再报保留原单，核准才关联正式场次。"""
+
+    shift = models.ForeignKey(Shift, on_delete=models.PROTECT, related_name="registrations")
+    shift_revision = models.PositiveIntegerField()
+    control = models.ForeignKey("pm.ProjectMember", on_delete=models.PROTECT, related_name="+")
+    session = models.OneToOneField("pm.LiveSession", null=True, on_delete=models.PROTECT, related_name="+")
+    status = models.CharField(max_length=12, choices=(("PENDING", "待确认"), ("RETURNED", "已退回"), ("CONFIRMED", "已实播")))
+    actual_start_at = models.DateTimeField()
+    actual_end_at = models.DateTimeField()
+    entries = models.JSONField()
+    # 仅保存指向原图的引用。列表读取不装载二进制，退回重提也不会覆盖旧版原件。
+    screenshot = models.ForeignKey("pm.PersonalGsvImage", null=True, on_delete=models.PROTECT, related_name="+")
+    screenshot_after = models.ForeignKey("pm.PersonalGsvImage", null=True, on_delete=models.PROTECT, related_name="+")
+    review_note = models.CharField(max_length=500, blank=True)
+
+    class Meta:
+        db_table = "pm_shift_registration"
+        indexes = [
+            models.Index(fields=("shift", "shift_revision", "-id"), name="pm_reg_shift_rev"),
+            models.Index(fields=("status", "shift"), name="pm_reg_status_shift"),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(actual_end_at__gt=models.F("actual_start_at")), name="pm_reg_duration"),
+            models.CheckConstraint(condition=(
+                models.Q(status="CONFIRMED", session__isnull=False)
+                | models.Q(status__in=("PENDING", "RETURNED"), session__isnull=True)
+            ), name="pm_reg_session_state"),
         ]
 
 

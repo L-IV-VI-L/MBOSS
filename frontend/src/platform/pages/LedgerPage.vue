@@ -556,8 +556,18 @@ const stateTones: Record<string,string> = {
   PENDING:'pending', INCOMPLETE:'pending', RETURNED:'pending',
   REJECTED:'danger', VOID:'danger', DISCARDED:'danger', CANCELLED:'danger',
 }
+// 台账中的业务分类仅标记明确返回的枚举。同一角色在花名册、项目和排班用色一致。
+const categoryTones: Record<string,Record<string,string>> = {
+  employment_type_code:{REGULAR:'positive',PROBATION:'pending',INTERN:'info',PART_TIME:'violet'},
+  role_code:{HOST:'violet',CONTROL:'positive'},
+  personnel_group_code:{HOST:'violet',CONTROLLER:'positive',PM:'info',UNRESOLVED:'pending'},
+  entry_kind:{REWARD:'positive',PENALTY:'danger',OTHER_PENALTY:'danger'},
+  aging_bucket:{CURRENT:'info',SETTLED:'positive',DAYS_01_30:'pending',DAYS_31_60:'pending',DAYS_61_90:'danger',DAYS_91_PLUS:'danger'},
+}
 function cellTone(key:string, value:unknown) {
   if (value == null || value === '***' || value === '') return
+  if (categoryTones[key]) return categoryTones[key][String(value)]
+  if (key === 'overdue_days' && typeof value === 'number' && value > 0) return value > 60 ? 'danger' : 'pending'
   if (key === 'status_code') return stateTones[String(value)] ?? 'neutral'
   if (typeof value !== 'boolean') return
   if (key === 'is_active' || key === 'is_effective') return value ? 'positive' : 'neutral'
@@ -612,7 +622,8 @@ const chooseAll = ref<boolean>()
 const phoneKeys = computed(() => pageLayout.value?.phone?.filter(k=>readableKeys.value.includes(k)) ?? [])
 const hasPhoneView = computed(() => compact.value && phoneKeys.value.length > 0)
 const canChooseColumns = computed(() => hasPhoneView.value || (priorityKeys.value.length > 0 && readableKeys.value.length > priorityKeys.value.length && readableKeys.value.length > 6 && !(isAttribution && compact.value)))
-const allShown = computed(() => !canChooseColumns.value || (chooseAll.value ?? !compact.value))
+const sessionLedger = ['/pm/live-sessions','/pm/participants'].includes(props.resource.path)
+const allShown = computed(() => !canChooseColumns.value || (chooseAll.value ?? (!compact.value && !sessionLedger)))
 const phoneView = computed(() => hasPhoneView.value && !allShown.value)
 const orderedKeys = computed(() => allShown.value
   ? [...priorityKeys.value, ...readableKeys.value.filter(k=>!priorityKeys.value.includes(k))]
@@ -874,7 +885,8 @@ async function load(target = page.value, background = false) {
       const names = new Map<number, string>()
       if (readDepartment && positions.some(r => Number.isSafeInteger(r.department_id))) {
         try {
-          const departments = await allPages<Row>('/api/hr/departments/', undefined, signal)
+          // 岗位分组只读部门名称，使用与表单相同的轻量目录。
+          const departments = await catalogChoices('/api/hr/departments/', signal)
           for (const dept of departments) {
             if (Number.isSafeInteger(dept.id) && typeof dept.name === 'string' && dept.name !== '***') names.set(dept.id, dept.name)
           }
@@ -989,6 +1001,13 @@ function choiceLabel(r:Row, id:number) {
   if (r.employee_id && r.role_code) return '员工 #' + r.employee_id + ' · ' + display('role_code',r.role_code) + ' · 成员 #' + id
   return code ?? '#' + id
 }
+/** 部门和岗位下拉沿用目录可见字段，省去逐行编辑、启停、移除等操作信息。 */
+async function catalogChoices(url: string, signal?: AbortSignal) {
+  const firstUrl = url + '?page_size=100&choices=1'
+  const first = signal ? await readQuery<ApiPage<Row>>(firstUrl, signal) : await request<ApiPage<Row>>(firstUrl)
+  return allPages<Row>(url, first, signal)
+}
+
 async function loadChoices() {
   const token = ++formGeneration
   const hire = registeringHire.value
@@ -1022,7 +1041,9 @@ async function loadChoices() {
           applyPayrollContext(query)
           first=await request<ApiPage<Row>>(resource.api+'?'+query)
         }
-        const items = await allPages<Row>(resource.api, first)
+        const items = path === relations.department_id || path === relations.position_id
+          ? await catalogChoices(resource.api)
+          : await allPages<Row>(resource.api, first)
         const seen = new Set<number>()
         result[path] = items.flatMap(row=>{
           // 优先按已获准读取的项目及状态筛选到账凭据，核销服务还会校验具体有效版本。
@@ -1652,6 +1673,11 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
   <ProfitRanking v-if="resource.menu==='pm.month_result.menu.manage' && !monthWorkspaceSource && !route.query.view_month_result" @original="id=>showDetail({id})"/>
   <div class="page-heading"><h1>{{ resource.name }}</h1>
     <a-space wrap>
+      <template v-if="sessionLedger">
+        <router-link v-if="session.menus.some(m=>m.code==='pm.self_gsv.menu.manage')" to="/pm/self-gsv">场次登记</router-link>
+        <router-link v-if="resource.path!=='/pm/live-sessions' && session.menus.some(m=>m.code==='pm.live_session.menu.manage')" to="/pm/live-sessions">实播场次</router-link>
+        <router-link v-if="resource.path!=='/pm/participants' && session.menus.some(m=>m.code==='pm.participant.menu.manage')" to="/pm/participants">实播参与段</router-link>
+      </template>
       <router-link v-if="!monthWorkspaceSource && ['/pm/month-results','/pm/close-reviews'].includes(resource.path)"
         :to="{path:'/pm',query:{period_month:periodMonth || undefined}}">项目月结工作台</router-link>
       <router-link v-if="!fromPayrollWorkspace && ['/hr/attendance-months','/hr/payroll-runs','/hr/payroll','/hr/employee-costs'].includes(resource.path) && monthlyWorkspace('hr')"
@@ -1774,6 +1800,8 @@ onUnmounted(()=>{ panelObserver?.disconnect(); ++generation; ++formGeneration; +
             <template v-if="Object.hasOwn(record,'remaining_amount')"><dt>剩余应收</dt><dd>{{ displayedValue('remaining_amount',record.remaining_amount) }}</dd></template></dl>
           <a-button v-if="record.can_allocate===true" type="link" size="small" @click="pickingProject={id:record.id,month:incomeMonthOf(record)}">确认回款</a-button>
         </div>
+        <span v-else-if="isEmployee && column.key==='full_name' && typeof record.full_name==='string' && /^[\u3400-\u9fffA-Za-z]/.test(record.full_name)"
+          class="ledger-cell person-name" :data-initial="record.full_name.slice(0,1)">{{displayedValue(column.key,record.full_name)}}</span>
         <span v-else-if="isEmployee && column.key==='account_id' && record.account_login" class="ledger-cell">{{record.account_login}}</span>
         <span v-else-if="isEmployee && column.key==='department_id'" class="ledger-cell">{{rosterDepartment(record)}}</span>
         <span v-else-if="isDepartment && column.key==='parent_id'" class="ledger-cell">{{ record.parent_id === null ? '无上级' : (record.parent_name ?? (Number.isSafeInteger(record.parent_id) ? '#' + record.parent_id : display(column.key,record.parent_id))) }}</span>

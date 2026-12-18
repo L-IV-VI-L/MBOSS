@@ -1,14 +1,13 @@
 """按排班业务日、项目、计划参与人及状态查询，先限定可见来源再分页。"""
 import re
-from itertools import groupby
+from itertools import batched, groupby
 
 from django.core.exceptions import ValidationError
 from apps.hr.models import Assignment
 from apps.infra.api.pagination import APIPagination
 from apps.rbac.services.policy import PolicyDenied
 from .models import Project, ProjectRoom, Shift, ShiftParticipant
-from .services.schedule_staffing import StaffingScope
-from .shift_candidates import PERSON_FIELDS, covered_staff, require_staff_fields
+from .shift_candidates import PERSON_FIELDS, require_staff_fields, staff_window_key, staff_windows
 from .workbench_params import day
 
 
@@ -59,23 +58,17 @@ def matching_shifts(policy, rows, name):
         "shift__project_room_id", "role_code", "shift__planned_start_at", "shift__planned_end_at", "pk",
     )
 
-    def window(person):
-        shift = person.shift
-        days = StaffingScope(shift.project_room_id, shift.planned_start_at, shift.planned_end_at, []).days()
-        return shift.project_room_id, person.role_code, days
-
-    # 同房间、角色、覆盖日期复用一次历史任职核对；双主播同名也只计一个班次。
+    # 同房间、角色按批次加载任职。限制每批人员数，避免查一个常见姓氏时展开全部历史。
     matches = set()
-    for _, candidates in groupby(people.iterator(chunk_size=256), key=window):
-        eligible = None
-        for person in candidates:
-            if eligible is None:
-                shift = person.shift
-                jobs = covered_staff(policy, shift.project_room, shift.planned_start_at, shift.planned_end_at,
-                                     role=person.role_code)
-                eligible = {job.employment.employee_id for job in jobs}
-            if person.employee_id in eligible:
-                matches.add(person.shift_id)
+    for (_, role), candidates in groupby(
+        people.iterator(chunk_size=256), key=lambda p: (p.shift.project_room_id, p.role_code),
+    ):
+        for batch in batched(candidates, 256):
+            room = batch[0].shift.project_room
+            eligible = staff_windows(policy, room, role, ((p.shift, p.employee_id) for p in batch))
+            for person in batch:
+                if person.employee_id in eligible[staff_window_key(person.shift, role)]:
+                    matches.add(person.shift_id)
     return rows.filter(pk__in=matches)
 
 

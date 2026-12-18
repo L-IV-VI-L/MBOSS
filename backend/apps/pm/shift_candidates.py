@@ -1,19 +1,20 @@
 """按计划全时段解析项目直播间中的可见排班成员。"""
-from collections import Counter
+from collections import Counter, defaultdict
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db.models import Q
+from apps.rbac.api.business import projected_list
 from apps.hr.models import Assignment
 from apps.hr.workbench_actions import roster_rows
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
 from apps.rbac.models import GrantField
 from apps.rbac.services.declarations import Ownership
 from apps.rbac.services.policy import PolicyDenied
 from .declaration import SHIFT_REQUIRED
-from .models import ConfirmationStatus, Project, ProjectMember
+from .models import ConfirmationStatus, Project, ProjectMember, ShiftParticipant
 from .services.operations import _decimal, _locked_room, record_project_member
 from .services.schedule_staffing import StaffingScope, check_staffing, load_staffing_sources, lock_schedule_employees
 from .services.scheduling import ShiftConflictError, _period, overlapping_shifts, validate_new_shift_period
@@ -207,6 +208,95 @@ def project_crew(policy, shift, rows, name_for):
     return output
 
 
+def staff_window_key(shift, role):
+    """同房间、角色和自然日区间才共享任职结果，恰好零点结束不多占一天。"""
+    scope = StaffingScope(shift.project_room_id, shift.planned_start_at, shift.planned_end_at, [])
+    return shift.project_room_id, scope.days(), role
+
+
+def staff_windows(policy, room, role, selected):
+    """批量核对一个房间一种角色，只在当前请求的当前批次内复用可见任职。"""
+    periods = {}
+    employees = set()
+    for shift, employee_id in selected:
+        key = staff_window_key(shift, role)
+        periods.setdefault(key, (shift.planned_start_at, shift.planned_end_at))
+        employees.add(employee_id)
+    if not periods:
+        return {}
+    groups = covered_periods(policy, room, list(periods.values()), role=role, employee_ids=employees)
+    return dict(zip(periods, groups, strict=True))
+
+
+def page_shift_crews(policy, shifts):
+    """已按班次权限过滤的单页，先核对项目、房间和字段，再分组读取参与人和任职。"""
+    permitted = {}
+    try:
+        require_staff_fields(policy)
+    except PolicyDenied:
+        return {}
+    allowed_rooms = {}
+    for shift in shifts:
+        room = shift.project_room
+        if room.pk not in allowed_rooms:
+            try:
+                policy.require_object("pm.project_room", "view", room)
+                policy.require_object("pm.project", "view", room.project)
+            except PolicyDenied:
+                allowed_rooms[room.pk] = False
+            else:
+                allowed_rooms[room.pk] = True
+        if allowed_rooms[room.pk]:
+            permitted[shift.pk] = shift
+    people = defaultdict(list)
+    groups = defaultdict(list)
+    rows = ShiftParticipant.objects.filter(shift_id__in=permitted.keys()).order_by(
+        "shift_id", "display_order", "employee_id", "role_code",
+    ).values("shift_id", "employee_id", "role_code", "performance_share")
+    for person in rows:
+        shift = permitted[person["shift_id"]]
+        people[shift.pk].append(person)
+        if person["role_code"] in ("HOST", "CONTROL"):
+            groups[shift.project_room_id, person["role_code"]].append((shift, person["employee_id"]))
+    cache = {}
+    for (_, role), selected in groups.items():
+        try:
+            cache.update(staff_windows(policy, selected[0][0].project_room, role, selected))
+        except PolicyDenied:
+            # 合并范围不可读时，沿用原来的逐班次检查。
+            return {s.pk: shift_crew_detail(policy, s, rows=people[s.pk]) for s in permitted.values()}
+
+    # 仅在本次快照内复用相同员工及完全相同的任职段，敏感字段必须保留逐次读取审计。
+    names = {}
+    cache_names = any(field.key == "full_name" and not field.is_sensitive
+                      for field in policy.catalog.resources["hr.employee"].fields)
+
+    def readable_name(shift, person):
+        role = person["role_code"]
+        key = staff_window_key(shift, role)
+        employee_id = person["employee_id"]
+        jobs = cache.get(key, {}).get(employee_id)
+        if not jobs:
+            return None
+        identity = (shift.project_room_id, role, employee_id, tuple(job.pk for job in jobs))
+        if cache_names and identity in names:
+            return names[identity]
+        visible = crew_name(policy, jobs, jobs[0].employment.employee.full_name)
+        if cache_names:
+            names[identity] = visible
+        return visible
+
+    result = {}
+    for shift in permitted.values():
+        try:
+            result[shift.pk] = project_crew(
+                policy, shift, people[shift.pk], lambda person, row=shift: readable_name(row, person),
+            )
+        except PolicyDenied:
+            result[shift.pk] = []
+    return result
+
+
 def shift_crew_detail(policy, shift, *, rows=None, staff_cache=None):
     """同一页内复用相同房间及自然日的任职核对结果。人员来自各班当前版本。"""
     cache = {} if staff_cache is None else staff_cache
@@ -324,7 +414,7 @@ class ShiftHostOptions(ResourceAPIView):
     resource_code = "pm.shift"
     action_map = {"get": "create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         params = request.query_params
         validate_query(request, OptionsPage.allowed_query_params)

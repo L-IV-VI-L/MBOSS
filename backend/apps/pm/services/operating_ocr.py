@@ -15,6 +15,71 @@ INTERVAL = {"GMV":"gmv", "成交金额":"gmv", "区间成交金额":"gmv", "本�
 MULTIPLIER = {"":1, "元":1, "万":10000, "万元":10000, "亿":100000000, "亿元":100000000}
 UV_LABELS = {name for aliases in STAGES.values() for name in aliases}
 
+# 直播大屏上的用户支付、含异常交易、千次观看金额与趋势图浮层均不能代替首排卡片。
+COMPASS_GMV = "直播间成交金额"
+COMPASS_SPEND = "投放消耗(店铺绑定)"
+COMPASS_AMOUNT = re.compile(r"¥?([0-9]{1,3}(?:,[0-9]{3})*|[0-9]+)(?:\.([0-9]{1,2}))?元?")
+
+
+def _card_amount(scans, title):
+    """只取标题正下方的唯一金额。多次读数须过半一致，残缺或冲突交给人工。"""
+    height = max(title.bottom - title.top, 1)
+    votes = Counter()
+    for blocks in scans.values():
+        amounts = []
+        for block in blocks:
+            if (abs(block.left - title.left) > height or block.top < title.bottom - height * 0.2
+                    or block.top > title.bottom + height * 2):
+                continue
+            match = COMPASS_AMOUNT.fullmatch(block.text)
+            if not match:
+                continue
+            integer = match[1].replace(",", "")
+            if len(integer) <= 13:
+                amounts.append(Decimal(integer + "." + (match[2] or "00")))
+        if len(amounts) == 1:
+            votes[amounts[0]] += 1
+    if not votes:
+        return None
+    value, count = votes.most_common(1)[0]
+    return format(value, ".2f") if count * 2 > len(scans) else None
+
+
+def registration_rows(lines):
+    """场次专用。按标题识别罗盘首排两项，普通经营截图沿用原有的区间识别。"""
+    grouped = defaultdict(list)
+    for line in lines:
+        grouped[line.get("scan", 0)].append(line)
+    scans = {key: list(_blocks(items)) for key, items in grouped.items()}
+    base = scans.get(0, [])
+    if len(base) > 512:
+        return []
+    anchors = [b for b in base if b.text == COMPASS_GMV]
+    if not anchors:
+        if any(b.text.startswith((COMPASS_GMV, COMPASS_SPEND, "直播大屏", "千次观看用户支付金额")) for b in base):
+            return []
+        return metric_rows(grouped[0], "interval", ("gmv", "ad_spend"))
+    if len(anchors) != 1:
+        return []
+    anchor = anchors[0]
+    height = max(anchor.bottom - anchor.top, 1)
+    cards = [("gmv", COMPASS_GMV, anchor)]
+    # 高对比度复读可能只保留数字。将同一位置的标题合并，再用原图坐标跨次核对。
+    spend = []
+    for blocks in scans.values():
+        for b in blocks:
+            if (b.text in (COMPASS_SPEND, "投放消耗(店绑定)", "投放消耗")
+                    and b.left > anchor.right and abs(b.top - anchor.top) <= height * 0.75
+                    and all(abs(b.left - s.left) > height for s in spend)):
+                spend.append(b)
+    if len(spend) == 1:
+        cards.append(("ad_spend", "投放消耗（店铺绑定）", spend[0]))
+    rows = []
+    for key, label, title in cards:
+        value = _card_amount(scans, title)
+        rows.append({"key": key, "label": label, "raw": value, "unit": "元", "value": value})
+    return rows
+
 
 def metric_rows(lines, mode, writable=()):
     """重复标签、多值或跨卡片含混时要求人工核对，不用首个候选代替。"""

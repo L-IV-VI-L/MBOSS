@@ -1,0 +1,65 @@
+/* 桌面业务页共用标识、状态和指标。手机沿用既有间距、字号与触控布局。 */
+@media screen and (min-width: 761px) {
+  /* 同一系统沿用导航与入口的分区色，提交、查询、删除仍按动作着色。 */
+  #main-content :is(.page-heading,.schemes-heading,.exception-heading) h1,
+  #main-content .finance-overview > .page-heading h2 {
+    color:var(--web-navy);
+    padding-inline-start:var(--space-3);
+    border-inline-start:4px solid var(--area);
+  }
+  .app-frame .breadcrumbs strong { color:var(--area); }
+  #main-content .table-toolbar .count-badge { color:var(--area);background:var(--area-soft); }
+  #main-content .ant-table-wrapper .ant-table-thead > tr > th,
+  #main-content :is(.position-list,.bank-panel,.analysis,.exception-table,.daily-panel,.pay-records) thead th {
+    color:var(--web-navy);
+    background-color:var(--web-navy-soft);
+    background-color:color-mix(in srgb,var(--area-soft) 48%,var(--web-surface-quiet));
+  }
+  #main-content .ledger-panel :is(.roster-search,.attendance-filters,.shift-query,.income-search,.metric-filters,.payroll-filters),
+  #main-content :is(.host-report,.achievement-page,.labor-report,.analysis) form.filters {
+    background-color:var(--web-surface-quiet);
+    border-radius:var(--radius-lg);
+    padding:var(--space-3) var(--space-4);
+  }
+  /* 分类只强调已经投影的明文字段，不能由色彩推断账号、薪资、任职状态。 */
+  #main-content .ledger-cell[data-tone="violet"] { color:var(--web-violet);background:var(--web-violet-soft); }
+  #main-content .person-name { display:inline-flex;align-items:center;gap:var(--space-2);color:var(--web-navy); }
+  #main-content .person-name::before {
+    content:attr(data-initial);display:inline-grid;place-items:center;width:28px;height:28px;
+    border-radius:50%;background:var(--area-soft);color:var(--area);font-size:var(--el-font-size-extra-small);
+  }
+  #main-content .ant-table-row td.field-position_name { color:var(--web-violet); }
+  #main-content .ant-table-row td.field-hierarchy_level .ledger-cell {
+    color:var(--web-violet);background:var(--web-violet-soft);border-radius:var(--radius-sm);
+    padding:var(--space-1) var(--space-2);white-space:nowrap;
+  }
+  #main-content .ledger-panel .project-cell .project-name { color:var(--web-navy);font-weight:var(--fw-medium); }
+  #main-content .ledger-panel .project-cell div button { color:var(--web-teal); }
+  #main-content .ledger-panel .project-cell div button + button { color:var(--web-violet); }
+  #main-content .ledger-panel .project-cell button:hover { text-decoration:underline; }
+  /* 成交与回款、消耗与成本、投产与排名固定用色，不依赖列序。 */
+  #main-content .ant-table-row > :is(.field-gsv,.field-personal_gsv,.field-final_gsv,.field-received_amount,
+    .field-collection_amount,.field-net_settlement_amount,.field-month_cash,.field-live_hours) {
+    color:var(--web-teal);font-weight:var(--fw-medium);
+  }
+  #main-content .ant-table-row > :is(.field-ad_spend,.field-total_ad_spend,.field-personal_ad_spend,
+    .field-cost_amount,.field-total_cost,.field-expense_basis,.field-balance,.field-remaining_amount) {
+    color:var(--web-ochre);font-weight:var(--fw-medium);
+  }
+  #main-content .ant-table-row > :is(.field-roi,.field-target_roi,.field-rank,.field-hourly_rank,.field-hourly_gmv,
+    .field-implied_refund_rate,.field-performance_share,.field-month_invoiced,.field-gross_amount) {
+    color:var(--web-violet);font-weight:var(--fw-medium);
+  }
+  #main-content .ant-table-row > :is(.field-gmv,.field-total_gmv,.field-personal_gmv,.field-employee_name,
+    .field-project_name,.field-employee_month_gross) { color:var(--web-navy);font-weight:var(--fw-medium); }
+  #main-content .ant-table-row > :is(.field-personal_gsv,.field-personal_gmv,.field-personal_ad_spend,.field-hourly_gmv,
+      .field-hourly_rank,.field-roi,.field-rank,.field-live_hours,.field-final_gsv,.field-total_ad_spend) {
+    text-align:right;font-variant-numeric:tabular-nums;
+  }
+  #main-content :is(.host-report,.achievement-page) .basis { color:var(--web-navy);background-color:var(--web-navy-soft); }
+  #main-content .scheduling nav .on { background:var(--web-navy);color:var(--surface); }
+  #main-content .scheduling .host em { color:var(--web-violet);background:var(--web-violet-soft); }
+  #main-content .scheduling .staff:not(.host) em { color:var(--web-teal);background:var(--web-teal-soft); }
+  #main-content .scheduling .published { background:var(--web-teal-soft);color:var(--web-teal); }
+  #main-content .scheduling .pending { background:var(--tone-amber-bg);color:var(--tone-amber-fg); }
+}

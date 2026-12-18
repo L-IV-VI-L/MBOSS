@@ -8,9 +8,10 @@ from django.urls import include, path
 from rest_framework.response import Response
 from kit import money
 
+from apps.rbac.api.business import projected_list
 from apps.hr.commission_scheme_api import binding_departments
 from apps.hr.urls import active_assignments, department
-from apps.infra.api.pagination import report_snapshot, validate_query
+from apps.infra.api.pagination import validate_query
 from apps.infra.services.authorization_audit import record_change
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import check_target, positive_id, related
@@ -50,7 +51,7 @@ def employee(context, value):
     return row.employment.employee_id
 
 
-class Clients(PMList):
+class Clients(BusinessIdentityMixin, PMList):
     resource_code = "pm.client"
     writable_fields = CLIENT_WRITE
     required_fields = ("name",)
@@ -65,7 +66,7 @@ class Clients(PMList):
                              actor_id=context.current_user().pk)
 
 
-class Rooms(PMList):
+class Rooms(BusinessIdentityMixin, PMList):
     resource_code = "pm.room"
     writable_fields = required_fields = ROOM_WRITE
     read_fields = {key: key for key in ("id", "room_code", "name", "is_active")}
@@ -323,7 +324,7 @@ class MonthlyMetrics(PMList):
             return filter_metrics(rows, self.request.query_params, self.permitted_filters)
         return rows
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         self.permitted_filters = metric_filters(self.policy)
         if "period_month" in request.query_params and "period_month" in self.permitted_filters:
@@ -396,6 +397,7 @@ urlpatterns = [
     path("clients/", Clients.as_view()), path("rooms/", Rooms.as_view()), path("projects/", Projects.as_view()),
     path("project-rooms/", ProjectRooms.as_view()), path("members/", Members.as_view()), path("shifts/", Shifts.as_view()),
     path("shifts/host-options/", ShiftHostOptions.as_view()),
+    path("shifts/", include("apps.pm.week_schedule_api")),
     path("shifts/bind-member/", ShiftMemberBinding.as_view()),
     path("shifts/<int:pk>/staffing-review/", ShiftStaffingReview.as_view()),
     path("shifts/<int:pk>/repeat/", ShiftRepeat.as_view()),

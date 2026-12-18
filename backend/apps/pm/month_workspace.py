@@ -2,7 +2,8 @@
 from django.urls import path
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import report_snapshot, validate_query
+from apps.rbac.api.business import projected_list
+from apps.infra.api.pagination import validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.policy import PolicyDenied
 from .close_api import period
@@ -21,7 +22,7 @@ class MonthWorkspaceProjects(ResourceAPIView):
     resource_code = REVIEW
     action_map = {"get": "view"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         validate_query(request, ("period_month",))
         month = period(request.query_params.get("period_month"))

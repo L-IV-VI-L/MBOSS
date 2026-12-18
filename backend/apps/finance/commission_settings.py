@@ -4,8 +4,9 @@ from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.hr.services.performance_results import get_performance_item_amounts
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_change
 from apps.pm.workbench_params import report_month
 from apps.rbac.api.base import ResourceAPIView
@@ -70,7 +71,7 @@ class CommissionSettings(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view", "post": ACTION}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request, pk=None):
         query = self.policy.scope(RESOURCE, "view").filter(commission_costs.candidates()).select_related("employee")
         if pk is not None:

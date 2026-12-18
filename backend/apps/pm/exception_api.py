@@ -5,6 +5,7 @@ from django.db import transaction
 from django.urls import path
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_change
 from apps.rbac.api.base import ResourceAPIView
@@ -91,6 +92,7 @@ class ExceptionList(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view", "post": "create"}
 
+    @projected_list
     def get(self, request):
         policy = self.policy
         query = policy.scope(RESOURCE, "view").filter(rows()).order_by("-pk")
@@ -171,6 +173,7 @@ class ExceptionOptions(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request):
         validate_query(request, ("project_id", "month", "exception_id"))
         policy = self.policy

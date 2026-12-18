@@ -3,7 +3,8 @@
 from django.core.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.rbac.api.business import projected_list
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.policy import PolicyDenied
@@ -70,7 +71,7 @@ class CostAnalysis(ResourceAPIView):
     action_map = {"get": "view"}
     sources = False
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         common = ("start_month", "end_month", "department_id", "project_name", "page", "page_size")
         params = common + (

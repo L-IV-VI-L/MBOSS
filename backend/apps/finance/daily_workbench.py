@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.core.models import User
 from apps.finance import daily_models as dm
 from apps.finance.bank_workbench import plain
@@ -56,6 +57,7 @@ class Applications(ResourceAPIView):
     action_map={"get":"view","post":"create"}
     projects=False
 
+    @projected_list
     def get(self,request):
         if self.projects:
             create_fields=("project_id","buyer","amount","wanted_on","note")
@@ -141,6 +143,7 @@ class Collections(ResourceAPIView):
     resource_code=FOLLOW
     action_map={"get":"view"}
 
+    @projected_list
     def get(self,request):
         period=timezone.localdate()
         visible=self.policy.departments_with_access(FOLLOW,"view",plain_fields=TOUCH_FIELDS)

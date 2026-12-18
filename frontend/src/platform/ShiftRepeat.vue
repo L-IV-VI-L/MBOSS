@@ -108,7 +108,7 @@ watch([first,count],load,{immediate:true})
         </div>
         <p v-if="available.length!==preview.days.length" class="note">已有排班表示直播间或人员被占用。条件不符时，请核对项目、直播间和人员的有效期及权限。</p>
         <p v-if="longShift" class="note">本班超过 24 小时，不能连续两天套用。</p>
-        <p>已选 <strong>{{dates.length}}</strong> 天。每天生成独立草稿，原班次保持不变。请到「排班发布」核对后发布。</p>
+        <p>已选 <strong>{{dates.length}}</strong> 天。每天生成独立草稿，原班次保持不变。请到「周排期」核对后发布。</p>
       </template>
     </div>
   </a-modal>

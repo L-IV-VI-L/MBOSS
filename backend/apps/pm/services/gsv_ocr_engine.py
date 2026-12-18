@@ -21,8 +21,8 @@ _script = Path(__file__).with_suffix(".ps1")
 _timeout_seconds = 15
 
 
-def recognize_lines(content: bytes) -> list[dict]:
-    """识别一张已通过业务格式校验的截图，返回按行分组的文本和图片像素坐标。"""
+def recognize_lines(content: bytes, *, registration=False) -> list[dict]:
+    """返回原图上的文本和词框。仅场次登记需要额外复读罗盘的顶部金额卡。"""
     if not content or len(content) > 4 * 1024 * 1024:
         raise OcrImageError()
     if os.name != "nt" or not _workers.acquire(blocking=False):
@@ -30,8 +30,11 @@ def recognize_lines(content: bytes) -> list[dict]:
     try:
         # 使用系统自带 Windows PowerShell 5.1 的 .NET Framework WinRT 投影。
         executable = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+        command = [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(_script)]
+        if registration:
+            command.append("-Registration")
         process = subprocess.run(
-            [str(executable), "-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(_script)],
+            command,
             input=content, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             timeout=_timeout_seconds, creationflags=subprocess.CREATE_NO_WINDOW,
         )

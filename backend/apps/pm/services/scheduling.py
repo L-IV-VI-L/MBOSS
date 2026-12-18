@@ -8,11 +8,12 @@ import json
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from apps.hr.models import Employee
-from apps.pm.models import ConfirmationStatus, LiveRoom, ProjectMember, ProjectVersion
+from apps.pm.duty_models import DutyTask
+from apps.pm.models import ConfirmationStatus, LiveRoom, LiveSession, ProjectMember, ProjectVersion
 from apps.pm.schedule_models import (
     ScheduleNotification,
     ScheduleRelease,
@@ -20,6 +21,7 @@ from apps.pm.schedule_models import (
     Shift,
     ShiftChange,
     ShiftParticipant,
+    ShiftRegistration,
     ShiftTemplate,
 )
 from apps.pm.services.operations import (
@@ -41,6 +43,7 @@ from apps.pm.services.schedule_staffing import (
 
 PARTICIPANT_FIELDS = ("employee_id", "member_id", "role_code", "performance_share", "display_order")
 SHIFT_HISTORY_DAYS = 3
+SHIFT_REVIEW_DAYS = 2
 
 
 class ShiftConflictError(ValidationError):
@@ -375,23 +378,33 @@ def _create_retry_matches(shift, room, template_id, code, day, start, end, rows)
 
 
 def _write_participants(shift, rows, actor_id):
-    shift.participants.all().delete()
+    # 原样保留未变动的参与记录及其创建人，单独排场控不会重建主播记录。
+    previous = {(item.employee_id, item.role_code): item for item in shift.participants.all()}
+    additions = []
+    for row in rows:
+        existing = previous.get((row["employee_id"], row["role_code"]))
+        if existing and all(getattr(existing, key) == value for key, value in row.items()):
+            del previous[(existing.employee_id, existing.role_code)]
+        else:
+            additions.append(row)
+    if previous:
+        shift.participants.filter(pk__in=[item.pk for item in previous.values()]).delete()
     ShiftParticipant.objects.bulk_create([
         ShiftParticipant(shift=shift, created_by_id=actor_id, updated_by_id=actor_id, **row)
-        for row in rows
+        for row in additions
     ])
 
 
 @transaction.atomic
 def create_shift(
     *, project_room_id, shift_key, business_date, participants, template_id=None, shift_code=None,
-    planned_start_at=None, planned_end_at=None, actor_id=None,
+    planned_start_at=None, planned_end_at=None, actor_id=None, empty_slot=False,
 ):
     """生成计划和第 1 版修订。同一稳定标识只接受原始内容的重试。"""
     key = _required_text(shift_key, "shift_key", 64)
     if type(business_date) is not date:
         raise ValidationError({"business_date": "请选择计划业务日。"})
-    rows = _parse_participants(participants)
+    rows = [] if empty_slot and shift_code == Shift.CUSTOM and participants == [] else _parse_participants(participants)
     room = _locked_room(_record_id(project_room_id, "project_room_id"))
     if template_id is not None:
         template = _get(ShiftTemplate.objects, "template_id", pk=_record_id(template_id, "template_id"), project_room=room)
@@ -401,7 +414,7 @@ def create_shift(
         start, end = _template_times(template, business_date)
     else:
         template = None
-        code = _shift_code(shift_code)
+        code = Shift.CUSTOM if shift_code == Shift.CUSTOM else _shift_code(shift_code)
         start, end = planned_start_at, planned_end_at
         if end is None:
             raise ValidationError({"planned_end_at": "请填写结束时刻。"})
@@ -463,7 +476,7 @@ def _review_required(shift, reason):
         raise ValidationError({"business_date": "计划班次最多回改三天。"})
     if days >= 1 and not reason:
         raise ValidationError({"reason": "回改历史班次须填写原因。"})
-    return days >= 2
+    return days >= SHIFT_REVIEW_DAYS
 
 
 def _rows_from_snapshot(snapshot):
@@ -471,6 +484,83 @@ def _rows_from_snapshot(snapshot):
         {field: row[field] for field in PARTICIPANT_FIELDS}
         for row in snapshot["participants"]
     ])
+
+
+def with_execution(query):
+    """同页一次判断是否已经产生岗位交接或关联实播，不把实际业务数据交给排班页面。"""
+    return query.annotate(
+        has_duty=Exists(DutyTask.objects.filter(shift_id=OuterRef("pk"))),
+        has_report=Exists(ShiftRegistration.objects.filter(
+            shift_id=OuterRef("pk"), shift_revision=OuterRef("current_revision_no"), status="PENDING",
+        )),
+        has_live=Exists(LiveSession.objects.filter(planned_shift_id=OuterRef("pk"))),
+    )
+
+
+def withdrawal_mode(shift):
+    """未执行的发布可撤回，历史回改仍按原期限和审批规则办理。"""
+    if shift.status_code != Shift.Status.PUBLISHED or shift.has_duty or shift.has_live or shift.has_report:
+        return None
+    days = _shift_age(shift.business_date)
+    if days > SHIFT_HISTORY_DAYS:
+        return None
+    return "REVIEW" if days >= SHIFT_REVIEW_DAYS else "DIRECT"
+
+
+def _withdrawal_items(shift, release_id):
+    """项目已加锁，重查当前发布和执行状态，防止晚到的撤销覆盖新版本或实播。"""
+    current = with_execution(Shift.objects.filter(pk=shift.pk)).get()
+    if not withdrawal_mode(current):
+        raise ShiftConflictError("该班次已执行或超出回改期限。")
+    items = list(ScheduleReleaseItem.objects.select_for_update().filter(
+        shift=shift, shift_revision_no=shift.current_revision_no, release__status_code=ScheduleRelease.Status.PUBLISHED,
+    ).order_by("-release_id"))
+    if not items or items[0].release_id != release_id:
+        raise ShiftConflictError("发布版本已变化。")
+    return items
+
+
+def _apply_withdrawal(shift, after, actor_id, now, items=None):
+    """仅修改当前计划的状态和版本。历史发布快照、人员和已送达的回执继续保留。"""
+    if items is None:
+        items = _withdrawal_items(shift, after["withdrawn_release_id"])
+    shift.status_code = Shift.Status.DRAFT
+    shift.current_revision_no = after["revision_no"]
+    shift.last_changed_at = now
+    shift.updated_by_id = actor_id
+    shift.save(update_fields=("status_code", "current_revision_no", "last_changed_at", "updated_by", "updated_at"))
+    # 待发通知以整个批次快照为单位，旧内容已失效。其他班次的发布状态不变。
+    ScheduleNotification.objects.filter(
+        release_id__in=[item.release_id for item in items],
+        status_code__in=(ScheduleNotification.Status.PENDING, ScheduleNotification.Status.FAILED),
+    ).update(status_code=ScheduleNotification.Status.SUPERSEDED, updated_by_id=actor_id, updated_at=now)
+
+
+@transaction.atomic
+def withdraw_publication(*, shift_id, release_id, base_revision_no, reason, actor_id):
+    """撤销单个时段的发布，生成保留时间和人员的草稿修订，不取消班次。"""
+    shift = _lock_shift(shift_id)
+    reason = _required_text(reason, "change_reason", 4000)
+    if shift.current_revision_no != _record_id(base_revision_no, "base_revision_no") or shift.changes.filter(
+        review_status_code=ShiftChange.Review.PENDING,
+    ).exists():
+        raise ShiftConflictError("班次已有新版本或正在审核。")
+    items = _withdrawal_items(shift, _record_id(release_id, "release_id"))
+    before = items[0].published_snapshot
+    latest = shift.changes.order_by("-revision_no").values_list("revision_no", flat=True).first()
+    revision = max(latest or 0, base_revision_no) + 1
+    after = {**before, "status_code": Shift.Status.DRAFT, "revision_no": revision,
+             "withdrawn_release_id": release_id}
+    pending = _review_required(shift, reason)
+    now = timezone.now()
+    if not pending:
+        _apply_withdrawal(shift, after, actor_id, now, items)
+    return ShiftChange.objects.create(
+        shift=shift, revision_no=revision, base_revision_no=base_revision_no,
+        reason=reason, before_snapshot=before, after_snapshot=after,
+        review_status_code=ShiftChange.Review.PENDING if pending else ShiftChange.Review.NOT_REQUIRED,
+        applied_at=None if pending else now, created_by_id=actor_id, updated_by_id=actor_id,
+    )
 
 
 def _apply_shift(shift, snapshot, rows, actor_id, now):
@@ -494,9 +584,13 @@ def _apply_shift(shift, snapshot, rows, actor_id, now):
 def revise_shift(
     *, shift_id, base_revision_no, participants=None, planned_start_at=None, planned_end_at=None,
     cancel=False, reason=None, staffing_fingerprint=None, staffing_reason=None, actor_id=None, person_replacement=None,
+    allow_empty_draft=False,
 ):
     """在指定基线版本申请改班或取消。待审核申请只登记拟改内容。"""
     shift = _lock_shift(shift_id)
+    if (not (person_replacement and person_replacement.get("publish_after_review"))
+            and shift.registrations.filter(status="PENDING").exists()):
+        raise ShiftConflictError("本班已有场次待确认，请先由运营处理登记单。")
     if _record_id(base_revision_no, "base_revision_no") != shift.current_revision_no:
         raise ValidationError({"base_revision_no": "排班已变化，请刷新后基于当前版本修改。"})
     if shift.status_code == Shift.Status.CANCELLED or shift.changes.filter(
@@ -524,7 +618,10 @@ def revise_shift(
         start = shift.planned_start_at if planned_start_at is None else planned_start_at
         end = shift.planned_end_at if planned_end_at is None else planned_end_at
         previous_rows = rows
-        rows = previous_rows if participants is None else _parse_participants(participants)
+        if allow_empty_draft and participants == [] and shift.status_code == Shift.Status.DRAFT:
+            rows = []
+        else:
+            rows = previous_rows if participants is None else _parse_participants(participants)
         _period(shift.project_room, shift.business_date, start, end)
         _plan_conflicts(shift.project_room, start, end, rows, exclude_shift_id=shift.id)
         rows = _resolve_members(shift.project_room, start, end, rows)
@@ -585,8 +682,10 @@ def review_shift_change(*, change_id, approve, review_note=None, actor_id=None):
             raise ValidationError({"base_revision_no": "当前计划已变化，不能应用该申请。"})
         _review_required(shift, change.reason)
         after = change.after_snapshot
-        rows = _rows_from_snapshot(after)
-        if after["status_code"] != Shift.Status.CANCELLED:
+        if after.get("withdrawn_release_id"):
+            _apply_withdrawal(shift, after, actor_id, now)
+        elif after["status_code"] != Shift.Status.CANCELLED:
+            rows = _rows_from_snapshot(after)
             start = datetime.fromisoformat(after["planned_start_at"])
             end = datetime.fromisoformat(after["planned_end_at"])
             _period(shift.project_room, shift.business_date, start, end)
@@ -596,7 +695,9 @@ def review_shift_change(*, change_id, approve, review_note=None, actor_id=None):
             review = check_staffing(scope, after.get("staffing_review"), _planned_employee_ids(rows), load_staffing_sources([scope]))
             if review["status_code"] != "CLEAR":
                 raise StaffingReviewError(review)
-        _apply_shift(shift, after, rows, actor_id, now)
+            _apply_shift(shift, after, rows, actor_id, now)
+        else:
+            _apply_shift(shift, after, [], actor_id, now)
         change.applied_at = now
     change.review_status_code = result
     change.reviewed_by_id = actor_id
@@ -616,6 +717,8 @@ def review_shift_staffing(*, shift_id, base_revision_no, fingerprint, reason, ac
     fingerprint = _required_text(fingerprint, "fingerprint", 64)
     reason = _required_text(reason, "reason", 4000)
     shift = _lock_shift(shift_id)
+    if shift.registrations.filter(status="PENDING").exists():
+        raise ShiftConflictError("本班已有场次待确认，请先由运营处理登记单。")
     if shift.current_revision_no != base:
         # 重送采用原基线、理由和摘要时，原复核结果仍可查。
         existing = shift.changes.filter(
@@ -706,6 +809,11 @@ def release_schedule(
     baselines = _current_staffing_baselines(shifts)
     active = [shift for shift in shifts if shift.pk not in cancelled]
     active_rows = {shift.pk: _current_rows(shift) for shift in active}
+    # 原 A 至 E 班允许主播离职后只保留场控。新模板的空段和仅有场控的时段仍待排主播。
+    for shift in active:
+        people = active_rows[shift.pk]
+        if not people or (shift.shift_code == Shift.CUSTOM and not any(p["role_code"] == "HOST" for p in people)):
+            raise ValidationError({"shift_revisions": "请先为待发布时段安排人员。"})
     lock_schedule_employees(row["employee_id"] for rows in active_rows.values() for row in rows)
     scopes = []
     for shift in active:
@@ -754,6 +862,11 @@ def schedule_notification(*, release_id, trigger_code, channel_code, recipient_k
         ScheduleRelease.objects.select_for_update(), "release_id",
         pk=_record_id(release_id, "release_id"), status_code=ScheduleRelease.Status.PUBLISHED,
     )
+    if release.items.filter(
+        shift__changes__base_revision_no=F("shift_revision_no"), shift__changes__applied_at__isnull=False,
+        shift__changes__after_snapshot__withdrawn_release_id__isnull=False,
+    ).exists():
+        raise ValidationError("发布内容已有撤销，请按最新排班通知。")
     trigger = _required_text(trigger_code, "trigger_code", 32)
     if trigger not in ScheduleNotification.Trigger.values:
         raise ValidationError({"trigger_code": "请选择支持的排班通知触发类型。"})

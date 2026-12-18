@@ -87,7 +87,7 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
       if(account==='review') await page.goto('/pm/self-gsv')
       else if(account==='manager') await page.getByRole('link',{name:'确认个人 GSV',exact:true}).click()
       else {
-        const shortcut=page.getByRole('link',{name:/直播业绩登记/}).first()
+        const shortcut=page.locator('a.duty-shortcut').filter({hasText:'场次登记'}).first()
         await expect(shortcut).toBeVisible()
         if(!desktop && account==='first') await page.screenshot({path:info.outputPath('390px-员工首页.png'),animations:'disabled'})
         if(account==='host') {
@@ -98,6 +98,12 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
         } else {
           await expect(page.getByRole('link',{name:/今日待播|全部待播/})).toHaveCount(0)
           await shortcut.click()
+          if(account==='first'||account==='next') {
+            await page.locator('.registrations .record').first().waitFor()
+            await page.locator('.ledger-links summary').click()
+            await page.getByRole('button',{name:'交接与历史读数'}).click()
+            await page.goto('/pm/self-gsv?view=readings')
+          }
         }
         await expect(page).toHaveURL(/\/pm\/self-gsv/)
       }
@@ -150,7 +156,7 @@ test('员工共享交接凭据，部门经理核对右栏 GSV 后本人可回查
     await enterAmount(first,action(first,'登记交接'),'1282','10:30',{peer:'场控小王',original:'1283'})
     async function openPendingFromHome() {
       await next.goto('/')
-      const waiting=next.getByRole('link',{name:'直播业绩登记',exact:true})
+      const waiting=next.locator('a.duty-shortcut').filter({hasText:'场次登记'})
       await expect(waiting).toContainText('有交接读数待你核对')
       await waiting.click()
       await action(next,'核对交接').click()

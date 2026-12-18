@@ -9,7 +9,8 @@ from django.db.models import F, Value, Window
 from django.db.models.functions import RowNumber
 from django.utils.timezone import localdate
 from rest_framework.response import Response
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.rbac.api.business import projected_list
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.pm.models import Project, ProjectVersion
 from apps.pm.services.close_review import month_versions
@@ -359,7 +360,7 @@ class ProjectIncomeLedger(ResourceAPIView):
     include_receipt_movements = True
     invoice_basis = False
 
-    @report_snapshot()
+    @projected_list
     def get(self, request, pk=None):
         return self.read_report(request, pk)
 
@@ -460,7 +461,7 @@ class InvoiceProjectBasis(ProjectIncomeLedger):
     include_receipt_movements = False
     invoice_basis = True
 
-    @report_snapshot()
+    @projected_list
     def get(self, request, pk):
         validate_query(request, ("period_month",))
         if "period_month" not in request.query_params:

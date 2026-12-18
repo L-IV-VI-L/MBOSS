@@ -29,6 +29,9 @@ test('四个工作区的授权入口逐页打开，桌面与手机可达', async
   const links = await finder.getByRole('link').evaluateAll(nodes => nodes.map(node => (node as HTMLAnchorElement).pathname))
   const combinedHostReport = menus.has('pm.host_report.menu.manage') && menus.has('pm.host_external_rank.menu.manage')
   const expected = businessResources.filter(row => menus.has(row.menu)
+    && !(menus.has('pm.shift.menu.manage') && row.path === '/pm/schedule-releases')
+    && !(menus.has('pm.self_gsv.menu.manage') && ['/pm/live-sessions','/pm/participants'].includes(row.path))
+    && !(menus.has('pm.live_session.menu.manage') && row.path === '/pm/participants')
     && !(combinedHostReport && row.path === '/pm/host-external-ranks')).map(row => row.path)
   const required = [...expected,'/accounts','/roles','/departments','/modules']
   expect(required.filter(path => !links.includes(path))).toEqual([])

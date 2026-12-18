@@ -3,6 +3,7 @@ from django.urls import path
 from django.db.models import Q
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.hr.roi_plan_declaration import REQUIRED, RESOURCE, WRITE_FIELDS
 from apps.hr.services.roi_plans import room_plan_rows
 from apps.hr.project_plan_declaration import REQUIRED as PAID_REQUIRED, RESOURCE as PAID_RESOURCE, WRITE as PAID_WRITE
@@ -81,6 +82,7 @@ class ProjectDetail(ResourceAPIView):
     resource_code = "pm.project"
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request, pk):
         validate_query(request)
         policy = self.policy

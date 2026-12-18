@@ -8,7 +8,7 @@ from django.db.models import Exists, F, OuterRef, Prefetch, Q
 from django.urls import path
 
 from apps.infra.api.pagination import APIPagination, validate_query
-from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
+from apps.rbac.api.business import BusinessListView, check_target, positive_id, projected_list, related
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.row_commands import RowCommand, command_projection
 from apps.rbac.services.policy import PolicyDenied
@@ -68,6 +68,7 @@ class AttendanceAssignments(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "create"}
 
+    @projected_list
     def get(self, request):
         context = self.policy
         validate_query(request, AttendancePagination.allowed_query_params)
@@ -120,6 +121,7 @@ class AttendanceList(BusinessListView):
     required_fields = ("assignment_id", "period_month", *REQUIRED)
     pagination_class = AttendanceListPagination
 
+    @projected_list
     def get(self, request):
         response = super().get(request)
         response.data["filter_fields"] = [

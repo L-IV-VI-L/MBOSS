@@ -3,9 +3,10 @@ from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import projected_list
 from apps.rbac.services.policy import PolicyDenied
 from kit.money import sum_money
 from .models import Assignment, RecordStatus
@@ -57,7 +58,7 @@ class WagePositionNames(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         pagination = WagePositionPagination()
         validate_query(request, pagination.allowed_query_params)
@@ -73,6 +74,7 @@ class WageSettings(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request):
         params = request.query_params
         validate_query(request, SettingsPagination.allowed_query_params)

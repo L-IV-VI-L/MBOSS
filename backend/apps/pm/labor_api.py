@@ -2,6 +2,7 @@
 from django.db.models import Exists, OuterRef
 from django.urls import path
 
+from apps.rbac.api.business import projected_list
 from apps.rbac.api.business import BusinessListView
 from apps.hr.adopted_documents import SourceDocuments, cost_documents, doc, project_source
 from apps.hr.services.employee_costs import get_employee_month_cost_amount
@@ -40,6 +41,7 @@ class LaborShares(BusinessListView):
             needs_review=labor_cost_needs_review("source__")
         ).select_related("source__employee_month_cost__employee", "source__batch", "project")
 
+    @projected_list
     def get(self, request):
         response = super().get(request)
         capability = self.policy.create_capabilities(self.resource_code, (*COUNT_WRITE,"department_ids"), action="count_share")

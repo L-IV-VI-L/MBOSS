@@ -2,7 +2,9 @@
 from base64 import b64encode
 from datetime import timedelta
 
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.core.models import User
@@ -10,6 +12,7 @@ from apps.core.tests.test_authentication import FAST_HASHERS, PASSWORD, sign_in,
 from apps.hr.models import Assignment, Employment, Position
 from apps.hr.services.employment import AssignmentDetails, hire_employee, leave_employment, rehire_employee, transfer_assignment
 from apps.org.models import Department
+from apps.rbac.models import Grant
 from apps.rbac.services.authorization import FieldRule, GrantRule, assign_role, create_role, replace_authorizations
 from apps.rbac.services.catalog import synchronize_catalog
 from apps.rbac.services.registry import get_catalog
@@ -650,6 +653,44 @@ class WorkbenchMaintenanceTests(TestCase):
             rows = read(fields)
             self.assertTrue(all("parent_name" not in item and "hierarchy_level" not in item for item in rows.values()))
 
+    def test_roster_and_catalog_queries_scale_by_page(self):
+        """增加同范围行数不应重复加载每个权限，选项仍保留完整的可见字段和层级。"""
+        for number in range(5):
+            hire_employee(full_name="检索样本" + "甲乙丙丁戊"[number], hired_on=timezone.localdate(),
+                          assignment=AssignmentDetails(self.dept.pk, position_id=self.pos.pk,
+                                                       employment_type_code="REGULAR"))
+            Department.objects.create(code=f"SRCH{number}", name=f"部门{number}", parent=self.dept)
+            Position.objects.create(department=self.dept, code=f"POS{number}", name=f"岗位{number}")
+
+        def page(path, size, **params):
+            with CaptureQueriesContext(connection) as queries:
+                response = self.client.get(f"/api/hr/{path}/", {"page_size": size, **params})
+            self.assertEqual(response.status_code, 200)
+            # 只计权限来源，敏感字段读取的审计仍要逐条保留。
+            grant_table = connection.ops.quote_name(Grant._meta.db_table)
+            grants = sum(f"FROM {grant_table}" in q["sql"] for q in queries)
+            return response.json(), grants
+
+        for name, filters in (("employees", {"search": "检索样本"}),
+                              ("departments", {"hierarchy": "create"}), ("positions", {})):
+            with self.subTest(resource=name):
+                single, single_queries = page(name, 1, **filters)
+                full, full_queries = page(name, 20, **filters)
+                self.assertGreater(single_queries, 0)
+                self.assertGreaterEqual(len(full["results"]), 5)
+                self.assertEqual(single["results"], full["results"][:1])
+                self.assertEqual(single_queries, full_queries)
+                if name != "employees":
+                    choices, choice_queries = page(name, 20, choices=1, **filters)
+                    self.assertLess(choice_queries, full_queries)
+                    self.assertEqual(choices["capabilities"], full["capabilities"])
+                    self.assertEqual(choices["results"], [
+                        {k: v for k, v in row.items() if k not in {"actions", "action_fields"}}
+                        for row in full["results"]
+                    ])
+        for params in ("choices=0", "choices=1&choices=1", "hierarchy=unknown&choices=1"):
+            self.assertEqual(self.client.get("/api/hr/departments/?" + params).status_code, 400)
+
     def test_department_parent_choices_check_creation_at_each_target(self):
         path = "/api/hr/departments/"
         other = Department.objects.create(code="D-OTHER", name="其他部门")
@@ -664,6 +705,13 @@ class WorkbenchMaintenanceTests(TestCase):
         assign_role(actor=self.actor, catalog=catalog, role_id=role.pk, user_id=user.pk)
         self.assertEqual(sign_in(self.client, username=user.username).status_code, 200)
         options = self.client.get(path, {"hierarchy": "create"}).json()
+        # 轻量选择器沿用本人的创建目标授权，不能因为省略行命令而扩大可选范围。
+        compact = self.client.get(path, {"hierarchy": "create", "choices": 1}).json()
+        self.assertEqual(compact["capabilities"], options["capabilities"])
+        self.assertEqual(compact["results"], [
+            {k: v for k, v in row.items() if k not in {"actions", "action_fields"}}
+            for row in options["results"]
+        ])
         self.assertFalse(options["capabilities"]["can_create_root"])
         self.assertEqual({row["id"]: row["can_create_child"] for row in options["results"]},
                          {self.dept.pk: True, other.pk: False})

@@ -125,7 +125,7 @@ export async function saveSelfGsv(participant:number, form:FormData): Promise<vo
 }
 
 /** 接交班上传原图后可试读两项支付金额，保存动作仍需本人明确核对。 */
-export async function dutyUpload<T>(action:'recognize'|'readings', form:FormData): Promise<T> {
+export async function dutyUpload<T>(action:'recognize'|'readings'|'registrations', form:FormData): Promise<T> {
   const reply=await send('/api/pm/self-gsv/duty/'+action+'/', 'POST', form, true)
   return reply.status===204 ? undefined as T : reply.json()
 }

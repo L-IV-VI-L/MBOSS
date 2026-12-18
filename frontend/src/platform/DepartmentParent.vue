@@ -2,7 +2,8 @@
 /** 新建和调整上级共用选择器。部门级别由服务端返回的可见上级链决定。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Page } from '../shared/types'
-import { allPages, errorMessage, request } from './api'
+import { allPages, errorMessage, readQuery } from './api'
+import { useLatestQuery } from './search'
 type Department = { id: number; name?: string; code?: string; parent_id?: number | null; hierarchy_level?: number; is_active?: boolean; can_create_child?: boolean }
 const props = defineProps<{ editingId?: number; initialParent?: number | null; disabled?: boolean }>()
 const parent = defineModel<number | null>()
@@ -10,17 +11,23 @@ const emit = defineEmits<{ ready: [value: boolean] }>()
 const departments = ref<Department[]>([])
 const rootAllowed = ref(false)
 const loading = ref(true), error = ref('')
+const query = useLatestQuery()
 async function load() {
+  const signal = query.begin()
   loading.value = true
   error.value = ''
   try {
     const url = '/api/hr/departments/'
     const mode = props.editingId ? '1' : 'create'
-    const first = await request<Page<Department> & { capabilities: { can_create_root?: boolean } }>(url + '?hierarchy=' + mode + '&page_size=100')
-    departments.value = await allPages(url, first)
+    // 上级选择只需要层级和目标创建权，沿用服务端分页链接，不装载部门行操作。
+    const first = await readQuery<Page<Department> & { capabilities: { can_create_root?: boolean } }>(
+      url + '?hierarchy=' + mode + '&page_size=100&choices=1', signal)
+    const rows = await allPages(url, first, signal)
+    if (signal.aborted) return
+    departments.value = rows
     rootAllowed.value = !!props.editingId || first.capabilities.can_create_root === true
-  } catch (cause) { error.value = errorMessage(cause) }
-  finally { loading.value = false }
+  } catch (cause) { if (!signal.aborted) error.value = errorMessage(cause) }
+  finally { if (!signal.aborted) loading.value = false }
 }
 onMounted(load)
 const options = computed(() => {

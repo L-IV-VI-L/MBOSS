@@ -7,13 +7,13 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.org.models import Department
 from apps.pm.models import Project
 from .roster_projects import visible_members, require_project_fields
 from apps.rbac.api.base import ResourceAPIView
-from apps.rbac.api.business import related
+from apps.rbac.api.business import projected_list, related
 from apps.rbac.services.policy import PolicyDenied
 from .models import EmployeePrivate, Position
 from .services.identity_demographics import read_demographics, with_verified_revision
@@ -55,6 +55,7 @@ class RosterFilterOptions(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request):
         validate_query(request)
         policy = self.policy
@@ -76,6 +77,7 @@ class RosterCatalogOptions(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
+    @projected_list
     def get(self, request, kind):
         if kind not in CATALOGS:
             raise ValidationError("请选择部门、岗位或项目。")
@@ -114,7 +116,7 @@ class RosterPositionNames(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get": "view"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         pagination = PositionNamePagination()
         validate_query(request, pagination.allowed_query_params)

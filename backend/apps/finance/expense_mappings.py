@@ -4,7 +4,8 @@ from functools import lru_cache
 from django.core.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.rbac.api.business import projected_list
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.services.operations import _required_text
 from apps.rbac.api.base import ResourceAPIView
@@ -55,7 +56,7 @@ class ExpenseMappings(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get":"view","post":"create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         states = read_access(self.policy)
         query = request.query_params

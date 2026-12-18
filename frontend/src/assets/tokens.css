@@ -181,6 +181,11 @@
     --web-ochre-soft: #FFF0DE;
     --web-rose: #A12E56;
     --web-rose-soft: #FDEBF2;
+    /* 紫色用于比较指标、主播和专项分类。警示、通过与错误沿用状态色。 */
+    --web-violet: #6641A5;
+    --web-violet-soft: #F1EBFC;
+    --web-navy: #1E3354;
+    --web-navy-soft: #EDF2F9;
     --web-query-hover: #CCF0E8;
     --web-primary-hover: var(--el-color-primary-dark-2);
     --web-surface-quiet: #F8FAFC;

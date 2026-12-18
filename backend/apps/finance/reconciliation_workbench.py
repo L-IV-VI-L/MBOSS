@@ -1,5 +1,6 @@
 """项目月度对账。对账字段和来源台账金额都须在同一个项目部门获得授权。"""
 from rest_framework.response import Response
+from apps.rbac.api.business import projected_list
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.pm.finance_input_models import SettlementFeedback
 from apps.pm.models import Project
@@ -76,6 +77,7 @@ class Reconciliation(ResourceAPIView):
                     projected["cash_invoice"]=result
         return projected
 
+    @projected_list
     def get(self, request, pk=None):
         if "period_month" in request.query_params:
             self.policy.require_query_fields(self.resource_code, "view", ("period_month",))

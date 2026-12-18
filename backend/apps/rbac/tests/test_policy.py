@@ -173,6 +173,23 @@ class PolicyTests(PolicyFixture):
         self.assertEqual(self.context.read_fields(RESOURCE, "view", self.local)["amount"], "PLAIN")
         self.assertEqual(self.context.read_fields(RESOURCE, "view", self.outside)["amount"], "HIDDEN")
 
+    def test_page_projection_keeps_record_scope_and_drops_state_after_error(self):
+        """同页的全局隐藏、本部门明文和本部门写权各自生效，失败退出后仍能即时撤权。"""
+        from apps.infra.api.pagination import report_snapshot
+        self.configure(self.rule(scope="ALL"), self.rule(fields=(self.field(read="PLAIN"),)),
+                       self.rule("update", fields=(self.field(write=True),)))
+        with self.assertRaisesRegex(RuntimeError, "终止本页"):
+            with report_snapshot(), self.context.list_projection():
+                self.assertEqual(self.context.read_fields(RESOURCE, "view", self.local)["amount"], "PLAIN")
+                self.assertEqual(self.context.read_fields(RESOURCE, "view", self.outside)["amount"], "HIDDEN")
+                self.assertEqual(self.context.object_write_fields(RESOURCE, "update", self.local, ["amount"]), ["amount"])
+                with self.assertRaises(PolicyDenied):
+                    self.context.object_write_fields(RESOURCE, "update", self.outside, ["amount"])
+                raise RuntimeError("终止本页")
+        self.configure()
+        with self.assertRaises(PolicyDenied):
+            self.context.read_fields(RESOURCE, "view", self.local)
+
     def test_plain_read_does_not_grant_write_and_write_does_not_grant_read(self):
         self.configure(self.rule(fields=(self.field(read="PLAIN"),)), self.rule("update", fields=(self.field(write=True),)))
         self.context.require_write_fields(RESOURCE, "update", self.local, {"amount"})

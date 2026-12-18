@@ -22,7 +22,7 @@ from .project_plan_api import urlpatterns as project_plan_urls
 from apps.org.models import Department
 from apps.org.services.departments import create_department
 from apps.infra.api.pagination import APIPagination, report_snapshot
-from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
+from apps.rbac.api.business import BusinessListView, check_target, positive_id, projected_list, related
 from apps.rbac.api.row_commands import command_projection
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.declarations import Ownership
@@ -59,9 +59,32 @@ def active_assignments():
     return roster_rows("current")
 
 
+class CatalogPagination(APIPagination):
+    """下拉选项按相同范围和字段分页，省去逐行的台账操作。"""
+
+    allowed_query_params = (*APIPagination.allowed_query_params, "choices")
+
+
 class CatalogRows(BusinessListView):
+    pagination_class = CatalogPagination
+
+    @projected_list
+    def get(self, request):
+        if request.query_params.get("choices") not in (None, "1"):
+            raise ValidationError("目录选项参数无效。")
+        self.choices_only = "choices" in request.query_params
+        response = super().get(request)
+        self.prepare_capabilities(response.data["capabilities"])
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+    def prepare_capabilities(self, capabilities):
+        """按目录业务规则补充同一快照内的创建能力。"""
+
     def present(self, row):
         values = super().present(row)
+        if self.choices_only:
+            return values
         specs = DEPARTMENT_ACTIONS if self.resource_code == "hr.department" else POSITION_ACTIONS
         commands = command_projection(self.policy, self.resource_code, row, specs,
                                       available=lambda action: catalog_available(self.policy, self.resource_code, row, action))
@@ -74,8 +97,8 @@ def department(context, value):
     return related(context, "hr.department", Department.objects.filter(is_active=True), pk=positive_id(value))
 
 
-class DepartmentPagination(APIPagination):
-    allowed_query_params = (*APIPagination.allowed_query_params, "hierarchy")
+class DepartmentPagination(CatalogPagination):
+    allowed_query_params = (*CatalogPagination.allowed_query_params, "hierarchy")
 
 
 class Departments(CatalogRows):
@@ -88,25 +111,19 @@ class Departments(CatalogRows):
     def queryset(self):
         return Department.objects.all()
 
-    def get(self, request):
-        mode = request.query_params.get("hierarchy")
+    def prepare_capabilities(self, capabilities):
+        mode = self.request.query_params.get("hierarchy")
         if mode is None:
-            return super().get(request)
-        if mode not in ("1", "create"):
-            raise ValidationError("部门层级参数无效。")
-        # 换上级和授权变更可能与翻页并发，本次页面的父级、层级及行投影共用快照。
-        with report_snapshot():
-            response = super().get(request)
-            capabilities = response.data["capabilities"]
-            if mode == "create":
-                capabilities["can_create_root"] = self.can_create_root()
-            if capabilities["can_create"] and "parent_id" not in capabilities["create_fields"]:
-                # 无权选上级时，唯一可送出的表单是顶级部门。
-                capabilities["can_create"] = self.can_create_root()
-            response["Cache-Control"] = "private, no-store"
-            return response
+            return
+        if mode == "create":
+            capabilities["can_create_root"] = self.can_create_root()
+        if capabilities["can_create"] and "parent_id" not in capabilities["create_fields"]:
+            # 无权选上级时，唯一可送出的表单是顶级部门。
+            capabilities["can_create"] = self.can_create_root()
 
     def prepare_page(self, rows):
+        if self.request.query_params.get("hierarchy") not in (None, "1", "create"):
+            raise ValidationError("部门层级参数无效。")
         self.hierarchy = hierarchy_for_page(self.policy, rows) if "hierarchy" in self.request.query_params else {}
         if self.request.query_params.get("hierarchy") == "create":
             # 自动编码不要求经办人手写编码的权限；显式提交仍由 check_target 逐字段检查。
@@ -189,7 +206,7 @@ class Employees(BusinessListView):
         "left_on": "employment.left_on", "position_grade_level": "position_grade_level",
     }
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         response = super().get(request)
         response.data["capabilities"]["can_import"] = can_import(self.policy)

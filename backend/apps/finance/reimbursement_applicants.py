@@ -2,9 +2,10 @@
 from django.core.exceptions import ValidationError
 from django.db.models import F
 
+from apps.rbac.api.business import projected_list
 from apps.hr.services.employment import active_assignments_on
 from apps.hr.workbench_actions import business_date
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.org.models import Department
 from apps.rbac.api.base import ResourceAPIView
@@ -17,7 +18,7 @@ class ReimbursementApplicants(ResourceAPIView):
     resource_code = "finance.reimbursement"
     action_map = {"get": "create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         pager = APIPagination()
         pager.allowed_query_params = (*pager.allowed_query_params, "department_id", "reimbursement_date")

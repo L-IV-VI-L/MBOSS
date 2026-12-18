@@ -7,7 +7,8 @@ from django.utils.http import content_disposition_header
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from apps.infra.api.pagination import APIPagination, report_snapshot, validate_query
+from apps.rbac.api.business import projected_list
+from apps.infra.api.pagination import APIPagination, validate_query
 from apps.infra.services.authorization_audit import record_read
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.services.declarations import Ownership
@@ -47,7 +48,7 @@ class Statements(ResourceAPIView):
     action_map = {"get":"view", "post":"create"}
     parser_classes = (MultiPartParser,)
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         params = request.query_params
         validate_query(request, StatementPagination.allowed_query_params)

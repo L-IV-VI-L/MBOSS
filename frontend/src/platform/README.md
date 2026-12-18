@@ -1,5 +1,9 @@
 # 平台前端
 
+项目管理的场次登记复用个人登记菜单授权，原实播、参与段和交接入口按权限收进原始台账。独立台账权限仍保留原路径。桌面业务重点样式由 [web-emphasis.css](web-emphasis.css) 统一管理。
+
+排班组件由 [周排期页面](pages/SchedulePage.vue) 组合。[时段编辑器](ScheduleTemplateDialog.vue) 支持直接给某天添加多段时间，或预览模板并套用到多天。[人员安排](ScheduleCrewDialog.vue) 支持分角色安排、多人轮班及双主播份额。[排期数据](scheduleBoard.ts) 统一分页、业务时区和角色显示。切换项目、直播间或周期会取消过期请求并清除勾选。
+
 [健康灯办理区](ProjectHealth.vue)由项目档案列表和项目概况共用，提交动作取自接口。[方案移除确认](SchemeArchive.vue)锁定当前名称、编号和版本，确认后分别调用通用模板、项目草稿或部门专项接口。
 
 [桌面导航与指标](web-workspace.css)和[台账与筛选](web-ledgers.css)由 [page-layouts.css](page-layouts.css) 在各业务基础规则后加载。[检索工具](search.ts)按组件维护文本索引与本次读取的取消信号。翻页、改条件及卸载时可中止旧读取，仍按业务序号核对响应，不复用其他账号的结果。

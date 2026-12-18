@@ -1,5 +1,6 @@
 """新建排班时按创建权选择项目，再读取该项目已确认的直播间关联。"""
-from apps.infra.api.pagination import APIPagination, report_snapshot
+from apps.rbac.api.business import projected_list
+from apps.infra.api.pagination import APIPagination
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import positive_id, related
 from .declaration import SHIFT_REQUIRED
@@ -17,7 +18,7 @@ class ShiftProjectOptions(ResourceAPIView):
     resource_code = "pm.shift"
     action_map = {"get": "create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request):
         rows = self.policy.scope("pm.project", "view").filter(writable_projects(self.policy)).order_by("pk")
         paginator = APIPagination()
@@ -32,7 +33,7 @@ class ShiftRoomOptions(ResourceAPIView):
     resource_code = "pm.shift"
     action_map = {"get": "create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self, request, project_id):
         project = related(self.policy, "pm.project", writable_projects(self.policy), pk=positive_id(project_id))
         self.policy.require_query_fields("pm.project_room", "view", ("project_id",))

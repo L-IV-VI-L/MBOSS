@@ -5,12 +5,20 @@ import { errorMessage, request } from '../api'
 import { session } from '../session'
 import SelfGsvEntry from './SelfGsvEntry.vue'
 import DutyWorkspace from './DutyWorkspace.vue'
+import ShiftRegistrations from './ShiftRegistrations.vue'
 import { displayYuan, intervalLabel, roleNames, statusNames, type SelfGsvRow } from './selfGsv'
 type Mode='self'|'review'
 type MonthData={rows:SelfGsvRow[]; total_gsv:string|null; confirmed_gsv:string|null; can_review:boolean}
 const mode=ref<Mode>('self')
 const month=ref(new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date()).slice(0,7))
 const route=useRoute(), duty=ref<InstanceType<typeof DutyWorkspace>|null>(null)
+const board=ref<InstanceType<typeof ShiftRegistrations>|null>(null),busy=ref(false)
+const legacy=ref(Boolean(route.query.shift_id || route.query.pending || route.hash.startsWith('#duty') || route.query.view==='readings'))
+const menu=(name:string)=>session.menus.some(m=>m.code==='pm.'+name+'.menu.manage')
+async function switchView(){
+  if(!legacy.value) {legacy.value=true; return}
+  if((await (editor.value?.canLeave()??duty.value?.canLeave()??true))) {opened.value=null;legacy.value=false}
+}
 watch(()=>route.query.month,value=>{if(typeof value==='string'&&/^\d{4}-\d{2}$/.test(value)) month.value=value},{immediate:true})
 const data=ref<MonthData|null>(null), reviewAllowed=ref(false), loading=ref(false), error=ref(''), notice=ref('')
 const opened=ref<SelfGsvRow|null>(null), editor=ref<InstanceType<typeof SelfGsvEntry>|null>(null)
@@ -20,7 +28,7 @@ let generation=0
 async function load() {
   const token=++generation
   data.value=null; error.value=''; loading.value=false
-  if(!/^\d{4}-\d{2}$/.test(month.value)) return
+  if(!legacy.value || !/^\d{4}-\d{2}$/.test(month.value)) return
   loading.value=true
   try {
     const query=new URLSearchParams({month:month.value,mode:mode.value})
@@ -29,11 +37,11 @@ async function load() {
   } catch(reason) {if(token===generation) error.value=errorMessage(reason)}
   finally {if(token===generation) loading.value=false}
 }
-watch([month,mode],()=>{notice.value=''; void load()},{immediate:true})
+watch([month,mode,legacy],()=>{notice.value=''; void load()},{immediate:true})
 onBeforeUnmount(()=>{generation++})
 onBeforeRouteLeave(()=>{
   if(!session.user || session.user.must_change_password || !session.menus.some(item=>item.code==='pm.self_gsv.menu.manage')) return true
-  return editor.value?.canLeave()??duty.value?.canLeave()??true
+  return legacy.value ? editor.value?.canLeave()??duty.value?.canLeave()??true : board.value?.canLeave()??true
 })
 function saved(text:string) {opened.value=null; notice.value=text; void load()}
 function openRow(row:SelfGsvRow, history=false) {historyOnly.value=history; opened.value=row}
@@ -46,11 +54,22 @@ function action(row:SelfGsvRow) {
 </script>
 <template>
   <section aria-labelledby="gsv-title" class="self-gsv">
-    <header class="page-heading gsv-heading"><h1 id="gsv-title">直播业绩登记</h1>
-      <div class="toolbar"><label>业务月份 <input v-model="month" type="month" required /></label>
-        <a-button :loading="loading" :disabled="!month" @click="load(); duty?.refresh()">刷新</a-button></div>
+    <header class="page-heading gsv-heading"><h1 id="gsv-title">{{legacy?'直播业绩登记':'场次登记'}}</h1>
+      <div class="toolbar"><label>业务月份 <input v-model="month" type="month" required :disabled="busy" /></label>
+        <a-button :loading="loading" :disabled="!month||busy" @click="legacy?(load(),duty?.refresh()):board?.refresh()">刷新</a-button>
+        <a-button v-if="legacy" :disabled="busy" @click="switchView">返回场次登记</a-button>
+        <details class="ledger-links">
+          <summary>原始台账</summary>
+          <nav>
+            <button v-if="!legacy" type="button" :disabled="busy" @click="switchView">交接与历史读数</button>
+            <router-link v-if="menu('live_session')" to="/pm/live-sessions">实播场次</router-link>
+            <router-link v-if="menu('participant')" to="/pm/participants">实播参与段</router-link>
+          </nav>
+        </details>
+      </div>
     </header>
-    <DutyWorkspace ref="duty" :month="month">
+    <ShiftRegistrations ref="board" v-show="!legacy" :month="month" :active="!legacy" @legacy="legacy=true" @busy="busy=$event"/>
+    <DutyWorkspace v-if="legacy" ref="duty" :month="month">
     <div v-if="reviewAllowed" class="views" aria-label="登记视图">
       <button type="button" :aria-pressed="mode==='self'" @click="mode='self'">我的登记</button>
       <button type="button" :aria-pressed="mode==='review'" @click="mode='review'">登记复核</button>
@@ -90,6 +109,11 @@ function action(row:SelfGsvRow) {
 </template>
 <style scoped>
 .self-gsv { display:grid; min-width:0; gap:var(--space-3); }
+.ledger-links{position:relative}
+.ledger-links summary{cursor:pointer;color:var(--el-color-primary);padding:6px}
+.ledger-links nav{display:grid;position:absolute;right:0;z-index:4;padding:5px;background:var(--surface);border:1px solid var(--line);border-radius:8px;min-width:128px;box-shadow:0 8px 24px #18356419}
+.ledger-links a,.ledger-links button{padding:9px 14px;border-radius:5px;white-space:nowrap;color:var(--el-color-primary);background:transparent;border:0;text-align:left;cursor:pointer}
+.ledger-links a:hover{background:var(--web-blue-soft)}
 .self-gsv .gsv-heading { margin:0; align-items:center; gap:var(--space-3); }
 .toolbar, .toolbar label { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); }
 .toolbar { margin-inline-start:auto; }

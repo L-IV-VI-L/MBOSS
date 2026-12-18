@@ -3,6 +3,7 @@ from django.core.exceptions import ValidationError
 from django.utils import timezone
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.infra.api.pagination import report_snapshot, validate_query
 from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.services.operations import _required_text
@@ -40,7 +41,7 @@ class CompanyReports(ResourceAPIView):
     resource_code = RESOURCE
     action_map = {"get":"view","post":"create"}
 
-    @report_snapshot()
+    @projected_list
     def get(self,request):
         validate_query(request,("period_month","revision"))
         authorize(self.policy)

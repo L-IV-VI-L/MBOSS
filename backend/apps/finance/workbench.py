@@ -270,7 +270,7 @@ class Receipts(BusinessIdentityMixin, FinanceRows):
                                           actor_id=request.user.pk)
 
 
-class Reimbursements(FinanceRows):
+class Reimbursements(BusinessIdentityMixin, FinanceRows):
     model = Reimbursement
     resource_code = "finance.reimbursement"
     create_keys = (*EXPENSE_CREATE, *("line_" + k for k in LINE_KEYS))

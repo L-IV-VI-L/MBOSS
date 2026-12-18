@@ -634,7 +634,7 @@ from apps.pm.metrics_models import (  # noqa: E402,F401
     MetricCapture, MetricCaptureValue, MetricDefinition, PerformanceAttribution, SessionMetric,
 )
 from apps.pm.schedule_models import (  # noqa: E402,F401
-    ScheduleNotification, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange, ShiftParticipant, ShiftTemplate,
+    ScheduleNotification, ScheduleRelease, ScheduleReleaseItem, Shift, ShiftChange, ShiftParticipant, ShiftRegistration, ShiftTemplate,
 )
 from apps.pm.violations_models import Violation, ViolationParty  # noqa: E402,F401
 from apps.pm.finance_input_models import (  # noqa: E402,F401

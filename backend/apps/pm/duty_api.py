@@ -1,13 +1,14 @@
 """本人现场登记、共用交接点、运营核准和私有原图的正式工作台接口。"""
 
 from datetime import date
+import json
 
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
 from django.urls import path
 from django.utils import timezone
 from django.utils.http import content_disposition_header
-from rest_framework.parsers import JSONParser
+from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.infra.api.pagination import report_snapshot, validate_query
@@ -15,10 +16,11 @@ from apps.infra.services.authorization_audit import record_change, record_read
 from apps.pm.models import DutyReading
 from apps.pm.self_gsv_api import EntryImageForm, checked_content, revision
 from apps.pm.self_gsv_declaration import RESOURCE
-from apps.pm.services import duty_gsv, duty_readings, duty_tasks, duty_workspace
+from apps.pm.services import duty_gsv, duty_readings, duty_tasks, duty_workspace, shift_registration
 from apps.pm.services.gsv_ocr_engine import OcrImageError, OcrUnavailable
 from apps.pm.services.self_gsv import prepare_image
 from apps.rbac.api.base import ResourceAPIView
+from apps.rbac.api.business import positive_id, projected_list
 from apps.rbac.services.control import control_transaction
 from apps.rbac.services.policy import PolicyDenied, for_user
 
@@ -186,7 +188,127 @@ class DutyImage(ResourceAPIView):
         return response
 
 
+class RegistrationForm(EntryImageForm):
+    """仅场次入口允许持复核权的运营代填，旧的个人登记仍只限本人。"""
+    action_map = {"get": "view", "post": "view"}
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if request.method == "POST":
+            # 先校验入口动作，具体班次及金额写权由 writable 按实际身份再次判断。
+            try:
+                self.policy.require_action(RESOURCE, "create")
+            except PolicyDenied:
+                self.policy.require_action(RESOURCE, "review")
+
+
+class RegistrationPreview(RegistrationForm):
+    """仅回传本班截图中的经营金额候选，原图随核对后的登记单另行提交。"""
+
+    def post(self, request, pk):
+        from apps.pm.services.gsv_ocr_engine import recognize_lines
+        from apps.pm.services.operating_ocr import registration_rows
+
+        validate_query(request)
+        shift_registration.writable(self.policy, pk)
+        form_fields(request, ("screenshot",))
+        if set(request.FILES) != {"screenshot"}:
+            raise ValidationError("请选择原始截图。")
+        image = prepare_image(request.FILES["screenshot"], registration=True)
+        try:
+            lines = recognize_lines(image["content"], registration=True)
+        except (OcrImageError, OcrUnavailable):
+            return Response({"detail":"当前未能识别，请手工核对金额。提交时仍会留存原图。"}, status=422)
+        with report_snapshot():
+            shift_registration.writable(for_user(request.user), pk)
+            rows = registration_rows(lines)
+            record_read(actor=request.user, resource=RESOURCE, action="registration-recognize", target=pk)
+            return Response({"rows":rows, "filename":image["filename"], "sha256":image["sha256"]},
+                            headers={"Cache-Control":"private, no-store"})
+
+
+class RegistrationImage(ResourceAPIView):
+    """读取原图须经过登记单的权限核对和摘要校验。"""
+    resource_code = RESOURCE
+    action_map = {"get":"view"}
+
+    @report_snapshot()
+    def get(self, request, pk, slot):
+        validate_query(request)
+        image = shift_registration.evidence(self.policy, pk, slot)
+        response = HttpResponse(checked_content(image), content_type=image.media_type)
+        response["Content-Disposition"] = content_disposition_header(False, image.filename)
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        response["Cache-Control"] = "private, no-store"
+        record_read(actor=request.user, resource=RESOURCE, action="registration-image", target=pk)
+        return response
+
+
+class Registrations(RegistrationForm):
+    """按业务月读场次。写入时以发布人员与最新版本为准。"""
+    parser_classes = (JSONParser, MultiPartParser)
+    max_images = 2
+
+    @projected_list
+    def get(self, request):
+        validate_query(request, ("month",))
+        raw = request.query_params.get("month", timezone.localdate().strftime("%Y-%m"))
+        try:
+            month = date.fromisoformat(raw + "-01")
+            if month.strftime("%Y-%m") != raw or month.year == 9999:
+                raise ValueError()
+        except ValueError as exc:
+            raise ValidationError("请选择有效的业务月份。") from exc
+        result = shift_registration.workspace(self.policy, month)
+        record_read(actor=request.user, resource=RESOURCE, action="shift-registrations")
+        return Response(result)
+
+    def post(self, request):
+        validate_query(request)
+        fields = ("shift_id", "revision", "registration_id", "actual_start", "actual_end", "entries")
+        images = {}
+        if request.content_type.startswith("multipart/"):
+            form = form_fields(request, ("registration",), shift_registration.SLOTS)
+            if set(form) - {"registration"} != set(request.FILES):
+                raise ValidationError("请检查登记截图。")
+            try:
+                data = json.loads(form["registration"])
+            except (ValueError, TypeError, RecursionError) as exc:
+                raise ValidationError("请检查登记内容。") from exc
+            if not isinstance(data, dict) or set(data) != set(fields):
+                raise ValidationError("请核对本班登记字段。")
+            shift_registration.writable(self.policy, positive_id(data["shift_id"]))
+            images = {key:prepare_image(upload, registration=True) for key,upload in request.FILES.items()}
+        else:
+            data = form_fields(request, fields)
+        with control_transaction():
+            row = shift_registration.submit(for_user(request.user), data, images)
+            action = "create" if row.control.employee.account_id == request.user.pk else "review"
+            record_change(actor=request.user, action="policy.write", target=row, resource=RESOURCE+".action."+action)
+        return Response(status=204)
+
+
+class ReviewRegistration(ResourceAPIView):
+    """仅运营核准成功才写入实播事实。"""
+    resource_code = RESOURCE
+    action_map = {"post": "review"}
+    parser_classes = (JSONParser,)
+
+    def post(self, request, pk):
+        validate_query(request)
+        data = form_fields(request, ("decision",), ("note",))
+        with control_transaction():
+            row = shift_registration.review(for_user(request.user), pk, data["decision"], data.get("note", ""))
+            record_change(actor=request.user, action="policy.write", target=row, resource=RESOURCE+".action.review")
+        return Response(status=204)
+
+
 urlpatterns = [
+    path("registrations/", Registrations.as_view()),
+    path("registrations/<int:pk>/recognize/", RegistrationPreview.as_view()),
+    path("registrations/<int:pk>/image/<str:slot>/", RegistrationImage.as_view(), name="pm-registration-image"),
+    path("registrations/<int:pk>/review/", ReviewRegistration.as_view()),
     path("", DutyWorkspace.as_view()),
     path("readings/", SaveDutyReading.as_view()),
     path("recognize/", RecognizeDutyReading.as_view()),

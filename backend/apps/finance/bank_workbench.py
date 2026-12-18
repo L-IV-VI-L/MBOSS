@@ -6,6 +6,7 @@ from django.db.models import F, Sum
 from django.utils import timezone
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.finance import bank_models as bank
 from apps.finance.declaration import CASH_CREATE
 from apps.finance.models import Receivable
@@ -88,6 +89,7 @@ class BankEntries(ResourceAPIView):
             result["can_claim"] = False
         return result
 
+    @projected_list
     def get(self, request, pk=None):
         rows = self.policy.scope(BANK, "view").filter(bank.BankEntry.objects.all()).annotate(used=Sum("claims__amount"))
         if pk is not None:

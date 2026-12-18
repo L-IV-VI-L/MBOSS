@@ -148,7 +148,7 @@ def _png_structure(data):
     return False
 
 
-def _jpeg_structure(data):
+def _jpeg_structure(data, *, registration=False):
     # 沿标记长度核对帧头和扫描起点，拒绝伪扩展名及截断文件，无需解码图片像素。
     pos, frame = 2, False
     while pos + 4 <= len(data) and data[pos] == 255:
@@ -164,12 +164,22 @@ def _jpeg_structure(data):
         if marker in (192, 193, 194, 195, 197, 198, 199, 201, 202, 203, 205, 206, 207):
             frame = size >= 8 and acceptable_dimensions(*(int.from_bytes(data[i:i+2]) for i in (pos+4, pos+6)))
         if marker == 218:
-            return frame and size >= 6 and pos + 1 + size < len(data)-2 and data.endswith(b"\xff\xd9")
+            start = pos + 1 + size
+            if not frame or size < 6 or start >= len(data) - 2:
+                return False
+            if data.endswith(b"\xff\xd9"):
+                return True
+            # 部分微信传来的 JPG 在完整结束标志后附带 24 字节二进制尾段。
+            # 只为场次原图识别此结构，不切掉凭证字节，也不接受任意后缀或截断图。
+            return (registration and start < len(data) - 26
+                    and data.find(b"\xff\xd9", start) == len(data) - 26
+                    and data[-20:-16] == bytes(4) and any(data[-24:-20])
+                    and any(byte > 127 for byte in data[-16:]))
         pos += size + 1
     return False
 
 
-def prepare_image(upload):
+def prepare_image(upload, *, registration=False):
     """按实收字节核对格式、尺寸、长度和摘要，在请求进入数据库写锁前完成图片处理。"""
     name = filename(upload.name)
     if name.rsplit(".", 1)[-1].lower() not in {"jpg", "jpeg", "png"}:
@@ -181,7 +191,7 @@ def prepare_image(upload):
     if len(data) > limit:
         raise LargeScreenshot()
     media = validate_content(name, data)
-    if not (_png_structure(data) if media == "image/png" else _jpeg_structure(data)):
+    if not (_png_structure(data) if media == "image/png" else _jpeg_structure(data, registration=registration)):
         raise ValidationError("截图文件不完整。")
     return {"filename": name, "content": data, "media_type": media, "sha256": sha256(data).hexdigest()}
 

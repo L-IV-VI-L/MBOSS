@@ -1,12 +1,14 @@
 """统一动作、记录范围与字段策略；业务模块只提供声明和可信归属适配器。"""
 
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from types import MappingProxyType
 from uuid import UUID
 
 from django.core.exceptions import PermissionDenied
+from django.db import connection
 from django.db.models import Prefetch, Q, QuerySet, prefetch_related_objects
 
 from apps.core.services.guards import current_identity
@@ -106,12 +108,21 @@ def _scalar(value):
 
 @dataclass(frozen=True, slots=True)
 class Resolved:
-    """仅在一次方法调用中使用的当前快照，不跨操作缓存授权。"""
+    """一次策略调用或同一只读页内的授权，不跨业务操作复用。"""
 
     user: object
     spec: object
     action: object
     grants: tuple
+
+
+@dataclass(slots=True)
+class _PageAccess:
+    """仅在同一列表事务内复用授权来源，不保存人员、列表内容或行操作结果。"""
+
+    user: object
+    actions: dict = field(default_factory=dict)
+    states: dict = field(default_factory=dict)
 
 
 class ScopedAccess:
@@ -168,10 +179,24 @@ class PolicyContext:
 
     def __init__(self, actor, catalog):
         self._actor, self.catalog = actor, catalog
+        self._page = None
         self.current_user()
 
+    @contextmanager
+    def list_projection(self):
+        """供只读列表在一致性快照内使用。退出后原上下文和范围句柄立即恢复实时校验。"""
+        if not connection.in_atomic_block or self._page is not None:
+            raise PolicyDenied("context")
+        self._page = _PageAccess(self.current_user())
+        try:
+            yield
+        finally:
+            self._page = None
+
     def current_user(self):
-        """同一上下文再次使用也重读状态和版本，强制改密期间不提供业务访问。"""
+        """每次操作重读身份。列表的多行共享本次读取事务核实过的账号版本。"""
+        if self._page is not None:
+            return self._page.user
         try:
             user = current_identity(self._actor)
         except PermissionDenied as error:
@@ -181,6 +206,15 @@ class PolicyContext:
         return user
 
     def _resolve(self, resource, action):
+        """同一页只按资源和动作复用授权来源，仍须对每条记录单独核验范围。"""
+        if self._page is None:
+            return self._resolve_current(resource, action)
+        key = resource, action
+        if key not in self._page.actions:
+            self._page.actions[key] = self._resolve_current(resource, action)
+        return self._page.actions[key]
+
+    def _resolve_current(self, resource, action):
         """按完整资源 code 和动作 key 返回本次调用的 Resolved。
 
         实时解析角色、模块与有效部门；未知动作/不可用身份抛 PolicyDenied，
@@ -329,6 +363,16 @@ class PolicyContext:
         """按覆盖当前记录的 Grant 求最高读取态；内部/未声明字段始终不输出。"""
         resolved = self._resolve(resource, action)
         grants = self._eligible(resolved, record)
+        if self._page is not None:
+            # 只有覆盖本行的授权组合完全一致时才共享字段状态，不按部门拼接不同来源的权限。
+            key = resource, action, tuple(grant.pk for grant in grants)
+            if key not in self._page.states:
+                self._page.states[key] = self._read_states(resource, resolved, grants)
+            return self._page.states[key]
+        return self._read_states(resource, resolved, grants)
+
+    def _read_states(self, resource, resolved, grants):
+        """只计算本行已命中授权的字段状态，脱敏与审计仍由每条记录的 project 执行。"""
         priority = {"HIDDEN": 0, "MASKED": 1, "PLAIN": 2}
         result = {}
         for field in resolved.spec.fields:

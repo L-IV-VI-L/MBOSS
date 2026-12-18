@@ -1,4 +1,5 @@
 """正式财务结算台账。写入及确认在项目归属、动作和字段权限内完成。"""
+from apps.rbac.api.business import projected_list
 from apps.pm.business_identity import business_context
 from django.core.exceptions import ValidationError
 from django.db.models import Exists, OuterRef
@@ -79,6 +80,7 @@ class IncomeLedger(ResourceAPIView):
             results.append(self.present(row, row.pk in invoice_sources and departments[scope]))
         return results
 
+    @projected_list
     @business_context
     def get(self, request, pk=None):
         # 在同一次列表查询中判断版本，避免按每行额外查询；提交时仍在项目锁内复核。

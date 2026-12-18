@@ -4,6 +4,7 @@ from django.db.models import Exists, OuterRef, Subquery
 from django.urls import path
 from rest_framework.response import Response
 
+from apps.rbac.api.business import projected_list
 from apps.infra.api.pagination import APIPagination, validate_query
 from apps.rbac.api.base import ResourceAPIView
 from apps.rbac.api.business import BusinessListView, check_target, positive_id, related
@@ -61,6 +62,7 @@ class MonthlyBudgets(BusinessListView):
     ordering = ("-pk",)
     writable_fields = required_fields = CREATE
 
+    @projected_list
     def get(self, request):
         response = super().get(request)
         try:
