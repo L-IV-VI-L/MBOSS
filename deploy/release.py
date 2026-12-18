@@ -55,7 +55,8 @@ def source_files(root):
     for name in ('package.json', 'package-lock.json'):
         yield root / 'frontend' / name, Path('frontend') / name
     # 随包携带本机/生产入口说明，不把业务调研或历史交接资料混入发布包。
-    for guide in ('local-deployment.md', 'windows-server-native-deployment.md', 'deploy-on-another-computer.md'):
+    for guide in ('local-deployment.md', 'windows-server-native-deployment.md',
+                  'deploy-on-another-computer.md', 'scheduling-upgrade.md'):
         yield root / 'docs' / guide, Path('docs') / guide
     yield root / 'deploy/Caddyfile', Path('deploy/Caddyfile')
 

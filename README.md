@@ -2,13 +2,17 @@
 
 MBOSS 是面向电商代运营公司的企业业务支撑平台。项目管理、人力资源和财务在同一套工程与公共基座上按业务职责统一开发，统一登录后可进入已获授权的人力资源、项目管理、财务管理和平台设置。本机入口为 [MBOSS 工作台](http://127.0.0.1:5174/)。
 
-## 在其他电脑部署
+## 文件索引
 
-[Windows 原生与 Docker Compose 安装指南](docs/deploy-on-another-computer.md)包括首次建库、生成密钥、管理员登录、启动和迁移数据。
-
-[内置岗位与开户授权](docs/plans/account-role-presets.md)列出六个常用岗位、三个专项角色和三项系统全功能授权。新装或升级可用 `sync_job_roles` 预检，在目标库显式安装。发布代码不会创建账号或自动授权。
-
-手工触发[容器安装验收](.github/workflows/README.md)可在全新 Linux 主机复测。
+| 要做什么 | 打开文件 | 文件用途 |
+| --- | --- | --- |
+| **升级已有系统** | **[排班与场次登记升级指南](docs/scheduling-upgrade.md)** | 从停写备份到数据库迁移、前后端切换、罗盘截图识别验收和故障回退。 |
+| 首次安装 | [Windows 原生与 Docker Compose 安装指南](docs/deploy-on-another-computer.md) | 选择部署方式，完成空库初始化、密钥配置、管理员登录和服务启动。 |
+| 核对数据库变更 | [项目管理迁移说明](backend/apps/pm/migrations/README.md) | 查看每项迁移改动的表、历史数据影响与回退限制。 |
+| 维护 Windows 服务器 | [Windows Server 运维手册](docs/windows-server-native-deployment.md) | 配置服务身份、权限、HTTPS 入口，完成上线检查。 |
+| 配置岗位与账号 | [内置岗位与开户授权](docs/plans/account-role-presets.md) | 核对岗位范围和成员授权。发布代码不会创建账号或自动授权。 |
+| 复测容器安装 | [容器安装验收](.github/workflows/README.md) | 手工触发全新 Linux 环境的安装、登录和重启验证。 |
+| 查其他资料 | [专题文档索引](docs/README.md) | 按主题查找使用指南、开发规范和三系统业务规则。 |
 
 ## 项目全貌
 

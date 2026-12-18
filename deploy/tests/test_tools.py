@@ -24,8 +24,10 @@ class DeploymentToolTests(unittest.TestCase):
             (self.source / name).write_text('fixture', encoding='utf-8')
         (self.source / 'backend/.env').write_text('PRIVATE', encoding='utf-8')
         (self.source / 'docs/local-deployment.md').write_text('local rehearsal guide', encoding='utf-8')
-        for name in ('docs/windows-server-native-deployment.md', 'docs/deploy-on-another-computer.md', 'deploy/Caddyfile'):
+        for name in ('docs/windows-server-native-deployment.md', 'docs/deploy-on-another-computer.md',
+                     'docs/scheduling-upgrade.md', 'deploy/Caddyfile'):
             (self.source / name).write_text('fixture', encoding='utf-8')
+        (self.source / 'docs/internal-notes.md').write_text('模拟内部记录', encoding='utf-8')
         self.output = self.root / 'release'
 
     def test_release_excludes_secrets_tests_and_environment(self):
@@ -33,6 +35,8 @@ class DeploymentToolTests(unittest.TestCase):
         files = verify_release(self.output)['files']
         self.assertIn('web/index.html', files)
         self.assertIn('docs/local-deployment.md', files)
+        self.assertIn('docs/scheduling-upgrade.md', files)
+        self.assertNotIn('docs/internal-notes.md', files)
         self.assertNotIn('backend/.env', files)
         self.assertNotIn('backend/.venv/ignore.py', files)
         self.assertNotIn('backend/tests/test_secret.py', files)

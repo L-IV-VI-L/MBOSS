@@ -2,7 +2,7 @@
 
 项目全貌和开发约定从仓库根目录的 [README.md](../README.md) 与 [AGENTS.md](../AGENTS.md) 了解。这里按主题索引 MBOSS 的现行规范、业务规划、实施证据和历史资料。
 
-[在其他电脑原生或 Docker 部署](deploy-on-another-computer.md) 提供两条独立安装路径。
+已有账套请先看[排班与场次登记升级指南](scheduling-upgrade.md)，按部署方式核对备份、迁移、切换、截图识别与回退。首次安装请看[在其他电脑原生或 Docker 部署](deploy-on-another-computer.md)。
 
 ## 开发前读什么
 

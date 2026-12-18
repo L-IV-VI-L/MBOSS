@@ -1,11 +1,13 @@
 # 在另一台电脑安装 MBOSS
 
+> **已有系统升级**请先读[排班与场次登记升级指南](scheduling-upgrade.md)。该指南列出备份验收、迁移顺序、前后端切换和识别依赖，避免在已有账套执行首次建库流程。
+
 两种方式使用同一版本的前端、数据库迁移和权限目录。只在新电脑选择其中一种。以下命令在 PowerShell 执行，首次安装从仓库根目录开始。已有业务数据的迁移见文末。5174 是开发端口，新安装的示例入口是 **https://localhost:8443**。
 
 | 使用场景 | 准备 |
 | --- | --- |
-| Windows 电脑原生运行，需要个人 GSV 截图中文识别 | 64 位 Python 3.13、MySQL 8.4、Caddy 2，按需安装 Windows 简体中文 OCR。直接接收发布包时目标机无需 Node。已有 IIS 的服务器也可用 [Windows Server 手册](windows-server-native-deployment.md)。 |
-| Windows Docker Desktop（Linux 容器）或 Linux Docker Engine | Docker Compose v2.20+ 或当前 Compose 插件、能拉取镜像和依赖。首次生成配置的命令使用 Python 3，也提供纯 Docker 命令。Linux 容器内个人 GSV 截图使用手工填写，Windows OCR 不可用。 |
+| Windows 电脑原生运行，需要场次登记或个人 GSV 截图识别 | 64 位 Python 3.13、MySQL 8.4、Caddy 2。识别截图需要 Windows PowerShell 5.1 和简体中文 OCR。直接接收发布包时目标机无需 Node。已有 IIS 的服务器也可用 [Windows Server 手册](windows-server-native-deployment.md)。 |
+| Windows Docker Desktop（Linux 容器）或 Linux Docker Engine | Docker Compose v2.20+ 或当前 Compose 插件、能拉取镜像和依赖。首次生成配置的命令使用 Python 3，也提供纯 Docker 命令。Linux 容器无法调用 Windows OCR。场次登记可手填金额并保存原图。 |
 
 工具下载可从官方入口进入。[Python for Windows](https://www.python.org/downloads/windows/) · [MySQL Community Server](https://dev.mysql.com/downloads/mysql/) · [Caddy](https://caddyserver.com/download) · [Docker 安装](https://docs.docker.com/get-started/get-docker/)
 

@@ -2,7 +2,7 @@
 
 此目录维护发布、生产进程和离线维护工具。Docker Compose 已在[全新 Linux 主机](https://github.com/L-IV-VI-L/MBOSS/actions/runs/48268099173)通过完整安装、首次登录改密和重启验证。Windows Server 的 IIS 和系统服务自启仍需在目标机验收。
 
-[双部署操作指南](../docs/deploy-on-another-computer.md)涵盖配置生成器 configure.py、原生启动入口 native.py、Caddyfile 和仓库根目录的 Compose 服务。
+已有系统请按[排班与场次登记升级指南](../docs/scheduling-upgrade.md)核对停写备份、迁移、切换与回退。发布包内的 `docs/scheduling-upgrade.md` 可离线查看。首次安装见[双部署操作指南](../docs/deploy-on-another-computer.md)，涵盖配置生成器 configure.py、原生启动入口 native.py、Caddyfile 和仓库根目录的 Compose 服务。
 
 ## 内容与使用
 

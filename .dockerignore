@@ -27,6 +27,7 @@
 !docs/local-deployment.md
 !docs/windows-server-native-deployment.md
 !docs/deploy-on-another-computer.md
+!docs/scheduling-upgrade.md
 **/.*
 !frontend/.npmrc
 **/.venv/**
